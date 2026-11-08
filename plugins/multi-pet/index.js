@@ -1,0 +1,91 @@
+// AI大家族插件：档案管理 + 角色之间闲聊。档案本身由程序保存（profiles.json），这里只存闲聊的设置。
+const fs = require('fs');
+const path = require('path');
+
+const DEFAULTS = { talkEvery: 30, turns: 4, pauseWhenAway: true };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+module.exports = function activate(api) {
+  fs.mkdirSync(api.dataDir, { recursive: true });
+  const file = path.join(api.dataDir, 'config.json');
+  let cfg = { ...DEFAULTS };
+  try { cfg = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch {}
+  const save = () => fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
+
+  let next = 0, talking = false, last = null;
+  const schedule = () => { next = cfg.talkEvery > 0 ? Date.now() + cfg.talkEvery * 60e3 * (0.7 + Math.random() * 0.6) : 0; };
+
+  // 挑两个在桌面上、没在忙的角色，轮流说 cfg.turns 句
+  async function converse() {
+    if (talking) return { ok: false, text: '她们正在聊' };
+    const live = api.pets.list().filter(p => p.alive && p.visible && !p.busy);
+    api.log('闲聊：可用角色', live.map(p => p.name).join('、') || '无');
+    if (live.length < 2) return { ok: false, text: '桌面上至少要有两个角色才能聊' };
+    const [a, b] = live.sort(() => Math.random() - 0.5);
+    talking = true;
+    api.emit('peer-talk', { state: 'start', pets: [a.id, b.id] });
+    await walkNear(a, b);
+    // 面对面
+    try { const ba = a.bounds(), bb = b.bounds(); if (ba && bb) { a.face(ba.x < bb.x ? 'right' : 'left'); b.face(ba.x < bb.x ? 'left' : 'right'); } } catch {}
+    const hist = { [a.id]: [], [b.id]: [] }, lines = [];
+    try {
+      for (let i = 0; i < cfg.turns; i++) {
+        const me = i % 2 ? b : a, other = i % 2 ? a : b;
+        if (!me.alive || me.busy) break;
+        let r = null;
+        try { r = await me.peerTalk({ partner: other.name, history: hist[me.id] }); } catch (e) { api.log('闲聊失败', e.message); }
+        if (!r) { api.log('闲聊：', me.name, '没说出话（待机模型不可用或被审核拦下）'); break; }
+        const ms = Math.min(10000, 2500 + r.say.length * 220);
+        me.say(r.say, r.mood, ms);
+        hist[me.id].push({ mine: true, text: r.say }); hist[other.id].push({ mine: false, text: r.say });
+        me.notePeer({ partner: other.name, content: r.say, mine: true });
+        other.notePeer({ partner: me.name, content: r.say, mine: false });
+        lines.push({ who: me.name, text: r.say });
+        await sleep(ms + 600);
+      }
+      last = { t: Date.now(), between: [a.name, b.name], lines };
+      return lines.length ? { ok: true, text: `${a.name}和${b.name}聊了 ${lines.length} 句` } : { ok: false, text: '没聊起来：检查一下她们的待机模型能不能用' };
+    } finally { talking = false; api.emit('peer-talk', { state: 'stop', pets: [a.id, b.id] }); schedule(); api.refreshSettings(); }
+  }
+
+  // 聊之前先走到对方旁边（同一块屏幕上才走，离得近就不动）
+  async function walkNear(a, b) {
+    try {
+      const ba = a.bounds(), bb = b.bounds(); if (!ba || !bb || a.moving) return;
+      const wa = api.desktop.workAreaAt(bb.x + bb.width / 2, bb.y + bb.height / 2), wa2 = api.desktop.workAreaAt(ba.x + ba.width / 2, ba.y + ba.height / 2);
+      if (wa.x !== wa2.x || wa.y !== wa2.y) return;
+      const gap = Math.round(bb.width * 0.75), side = ba.x < bb.x ? -1 : 1;
+      let x = bb.x + side * gap; if (x < wa.x || x > wa.x + wa.width - ba.width) x = bb.x - side * gap;
+      const bottom = wa.y + wa.height, onFloor = r => Math.abs(r.y + r.height - bottom) < 6;
+      if (!onFloor(ba) || !onFloor(bb) || Math.abs(x - ba.x) < 60) return;  // 有人站在窗口上就不凑了
+      await a.moveTo(x, bottom - ba.height, { style: 'hop', speed: 160 });
+      await sleep(400);
+    } catch (e) { api.log('走过去失败', e.message); }
+  }
+
+  api.on('ready', () => { api.pets.startAll(); schedule(); });
+  api.on('tick', ({ idle }) => {
+    if (!next || Date.now() < next || talking) return;
+    if (cfg.pauseWhenAway && idle > 600) { schedule(); return; }  // 没人看就不聊，省点额度
+    converse().then(r => api.log('闲聊结果', r.text)).catch(e => api.log(e.message));
+  });
+  api.addMenuItem({ label: '让大家聊几句', click: pet => converse().then(r => { if (!r.ok && pet) pet.say(r.text, undefined, 4000); }) });
+  api.addSettingsPage({ id: 'pets', title: 'AI大家族', icon: 'users', script: 'page.js' });
+
+  // ---------- 设置页调用的方法 ----------
+  api.handle('state', () => ({
+    pets: api.pets.list().map(p => ({ id: p.id, name: p.name, isMain: p.isMain, character: p.character().id })),
+    profiles: api.pets.profiles(), characters: api.pets.characters(), cfg, last, talking,
+  }));
+  api.handle('create', ({ name, character }) => { api.pets.create({ name, character }); return true; });
+  api.handle('rename', ({ id, name }) => api.pets.rename(id, name));
+  api.handle('setCharacter', ({ id, character }) => { api.pets.setCharacter(id, character); return true; });
+  api.handle('remove', ({ id, deleteMemory }) => api.pets.remove(id, { deleteMemory }));
+  api.handle('openSettings', ({ id }) => { const p = api.pets.get(id); if (p) p.openSettings(); return !!p; });
+  api.handle('setConfig', patch => {
+    for (const k of Object.keys(DEFAULTS)) if (k in patch) cfg[k] = typeof DEFAULTS[k] === 'number' ? Math.max(0, Number(patch[k]) || 0) : !!patch[k];
+    cfg.turns = Math.min(20, Math.max(2, cfg.turns || 2));
+    save(); schedule(); return cfg;
+  });
+  api.handle('talkNow', () => converse());
+};

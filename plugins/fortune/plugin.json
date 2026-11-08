@@ -1,0 +1,7 @@
+{
+  "id": "fortune",
+  "name": "今日运势",
+  "version": "1.0.0",
+  "description": "示例插件：右键菜单里加一项「今日运势」，用待机模型让角色说一句。",
+  "main": "index.js"
+}

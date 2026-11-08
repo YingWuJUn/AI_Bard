@@ -1,0 +1,49 @@
+/* 共用的设计变量：暖色纸面 + 小克的橙色，只把橙色用在主要操作、选中和状态上 */
+:root {
+  --bg: #fbf6ef; --panel: #ffffff; --side: #f3e8da; --ink: #2f241c; --muted: #75604f; --line: #eadccb; --line-strong: #d9c6b0;
+  --accent: #c25a14; --accent-ink: #ffffff; --accent-weak: #fae3cf; --me: #fbe3cd;
+  --ok: #2e7d4f; --warn: #9a5a00; --err: #b3261e; --focus: #e8742a;
+  --radius: 8px; --shadow: 0 6px 24px rgba(60, 35, 15, .14), 0 1px 3px rgba(60, 35, 15, .10);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1714; --panel: #251f1b; --side: #2a221d; --ink: #f2e7db; --muted: #b6a291; --line: #3a302a; --line-strong: #4d4038;
+    --accent: #f08a3e; --accent-ink: #1c1714; --accent-weak: #4a2d17; --me: #4a2d17;
+    --ok: #6cc28f; --warn: #e3a94f; --err: #f2867c; --focus: #f08a3e; --shadow: 0 6px 24px rgba(0,0,0,.45), 0 1px 3px rgba(0,0,0,.4);
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.55 "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif; accent-color: var(--accent); }
+::selection { background: var(--accent-weak); color: var(--ink); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 10px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-track { background: transparent; }
+
+button { font: inherit; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border-radius: var(--radius); border: 1px solid transparent; cursor: pointer; transition: background-color .15s ease-out, border-color .15s ease-out; white-space: nowrap; }
+button.primary { background: var(--accent); color: var(--accent-ink); }
+button.primary:hover { filter: brightness(1.06); }
+button.secondary { background: var(--panel); color: var(--ink); border-color: var(--line-strong); }
+button.secondary:hover { border-color: var(--accent); }
+button.quiet { background: transparent; color: var(--muted); padding: 0 8px; }
+button.quiet:hover { color: var(--ink); background: var(--side); }
+button.danger:hover { color: var(--err); }
+button:disabled { opacity: .5; cursor: default; filter: none; }
+button svg { width: 16px; height: 16px; flex: none; }
+
+input[type=text], input[type=number], input:not([type]), select, textarea {
+  font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius);
+  height: 32px; padding: 0 10px; min-width: 0; transition: border-color .15s ease-out;
+}
+textarea { height: auto; padding: 8px 10px; resize: vertical; }
+input:hover, select:hover, textarea:hover { border-color: var(--muted); }
+input:focus, select:focus, textarea:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-weak); }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
+input[type=checkbox] { width: 16px; height: 16px; margin: 0; }
+input[type=number] { font-variant-numeric: tabular-nums; }
+
+.tip { position: fixed; z-index: 100; max-width: 280px; padding: 8px 10px; border-radius: var(--radius); background: var(--ink); color: var(--bg); font-size: 12.5px; line-height: 1.5; box-shadow: var(--shadow); pointer-events: none; opacity: 0; transform: translateY(2px); transition: opacity .12s ease-out, transform .12s ease-out; }
+.tip.show { opacity: 1; transform: none; }

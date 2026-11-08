@@ -1,0 +1,107 @@
+// 按角色（idle / chat / judge / image）调用设置里选中的模型。
+const path = require('path');
+const { EventEmitter } = require('events');
+const { est } = require('./memory');
+const adapters = require('./adapters');
+const ROLE_NAMES = { chat: '语言模型', idle: '待机模型', judge: '判断模型', image: '绘图模型' };
+
+function parseJSON(text) {
+  try { return JSON.parse(text); } catch {}
+  const m = text && text.match(/\{[\s\S]*\}/);
+  if (m) { try { return JSON.parse(m[0]); } catch {} }
+  throw new Error('模型没有返回有效的 JSON：' + String(text).slice(0, 200));
+}
+
+// 每次调用模型后发出 'usage' 事件：{ t, role, provider, providerName, type, model, input, output, total, estimated }
+// 服务商返回了用量就用真实数字；没返回的（自定义命令等）按字数估算，estimated 为 true。
+class ModelHub extends EventEmitter {
+  constructor(settings, workDir) { super(); this.settings = settings; this.workDir = workDir; }
+  track(role, a, c, provider, inputText) {
+    let got = null;
+    const onUsage = u => { got = u; };
+    const tr = { onUsage, extraInput: 0 };
+    tr.done = (outText, failed) => {
+      const u = got || (failed ? { input: 0, output: 0, estimated: true } : { input: est(inputText) + tr.extraInput, output: est(outText), estimated: true });
+      const input = u.input || 0, output = u.output || 0, total = u.total || input + output;
+      this.emit('usage', { t: Date.now(), role, provider: provider.id, providerName: provider.name, type: a.id, model: c.model || '', input, output, total, estimated: !!u.estimated, onlyTotal: !!(u.total && !u.input && !u.output), failed: !!failed });
+    };
+    return tr;
+  }
+  cfg(role) { return this.settings.get('models')[role] || { adapter: '', model: '' }; }
+  isSet(role) { const c = this.cfg(role); return !!(c.adapter && (this.settings.get('providers') || []).some(p => p.id === c.adapter)); }
+  // id 是用户在「连接」里添加的连接
+  resolve(id) {
+    const p = (this.settings.get('providers') || []).find(x => x.id === id);
+    if (!p) throw Object.assign(new Error(id ? `找不到连接 ${id}，到设置里重新选一下` : '还没选模型'), { code: 'unset' });
+    const a = adapters.get(p.type);
+    if (!a) throw new Error(`连接「${p.name}」的类型 ${p.type} 已经不存在了`);
+    return { a, options: { ...adapters.defaults(a), ...p.options }, provider: p };
+  }
+  adapter(role) {
+    const c = this.cfg(role);
+    if (!this.isSet(role)) throw Object.assign(new Error(`还没设置${ROLE_NAMES[role] || role}`), { code: 'unset', role });
+    return { c, ...this.resolve(c.adapter) };
+  }
+  // 某个连接能用的模型：类型自带的 + 服务商实时列表（能拉到的话）
+  async listModels(id) {
+    const { a, options } = this.resolve(id);
+    const base = a.modelsFor ? a.modelsFor(options) : (a.models || []);
+    let live = [];
+    if (a.listModels) { try { live = await a.listModels(options); } catch {} }
+    return { suggested: base, live: live.filter(m => !base.includes(m)) };
+  }
+  // images: [{ mime, data(base64) }] 附在最后一条用户消息上（看图）；use: { adapter, model } 临时换成指定的连接和模型；label：用量统计里记成什么用途
+  async llm(role, { system, messages = [], schema, images, use, label }) {
+    let a, c, options, provider;
+    if (use && use.adapter) { ({ a, options, provider } = this.resolve(use.adapter)); c = { adapter: use.adapter, model: use.model || '' }; }
+    else ({ a, c, options, provider } = this.adapter(role));
+    if (!a.chat) throw new Error(`${a.name} 不能用来聊天`);
+    if (images && images.length && !a.vision) throw new Error(`${provider.name} 不能看图，换一个支持看图的连接`);
+    const tr = this.track(label || role, a, c, provider, system + messages.map(m => m.content).join('') + (schema ? JSON.stringify(schema) : ''));
+    if (images && images.length) tr.extraInput = images.length * 1500;
+    let text;
+    try { text = await a.chat({ system, messages, schema, images, model: c.model, options, workDir: path.join(this.workDir, role), onUsage: tr.onUsage }); }
+    catch (e) { tr.done('', true); throw e; }
+    tr.done(text);
+    return schema ? parseJSON(text) : text;
+  }
+  // questions: { name: { type: 'noul', instructions } | { type: 'choice', instructions, options: [] } }
+  async judge(state, questions) {
+    const role = this.isSet('judge') ? 'judge' : 'chat';  // 没设判断模型时用语言模型代替
+    const { a, c, options, provider } = this.adapter(role);
+    if (a.judge) {
+      const tr = this.track('judge', a, c, provider, (typeof state === 'string' ? state : JSON.stringify(state)) + JSON.stringify(questions));
+      const r = await a.judge({ state, questions, model: c.model, options, onUsage: tr.onUsage });
+      tr.done(JSON.stringify(r)); return r;
+    }
+    // 用普通语言模型做判断：让它直接给概率
+    const props = {}; const req = [];
+    for (const [k, v] of Object.entries(questions)) {
+      props[k] = v.type === 'choice' ? { type: 'string', enum: v.options } : { type: 'number' };
+      req.push(k);
+    }
+    const schema = { type: 'object', properties: props, required: req, additionalProperties: false };
+    const system = '你是判断器。根据情况回答每个问题。是非题给 0 到 1 之间的概率（1 表示肯定是），选择题给出最合适的选项。\n' +
+      Object.entries(questions).map(([k, v]) => `${k}：${v.instructions}`).join('\n');
+    const r = await this.llm(role, { system, messages: [{ role: 'user', content: typeof state === 'string' ? state : JSON.stringify(state) }], schema });
+    const out = {};
+    for (const [k, v] of Object.entries(questions)) out[k] = v.type === 'choice' ? { [r[k]]: 1 } : Number(r[k]);
+    return out;
+  }
+  async image({ prompt, refImages, outPath }) {
+    const { a, c, options, provider } = this.adapter('image');
+    if (!a.generateImage) throw new Error(`${a.name} 不能画图`);
+    const tr = this.track('image', a, c, provider, prompt);
+    const out = await a.generateImage({ prompt, refImages, outPath, model: c.model, options, workDir: path.join(this.workDir, 'image'), onUsage: tr.onUsage });
+    tr.done(''); return out;
+  }
+  async test(role) {
+    if (role === 'judge' && !this.isSet('judge')) throw new Error('还没设置判断模型（现在用语言模型代替）');
+    if (role === 'judge') return JSON.stringify(await this.judge('用户刚说了"早上好"。', { ok: { type: 'noul', instructions: '这是一句问候吗？' } }));
+    if (role === 'image') { const { a } = this.adapter('image'); return a.generateImage ? `${a.name} 支持画图（测试画图会消耗额度，请用聊天触发）` : `${a.name} 不支持画图`; }
+    return await this.llm(role, { system: '用一句很短的中文打个招呼。', messages: [{ role: 'user', content: '你好' }] });
+  }
+}
+
+const bestChoice = obj => Object.entries(obj || {}).sort((a, b) => b[1] - a[1])[0] || [null, 0];
+module.exports = { ModelHub, parseJSON, bestChoice };

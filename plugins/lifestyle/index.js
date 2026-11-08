@@ -1,0 +1,264 @@
+// 生活方式插件：桌宠自己走动 + （可选）瞄一眼白名单里的程序。
+// 走动全靠规则，不花额度；只有"看应用"会调用模型（先用判断模型看标题值不值得看，再用看图模型看截图）。
+const fs = require('fs');
+const path = require('path');
+
+const LEVELS = { 好动: [25, 60], 一般: [60, 150], 安静: [180, 420], 不动: null };  // 两次行动之间隔几秒（随机）
+const BLACKLIST = ['密码', 'password', '银行', 'bank', '支付', '登录', 'login', 'sign in', '无痕', 'incognito', 'inprivate', 'private',
+  '邮箱', 'mail', 'outlook', '账单', '钱包', 'wallet', 'secret', '.env', '身份证', '简历', '病历', '私信'];
+const DEFAULTS = {
+  level: '一般', levels: {}, paused: {}, perched: {},        // levels / paused：按桌宠 id 单独设
+  style: 'auto',                                  // auto：角色包有行走帧就走，没有就蹦跳；hop / walk 固定
+  climb: true, dodge: true, nightQuiet: true, awaySeconds: 120,
+  watch: {
+    enabled: false, apps: [], blacklist: BLACKLIST, cooldown: 10, perHour: 6, speak: true, who: 'main',
+    model: { mode: 'idle', adapter: '', model: '' },  // idle 待机模型 / chat 语言模型 / custom 自己选
+  },
+};
+const FOOT = 0.03;  // 站在窗口顶上时往下沉一点，脚踩在边框上
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lc = s => String(s || '').toLowerCase();
+
+module.exports = function activate(api) {
+  fs.mkdirSync(api.dataDir, { recursive: true });
+  const file = path.join(api.dataDir, 'config.json');
+  let cfg = JSON.parse(JSON.stringify(DEFAULTS));
+  try { const saved = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); cfg = { ...cfg, ...saved, watch: { ...cfg.watch, ...(saved.watch || {}), model: { ...cfg.watch.model, ...((saved.watch || {}).model || {}) } } }; } catch {}
+  const save = () => fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
+
+  const S = new Map();  // 桌宠 id → { timer, perch, holdUntil, lastDrag, dodgeAt, overlap }
+  const st = id => { if (!S.has(id)) S.set(id, { perch: null, holdUntil: 0, lastDrag: 0, dodgeAt: 0, overlap: 0 }); return S.get(id); };
+  const talking = new Set();  // AI大家族正在聊天的桌宠
+  const levelOf = id => cfg.levels[id] || cfg.level;
+  const night = () => { const h = new Date().getHours(); return h >= 23 || h < 7; };
+
+  // ---------- 位置 ----------
+  const geo = pet => {
+    const b = pet.bounds(); if (!b) return null;
+    const wa = api.desktop.workAreaAt(b.x + b.width / 2, b.y + b.height / 2);
+    return { b, wa, floorY: wa.y + wa.height - b.height, minX: wa.x, maxX: wa.x + wa.width - b.width };
+  };
+  const styleOf = pet => {
+    if (cfg.style !== 'auto') return cfg.style;
+    const c = pet.character(); return c && c.anim && c.anim.walk && c.anim.walk.length ? 'walk' : 'hop';
+  };
+  const perchY = (rect, h) => rect.y - h + Math.round(h * FOOT);
+  // 窗口顶上能站的横向范围：右边留出最小化/最大化/关闭按钮，免得挡住
+  const perchRange = (rect, w) => [rect.x + 10, Math.max(rect.x + 10, rect.x + rect.width - w - 150)];
+
+  // 记住谁坐在窗口上：程序重启后窗口句柄对不上了，下次启动让她先落回地面，免得悬在半空
+  const markPerch = (id, on) => { if (!!cfg.perched[id] === on) return; if (on) cfg.perched[id] = true; else delete cfg.perched[id]; save(); };
+  async function toFloor(pet, g = geo(pet)) {
+    st(pet.id).perch = null; markPerch(pet.id, false); if (!g) return;
+    if (Math.abs(g.b.y - g.floorY) > 4) await pet.moveTo(clamp(g.b.x, g.minX, g.maxX), g.floorY, { style: 'fall' });
+  }
+  async function wander(pet, g) {
+    const s = st(pet.id);
+    if (s.perch) {  // 在窗口顶上来回走两步
+      const w = api.desktop.windowInfo(s.perch.hwnd); if (!w) return toFloor(pet, g);
+      const [lo, hi] = perchRange(w.rect, g.b.width);
+      const x = clamp(g.b.x + (Math.random() < 0.5 ? -1 : 1) * rand(40, 240), lo, hi);
+      s.perch.offX = x - w.rect.x;
+      return pet.moveTo(x, perchY(w.rect, g.b.height), { style: styleOf(pet) });
+    }
+    if (Math.abs(g.b.y - g.floorY) > 4) return toFloor(pet, g);  // 被放在半空了，先下来
+    let dir = Math.random() < 0.5 ? -1 : 1;
+    if (g.b.x - g.minX < 120) dir = 1; else if (g.maxX - g.b.x < 120) dir = -1;
+    return pet.moveTo(clamp(g.b.x + dir * rand(80, 480), g.minX, g.maxX), g.floorY, { style: styleOf(pet) });
+  }
+  // 能站上去的窗口：不是我们自己的、没最大化、上面有地方站、比她宽、和她在同一块屏幕上
+  function climbable(g) {
+    const f = api.desktop.foreground();
+    if (!f || f.own || f.minimized || f.maximized || !f.visible || !f.title) return null;
+    const r = f.rect;
+    if (r.width < g.b.width + 170 || perchY(r, g.b.height) < g.wa.y || r.y > g.floorY) return null;
+    const cx = r.x + r.width / 2; if (cx < g.wa.x || cx > g.wa.x + g.wa.width) return null;
+    return f;
+  }
+  async function climb(pet, g, f) {
+    const r = f.rect, [lo, hi] = perchRange(r, g.b.width), x = clamp(rand(lo, hi), Math.max(lo, g.minX), Math.min(hi, g.maxX));
+    if (Math.abs(g.b.y - g.floorY) <= 4 && Math.abs(x - g.b.x) > 40) { if (!(await pet.moveTo(x, g.floorY, { style: styleOf(pet) }))) return; }
+    const now = api.desktop.windowInfo(f.hwnd); if (!now || now.minimized) return;
+    if (!(await pet.moveTo(x, perchY(now.rect, g.b.height), { style: 'jump' }))) return;
+    st(pet.id).perch = { hwnd: f.hwnd, offX: x - now.rect.x }; markPerch(pet.id, true);
+  }
+
+  // ---------- 行为 ----------
+  // 现在能不能动；不能动时返回原因（设置页会显示）
+  const why = pet => {
+    const s = st(pet.id), now = Date.now();
+    if (!pet.alive || !pet.visible) return '不在桌面上';
+    if (cfg.paused[pet.id]) return '你让她别乱跑';
+    if (!LEVELS[levelOf(pet.id)]) return '活跃程度是「不动」';
+    if (pet.chatOpen) return '聊天窗口开着';
+    if (pet.busy || talking.has(pet.id)) return '正在说话';
+    if (pet.state === 'sleep') return '在睡觉';
+    if (['drag', 'think', 'talk'].includes(pet.state)) return '正在忙';
+    if (now < s.holdUntil) return '叫她过来后待一会儿';
+    if (now - s.lastDrag < 90e3) return '刚被你拖过';
+    if (cfg.nightQuiet && night()) return '夜里歇着';
+    if (api.idleTime() > cfg.awaySeconds) return '你不在电脑前';
+    return '';
+  };
+  const canAct = pet => !pet.moving && !why(pet);
+  async function step(pet) {
+    const g = geo(pet); if (!g) return;
+    const s = st(pet.id), r = Math.random();
+    if (s.perch) { if (r < 0.35) await wander(pet, g); else if (r < 0.6) { api.log(pet.name, '跳下窗口'); await toFloor(pet, g); } return; }  // 其余时候坐着
+    if (cfg.climb && r < 0.25) { const f = climbable(g); if (f) { api.log(pet.name, '爬上', f.process); return climb(pet, g, f); } }
+    if (r < 0.75) await wander(pet, g);  // 剩下 25% 原地歇着
+  }
+  function schedule(pet) {
+    const s = st(pet.id); clearTimeout(s.timer);
+    const lv = LEVELS[levelOf(pet.id)] || LEVELS['安静'];
+    s.timer = setTimeout(async () => {
+      try { const r = pet.moving ? '' : why(pet); if (st(pet.id).why !== r) api.log(pet.name, r ? `不动：${r}` : '可以走动了'); st(pet.id).why = r; if (!r && !pet.moving) await step(pet); } catch (e) { api.log('走动出错', e.message); }
+      if (pet.alive) schedule(pet); else S.delete(pet.id);
+    }, rand(lv[0], lv[1]) * 1000);
+  }
+  const ensureAll = () => { for (const p of api.pets.list()) if (p.alive && !(S.get(p.id) || {}).timer) schedule(p); };
+
+  // 站着的窗口挪了就跟着挪，关了/最小化/最大化就掉下来；你打字时她挡着窗口就让开
+  setInterval(() => {
+    if (![...S.values()].some(s => s.perch)) return;  // 没人坐在窗口上就不用查
+    for (const pet of api.pets.list()) {
+      const s = S.get(pet.id); if (!s || !s.perch || !pet.alive || pet.moving) continue;
+      if (pet.state === 'drag') { s.perch = null; markPerch(pet.id, false); continue; }
+      const g = geo(pet), w = api.desktop.windowInfo(s.perch.hwnd);
+      if (!g || !w || w.minimized || !w.visible || perchY(w.rect, g.b.height) < g.wa.y - 2) { toFloor(pet, g).catch(() => {}); continue; }
+      const x = w.rect.x + s.perch.offX, y = perchY(w.rect, g.b.height);
+      if (Math.abs(x - g.b.x) > 1 || Math.abs(y - g.b.y) > 1) pet.moveTo(x, y, { style: 'instant' });
+    }
+  }, 300);
+  setInterval(() => {
+    if (!cfg.dodge || api.idleTime() > 2) { for (const s of S.values()) s.overlap = 0; return; }
+    const f = api.desktop.foreground(); if (!f || f.own || f.minimized) return;
+    for (const pet of api.pets.list()) {
+      const s = st(pet.id), b = pet.bounds(); if (!b || !canAct(pet) || Date.now() - s.dodgeAt < 60e3) continue;
+      if (s.perch && s.perch.hwnd === f.hwnd) continue;
+      const cx = b.x + b.width / 2, cy = b.y + b.height / 2, r = f.rect;
+      const inside = cx > r.x && cx < r.x + r.width && cy > r.y && cy < r.y + r.height;
+      if (!inside) { s.overlap = 0; continue; }
+      if (++s.overlap < 2) continue;  // 连着 4 秒你都在用这个窗口
+      s.overlap = 0; s.dodgeAt = Date.now();
+      const g = geo(pet), left = r.x - b.width - 10, right = r.x + r.width + 10;
+      const opts = [left >= g.minX ? left : null, right <= g.maxX ? right : null].filter(v => v != null);
+      if (!opts.length) continue;  // 窗口铺满了屏幕，没地方躲
+      const x = opts.sort((a, c) => Math.abs(a - b.x) - Math.abs(c - b.x))[0];
+      s.perch = null; markPerch(pet.id, false);
+      pet.moveTo(x, g.floorY, { style: styleOf(pet), speed: 180 }).catch(() => {});
+    }
+  }, 2000);
+
+  api.on('ready', () => {
+    ensureAll(); setInterval(ensureAll, 30e3);
+    setTimeout(() => { for (const p of api.pets.list()) if (cfg.perched[p.id] && !st(p.id).perch) toFloor(p).catch(() => {}); }, 3000);
+  });
+  api.on('dragged', ({ pet }) => { const s = st(pet); s.lastDrag = Date.now(); s.perch = null; markPerch(pet, false); });
+  api.on('peer-talk', ({ state, pets }) => { for (const id of pets || []) state === 'start' ? talking.add(id) : talking.delete(id); });
+
+  // 右键菜单
+  api.addMenuItem({ label: '过来', click: async pet => {
+    const c = api.desktop.cursor(), wa = api.desktop.workAreaAt(c.x, c.y), b = pet.bounds(); if (!b) return;
+    const s = st(pet.id); s.perch = null; markPerch(pet.id, false); s.holdUntil = Date.now() + 3 * 60e3;
+    const floorY = wa.y + wa.height - b.height, x = clamp(c.x - b.width / 2, wa.x, wa.x + wa.width - b.width);
+    if (Math.abs(b.y - floorY) > 4) await pet.moveTo(b.x, floorY, { style: 'fall' });
+    pet.say('来啦', undefined, 2000);
+    await pet.moveTo(x, floorY, { style: styleOf(pet), speed: 200 });
+  } });
+  api.addMenuItem({ label: '别乱跑 / 可以走动了', click: pet => {
+    const stop = !cfg.paused[pet.id];
+    if (stop) cfg.paused[pet.id] = true; else delete cfg.paused[pet.id];
+    save(); api.refreshSettings();
+    if (stop) pet.stop();
+    pet.say(stop ? '好，我就待在这儿' : '那我去溜达一下', undefined, 2500);
+  } });
+
+  // ---------- 看应用 ----------
+  const seen = new Map();  // 最近用过的程序名（只记名字，给设置页挑白名单用）
+  const looks = [], observations = [], looked = new Set();
+  let cand = null, lastJudge = 0, watching = false, lastError = '', lastSkip = '';
+  const W = () => cfg.watch;
+  const blocked = title => W().blacklist.some(k => k && lc(title).includes(lc(k)));
+  const watcher = () => { const all = api.pets.list(); return all.find(p => p.id === W().who && p.alive) || all.find(p => p.isMain); };
+  const useOf = pet => {
+    const m = W().model;
+    if (m.mode === 'chat') return pet.models.cfg('chat');
+    if (m.mode === 'custom' && m.adapter) return { adapter: m.adapter, model: m.model };
+    return undefined;  // 待机模型（没设时用语言模型）
+  };
+
+  async function look(f, pet, { force = false } = {}) {
+    watching = true; lastError = '';
+    try {
+      if (!force && (pet.models.isSet('judge') || pet.models.isSet('chat'))) {
+        lastJudge = Date.now();
+        const recent = observations.slice(0, 3).map(o => `${o.app}：${o.observation}`).join(' / ') || '无';
+        const j = await pet.models.judge(`用户正在用「${f.process}」，窗口标题「${f.title}」。桌宠最近瞄过的：${recent}`, {
+          look: { type: 'noul', instructions: '桌宠值得凑过去瞄一眼这个窗口并做出反应吗？有趣的视频、游戏、新鲜内容值得；普通工作、严肃内容、和最近看过的差不多的内容不值得。' },
+        });
+        if (!(j.look >= 0.5)) { lastSkip = `「${f.process}」：判断不值得看（${Math.round((j.look || 0) * 100)}%）`; return { ok: false, text: lastSkip }; }
+      }
+      const again = api.desktop.foreground();  // 截图前再确认一次还是那个窗口
+      if (!again || again.hwnd !== f.hwnd || again.title !== f.title || blocked(again.title)) return { ok: false, text: '窗口已经换了' };
+      if (W().speak) pet.say('（瞄一眼）', undefined, 1500);  // 截图前让她先出个声，不偷偷看
+      const image = await api.desktop.capture(f.hwnd, 1024);
+      if (!image) return { ok: false, text: '截不到这个窗口' };
+      const r = await pet.observe({ app: f.process, title: f.title, image, use: useOf(pet) });
+      looks.push(Date.now());
+      if (!r) return { ok: false, text: '没有可用的看图模型' };
+      observations.unshift({ t: Date.now(), pet: pet.name, app: f.process, observation: r.observation, say: r.say, remembered: r.remembered });
+      observations.length = Math.min(observations.length, 10);
+      if (r.say && W().speak) pet.say(r.say, r.mood, Math.min(10000, 2500 + r.say.length * 220));
+      api.refreshSettings();
+      return { ok: true, text: r.observation };
+    } catch (e) { lastError = e.message; api.log('看应用失败', e.message); return { ok: false, text: e.message }; }
+    finally { watching = false; }
+  }
+
+  setInterval(() => {
+    const f = api.desktop.foreground(); if (!f || f.own || !f.process) return;
+    seen.set(lc(f.process), { process: f.process, t: Date.now() });
+    if (seen.size > 40) seen.delete([...seen.entries()].sort((a, b) => a[1].t - b[1].t)[0][0]);
+    const w = W(); if (!w.enabled || watching) return;
+    if (!w.apps.some(a => lc(a) === lc(f.process)) || f.minimized || !f.title || blocked(f.title)) { cand = null; return; }
+    const key = `${f.hwnd}|${f.title}`;
+    if (!cand || cand.key !== key) { cand = { key, since: Date.now() }; return; }
+    const now = Date.now();
+    if (now - cand.since < 15e3 || looked.has(key)) return;  // 标题停稳 15 秒，同一个标题只看一次
+    if (now - lastJudge < 60e3 || api.idleTime() > 60) return;
+    while (looks.length && now - looks[0] > 3600e3) looks.shift();
+    if (looks.length >= w.perHour || (looks.length && now - looks.at(-1) < w.cooldown * 60e3)) return;
+    const pet = watcher(); if (!pet || !pet.visible || pet.busy || pet.chatOpen || pet.state === 'sleep') return;
+    looked.add(key); if (looked.size > 300) looked.clear();
+    look(f, pet).then(r => api.log('看应用', r.text));
+  }, 5000);
+
+  // ---------- 设置页 ----------
+  api.addSettingsPage({ id: 'life', title: '生活方式', icon: 'walk', script: 'page.js' });
+  api.handle('state', () => ({
+    cfg, levels: Object.keys(LEVELS), defaultBlacklist: BLACKLIST, available: api.desktop.available(),
+    pets: api.pets.list().map(p => ({ id: p.id, name: p.name, isMain: p.isMain, perched: !!(S.get(p.id) || {}).perch, why: why(p) })),
+    seen: [...seen.values()].sort((a, b) => b.t - a.t).map(s => s.process),
+    observations, lastError, lastSkip, looksHour: looks.filter(t => Date.now() - t < 3600e3).length, watching, night: night(),
+  }));
+  api.handle('setConfig', patch => {
+    for (const [k, v] of Object.entries(patch || {})) {
+      if (k === 'watch') cfg.watch = { ...cfg.watch, ...v, model: { ...cfg.watch.model, ...(v.model || {}) } };
+      else if (k === 'levels' || k === 'paused') { cfg[k] = { ...cfg[k], ...v }; for (const [id, x] of Object.entries(v)) if (x == null || x === false) delete cfg[k][id]; }
+      else cfg[k] = v;
+    }
+    save(); for (const p of api.pets.list()) schedule(p);
+    return cfg;
+  });
+  // 设置页的"现在看一眼"：3 秒后看当时的窗口（给你时间切过去），不经过判断、不受冷却限制，但白名单和黑名单照样生效
+  api.handle('lookNow', async () => {
+    await new Promise(r => setTimeout(r, 3000));
+    const f = api.desktop.foreground(), pet = watcher();
+    if (!f || f.own) return { ok: false, text: '3 秒后的当前窗口是桌宠自己的窗口，没看' };
+    if (!W().apps.some(a => lc(a) === lc(f.process))) return { ok: false, text: `「${f.process}」不在白名单里，没看` };
+    if (blocked(f.title)) return { ok: false, text: '窗口标题里有黑名单词，没看' };
+    return look(f, pet, { force: true });
+  });
+};

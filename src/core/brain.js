@@ -1,0 +1,293 @@
+// 小克的"脑子"：聊天、主动搭话、选表情、自动生成新差分和新台词、聊天里改设置。
+const fs = require('fs');
+const path = require('path');
+const { EventEmitter } = require('events');
+const { bestChoice } = require('./models');
+const adapters = require('./adapters');
+const { removeWhiteBackground, hasTransparency } = require('./imagetools');
+const { SECTIONS } = require('./memory');
+const { validate } = require('./settings');
+
+const today = () => new Date().toISOString().slice(0, 10);
+const pick = a => (a && a.length ? a[Math.floor(Math.random() * a.length)] : '');
+
+const CHAT_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  required: ['say', 'mood', 'new_mood_desc', 'settings', 'remember', 'forget'],
+  properties: {
+    say: { type: 'array', items: { type: 'string' }, description: '要说的话，1~3 句' },
+    mood: { type: 'string', description: '此刻的表情名。优先从现有表情里选；都不合适就起一个新的中文表情名' },
+    new_mood_desc: { type: 'string', description: 'mood 不在现有表情里时，用英文描述这个新表情的神态和动作（给绘图用）；否则为空字符串' },
+    settings: { type: 'array', description: '用户要求修改设置时填写，否则为空数组', items: { type: 'object', additionalProperties: false, required: ['path', 'value'], properties: { path: { type: 'string' }, value: { type: 'string', description: 'JSON 格式的值，比如 "1.35"、"true"、"\\"gpt-6-luna\\""' } } } },
+    remember: { type: 'array', description: '只有用户明确让你记住某件事时才填（马上写进重点记忆）；其他情况为空数组，平时的事等"审视自身"时再整理', items: { type: 'object', additionalProperties: false, required: ['section', 'text'], properties: { section: { type: 'string', enum: SECTIONS }, text: { type: 'string', description: '一句话写清楚要记的事' } } } },
+    forget: { type: 'string', description: '用户要求忘掉某件事时，写清楚要忘掉什么；要求清空全部记忆时写 ALL；否则为空字符串' },
+  },
+};
+const IDLE_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['say', 'mood', 'keep'],
+  properties: {
+    say: { type: 'string', description: '一句很短的话（1~20 字）' },
+    mood: { type: 'string' },
+    keep: { type: 'boolean', description: '这句话以后还能反复用（不依赖今天的具体情况）时为 true' },
+  },
+};
+
+class Brain extends EventEmitter {
+  constructor({ settings, models, characters, memory, dataDir, displayName }) {
+    super(); Object.assign(this, { settings, models, characters, memory, dataDir });
+    this.displayName = displayName || null;  // AI大家族时用户给这个桌宠起的名字（函数或字符串）
+    this.pendingConfirm = null; this.busy = false; this.generating = new Set();
+  }
+  get char() { return this.characters.current; }
+
+  settingsGuide() {
+    const s = this.settings.get();
+    const conns = (s.providers || []).map(p => {
+      const a = adapters.get(p.type); if (!a) return null;
+      const o = { ...adapters.defaults(a), ...p.options }, ms = a.modelsFor ? a.modelsFor(o) : a.models;
+      return `${p.id}（${p.name}，类型 ${a.name}，能做 ${a.kinds.join('/')}${ms.length ? '，常用模型 ' + ms.join(' / ') : ''}）`;
+    }).filter(Boolean);
+    const list = conns.length ? conns.join('；') : '（用户还没添加任何连接）';
+    return [
+      '可修改的设置（path = 当前值）：',
+      `models.chat = ${JSON.stringify(s.models.chat)}（聊天用的语言模型）`,
+      `models.idle = ${JSON.stringify(s.models.idle)}（待机模型：打招呼、自言自语）`,
+      `models.judge = ${JSON.stringify(s.models.judge)}（判断模型，没设时用语言模型代替；适合 JEV 或便宜的小模型）`,
+      `models.image = ${JSON.stringify(s.models.image)}（绘图模型）`,
+      `scale = ${s.scale}（大小：0.75 小 / 1 中 / 1.35 大）`,
+      `alwaysOnTop = ${s.alwaysOnTop}，hourlyChime = ${s.hourlyChime}（整点报时），sitReminder = ${s.sitReminder}（久坐提醒）`,
+      `autoGen.lines = ${s.autoGen.lines}，autoGen.images = ${s.autoGen.images}，autoGen.imagesPerDay = ${s.autoGen.imagesPerDay}，autoGen.reviewImages = ${s.autoGen.reviewImages}`,
+      `moderation.politics = ${s.moderation.politics}，moderation.r18 = ${s.moderation.r18}（台词审核）`,
+      `proactive.enabled = ${s.proactive.enabled}，proactive.minMinutes = ${s.proactive.minMinutes}，proactive.maxMinutes = ${s.proactive.maxMinutes}`,
+      `memory.reviewAt = ${s.memory.reviewAt}（日记攒到多少 token 时审视自身，单位是 token，用户说 200K 就填 200000），memory.autoReview = ${s.memory.autoReview}，memory.coreCap = ${s.memory.coreCap}（重点记忆上限 token），memory.archiveDays = ${s.memory.archiveDays}（自动删除多少天前的日记，0 不删）`,
+      `可用的连接（adapter 填括号前的 id）：${list}`,
+      '改模型时 value 写完整对象，比如 path "models.chat"，value "{\\"adapter\\":\\"连接id\\",\\"model\\":\\"模型名\\"}"。只能选上面列出的连接；用户想用还没添加的服务时，告诉用户去设置的「连接」里点 ＋ 添加。用户说"撤销"时 path 填 "undo"，value 填 "true"。',
+    ].join('\n');
+  }
+
+  get name() { const n = typeof this.displayName === 'function' ? this.displayName() : this.displayName; return n || this.char.name; }
+
+  // 人设 + 初始性格 + 用户批准过的性格变化
+  persona() {
+    const c = this.char, patches = this.memory.approvedPatches();
+    const alias = this.name !== c.name ? `# 你在这台电脑上的名字\n用户给你起的名字是「${this.name}」（人设里的名字是「${c.name}」）。你和同一个角色包的其他桌宠是不同的个体，各有各的记忆。` : '';
+    return [c.identityText, alias, c.personalityText,
+      patches.length ? '# 相处中的性格变化（已经确认，和上面的初始性格冲突时以这里为准；和人设冲突时以人设为准）\n' + patches.map(p => `- 原来：${p.from || '（新增）'} → 现在：${p.to}`).join('\n') : '',
+    ].filter(Boolean).join('\n\n');
+  }
+
+  systemPrompt() {
+    const m = this.memory.data, now = new Date();
+    return [
+      this.persona(),
+      '# 记忆规则', this.char.memoryRulesText,
+      '# 重点记忆', this.memory.coreText(),
+      '# 压缩记忆（更早的、不太重要的事）', m.compressed || '（无）',
+      '# 现在', `${now.toLocaleString('zh-CN', { hour12: false })}，星期${'日一二三四五六'[now.getDay()]}`,
+      '# 你的表情', `现有表情：${this.characters.moodNames().join('、')}。每次回复选一个最贴切的；如果都对不上此刻的情绪，就起一个新的表情名，并在 new_mood_desc 里用英文描述它，系统会为你画出来。`,
+      '# 设置', this.settingsGuide(),
+      '# 输出', '按 JSON Schema 输出。say 是你要说的话。',
+    ].join('\n\n');
+  }
+
+  async moderate(texts) {
+    const mod = this.settings.get('moderation'); if (!mod.politics && !mod.r18) return true;
+    const q = {};
+    if (mod.politics) q.politics = { type: 'noul', instructions: '这段话是否涉及敏感政治内容？' };
+    if (mod.r18) q.r18 = { type: 'noul', instructions: '这段话是否含有色情或成人内容？' };
+    if (!this.models.isSet('judge') && !this.models.isSet('chat')) return true;  // 没有任何模型可以审核
+    try { const r = await this.models.judge(texts.join('\n'), q); return Object.values(r).every(p => p < 0.5); }
+    catch (e) { console.error('审核失败', e.message); return false; }
+  }
+
+  // 返回 { say:[...], mood, confirm? }
+  async chat(text) {
+    if (this.busy) return { say: ['等我说完上一句'], mood: this.char.states.think };
+    this.busy = true;
+    try {
+      if (this.pendingConfirm) {  // 只认短短的确认/取消；说了别的就当没这回事
+        const t = text.trim().replace(/[。！!～~，,.]+$/, '');
+        if (/^(好|好的|确认|可以|行|嗯|改吧|ok|yes|是)$/i.test(t)) return this.confirm(true);
+        if (/^(不|不要|算了|别|取消|不改了|no|cancel)/i.test(t)) return this.confirm(false);
+        this.pendingConfirm = null;
+      }
+      this.memory.add('user', text);
+      const r = await this.models.llm('chat', { system: this.systemPrompt(), messages: this.memory.recent(), schema: CHAT_SCHEMA });
+      let say = (r.say || []).filter(Boolean).slice(0, 3);
+      if (!say.length) say = ['嗯'];
+      if (!(await this.moderate(say))) say = ['这个话题换一个吧'];
+      const extra = r.settings && r.settings.length ? this.handleSettings(r.settings) : {};
+      if (extra.confirm) say = ['这个改动会影响费用，你确认一下？'];
+      for (const x of r.remember || []) this.memory.addCore(x.section, x.text, { reason: '用户让我记住的' });
+      if (r.forget === 'ALL') this.memory.clear();
+      else if (r.forget) {  // "忘掉 xx"这一轮本身也不留
+        this.memory.dropLast('user');
+        try { await this.forget(r.forget); } catch (e) { console.error('遗忘失败', e.message); }
+      } else this.memory.add('assistant', say.join('\n'));
+      this.emit('chatted');
+
+      const out = { say, mood: await this.resolveMood(r.mood, r.new_mood_desc, say.join(' ')), ...extra };
+      this.emit('reply', { text, ...out });
+      return out;
+    } catch (e) {
+      console.error(e);
+      if (e.code === 'unset') return { say: ['我还没接上能说话的模型。右键我 → 设置 → 「连接」里点 ＋ 添加一个，再到「模型」页选上，就能聊天啦'], mood: this.char.states.think || this.char.states.idle, unset: true };
+      return { say: [pick(this.char.lines.error) || '出错了'], mood: this.char.states.idle, error: e.message };
+    } finally { this.busy = false; }
+  }
+
+  // 忘掉某件事：让待机模型挑出要删的重点记忆和关键词，日记、归档里含关键词的话一起删
+  async forget(what) {
+    const core = this.memory.data.core.map(c => `${c.id}：${c.text}`).join('\n') || '（无）';
+    const r = await this.models.llm(this.models.isSet('idle') ? 'idle' : 'chat', {
+      system: '用户要求忘掉一件事。从重点记忆里挑出和这件事有关的条目 id，再给出 1~5 个能在聊天原文里找到这件事的关键词（每个至少两个字，尽量具体，不要用"我""今天"这种常见词）。',
+      messages: [{ role: 'user', content: `要忘掉的事：${what}\n\n重点记忆：\n${core}` }],
+      schema: { type: 'object', additionalProperties: false, required: ['ids', 'keywords'], properties: { ids: { type: 'array', items: { type: 'string' } }, keywords: { type: 'array', items: { type: 'string' } } } },
+    });
+    this.memory.forget(r.ids || [], r.keywords || []);
+    // 压缩记忆每次聊天都会带上，里面提到这件事的句子也要删
+    const comp = this.memory.data.compressed;
+    if (comp && (r.keywords || []).some(k => k.length >= 2 && comp.includes(k))) {
+      const c = await this.models.llm(this.models.isSet('idle') ? 'idle' : 'chat', {
+        system: '下面是一段记忆摘要。删掉和"要忘掉的事"有关的句子，其余原样保留，不要改写、不要补充。',
+        messages: [{ role: 'user', content: `要忘掉的事：${what}\n\n记忆摘要：\n${comp}` }],
+        schema: { type: 'object', additionalProperties: false, required: ['cleaned'], properties: { cleaned: { type: 'string' } } },
+      });
+      if (typeof c.cleaned === 'string' && c.cleaned.length <= comp.length) { this.memory.data.compressed = c.cleaned.trim(); this.memory.save(); }
+    }
+  }
+
+  handleSettings(list) {
+    if (list.some(s => s.path === 'undo')) { const ch = this.settings.undo(); return { note: ch.length ? '已撤销上一次修改' : '没有可撤销的修改' }; }
+    const raw = {};
+    for (const { path: p, value } of list) { try { raw[p] = JSON.parse(value); } catch { raw[p] = value; } }
+    const { patch, rejected } = validate(raw, this.settings.get('providers') || []);
+    if (rejected.length) console.error('聊天改设置：忽略不合法的项', rejected.join('、'));
+    if (!Object.keys(patch).length) return { note: rejected.length ? '这个我改不了，去设置里改吧' : '' };
+    const costly = Object.keys(patch).filter(p => this.settings.isCostly(p));
+    if (costly.length) { this.pendingConfirm = patch; return { confirm: describe(patch) }; }
+    const ch = this.settings.apply(patch);
+    return { note: ch.length ? '已修改：' + ch.map(c => `${c.path} → ${JSON.stringify(c.to)}`).join('，') : '' };
+  }
+  confirm(ok) {
+    const patch = this.pendingConfirm; this.pendingConfirm = null;
+    if (!patch || !ok) return { say: ['好，那就不改了'], mood: this.char.states.idle };
+    const ch = this.settings.apply(patch);
+    return { say: ['改好了'], mood: this.char.states.happy, note: '已修改：' + ch.map(c => `${c.path} → ${JSON.stringify(c.to)}`).join('，') };
+  }
+
+  // 表情不在现有列表里：问判断模型有没有能凑合用的；没有就画一张新的
+  async resolveMood(mood, desc, context) {
+    const names = this.characters.moodNames();
+    if (!mood || names.includes(mood)) return mood || this.char.states.talk;
+    const NONE = '都不合适';
+    if (!this.models.isSet('judge') && !this.models.isSet('chat')) return this.char.states.talk;
+    let best = this.char.states.talk, p = 0;
+    try {
+      const r = await this.models.judge(`小克想做出的表情："${mood}"。她说的话："${context}"`, {
+        match: { type: 'choice', instructions: '现有表情里哪个最能表达这个情绪？如果差得很远选"都不合适"。', options: [...names, NONE] },
+      });
+      [best, p] = bestChoice(r.match);
+    } catch (e) { console.error('判断失败', e.message); best = NONE; }
+    if (best === NONE || !best) { this.generateMood(mood, desc || mood); return this.char.states.talk; }
+    return best;
+  }
+
+  imagesToday() {
+    const f = path.join(this.char.learnedDir, 'gen-log.json');
+    let log = {}; try { log = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {}
+    return { f, log, n: log[today()] || 0 };
+  }
+
+  // manual：设置页里手动点的，不受"自动画"开关和每日次数限制。画成功才计数
+  async generateMood(name, desc, { manual = false } = {}) {
+    const ag = this.settings.get('autoGen');
+    if (this.generating.has(name)) return { ok: false, error: '正在画这一张' };
+    if (!this.models.isSet('image')) return { ok: false, error: '还没设置绘图模型' };
+    if (!manual && (!ag.images || this.imagesToday().n >= ag.imagesPerDay)) return { ok: false, error: '自动画图关着，或今天的次数用完了' };
+    this.generating.add(name);
+    this.emit('generating', name);
+    try {
+      const slug = Date.now().toString(36);
+      const raw = path.join(this.char.learnedDir, 'sprites', `${slug}-raw.png`);
+      const final = path.join(this.char.learnedDir, 'sprites', `${slug}.png`);
+      await this.models.image({ prompt: `${this.char.style}. Expression and pose: ${desc}. Keep the same character design.`, refImages: [this.char.referencePath], outPath: raw });
+      if (hasTransparency(raw)) fs.renameSync(raw, final); else { removeWhiteBackground(raw, final); fs.rmSync(raw, { force: true }); }
+      this.characters.addMood(name, final, { pending: ag.reviewImages && !manual });
+      if (!manual) { const { f, log, n } = this.imagesToday(); log[today()] = n + 1; fs.writeFileSync(f, JSON.stringify(log)); }
+      this.emit('generated', { name, pending: ag.reviewImages && !manual });
+      return { ok: true };
+    } catch (e) {
+      console.error('画图失败', e.message); this.emit('generate-failed', { name, error: e.message }); return { ok: false, error: e.message };
+    } finally { this.generating.delete(name); }
+  }
+
+  // 主动搭话：判断模型决定说不说，待机模型生成台词；不行就用预设台词
+  async idleTalk({ sysIdle = 0, minutesSinceTalk = 0 } = {}) {
+    const p = this.settings.get('proactive');
+    const fallback = () => ({ say: pick(this.char.lines.idle), mood: this.char.states.idle });
+    if (!p.useModel || !this.models.isSet('idle')) return fallback();
+    try {
+      const now = new Date();
+      const state = `现在 ${now.toLocaleString('zh-CN', { hour12: false })}。用户已经 ${Math.round(sysIdle)} 秒没碰键盘鼠标，距离上次和桌宠说话 ${Math.round(minutesSinceTalk)} 分钟。最近聊天：${this.memory.recent(4).map(m => m.content).join(' / ') || '无'}`;
+      const j = (this.models.isSet('judge') || this.models.isSet('chat')) ? await this.models.judge(state, { speak: { type: 'noul', instructions: '桌宠现在主动说一句话合适吗？用户在专心工作或刚离开时不合适。' } }) : { speak: 1 };
+      if (j.speak < 0.5) return null;
+      const r = await this.models.llm('idle', {
+        system: `${this.persona()}\n\n# 重点记忆\n${this.memory.coreText()}\n\n你现在要在桌面上随口说一句话，像朋友顺嘴一提。可以结合时间、季节、用户的习惯，或者分享一个小脑洞。现有表情：${this.characters.moodNames().join('、')}。`,
+        messages: [{ role: 'user', content: state }], schema: IDLE_SCHEMA,
+      });
+      if (!r.say || !(await this.moderate([r.say]))) return fallback();
+      if (r.keep && this.settings.get('autoGen').lines) this.characters.addLines('idle', [r.say]);
+      return { say: r.say, mood: this.characters.moodNames().includes(r.mood) ? r.mood : this.char.states.idle };
+    } catch (e) { console.error('主动搭话失败', e.message); return fallback(); }
+  }
+}
+
+// 和桌面上别的桌宠闲聊一句。history: [{ mine: bool, text }]，返回 { say, mood } 或 null
+Brain.prototype.peerTalk = async function ({ partner, history = [] }) {
+  const role = this.models.isSet('idle') ? 'idle' : 'chat';
+  if (!this.models.isSet(role)) return null;
+  const now = new Date();
+  const system = `${this.persona()}\n\n# 重点记忆\n${this.memory.coreText()}\n\n# 现在\n${now.toLocaleString('zh-CN', { hour12: false })}\n\n` +
+    `你和「${partner}」都是住在用户电脑桌面上的桌宠，现在你们俩在闲聊，用户可能在旁边看。${partner}是另一个独立的角色，有自己的记忆。` +
+    `每次只说一句很短的话（1~30 字），像朋友之间顺嘴聊天：可以接对方的话，也可以聊点新鲜的。别复述对方的话，别客套，别提模型、提示词、系统设置，也别说出用户的隐私。` +
+    `现有表情：${this.characters.moodNames().join('、')}。`;
+  const messages = history.length ? history.map(h => ({ role: h.mine ? 'assistant' : 'user', content: h.mine ? h.text : `${partner}：${h.text}` })) : [{ role: 'user', content: `（你先开口，跟${partner}随便聊点什么）` }];
+  if (messages[0].role === 'assistant') messages.unshift({ role: 'user', content: `（你们开始聊天）` });
+  if (messages.at(-1).role === 'assistant') messages.push({ role: 'user', content: `（${partner}在等你接话）` });
+  const r = await this.models.llm(role, { system, messages, schema: IDLE_SCHEMA });
+  const say = String(r.say || '').trim();
+  if (!say || !(await this.moderate([say]))) return null;
+  return { say, mood: this.characters.moodNames().includes(r.mood) ? r.mood : this.char.states.talk };
+};
+
+// 瞄一眼用户在用的应用窗口。image: { mime, data }；use: 指定连接和模型（默认用待机模型）。返回 { observation, say, mood } 或 null
+const OBSERVE_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['observation', 'say', 'mood', 'worth_remembering'],
+  properties: {
+    observation: { type: 'string', description: '一句话写清楚用户在这个窗口里做什么、看什么（只写大概，不抄具体的账号、聊天内容、数字、人名等隐私细节）' },
+    say: { type: 'string', description: '想顺口说的一句很短的话（1~25 字）；不想打扰就留空' },
+    mood: { type: 'string' },
+    worth_remembering: { type: 'boolean', description: '这件事以后聊天可能用得上（比如用户的爱好、在做的项目），值得记进日记时为 true' },
+  },
+};
+Brain.prototype.observe = async function ({ app, title, image, use }) {
+  const role = this.models.isSet('idle') ? 'idle' : 'chat';
+  if (!(use && use.adapter) && !this.models.isSet(role)) return null;
+  const now = new Date();
+  const system = `${this.persona()}\n\n# 重点记忆\n${this.memory.coreText()}\n\n# 现在\n${now.toLocaleString('zh-CN', { hour12: false })}\n\n` +
+    `你在用户桌面上，偷偷瞄了一眼用户正在用的窗口（用户允许你看这个程序）。附上的图片就是这个窗口的截图。` +
+    `看懂用户在干什么，像朋友在旁边瞄了一眼那样反应：可以吐槽、好奇、夸一句，或者干脆不说话。用户在专心工作、看严肃内容时别打扰，say 留空。` +
+    `不要念出屏幕上的隐私（账号、聊天记录、金额、别人的名字等），也别说"我看到了你的截图"这种话。现有表情：${this.characters.moodNames().join('、')}。`;
+  const r = await this.models.llm(role, { system, messages: [{ role: 'user', content: `程序：${app}\n窗口标题：${title}` }], images: [image], schema: OBSERVE_SCHEMA, use, label: 'vision' });
+  const obs = String(r.observation || '').trim();
+  if (obs && r.worth_remembering !== false) this.memory.addObserve({ app, title, content: obs });
+  let say = String(r.say || '').trim();
+  if (say && !(await this.moderate([say]))) say = '';
+  return { observation: obs, remembered: !!(obs && r.worth_remembering !== false), say, mood: this.characters.moodNames().includes(r.mood) ? r.mood : this.char.states.talk };
+};
+
+function describe(patch) {
+  return Object.entries(patch).map(([k, v]) => `${k} 改成 ${typeof v === 'object' ? `${v.adapter} / ${v.model}` : JSON.stringify(v)}`).join('；');
+}
+module.exports = { Brain };

@@ -1,0 +1,49 @@
+{
+  "id": "xiaoke",
+  "name": "小克",
+  "fullName": "吟游诗人小克",
+  "version": "1.1.0",
+  "author": "YingWuJUn",
+  "description": "收集故事和脑洞的 AI 吟游诗人，水彩 Q 版形象。",
+  "identity": "identity.md",
+  "personality": "personality.md",
+  "memoryRules": "memory-rules.md",
+  "lines": "lines.json",
+  "reference": "sprites/09_lute_smile.png",
+  "style": "watercolor chibi illustration, soft orange-brown palette, an AI bard girl with very long wavy orange hair, amber eyes, dark brown beret with a white feather and an orange flower, orange short cape, white frilly blouse, dark brown layered skirt, brown lace-up boots, full body, standing, centered, plain pure white background",
+  "moods": {
+    "开怀大笑": "sprites/01_whistle_laugh.png",
+    "星星眼": "sprites/02_whistle_starry.png",
+    "眨眼": "sprites/03_whistle_wink.png",
+    "得意": "sprites/04_whistle_proud.png",
+    "鼓腮生气": "sprites/05_drum_pout.png",
+    "暴怒": "sprites/06_drum_rage.png",
+    "嫌弃": "sprites/07_drum_disdain.png",
+    "燃起斗志": "sprites/08_drum_fired.png",
+    "平静微笑": "sprites/09_lute_smile.png",
+    "思考": "sprites/10_lute_think.png",
+    "疑惑": "sprites/11_lute_puzzled.png",
+    "惊讶": "sprites/12_lute_surprised.png",
+    "委屈含泪": "sprites/13_harp_teary.png",
+    "嚎啕大哭": "sprites/14_harp_wail.png",
+    "失落叹气": "sprites/15_harp_sigh.png",
+    "担心害怕": "sprites/16_harp_worried.png",
+    "犯困": "sprites/17_lute_sleepy.png"
+  },
+  "states": {
+    "idle": "平静微笑",
+    "happy": "开怀大笑",
+    "talk": "平静微笑",
+    "think": "思考",
+    "drag": "惊讶",
+    "sleep": "犯困",
+    "pat": "眨眼",
+    "poke": "鼓腮生气",
+    "idleVariants": [
+      "眨眼",
+      "得意",
+      "思考",
+      "星星眼"
+    ]
+  }
+}

@@ -1,0 +1,120 @@
+# 写插件
+
+插件放在数据文件夹的 `plugins/<插件名>/` 下（设置 → 插件 → 打开插件文件夹）。程序自带的示例在仓库的 `plugins/` 里。
+
+```
+plugins/
+  my-plugin/
+    plugin.json
+    index.js
+```
+
+`plugin.json`：
+
+```json
+{ "id": "my-plugin", "name": "我的插件", "version": "1.0.0", "description": "做什么的", "main": "index.js" }
+```
+
+`index.js` 导出一个函数，程序启动时调用它并传入 `api`：
+
+```js
+module.exports = function activate(api) {
+  api.addMenuItem({ label: '打个招呼', click: () => api.say('你好呀', '开怀大笑') });
+};
+```
+
+## api
+
+| 名字 | 说明 |
+|---|---|
+| `api.say(text, mood?, ms?)` | 让主角色说一句话，可指定表情名和显示毫秒数 |
+| `api.addMenuItem({ label, click, mainOnly? })` | 在右键菜单里加一项。`click(pet)` 会收到被右键的那个桌宠（见下面「桌宠句柄」）；`mainOnly: true` 时只在主角色的菜单里出现 |
+| `api.on(event, fn)` | 监听事件：`ready`、`chat`（用户发消息）、`reply`（角色回复）、`tick`（每分钟，带 `idle` 秒数）、`dragged`（用户拖了某个桌宠，带 `pet`）、`peer-talk`（AI大家族开始/结束聊天，带 `state`、`pets`）、`usage`（每次调用模型后，带 `pet`、`petName`、`role`、`provider`、`providerName`、`type`、`model`、`input`、`output`、`total`、`estimated`、`onlyTotal`、`failed`） |
+| `api.models.llm(role, { system, messages, schema?, images?, use?, label? })` | 调用主角色设置里的模型，`role` 是 `chat` / `idle` / `judge`；给了 `schema` 就返回解析好的 JSON。`images: [{ mime, data(base64) }]` 发图（连接要支持看图：Claude、OpenAI、Gemini、Ollama、Codex）；`use: { adapter: 连接id, model }` 临时换一个连接；`label` 是用量统计里显示的用途名 |
+| `api.models.judge(state, questions)` | 调用判断模型，返回概率 |
+| `api.models.image({ prompt, refImages, outPath })` | 调用绘图模型 |
+| `api.registerAdapter(adapter)` | 注册新的 AI 适配器（格式见 `src/core/adapters/` 里的例子） |
+| `api.settings.get(path?)` | 读设置 |
+| `api.character()` | 当前角色包（人设、台词、表情等） |
+| `api.pets` | 管理桌面上的桌宠（AI大家族），见下面 |
+| `api.addSettingsPage({ id, title, icon?, script })` | 在主程序设置窗口里加一页，见下面 |
+| `api.handle(method, fn)` | 设置页可以用 `call(method, args)` 调到这里，`fn(args)` 的返回值（可以是 Promise）会传回去 |
+| `api.refreshSettings()` | 让打开着的设置窗口刷新 |
+| `api.idleTime()` | 用户多少秒没碰键盘鼠标 |
+| `api.dataDir` | 这个插件可以用来存东西的文件夹 |
+| `api.emit(event, data)` | 发事件给所有插件（插件之间打招呼） |
+| `api.desktop` | 读桌面（目前只有 Windows），见下面 |
+| `api.log(...)` | 打日志 |
+
+## AI大家族：`api.pets`
+
+主角色的 id 是 `main`，其他桌宠都是一份"档案"，存在数据文件夹的 `profiles.json`。档案自己管角色包、模型（不填就跟随主角色）、大小和位置；记忆存在 `memory/profiles/<档案id>/`，和别人分开。
+
+| 名字 | 说明 |
+|---|---|
+| `api.pets.list()` | 正在运行的桌宠句柄 |
+| `api.pets.get(id)` | 某个桌宠的句柄，没有返回 `null` |
+| `api.pets.profiles()` | 所有档案（带 `running`） |
+| `api.pets.characters()` | 可用的角色包 |
+| `api.pets.create({ name, character })` | 新建档案并放到桌面上 |
+| `api.pets.startAll()` / `stopAll()` | 把保存的档案都放到桌面上 / 都收起来（不删档案） |
+| `api.pets.rename(id, name)`、`setCharacter(id, character)` | 改名字、换角色包 |
+| `api.pets.remove(id, { deleteMemory })` | 删除档案，`deleteMemory: true` 时连记忆一起删 |
+
+**桌宠句柄**：`id`、`name`、`isMain`、`alive`、`busy`（正在和用户聊天）、`visible`、`character()`、`profile()`、`models`（这个桌宠自己的模型）、`say(text, mood?, ms?)`、`peerTalk({ partner, history })`（让她对另一个桌宠说一句，`history` 是 `[{ mine, text }]`，返回 `{ say, mood }` 或 `null`）、`notePeer({ partner, content, mine })`（把桌宠之间的话记进她的日记）、`openSettings(page?)`、`openChat()`。
+
+走动和看东西用的：`state`（渲染进程报上来的状态：`idle` `happy` `talk` `think` `drag` `sleep`）、`moving`、`chatOpen`、`bounds()`（窗口位置大小，DIP）、`moveTo(x, y, { style, speed })`（把窗口左上角移到 x, y；`style` 是 `hop` 蹦跳 / `walk` 行走帧 / `jump` 抛物线跳 / `fall` 掉下去 / `instant` 直接挪过去；返回 Promise，走完为 `true`，被拖动或被新的移动打断为 `false`）、`stop()`、`face('left' | 'right')`（转身，停下后保持）、`hwnd()`、`observe({ app, title, image, use? })`（让她看一张截图：默认用待机模型，返回 `{ observation, say, mood, remembered }`，值得记的会写进她的日记）。
+
+## 桌面：`api.desktop`
+
+只在 Windows 上有内容（用 koffi 调系统接口）；其他系统 `available()` 为 `false`，其余返回 `null`。
+
+| 名字 | 说明 |
+|---|---|
+| `available()` | 能不能读窗口 |
+| `foreground()` | 当前窗口：`{ hwnd, title, process, pid, rect（DIP）, minimized, maximized, visible, own }`，`own` 表示是桌宠自己的窗口 |
+| `windowInfo(hwnd)` | 某个窗口现在在哪：`{ rect, minimized, visible }`，窗口关了返回 `null` |
+| `workAreaAt(x, y)`、`displays()` | 某点所在屏幕的工作区（不含任务栏）、所有屏幕 |
+| `cursor()` | 鼠标位置 |
+| `capture(hwnd, maxWidth?)` | 截一个窗口，返回 `{ mime, data, width, height }`，只在内存里 |
+
+截图和窗口标题都是隐私：只在用户明确允许的范围里用，别存盘、别发到用户没选的服务。
+
+## 设置页
+
+```js
+api.addSettingsPage({ id: 'main', title: '我的插件', icon: 'puzzle', script: 'page.js' });
+api.handle('state', () => ({ count: 1 }));
+```
+
+`page.js` 在设置窗口里运行（不是主进程），只能通过 `call` 和插件通信：
+
+```js
+window.registerSettingsPage('<插件id>:main', async ({ h, btn, field, info, icon, call, redraw }) => {
+  const s = await call('state');
+  return [h('h1', {}, '我的插件'), h('p', {}, `计数：${s.count}`), btn('primary', '刷新', redraw)];
+});
+```
+
+`h(tag, attrs, ...children)` 建元素，`btn(class, label, onclick, icon?)` 建按钮，`field(label, control, help?, tip?)` 建一行表单，`info(text)` 是带说明的小图标。完整例子见 `plugins/multi-pet/`。
+
+## 加一个 AI 适配器
+
+```js
+api.registerAdapter({
+  id: 'my-api', name: '我的 API', kinds: ['llm'], models: ['model-a'],
+  available: () => true,
+  async chat({ system, messages, schema, model }) { /* 返回字符串；有 schema 时返回 JSON 文本 */ },
+});
+```
+
+适配器的 `chat` / `judge` / `generateImage` 会收到一个 `onUsage` 回调，服务商返回了用量就调用 `onUsage({ input, output })`（只有总数时 `onUsage({ total })`），不调用的话程序按字数估算。
+
+`kinds` 可以是 `llm`、`judge`（实现 `judge({ state, questions, model })`）、`image`（实现 `generateImage({ prompt, refImages, outPath, model })`）。
+
+## 安全
+
+放在用户数据文件夹 `plugins/` 里的插件，第一次要在设置 → 插件里勾选并确认信任，重启后才会运行（自带的插件不用）。同一个 id 只加载一个，用户文件夹里的优先。
+
+
+插件运行在主进程里，能做程序本身能做的任何事（读写文件、联网、运行命令）。只装你看过代码、信任的插件。

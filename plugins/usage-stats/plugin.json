@@ -1,0 +1,7 @@
+{
+  "id": "usage-stats",
+  "name": "用量统计",
+  "version": "1.0.0",
+  "description": "记录每个连接、每个模型、每个角色用了多少 token，在设置里按今天、近 7 天、近 30 天查看。",
+  "main": "index.js"
+}

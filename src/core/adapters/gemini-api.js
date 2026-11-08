@@ -1,0 +1,53 @@
+// Google Gemini API（AI Studio 的 key）。能聊天，图像模型能参考立绘画差分。
+const fs = require('fs');
+const { getEnv, keyFields } = require('../env');
+const BASE = 'https://generativelanguage.googleapis.com/v1beta';
+
+async function call(model, key, body, onUsage) {
+  const res = await fetch(`${BASE}/models/${model}:generateContent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(`Gemini ${res.status}: ${data.error?.message || ''}`);
+  const u = data.usageMetadata; if (onUsage && u) onUsage({ input: u.promptTokenCount || 0, output: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) });
+  return data.candidates?.[0]?.content?.parts || [];
+}
+
+module.exports = {
+  id: 'gemini-api',
+  name: 'Gemini API',
+  group: 'API（key 放在环境变量里）',
+  description: 'Google AI Studio 的 Gemini 接口。聊天和画图都能用，有免费额度。',
+  setup: ['打开 aistudio.google.com，点 Get API key 创建 key', '把 key 存成环境变量 GEMINI_API_KEY', '回到这里点"测试连接"'],
+  kinds: ['llm', 'image'], vision: true,
+  models: ['gemini-3-pro', 'gemini-3-flash'],
+  fields: [
+    ...keyFields('GEMINI_API_KEY'),
+    { key: 'imageModel', label: '画图模型', default: 'gemini-3-pro-image', tip: '当绘图模型时用的模型名。不画图可以不管。' },
+  ],
+  available: o => !!getEnv(o.apiKeyEnv, o.keyScope),
+
+  async listModels(o) {
+    const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) return [];
+    const res = await fetch(`${BASE}/models?pageSize=200`, { headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(10000) });
+    return res.ok ? ((await res.json()).models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, '')) : [];
+  },
+
+  async chat({ system, messages, schema, images, model, options: o, onUsage }) {
+    const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`没有找到环境变量 ${o.apiKeyEnv}`);
+    const body = {
+      systemInstruction: { parts: [{ text: system }] },
+      contents: (messages.length ? messages : [{ role: 'user', content: '（开始）' }]).map(m => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.content }] })),
+    };
+    if (images && images.length) { const last = [...body.contents].reverse().find(c => c.role === 'user'); if (last) last.parts.unshift(...images.map(x => ({ inlineData: { mimeType: x.mime, data: x.data } }))); }
+    if (schema) body.generationConfig = { responseMimeType: 'application/json' }, body.systemInstruction.parts[0].text += `\n\n只输出符合这个 JSON Schema 的 JSON：${JSON.stringify(schema)}`;
+    return (await call(model || this.models[0], key, body, onUsage)).map(p => p.text || '').join('').trim();
+  },
+
+  async generateImage({ prompt, refImages = [], outPath, options: o }) {
+    const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`没有找到环境变量 ${o.apiKeyEnv}`);
+    const parts = [...refImages.map(r => ({ inlineData: { mimeType: 'image/png', data: fs.readFileSync(r).toString('base64') } })), { text: prompt }];
+    const out = (await call(o.imageModel, key, { contents: [{ role: 'user', parts }], generationConfig: { responseModalities: ['IMAGE'] } })).find(p => p.inlineData);
+    if (!out) throw new Error('Gemini 没有返回图片');
+    fs.writeFileSync(outPath, Buffer.from(out.inlineData.data, 'base64'));
+    return outPath;
+  },
+};

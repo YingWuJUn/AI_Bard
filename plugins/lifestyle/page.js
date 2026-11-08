@@ -1,0 +1,83 @@
+// 生活方式插件的设置页
+window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call, redraw, data }) => {
+  const S = await call('state'), cfg = S.cfg, W = cfg.watch;
+  const set = async patch => { await call('setConfig', patch); redraw(); };
+  const setW = patch => set({ watch: patch });
+  const check = (val, label, onchange, tip) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!val, onchange }), label, tip ? info(tip) : null);
+  const sel = (opts, value, onchange, label) => h('select', { 'aria-label': label, onchange }, opts.map(([v, n]) => h('option', { value: v, selected: v === value }, n)));
+  const lv = S.levels.map(l => [l, l]);
+
+  // ---------- 走动 ----------
+  const petRows = S.pets.map(p => h('div', { class: 'item' }, h('div', { class: 'controls' },
+    h('b', { style: 'min-width:90px' }, p.name),
+    sel([['', `跟随默认（${cfg.level}）`], ...lv], cfg.levels[p.id] || '', e => set({ levels: { [p.id]: e.target.value || null } }), `${p.name}的活跃程度`),
+    check(cfg.paused[p.id], '先别乱跑', e => set({ paused: { [p.id]: e.target.checked } }), '右键她 →「别乱跑 / 可以走动了」也能切换'),
+    p.perched ? h('span', { class: 'badge user' }, '正坐在窗口上') : null,
+    p.why ? h('span', { class: 'muted' }, `现在不动：${p.why}`) : h('span', { class: 'muted' }, '会自己走动'))));
+  const move = h('div', { class: 'list' },
+    h('div', { class: 'item' },
+      field('默认活跃程度', sel(lv, cfg.level, e => set({ level: e.target.value }), '默认活跃程度'), null, '好动：半分钟到一分钟动一次；一般：一到两分半；安静：三到七分钟；不动：只在你叫她「过来」时动。'),
+      field('走路方式', sel([['auto', '自动（角色包有行走帧就走，没有就蹦跳）'], ['hop', '蹦蹦跳跳'], ['walk', '用行走帧走路']], cfg.style, e => set({ style: e.target.value }), '走路方式'), null, '行走帧在角色包 character.json 的 anim.walk 里配置。没有行走帧时选「用行走帧走路」会原地平移。'),
+      h('div', { style: 'margin-top:8px;display:grid;gap:6px' },
+        check(cfg.climb, '会跳到当前窗口的顶上坐着', e => set({ climb: e.target.checked }), '窗口挪动她会跟着走；窗口关掉、最小化或最大化时她会掉下来。'),
+        check(cfg.dodge, '你在用她挡住的窗口时，她会让开', e => set({ dodge: e.target.checked }), '连着几秒你都在操作她身后的窗口，她就走到窗口旁边去。一分钟最多让一次。'),
+        check(cfg.nightQuiet, '夜里（23 点到 7 点）不走动', e => set({ nightQuiet: e.target.checked })),
+        h('label', { class: 'check' }, '你离开电脑', h('input', { type: 'number', class: 'num', value: cfg.awaySeconds, min: 30, onchange: e => set({ awaySeconds: Math.max(30, Number(e.target.value) || 120) }) }), '秒后她就歇着'))),
+    ...petRows);
+
+  // ---------- 看应用 ----------
+  const chip = (name, onremove) => h('span', { class: 'badge user', style: 'font-size:13px;padding:2px 8px;display:inline-flex;gap:4px;align-items:center' }, name,
+    h('button', { class: 'quiet', type: 'button', style: 'height:auto;padding:0 2px;min-width:0', 'aria-label': `移除${name}`, onclick: onremove }, '×'));
+  const apps = W.apps.map(a => chip(a, () => setW({ apps: W.apps.filter(x => x !== a) })));
+  const unseen = S.seen.filter(p => !W.apps.some(a => a.toLowerCase() === p.toLowerCase()));
+  const addSel = h('select', { 'aria-label': '从最近用过的程序里挑', style: 'width:170px' }, h('option', { value: '' }, unseen.length ? '最近用过的程序…' : '还没记到别的程序'), unseen.map(p => h('option', { value: p }, p)));
+  const addIn = h('input', { placeholder: '或手动输入 chrome.exe / Safari', 'aria-label': '程序名', style: 'width:170px' });
+  const BROWSERS = ['chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe', 'opera.exe', 'vivaldi.exe', 'arc.exe', '360se.exe', 'qqbrowser.exe', 'safari', 'google chrome', 'microsoft edge', 'firefox', 'arc', 'brave browser', 'opera', 'vivaldi'];
+  const addApp = () => {
+    const v = (addSel.value || addIn.value).trim(); if (!v || W.apps.includes(v)) return;
+    if (BROWSERS.includes(v.toLowerCase()) && !confirm(`浏览器里什么都有（邮箱、私信、网银）。标题黑名单挡不住所有隐私页面，截图会发给你选的看图模型。确定让她看「${v}」吗？`)) return;
+    setW({ apps: [...W.apps, v] });
+  };
+
+  const conns = (data.providers || []).filter(p => p.kinds.includes('llm'));
+  const m = W.model, conn = conns.find(c => c.id === m.adapter);
+  const modelRow = [sel([['idle', '待机模型（默认）'], ['chat', '语言模型'], ['custom', '自己选…']], m.mode, e => setW({ model: { mode: e.target.value } }), '看图用哪个模型'),
+    m.mode === 'custom' ? sel([['', '选一个连接'], ...conns.map(c => [c.id, c.name + (c.vision ? '' : '（不能看图）')])], m.adapter, e => setW({ model: { adapter: e.target.value, model: '' } }), '看图用的连接') : null,
+    m.mode === 'custom' && conn ? h('input', { value: m.model || '', list: 'life-models', placeholder: '模型（留空用默认）', 'aria-label': '看图用的模型', style: 'width:200px', onchange: e => setW({ model: { model: e.target.value.trim() } }) }) : null,
+    m.mode === 'custom' && conn ? h('datalist', { id: 'life-models' }, (conn.models || []).map(x => h('option', { value: x }))) : null];
+  const visionWarn = (() => {
+    const role = m.mode === 'chat' ? 'chat' : m.mode === 'idle' ? (data.settings.models.idle.adapter ? 'idle' : 'chat') : null;
+    const c = role ? conns.find(x => x.id === data.settings.models[role].adapter) : conn;
+    if (!c) return m.mode === 'custom' && !m.adapter ? null : h('div', { class: 'help', style: 'color:var(--err)' }, '这个模型还没设置，看不了图。');
+    return c.vision ? null : h('div', { class: 'help', style: 'color:var(--err)' }, `「${c.name}」不能看图，换一个支持看图的连接（Claude、OpenAI、Gemini、Ollama 的视觉模型、Codex）。`);
+  })();
+
+  const out = h('span', { class: 'help', style: 'margin:0', 'aria-live': 'polite' });
+  const obs = S.observations.length ? h('div', { class: 'archive' }, S.observations.map(o => h('div', { class: 'msg' },
+    h('small', {}, new Date(o.t).toLocaleTimeString('zh-CN', { hour12: false })), `${o.pet} 看了 ${o.app}：${o.observation}`, o.say ? h('div', { class: 'muted' }, `她说：${o.say}`) : null))) : h('div', { class: 'empty' }, '还没看过。');
+
+  const watch = h('div', { class: 'list' }, h('div', { class: 'item' },
+    check(W.enabled, '允许她偶尔看一眼白名单里的程序', e => setW({ enabled: e.target.checked }), '只看白名单里的程序。窗口标题变了、停稳 15 秒后，先用判断模型看标题值不值得看；值得才截这个窗口给看图模型。截图只在内存里，看完就丢，日记里只留一句话。'),
+    !S.available ? h('div', { class: 'help', style: 'color:var(--err)' }, '这个系统上读不到窗口信息（目前支持 Windows 和 macOS），这部分功能不会生效。') : null,
+    h('div', { style: W.enabled ? '' : 'opacity:.55' },
+      field('白名单', [h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px' }, apps.length ? apps : h('span', { class: 'muted' }, '空：她什么都不看'))], null, '按程序名匹配，不区分大小写。Windows 是任务管理器「详细信息」里的名字（chrome.exe），Mac 是程序的名字（Safari、Google Chrome）。Mac 要在「系统设置 → 隐私与安全性 → 屏幕录制」里允许小克桌宠（或终端），才读得到窗口标题、截得到图。'),
+      field('添加程序', [addSel, addIn, btn('secondary', '', addApp, 'plus', { 'aria-label': '添加到白名单', 'data-tip': '添加到白名单' })]),
+      field('标题黑名单', h('textarea', { rows: 2, style: 'width:100%', 'aria-label': '标题黑名单', onchange: e => setW({ blacklist: e.target.value.split(/[,，\n]/).map(s => s.trim()).filter(Boolean) }) }, W.blacklist.join('，')), '窗口标题里有这些词就不看（用逗号分开）。', '默认挡掉密码、银行、支付、登录、无痕窗口。'),
+      field('至少隔', [h('input', { type: 'number', class: 'num', min: 1, value: W.cooldown, 'aria-label': '至少隔几分钟', onchange: e => setW({ cooldown: Math.max(1, Number(e.target.value) || 10) }) }), h('span', { class: 'muted' }, '分钟看一次')]),
+      field('每小时最多', [h('input', { type: 'number', class: 'num', min: 1, value: W.perHour, 'aria-label': '每小时最多看几次', onchange: e => setW({ perHour: Math.max(1, Number(e.target.value) || 6) }) }), h('span', { class: 'muted' }, `次（这一小时已看 ${S.looksHour} 次）`)]),
+      field('看图模型', modelRow, null, '默认用待机模型（没设待机模型时用语言模型）。也可以单独选一个连接，比如便宜的视觉模型。'),
+      visionWarn,
+      field('谁来看', sel(S.pets.map(p => [p.id, p.name]), W.who, e => setW({ who: e.target.value }), '谁来看')),
+      check(W.speak, '看完说一句反应（她觉得不该打扰时会不说）', e => setW({ speak: e.target.checked })),
+      h('div', { class: 'controls', style: 'margin-top:10px' }, btn('secondary', '3 秒后看一眼当前窗口', async e => {
+        const b = e.currentTarget; b.disabled = true; out.textContent = '3 秒内切到要看的窗口…';
+        const r = await call('lookNow'); out.textContent = r.text; b.disabled = false; setTimeout(redraw, 1500);
+      }, 'eye', { 'data-tip': '测试用：不经过判断、不受次数限制，但白名单和黑名单照样生效' }), out),
+      S.lastError ? h('div', { class: 'help', style: 'color:var(--err)' }, `上次出错：${S.lastError}`) : null,
+      S.lastSkip ? h('div', { class: 'help' }, `上次没看：${S.lastSkip}`) : null)),
+    h('div', { class: 'item' }, h('div', { class: 'help', style: 'margin:0 0 4px' }, '最近看过的（只在这次运行里保留；值得记的已经写进她的日记）'), obs));
+
+  return [h('h1', {}, '生活方式'), h('p', { class: 'lead' }, '让她在桌面上自己过日子：溜达、跳上窗口坐着、你忙的时候让开。走动不花额度。'),
+    h('h2', {}, '走动'), move,
+    h('h2', {}, '看应用', info('默认关闭。打开后她会偶尔瞄一眼你允许的程序，记进日记，可能说一句。会调用模型，花额度。')), watch];
+});

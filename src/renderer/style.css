@@ -1,0 +1,39 @@
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; font-family: "Microsoft YaHei UI", "PingFang SC", sans-serif; }
+#stage { position: absolute; left: 0; top: 0; width: 240px; height: 320px; transform-origin: top left; }
+#pet { position: absolute; left: 20px; right: 20px; bottom: 0; height: 250px; cursor: grab; transform-origin: 50% 100%; animation: breathe 3.2s ease-in-out infinite; }
+#pet:active { cursor: grabbing; }
+#pet img { width: 100%; height: 100%; display: block; object-fit: contain; object-position: bottom; pointer-events: none; -webkit-user-drag: none; }
+.hidden { display: none !important; }
+
+@keyframes breathe { 0%,100% { transform: scale(1,1); } 50% { transform: scale(1.012,0.986); } }
+@keyframes hop { 0%,100% { transform: translateY(0); } 30% { transform: translateY(-16px) scale(.98,1.03); } 60% { transform: translateY(0) scale(1.04,.95); } }
+@keyframes swing { 0%,100% { transform: rotate(-6deg); } 50% { transform: rotate(6deg); } }
+@keyframes snooze { 0%,100% { transform: scale(1,1); } 50% { transform: scale(1.02,0.97); } }
+@keyframes bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+.st-happy { animation: hop .6s ease-out 2 !important; }
+.st-drag { animation: swing .35s ease-in-out infinite !important; }
+.st-sleep { animation: snooze 4.5s ease-in-out infinite !important; }
+.st-think { animation: bob 1.2s ease-in-out infinite !important; }
+
+#bubble { position: absolute; left: 6px; right: 6px; top: 4px; max-height: 92px; overflow: hidden; background: #fffaf3; color: #3b2a1e; border: 2px solid #e8742a; border-radius: 14px; padding: 6px 10px; font-size: 13px; line-height: 1.45; text-align: center; white-space: pre-line; box-shadow: 0 2px 6px rgba(0,0,0,.15); animation: pop .18s ease-out; }
+#bubble::after { content: ""; position: absolute; left: 50%; bottom: -9px; margin-left: -8px; border: 8px solid transparent; border-top-color: #e8742a; border-bottom: 0; }
+@keyframes pop { from { transform: scale(.7); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+#zzz { position: absolute; right: 40px; top: 84px; color: #6c6a9a; font-weight: bold; }
+#zzz span { position: absolute; animation: float 3s ease-in infinite; opacity: 0; }
+#zzz span:nth-child(1) { font-size: 12px; }
+#zzz span:nth-child(2) { font-size: 16px; animation-delay: 1s; }
+#zzz span:nth-child(3) { font-size: 20px; animation-delay: 2s; }
+@keyframes float { 0% { transform: translate(0,0); opacity: 0; } 20% { opacity: 1; } 100% { transform: translate(18px,-46px); opacity: 0; } }
+#bubble.action { cursor: pointer; background: #fff1e2; }
+#bubble.action::before { content: "点我看看 · "; color: #c25a14; font-weight: 600; }
+
+/* 走动：Q 版蹦跳、跳上跳下、有行走帧时朝向 */
+@keyframes hopwalk { 0%,100% { transform: translateY(0) scale(1.03,.97); } 45% { transform: translateY(-14px) scale(.97,1.04); } 80% { transform: translateY(0) scale(1.05,.95); } }
+@keyframes jumpair { 0% { transform: scale(1.08,.9); } 25%,85% { transform: scale(.95,1.07); } 100% { transform: scale(1.06,.94); } }
+.moving-hop { animation: hopwalk .46s ease-in-out infinite !important; }
+.moving-jump { animation: jumpair .7s ease-out 1 !important; }
+.moving-walk { animation: bob .26s ease-in-out infinite !important; }
+#pet.face-left img { transform: scaleX(-1); }
+
+#bubble-text { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }

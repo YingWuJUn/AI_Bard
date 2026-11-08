@@ -1,0 +1,53 @@
+// 用量统计：监听程序的 usage 事件，按月存成 <插件数据>/usage-YYYY-MM.jsonl，只存在本机。
+const fs = require('fs');
+const path = require('path');
+
+const ROLE = { chat: '聊天', idle: '待机', judge: '判断', image: '画图', vision: '看图' };
+// 按本地时间分月（和「今天」的算法一致）
+const month = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+
+module.exports = function activate(api) {
+  fs.mkdirSync(api.dataDir, { recursive: true });
+  const fileOf = m => path.join(api.dataDir, `usage-${m}.jsonl`);
+  const files = () => fs.readdirSync(api.dataDir).filter(f => /^usage-\d{4}-\d{2}\.jsonl$/.test(f)).sort();
+  // 读过的月份留在内存里，新记录直接追加，不用每次打开设置都重新解析
+  const cache = new Map();
+  const read = f => {
+    if (!cache.has(f)) cache.set(f, fs.readFileSync(path.join(api.dataDir, f), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean));
+    return cache.get(f);
+  };
+
+  api.on('usage', u => {
+    const row = { t: u.t, pet: u.pet, petName: u.petName, role: u.role, provider: u.provider, providerName: u.providerName, type: u.type, model: u.model, input: u.input, output: u.output, total: u.total, estimated: u.estimated, onlyTotal: u.onlyTotal, failed: u.failed };
+    try { const m = month(u.t); fs.appendFileSync(fileOf(m), JSON.stringify(row) + '\n'); const c = cache.get(`usage-${m}.jsonl`); if (c) c.push(row); } catch (e) { api.log('写入失败', e.message); }
+  });
+
+  // 汇总：period = today | 7d | 30d | all
+  api.handle('summary', ({ period = 'today' } = {}) => {
+    const now = new Date(), start = period === 'today' ? new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+      : period === '7d' ? Date.now() - 7 * 86400e3 : period === '30d' ? Date.now() - 30 * 86400e3 : 0;
+    const startMonth = start ? month(start) : '0000-00';
+    const rows = files().filter(f => f.slice(6, 13) >= startMonth).flatMap(read).filter(r => r.t >= start);
+    const groups = { provider: {}, model: {}, role: {}, pet: {}, day: {} };
+    const add = (g, key, label, r) => {
+      const x = g[key] = g[key] || { key, label, calls: 0, failed: 0, input: 0, output: 0, total: 0, estimated: 0, onlyTotal: 0 };
+      x.calls++; if (r.failed) x.failed++; x.input += r.input || 0; x.output += r.output || 0; x.total += r.total || 0;
+      if (r.estimated && !r.failed) x.estimated++; if (r.onlyTotal) x.onlyTotal++;
+    };
+    const all = { calls: 0, failed: 0, input: 0, output: 0, total: 0, estimated: 0, onlyTotal: 0 };
+    for (const r of rows) {
+      add(groups.provider, r.provider, r.providerName || r.provider, r);
+      add(groups.model, `${r.provider}|${r.model}`, `${r.model || '默认模型'}（${r.providerName || r.provider}）`, r);
+      add(groups.role, r.role, ROLE[r.role] || r.role, r);
+      add(groups.pet, r.pet, r.petName || r.pet, r);
+      const d = new Date(r.t), day = `${d.getMonth() + 1}/${d.getDate()}`; add(groups.day, new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), day, r);
+      all.calls++; if (r.failed) all.failed++; all.input += r.input || 0; all.output += r.output || 0; all.total += r.total || 0; if (r.estimated && !r.failed) all.estimated++; if (r.onlyTotal) all.onlyTotal++;
+    }
+    const sorted = g => Object.values(g).sort((a, b) => b.total - a.total);
+    return { period, all, provider: sorted(groups.provider), model: sorted(groups.model), role: sorted(groups.role), pet: sorted(groups.pet), day: Object.values(groups.day).sort((a, b) => a.key - b.key), months: files().length };
+  });
+  api.handle('clear', () => { for (const f of files()) fs.rmSync(path.join(api.dataDir, f), { force: true }); cache.clear(); return true; });
+  api.handle('openFolder', () => { require('electron').shell.openPath(api.dataDir); return true; });
+
+  api.addSettingsPage({ id: 'usage', title: '用量统计', icon: 'chart', script: 'page.js' });
+};
