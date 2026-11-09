@@ -140,6 +140,13 @@ function makePluginApi(p, mgr) {
       },
     },
     dataDir: path.join(ctx.UD(), 'plugin-data', p.id),
+    // 用户自己的角色包放在这里（characters/<id>/），放进来就会出现在角色包列表里
+    charactersDir: path.join(ctx.UD(), 'characters'),
+    // 工坊（决策 #82，先留接口）：enabled() 设置里填了投稿页才为 true；submit 打开投稿页（预填）并打开 file 所在文件夹
+    workshop: {
+      enabled: () => !!require('../core/workshop').enabled(settings),
+      submit: info => { const W = require('../core/workshop'), base = W.enabled(settings); if (!base) return false; shell.openExternal(W.submitLink(base, info)); if (info && info.file) shell.showItemInFolder(String(info.file)); return true; },
+    },
     // 要跟着局域网同步的数据放这里（在记忆文件夹里）
     syncDir: name => path.join(ctx.UD(), 'memory', '_' + String(name).replace(/[^\w-]/g, '')),
     // 插件自己的窗口：page 是插件目录里的 html。返回 { send, bounds, focus, close, isOpen }

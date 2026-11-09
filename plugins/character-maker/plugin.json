@@ -1,0 +1,8 @@
+{
+  "id": "character-maker",
+  "name": "角色工坊",
+  "version": "0.1.0",
+  "description": "做新角色：给一段性格初稿或人物小志（或一张参考图），AI 问几个问题把模糊的地方问清楚，再写好人设、性格、台词，画主图和整套表情，存成角色包。",
+  "main": "index.js",
+  "permissions": ["models", "pets", "windows", "files"]
+}

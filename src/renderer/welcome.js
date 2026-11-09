@@ -11,7 +11,7 @@
   let step = 0, st = await W.state(), found = null, detecting = false, chatted = false;
   const charName = () => (st.characters.find(c => c.id === st.current) || st.characters[0] || {}).name || '她';
   const LEADS = [
-    () => '先选一个角色。以后在设置 →「角色与记忆」里随时能换。',
+    () => '先选一个角色。以后在设置 →「角色与记忆」里随时能换；想要自己的角色，接好 AI 后在那里点「做新角色」。',
     () => `${charName()}要接上一个 AI 才能聊天。我先看看你电脑上已经有什么，点一下就能用；这一步不花钱。`,
     () => `跟${charName()}打个招呼试试。这一句会调用你刚接的 AI。`,
   ];

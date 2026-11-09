@@ -8,7 +8,8 @@ const DEFAULTS = {
   hourlyChime: true, sitReminder: true,
   character: 'xiaoke',
   welcomeDone: false,  // 新手向导做过（或跳过）了
-  prices: {},  // 用户补充的模型单价：{ 模型名: [输入, 输出] }（美元/百万 token）
+  prices: {},
+  workshop: { submitUrl: '' },  // 工坊投稿页地址（决策 #82）；空着就不显示投稿按钮  // 用户补充的模型单价：{ 模型名: [输入, 输出] }（美元/百万 token）
   models: {
     // adapter 填「连接」里添加的连接 id。默认都为空，用户自己添加连接后再选。
     idle:  { adapter: '', model: '' },  // 待机模型：自言自语、打招呼
