@@ -5,31 +5,46 @@
 <link rel="stylesheet" href="../../src/renderer/common.css">
 <style>
   [hidden] { display: none !important; }
-  /* 一整张场景图铺满窗口；上面是话题栏，左边是话题标签页，中间是头像 + 气泡 */
-  body { height: 100vh; margin: 0; display: grid; grid-template-columns: 188px 1fr; grid-template-rows: auto 1fr auto; overflow: hidden;
-    background: linear-gradient(160deg, #f6e3c8 0%, #f3d3b5 45%, #e9c4a3 100%) center / cover no-repeat; }
-  body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: linear-gradient(rgba(251, 246, 239, .18), rgba(251, 246, 239, .30)); pointer-events: none; }
-  @media (prefers-color-scheme: dark) { body::before { background: linear-gradient(rgba(28, 23, 20, .45), rgba(28, 23, 20, .60)); } }
-  .glass { background: color-mix(in srgb, var(--panel) 80%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
-  .ib { width: 36px; height: 36px; padding: 0; justify-content: center; border-radius: 10px; background: color-mix(in srgb, var(--panel) 85%, transparent); color: var(--ink); border-color: var(--line-strong); }
+  /* 一整张场景图铺满整个窗口，对话直接浮在图上；话题输入栏在最上面、话题标签页在最左边，都是鼠标靠近才滑出来（决策 87） */
+  html, body { height: 100%; }
+  body { margin: 0; overflow: hidden; background: linear-gradient(160deg, #f6e3c8 0%, #f3d3b5 45%, #e9c4a3 100%) center / cover no-repeat; }
+  body::before { content: ''; position: fixed; inset: 0; z-index: 0; background: linear-gradient(rgba(251, 246, 239, .10), rgba(251, 246, 239, .22)); pointer-events: none; }
+  @media (prefers-color-scheme: dark) { body::before { background: linear-gradient(rgba(28, 23, 20, .30), rgba(28, 23, 20, .45)); } }
+  .glass { background: color-mix(in srgb, var(--panel) 82%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  .ib { width: 36px; height: 36px; padding: 0; justify-content: center; border-radius: 10px; background: color-mix(in srgb, var(--panel) 85%, transparent); color: var(--ink); border-color: var(--line-strong); flex: none; }
   .ib:hover { border-color: var(--accent); }
   .ib svg { width: 19px; height: 19px; }
   .ib[aria-expanded=true] { border-color: var(--accent); background: var(--accent-weak); }
 
-  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); position: relative; z-index: 3; }
-  header h1 { margin: 0; font-size: 17px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  header .meta { font-size: 12px; color: var(--muted); white-space: nowrap; }
-  .pop { position: absolute; top: 54px; right: 14px; border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--shadow); padding: 12px; z-index: 5; }
+  /* 滑出来的两块：平时藏在窗口外面，.show 时滑进来 */
+  #top { position: fixed; top: 0; left: 0; right: 0; z-index: 4; padding: 10px 14px 12px; display: grid; gap: 8px; border-bottom: 1px solid var(--line); box-shadow: var(--shadow);
+    transform: translateY(calc(-100% - 8px)); transition: transform .18s ease; }
+  #tabs { position: fixed; top: 0; bottom: 0; left: 0; width: 220px; z-index: 5; overflow-y: auto; padding: 12px 8px; display: flex; flex-direction: column; gap: 4px; border-right: 1px solid var(--line); box-shadow: var(--shadow);
+    transform: translateX(calc(-100% - 8px)); transition: transform .18s ease; }
+  #top.show, #tabs.show { transform: none; }
+  @media (prefers-reduced-motion: reduce) { #top, #tabs { transition: none; } }
+  /* 窗口边上细细一条，提示那里能拉出东西 */
+  .edge { position: fixed; z-index: 3; background: color-mix(in srgb, var(--accent) 45%, transparent); opacity: .5; pointer-events: none; transition: opacity .18s; }
+  .edge.top { top: 0; left: 30%; right: 30%; height: 3px; border-radius: 0 0 3px 3px; }
+  .edge.left { left: 0; top: 30%; bottom: 30%; width: 3px; border-radius: 0 3px 3px 0; }
+  .edge.gone { opacity: 0; }
+
+  .bar { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .bar h1 { margin: 0; font-size: 16px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar .meta { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .pop { position: absolute; top: calc(100% + 6px); right: 14px; border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--shadow); padding: 12px; z-index: 6; }
   #sceneMenu { right: 60px; display: grid; gap: 6px; min-width: 180px; }
   #sceneMenu button { justify-content: flex-start; }
-  #opts { width: min(440px, calc(100vw - 28px)); max-height: calc(100vh - 80px); overflow-y: auto; }
+  #opts { width: min(440px, calc(100vw - 28px)); max-height: calc(100vh - 160px); overflow-y: auto; }
   #opts h2 { font-size: 14px; margin: 0 0 8px; }
   #opts .grid { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; align-items: center; font-size: 13px; }
   .chips { display: flex; flex-wrap: wrap; gap: 10px; }
   .chips label { display: inline-flex; gap: 4px; align-items: center; }
   input.num { width: 64px; }
+  form { display: flex; gap: 8px; }
+  textarea { flex: 1; resize: none; height: 42px; line-height: 1.45; }
+  .acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 
-  #tabs { grid-row: 2 / 4; border-right: 1px solid var(--line); overflow-y: auto; padding: 10px 8px; display: flex; flex-direction: column; gap: 4px; }
   #tabs .new { justify-content: center; margin-bottom: 6px; }
   .tab { display: block; width: 100%; height: auto; text-align: left; padding: 7px 10px; border-radius: 8px; background: transparent; color: var(--ink); border: 1px solid transparent; white-space: normal; line-height: 1.35; }
   .tab:hover { background: color-mix(in srgb, var(--panel) 70%, transparent); }
@@ -38,36 +53,46 @@
   .tab small { color: var(--muted); font-size: 11.5px; }
   .tab .live { color: var(--accent); }
 
-  #log { overflow-y: auto; padding: 16px 22px 10px; display: flex; flex-direction: column; gap: 12px; }
-  .msg { display: flex; gap: 10px; align-items: flex-start; max-width: 78%; }
+  /* 对话放在中间 70% 宽的一栏里，左右各留 15%（她们站在两边）（决策 87） */
+  #log { position: fixed; inset: 0; z-index: 1; overflow-y: auto; padding: 22px 15% 56px; display: flex; flex-direction: column; gap: 12px; }
+  .msg { display: flex; gap: 10px; align-items: flex-start; max-width: 85%; }
   .msg.right { align-self: flex-end; flex-direction: row-reverse; }
   .msg.user { align-self: flex-end; flex-direction: row-reverse; }
   .av { width: 46px; height: 46px; border-radius: 50%; background: var(--panel) center 8% / 190% auto no-repeat; border: 2px solid var(--panel); box-shadow: 0 1px 4px rgba(60, 35, 15, .25); flex: none; }
   .msg.user .av { display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font-size: 14px; font-weight: 600; }
-  .who { font-size: 12px; color: var(--ink); opacity: .8; margin: 0 4px 3px; }
+  .who { font-size: 12px; color: var(--ink); margin: 0 4px 3px; text-shadow: 0 0 4px var(--panel), 0 0 2px var(--panel); }
   .msg.right .who, .msg.user .who { text-align: right; }
-  .bubble { position: relative; padding: 8px 12px; border-radius: 14px; border: 1px solid var(--line); white-space: pre-wrap; word-break: break-word; line-height: 1.55; box-shadow: 0 1px 3px rgba(60, 35, 15, .08); }
+  .bubble { position: relative; padding: 8px 12px; border-radius: 14px; border: 1px solid var(--line); white-space: pre-wrap; word-break: break-word; line-height: 1.55; box-shadow: 0 1px 3px rgba(60, 35, 15, .10); }
   .msg:not(.right):not(.user) .bubble { border-top-left-radius: 4px; }
   .msg.right .bubble { border-top-right-radius: 4px; }
   .msg.user .bubble { background: color-mix(in srgb, var(--me) 92%, transparent); border-color: transparent; border-top-right-radius: 4px; }
   .sys { align-self: center; max-width: 80%; text-align: center; font-size: 13px; border-radius: 10px; padding: 6px 12px; }
-  .note { align-self: center; color: var(--ink); font-size: 13px; text-align: center; line-height: 1.8; margin-top: 30px; padding: 12px 18px; border-radius: 12px; }
+  .note { align-self: center; color: var(--ink); font-size: 13px; text-align: center; line-height: 1.8; margin-top: 40px; padding: 12px 18px; border-radius: 12px; }
   .typing { color: var(--muted); font-size: 12px; align-self: center; padding: 2px 10px; border-radius: 8px; }
 
-  footer { grid-column: 2; border-top: 1px solid var(--line); padding: 8px 14px 12px; display: grid; gap: 8px; }
-  .acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  form { display: flex; gap: 8px; }
-  textarea { flex: 1; resize: none; height: 42px; line-height: 1.45; }
-  #err { color: var(--err); font-size: 12.5px; }
-  #status { color: var(--muted); font-size: 12.5px; }
+  /* 出错 / 正在画图的提示：浮在底部中间，一直看得见 */
+  #toast { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3; max-width: calc(100vw - 40px); display: grid; gap: 4px; text-align: center; }
+  #toast > div { border-radius: 10px; padding: 6px 12px; font-size: 12.5px; }
+  #err { color: var(--err); }
+  #status { color: var(--muted); }
   #err:empty, #status:empty { display: none; }
-  @media (max-width: 640px) { body { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr auto; } #tabs { grid-row: 2; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); } .tab { width: auto; min-width: 120px; } footer { grid-column: 1; } .msg { max-width: 92%; } }
+  @media (max-width: 640px) { .msg { max-width: 92%; } #log { padding: 16px 14px 56px; } }
 </style></head>
 <body>
-<header class="glass">
-  <h1 id="title">聊天室</h1><span class="meta" id="meta"></span>
-  <button class="ib" type="button" id="brush" aria-label="换场景图" data-tip="换场景图" aria-expanded="false"></button>
-  <button class="ib" type="button" id="gear" aria-label="聊天室设置" data-tip="聊天室设置" aria-expanded="false"></button>
+<div class="edge top" id="edgeTop"></div><div class="edge left" id="edgeLeft"></div>
+<div id="log" aria-live="polite"></div>
+<header id="top" class="glass">
+  <div class="bar">
+    <h1 id="title">聊天室</h1><span class="meta" id="meta"></span>
+    <button class="ib" type="button" id="brush" aria-label="换场景图" data-tip="换场景图" aria-expanded="false"></button>
+    <button class="ib" type="button" id="gear" aria-label="聊天室设置" data-tip="聊天室设置" aria-expanded="false"></button>
+  </div>
+  <form id="form"><textarea id="input" placeholder="抛一个话题，或者插一句话（Enter 发送，Shift+Enter 换行）" aria-label="说点什么"></textarea><button class="primary" id="send" type="submit">发送</button></form>
+  <div class="acts">
+    <button class="secondary" type="button" id="ask">让主持者出题</button>
+    <button class="quiet" type="button" id="pause">暂停</button>
+    <button class="quiet" type="button" id="end">让主持者收尾</button>
+  </div>
   <div class="pop glass" id="sceneMenu" hidden>
     <button class="secondary" type="button" id="pick">选一张图…</button>
     <button class="secondary" type="button" id="draw">让她画一张</button>
@@ -85,16 +110,7 @@
   </div>
 </header>
 <nav id="tabs" class="glass" aria-label="话题"></nav>
-<div id="log" aria-live="polite"></div>
-<footer class="glass">
-  <div id="err" role="alert"></div><div id="status" role="status"></div>
-  <form id="form"><textarea id="input" placeholder="抛一个话题，或者插一句话（Enter 发送，Shift+Enter 换行）" aria-label="说点什么"></textarea><button class="primary" id="send" type="submit">发送</button></form>
-  <div class="acts">
-    <button class="secondary" type="button" id="ask">让主持者出题</button>
-    <button class="quiet" type="button" id="pause">暂停</button>
-    <button class="quiet" type="button" id="end">让主持者收尾</button>
-  </div>
-</footer>
+<div id="toast"><div id="err" class="glass" role="alert"></div><div id="status" class="glass" role="status"></div></div>
 <script src="../../src/renderer/icons.js"></script>
 <script src="room-ui.js"></script>
 </body></html>
