@@ -13,7 +13,7 @@ check('带前缀、带后缀的名字也能认出来', P.costOf('openai/gpt-6.1-
 check('按前缀匹配：gemini-4-argon-high 用 gemini-4-argon 的价', P.costOf('gemini-4-argon-high', 1e6, 0, {}, Date.parse('2026-11-09')) === 2);
 check('计划中的调价按调用时间选', P.costOf('gemini-4-argon', 1e6, 0, {}, Date.parse('2026-12-02')) === 4);
 check('用户填的价优先', P.costOf('deepseek-flash', 1e6, 0, { 'deepseek-flash': [9, 9] }) === 9);
-check('不认识的模型返回 null', P.costOf('jev-1', 1000, 1000) === null);
+check('不认识的模型返回 null', P.costOf('mystery-1', 1000, 1000) === null);
 
 fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(path.join(DATA, 'plugin-data', 'usage-stats'), { recursive: true });
 fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ providers: [], models: { idle: { adapter: '', model: '' }, chat: { adapter: '', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: '', model: '' } } }));
@@ -22,7 +22,7 @@ const row = (model, input, output, extra = {}) => JSON.stringify({ t, pet: 'main
 fs.writeFileSync(path.join(DATA, 'plugin-data', 'usage-stats', `usage-${m}.jsonl`), [
   row('claude-opus-5-5', 100000, 20000),        // $0.4 + $0.4 = $0.8
   row('deepseek-v4.1-flash', 1000000, 0),       // $0.3
-  row('jev-1', 5000, 1000),                     // 没有单价
+  row('mystery-1', 5000, 1000),                     // 没有单价
 ].join('\n') + '\n');
 
 (async () => {
@@ -30,19 +30,23 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'usage-stats', `usage-${m}.jsonl
   app.process().stderr.on('data', x => fs.appendFileSync(path.join(OUT, 'app.log'), x));
   const pet = await app.firstWindow(); await sleep(4000);
   const S = await pet.evaluate(() => window.pet.plugin.call('usage-stats', 'summary', { period: 'today' }));
-  check('合计按美元算对了（$0.8 + $0.3，jev 没单价）', Math.abs(S.all.usd - 1.1) < 1e-9 && S.all.unpriced === 1);
+  check('合计按美元算对了（$0.8 + $0.3，mystery-1 没单价）', Math.abs(S.all.usd - 1.1) < 1e-9 && S.all.unpriced === 1);
   check('默认显示成人民币，带「+」表示有没算进去的', /^¥/.test(S.all.cost) && S.all.cost.endsWith('+'));
-  check('单价表里列出用到的模型，deepseek 按前缀找到价', S.priceRows.find(r => r.model === 'deepseek-v4.1-flash').price[0] === 0.3 && S.priceRows.find(r => r.model === 'jev-1').price === null);
+  check('单价表里列出用到的模型，deepseek 按前缀找到价', S.priceRows.find(r => r.model === 'deepseek-v4.1-flash').price[0] === 0.3 && S.priceRows.find(r => r.model === 'mystery-1').price === null);
   await pet.evaluate(() => window.pet.openSettings('usage-stats:usage')); await sleep(2500);
   const sw = app.windows().find(w => w.url().includes('settings.html'));
   await sw.setViewportSize({ width: 960, height: 1400 }).catch(() => {});
   await sleep(500);
   check('设置页显示 API 预估价', (await sw.textContent('body')).includes('API 预估价'));
-  await sw.fill('input[aria-label="jev-1 输入单价"]', '1'); await sw.fill('input[aria-label="jev-1 输出单价"]', '2');
-  await sw.press('input[aria-label="jev-1 输出单价"]', 'Tab'); await sleep(800);
+  await sw.fill('input[aria-label="mystery-1 输入单价"]', '1'); await sw.fill('input[aria-label="mystery-1 输出单价"]', '2');
+  await sw.press('input[aria-label="mystery-1 输出单价"]', 'Tab'); await sleep(800);
   const S2 = await pet.evaluate(() => window.pet.plugin.call('usage-stats', 'summary', { period: 'today' }));
   check('给没单价的模型填了价，马上算进去', S2.all.unpriced === 0 && Math.abs(S2.all.usd - (1.1 + (5000 * 1 + 1000 * 2) / 1e6)) < 1e-9);
-  check('填的价存进了设置', JSON.parse(fs.readFileSync(path.join(DATA, 'settings.json'), 'utf8')).prices['jev-1'].join() === '1,2');
+  check('填的价存进了设置', JSON.parse(fs.readFileSync(path.join(DATA, 'settings.json'), 'utf8')).prices['mystery-1'].join() === '1,2');
+  await sw.fill('#customModel', 'typesafe/jev-9'); await sw.fill('#customIn', '0.05'); await sw.fill('#customOut', '0');
+  await sw.click('text=添加'); await sleep(800);
+  check('自定义单价：任意模型名都能加', JSON.parse(fs.readFileSync(path.join(DATA, 'settings.json'), 'utf8')).prices['jev-9'].join() === '0.05,0');
+  check('自己加的单价列在表里，可以删除', (await sw.textContent('#priceTable')).includes('jev-9') && (await sw.textContent('#priceTable')).includes('删除'));
   await sw.selectOption('select[aria-label="币种"]', 'USD'); await sleep(800);
   const S3 = await pet.evaluate(() => window.pet.plugin.call('usage-stats', 'summary', { period: 'today' }));
   check('换成美元显示', S3.all.cost.startsWith('$'));

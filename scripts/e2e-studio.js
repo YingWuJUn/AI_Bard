@@ -37,6 +37,16 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSO
   await w.setViewportSize({ width: 1100, height: 820 }).catch(() => {});
   const state = () => w.evaluate(() => window.pet.plugin.call('studio', 'state'));
   const waitPhase = async (ph, n = 40) => { for (let i = 0; i < n; i++) { const s = await state(); if (s.run && ph.includes(s.run.phase)) return s; await sleep(1000); } return state(); };
+  // 调度者的模型和努力度：下拉选
+  await w.selectOption('#dModel', 'claude-sonnet-5-5'); await sleep(300);
+  await w.selectOption('#dEffort', 'high'); await sleep(300);
+  let st0 = await state();
+  check('调度者可以选模型和努力度', st0.cfg.dispatcher.model === 'claude-sonnet-5-5' && st0.cfg.dispatcher.effort === 'high');
+  await w.selectOption('#dModel', { label: '自己填…' }); await w.fill('#dModelCustom', 'claude-opus-4-8'); await w.locator('#dModelCustom').blur(); await sleep(300);
+  st0 = await state();
+  check('也可以自己填模型名', st0.cfg.dispatcher.model === 'claude-opus-4-8' && await w.isVisible('#dModelCustom'));
+  await w.screenshot({ path: path.join(OUT, 'studio-dispatcher.png') });
+  await w.selectOption('#dModel', ''); await w.selectOption('#dEffort', ''); await sleep(300);
   await w.fill('#req', '加一个 hello.txt'); await w.click('#plan');
   let s = await waitPhase(['review', 'error']);
   check('调度者拆好了任务（2 个，分给两个人）', s.run.phase === 'review' && s.run.tasks.length === 2 && s.run.tasks[0].assignee === 'main' && s.run.tasks[1].assignee === 'p1');

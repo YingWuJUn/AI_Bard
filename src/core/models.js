@@ -9,7 +9,8 @@ function parseJSON(text) {
   try { return JSON.parse(text); } catch {}
   const m = text && text.match(/\{[\s\S]*\}/);
   if (m) { try { return JSON.parse(m[0]); } catch {} }
-  throw new Error('模型没有返回有效的 JSON：' + String(text).slice(0, 200));
+  // 带上原文：有的地方（比如聊天室）模型直接回了一句话，也能拿来用
+  throw Object.assign(new Error('模型没有返回有效的 JSON：' + String(text).slice(0, 200)), { code: 'json', raw: String(text || '') });
 }
 
 // 每次调用模型后发出 'usage' 事件：{ t, role, provider, providerName, type, model, input, output, total, estimated }

@@ -10,8 +10,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(DATA, { recursive: true });
 // Windows 上不能直接执行 .js：用 node 跑，提示词从标准输入传
 const prov = { id: 'fake', type: 'command', name: '假模型', options: { command: process.execPath, args: `"${FAKE}"`, promptVia: 'stdin' } };
-fs.writeFileSync(DATA + '/settings.json', JSON.stringify({ providers: [prov], models: { idle: { adapter: 'fake', model: '' }, chat: { adapter: 'fake', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: '', model: '' } }, moderation: { politics: false, r18: false } }));
-fs.writeFileSync(DATA + '/profiles.json', JSON.stringify([{ id: 'p1', name: '大肥鱼', character: 'dafeiyu', models: {}, scale: null, x: null, y: null, created: Date.now() }]));
+const plain = { id: 'plain', type: 'command', name: '不按 JSON 回的假模型', options: { command: process.execPath, args: `"${FAKE}" --plain`, promptVia: 'stdin' } };
+fs.writeFileSync(DATA + '/settings.json', JSON.stringify({ providers: [prov, plain], models: { idle: { adapter: 'fake', model: '' }, chat: { adapter: 'fake', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: '', model: '' } }, moderation: { politics: false, r18: false } }));
+fs.writeFileSync(DATA + '/profiles.json', JSON.stringify([{ id: 'p1', name: '大肥鱼', character: 'dafeiyu', models: { idle: { adapter: 'plain', model: '' } }, scale: null, x: null, y: null, created: Date.now() }]));
 fs.mkdirSync(DATA + '/plugin-data/lifestyle', { recursive: true });
 fs.writeFileSync(DATA + '/plugin-data/lifestyle/config.json', JSON.stringify({ mode: 'family', nightQuiet: false, awaySeconds: 99999 }));
 fs.mkdirSync(DATA + '/plugin-data/multi-pet', { recursive: true });
@@ -32,7 +33,15 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ per
   const g = await wins(), rb = g.find(w => w.title === '聊天室').b, pb = g.filter(w => w.title !== '聊天室').map(w => w.b);
   console.log('凑过去之后', JSON.stringify(g));
   check('家庭组模式：桌宠凑到聊天室旁边', pb.every(b => b.x + b.width > rb.x - 260 && b.x < rb.x + rb.width + 260));
+  const wa = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea);
+  check('聊天室默认 1000×1000（屏幕放不下就贴满）', rb.width === Math.min(1000, wa.width) && (rb.height === 1000 || rb.height >= Math.min(1000, wa.height) - 60));
+  check('聊天室标题栏在屏幕里面', rb.y >= wa.y && rb.x >= wa.x);
   await room.fill('#input', '大肥鱼你想去哪？'); await room.click('#send');
+  let fishSaid = null;
+  for (let i = 0; i < 20 && !fishSaid; i++) { await sleep(1000); const st = await room.evaluate(() => window.pet.plugin.call('multi-pet', 'room.state')); fishSaid = st.topic && st.topic.messages.find(m => m.who === 'p1'); }
+  check('模型没按 JSON 回时，直接把那句话当发言（不报错）', fishSaid && fishSaid.text === '大白饭啊，这还用问，西瓜只能排饭后（）');
+  check('左右两边：气泡分在两侧', await room.evaluate(() => document.querySelectorAll('.msg.left').length > 0 && document.querySelectorAll('.msg.right').length > 0));
+  check('话题标签页在左边', await room.evaluate(() => document.querySelectorAll('#tabs .tab').length >= 1));
   for (let i = 0; i < 40; i++) { await sleep(1500); const st = await room.evaluate(() => window.pet.plugin.call('multi-pet', 'room.state')); if (st.topic && st.topic.ended) { console.log('结束时', st.topic.messages.length, '条，用量', JSON.stringify(st.topic.usage)); check('话题由主持者收尾并有总结', !!st.topic.summary); check('两个角色都发言了', new Set(st.topic.messages.filter(m => m.who !== 'user').map(m => m.who)).size === 2); break; } if (i === 39) { console.log('没结束', st.topic && st.topic.messages.length, st.lastError); check('话题结束', false); } }
   await sleep(800);
   await room.screenshot({ path: OUT + '/room-ended.png' });

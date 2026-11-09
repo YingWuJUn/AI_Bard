@@ -13,7 +13,7 @@ const DEFAULTS = {
   style: 'auto',                                  // auto：角色包有行走帧就走，没有就蹦跳；hop / walk 固定
   climb: true, dodge: true, nightQuiet: true, awaySeconds: 120,
   watch: {
-    enabled: false, apps: [], blacklist: BLACKLIST, cooldown: 10, perHour: 6, speak: true, who: 'main', allowDisk: false,
+    enabled: false, apps: [], blacklist: BLACKLIST, cooldown: 10, perHour: 6, speak: true, exclude: [], allowDisk: false,  // exclude：不让看的角色 id（默认所有角色都能看）
     model: { mode: 'idle', adapter: '', model: '' },  // idle 待机模型 / chat 语言模型 / custom 自己选
   },
 };
@@ -161,7 +161,7 @@ module.exports = function activate(api) {
   api.on('dragged', ({ pet }) => { const s = st(pet); s.lastDrag = Date.now(); s.perch = null; markPerch(pet, false); });
   // ---------- 模式：家庭组时聊天室开着就凑到窗口旁边 ----------
   const roomWin = { bounds: null };
-  async function gatherAt(bounds, label) {
+  async function gatherAt(bounds, label, { sides = false } = {}) {
     const list = api.pets.list().filter(p => p.alive && p.visible && !cfg.paused[p.id]);
     if (!list.length || !bounds) return;
     const wa = api.desktop.workAreaAt(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
@@ -170,10 +170,10 @@ module.exports = function activate(api) {
       const s = st(pet.id); s.perch = null; markPerch(pet.id, false); s.gathered = label;
       const floorY = wa.y + wa.height - b.height, minX = wa.x, maxX = wa.x + wa.width - b.width;
       let x;
-      if (bounds.y + bounds.height <= floorY + 20) {  // 窗口下面有地方：在窗口下面排开
+      if (!sides && bounds.y + bounds.height <= floorY + 20) {  // 窗口下面有地方：在窗口下面排开
         const span = Math.max(0, bounds.width - b.width), step = list.length > 1 ? span / (list.length - 1) : span / 2;
         x = bounds.x + (list.length > 1 ? i * step : step);
-      } else {  // 窗口挡到地面了：左右两边站
+      } else {  // 聊天室、或者窗口挡到地面了：左右两边站
         const left = i % 2 === 0, k = Math.floor(i / 2);
         x = left ? bounds.x - b.width * (0.8 + k * 0.7) : bounds.x + bounds.width - b.width * 0.2 + k * b.width * 0.7;
       }
@@ -193,7 +193,7 @@ module.exports = function activate(api) {
     if (event === 'close') { w.bounds = null; release(place.label); return; }
     w.bounds = bounds;
     if (cfg.mode !== mode) return;
-    clearTimeout(w.t); w.t = setTimeout(() => gatherAt(w.bounds, place.label).catch(e => api.log('凑过去失败', e.message)), event === 'moved' ? 800 : 300);
+    clearTimeout(w.t); w.t = setTimeout(() => gatherAt(w.bounds, place.label, { sides: mode === 'family' }).catch(e => api.log('凑过去失败', e.message)), event === 'moved' ? 800 : 300);
   });
 
   api.on('peer-talk', ({ state, pets }) => { for (const id of pets || []) state === 'start' ? talking.add(id) : talking.delete(id); });
@@ -223,7 +223,13 @@ module.exports = function activate(api) {
   const blocked = title => W().blacklist.some(k => k && lc(title).includes(lc(k)));
   // 现在还允许看这个窗口吗：自动观察要开关开着；白名单、黑名单随时生效（等模型的时候用户可能刚改了设置）
   const allowed = (f, force) => (force || W().enabled) && W().apps.some(a => lc(a) === lc(f.process)) && !blocked(f.title);
-  const watcher = () => { const all = api.pets.list(); return all.find(p => p.id === W().who && p.alive) || all.find(p => p.isMain); };
+  // 谁来看：所有角色都能看（除了你排除的），轮流来，挑最久没看过的那个；free 为 true 时只挑现在有空的
+  const lastLook = new Map();
+  const watcher = ({ free = false } = {}) => {
+    const ex = new Set(W().exclude || []);
+    const ok = api.pets.list().filter(p => p.alive && !ex.has(p.id) && (!free || (p.visible && !p.busy && !p.chatOpen && p.state !== 'sleep')));
+    return ok.sort((a, b) => (lastLook.get(a.id) || 0) - (lastLook.get(b.id) || 0))[0] || null;
+  };
   const useOf = pet => {
     const m = W().model;
     if (m.mode === 'chat') return pet.models.cfg('chat');
@@ -277,7 +283,8 @@ module.exports = function activate(api) {
     if (now - lastJudge < 60e3 || api.idleTime() > 60) return;
     while (looks.length && now - looks[0] > 3600e3) looks.shift();
     if (looks.length >= w.perHour || (looks.length && now - looks.at(-1) < w.cooldown * 60e3)) return;
-    const pet = watcher(); if (!pet || !pet.visible || pet.busy || pet.chatOpen || pet.state === 'sleep') return;
+    const pet = watcher({ free: true }); if (!pet) return;
+    lastLook.set(pet.id, now);
     looked.add(key); if (looked.size > 300) looked.clear();
     look(f, pet).then(r => api.log('看应用', r.text));
   }, 5000);
@@ -308,6 +315,8 @@ module.exports = function activate(api) {
   api.handle('lookNow', async () => {
     await new Promise(r => setTimeout(r, 3000));
     const f = api.desktop.foreground(), pet = watcher();
+    if (!pet) return { ok: false, text: '所有角色都被设成不能看了' };
+    lastLook.set(pet.id, Date.now());
     if (!f || f.own) return { ok: false, text: '3 秒后的当前窗口是桌宠自己的窗口，没看' };
     if (!W().apps.some(a => lc(a) === lc(f.process))) return { ok: false, text: `「${f.process}」不在白名单里，没看` };
     if (blocked(f.title)) return { ok: false, text: '窗口标题里有黑名单词，没看' };

@@ -60,7 +60,11 @@
   <section><h2>调度者</h2>
     <div class="card">
       <select id="dispatcher" aria-label="调度者"></select>
-      <input id="dModel" placeholder="模型（留空用它的默认）" aria-label="调度者用的模型">
+      <label class="small" for="dModel">模型</label>
+      <select id="dModel"></select>
+      <input id="dModelCustom" placeholder="模型名" aria-label="调度者用的模型（自己填）" hidden>
+      <label class="small" for="dEffort" id="dEffortLabel">努力度</label>
+      <select id="dEffort"></select>
       <div class="muted" id="dNote"></div>
     </div>
   </section>

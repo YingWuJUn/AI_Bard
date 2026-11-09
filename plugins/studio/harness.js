@@ -1,6 +1,6 @@
 // 工作室用的 harness：Claude Code、Codex、反重力（agy）、DeepSeek Harness（dsh）。
 // 我们只负责"调用"：在项目文件夹里启动它们，记忆（CLAUDE.md / AGENTS.md / GEMINI.md）和工具都用它们自己的。
-// 参数模板可以在工作室设置里改（{prompt}、{model} 会被替换；模型为空时 {model} 和它前面的开关一起去掉）。
+// 参数模板可以在工作室设置里改（{prompt}、{model}、{effort} 会被替换；模型或努力度为空时，它和前面的开关一起去掉）。
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -10,31 +10,36 @@ const { spawn } = require('child_process');
 const HARNESSES = {
   claude: {
     name: 'Claude Code', command: 'claude', site: 'docs.claude.com/claude-code',
-    args: { plan: '-p {prompt} --output-format json --permission-mode plan --model {model}', edit: '-p {prompt} --output-format json --permission-mode acceptEdits --model {model}', auto: '-p {prompt} --output-format json --permission-mode bypassPermissions --model {model}' },
+    args: { plan: '-p {prompt} --output-format json --permission-mode plan --model {model} --effort {effort}', edit: '-p {prompt} --output-format json --permission-mode acceptEdits --model {model} --effort {effort}', auto: '-p {prompt} --output-format json --permission-mode bypassPermissions --model {model} --effort {effort}' },
     memory: 'CLAUDE.md', verified: true, priceModel: 'claude-opus-5-5',
+    models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-1'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   },
   codex: {
     name: 'Codex', command: 'codex', site: 'github.com/openai/codex',
-    args: { plan: 'exec --json --skip-git-repo-check --sandbox read-only --model {model} {prompt}', edit: 'exec --json --skip-git-repo-check --sandbox workspace-write --model {model} {prompt}', auto: 'exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --model {model} {prompt}' },
+    args: { plan: 'exec --json --skip-git-repo-check --sandbox read-only --model {model} -c model_reasoning_effort={effort} {prompt}', edit: 'exec --json --skip-git-repo-check --sandbox workspace-write --model {model} -c model_reasoning_effort={effort} {prompt}', auto: 'exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --model {model} -c model_reasoning_effort={effort} {prompt}' },
     memory: 'AGENTS.md', verified: true, priceModel: 'gpt-6.1-sol',
+    models: ['gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6-astra'], efforts: ['low', 'medium', 'high', 'xhigh'],
   },
   agy: {
     name: '反重力（Antigravity）', command: 'agy', site: 'antigravity.google',
     args: { plan: '--mode plan --model {model} -p {prompt}', edit: '--mode agent --model {model} -p {prompt}', auto: '--mode agent --model {model} -p {prompt}' },
+    models: ['gemini-4-argon-high', 'gemini-4-argon-medium', 'gemini-4-argon-low', 'gemini-3.8-flash', 'claude-opus-5-5'], efforts: [],   // 努力度写在模型名里（-high / -medium / -low）
     memory: 'GEMINI.md', verified: false, priceModel: 'gemini-4-argon',   // 只确认过 --mode plan -p；改文件那一档的参数没在真机上试过
   },
   dsh: {
     name: 'DeepSeek Harness', command: 'dsh', site: 'github.com/deepseek-ai/deepseek-harness',
     args: { plan: '--profile headless {prompt}', edit: '--profile headless {prompt}', auto: '--profile headless {prompt}' },
+    models: [], efforts: [],   // 模型和努力度都按 dsh 自己的设置
     memory: 'AGENTS.md', verified: false, priceModel: 'deepseek-flash',   // 没有命令行开关选权限，按它自己的设置（默认 workspace-write）
   },
 };
 
 function splitArgs(s) { return (s || '').match(/"[^"]*"|\S+/g)?.map(a => a.replace(/^"|"$/g, '')) || []; }
-function buildArgs(template, prompt, model) {
-  const out = [];
+function buildArgs(template, prompt, model, effort = '') {
+  const out = [], vals = { model, effort };
   for (const t of splitArgs(template)) {
-    if (t.includes('{model}')) { if (!model) { if (out.length && out.at(-1).startsWith('-')) out.pop(); continue; } out.push(t.replace('{model}', model)); continue; }
+    const k = ['model', 'effort'].find(k => t.includes(`{${k}}`));
+    if (k) { if (!vals[k]) { if (out.length && out.at(-1).startsWith('-')) out.pop(); continue; } out.push(t.replace(`{${k}}`, vals[k])); continue; }
     out.push(t === '{prompt}' ? prompt : t);
   }
   return out;
@@ -81,12 +86,12 @@ function parseOutput(id, out) {
 }
 
 // 在 cwd 里跑一次。返回 { ok, text, usage, costUsd, denials, error, ms }；可以用 signal 中途停
-function run(id, { prompt, model, permission = 'edit', cwd, overrides = {}, signal, onLine }) {
+function run(id, { prompt, model, effort, permission = 'edit', cwd, overrides = {}, signal, onLine }) {
   const h = HARNESSES[id]; if (!h) return Promise.reject(new Error('不认识的 harness：' + id));
   const o = overrides[id] || {};
   const cmd = o.command || h.command, file = which(cmd);
   if (!file) return Promise.reject(new Error(`没找到 ${h.name}（命令 ${cmd}）。先装好、登录好，或者在工作室设置里填完整路径`));
-  const args = buildArgs((o.args && o.args[permission]) || h.args[permission], prompt, model || o.model || '');
+  const args = buildArgs((o.args && o.args[permission]) || h.args[permission], prompt, model || o.model || '', effort || '');
   return new Promise((resolve, reject) => {
     const t0 = Date.now();
     let bin = file, argv = args, shell = false;
@@ -110,6 +115,6 @@ function run(id, { prompt, model, permission = 'edit', cwd, overrides = {}, sign
   });
 }
 
-const detect = overrides => Object.fromEntries(Object.entries(HARNESSES).map(([id, h]) => [id, { name: h.name, found: !!which((overrides[id] || {}).command || h.command), verified: h.verified, memory: h.memory }]));
+const detect = overrides => Object.fromEntries(Object.entries(HARNESSES).map(([id, h]) => [id, { name: h.name, found: !!which((overrides[id] || {}).command || h.command), verified: h.verified, memory: h.memory, models: h.models || [], efforts: h.efforts || [] }]));
 
 module.exports = { HARNESSES, run, detect, which, parseOutput, buildArgs, home: os.homedir };

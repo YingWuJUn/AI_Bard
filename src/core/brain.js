@@ -296,7 +296,14 @@ Brain.prototype.roomTalk = async function ({ topic, participants = [], transcrip
     `点名只能点参加者：${participants.join('、')}。现有表情：${this.characters.moodNames().join('、')}。`;
   const lines = transcript.slice(-24).map(t => (t.me ? `（你）${me}：${t.text}` : `${t.name}：${t.text}`)).join('\n');
   const messages = [{ role: 'user', content: (lines ? `聊天室里最近的发言：\n${lines}\n\n` : '') + `轮到你（${me}）说了。` }];
-  const r = await this.models.llm(role, { system, messages, schema: ROOM_SCHEMA });
+  let r;
+  try { r = await this.models.llm(role, { system, messages, schema: ROOM_SCHEMA }); }
+  catch (e) {
+    // 有的模型（比如经 Command Code 接的 DeepSeek）不按 JSON 回，直接说了一句话：把这句话当发言用，别报错
+    if (e.code !== 'json') throw e;
+    const said = e.raw.replace(/```[\s\S]*?```/g, '').split('\n').map(x => x.trim()).filter(Boolean)[0] || '';
+    r = { say: said.replace(new RegExp(`^(（你）)?${me.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[:：]\\s*`), '').replace(/^["“]|["”]$/g, '').slice(0, 120) };
+  }
   const say = String(r.say || '').trim();
   if (!say || !(await this.moderate([say]))) return null;
   return {

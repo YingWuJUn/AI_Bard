@@ -9,6 +9,8 @@ process.stdin.on('end', () => {
     const mustEnd = s.includes('必须收尾'), canEnd = s.includes('可以收尾'), open = s.includes('先开个场') || s.includes('自己出一个');
     const lines = ['我觉得周末去公园野餐挺好的，带上三明治！', '可是天气预报说周六要下雨诶', '那就周日去嘛，顺便放风筝', '我负责做饭团，鹦鹉负责搬垫子', '野餐垫要大一点，不然坐不下', '要不要带上桌游？', '好主意，我想玩谁是卧底', '那就这么定了，周日上午十点出发'];
     const end = mustEnd || (canEnd && n > 9);
+    // --plain：模仿不按 JSON 回、直接说一句话的模型（比如经 Command Code 接的 DeepSeek）
+    if (process.argv.includes('--plain')) { console.log(`${me}：大白饭啊，这还用问，西瓜只能排饭后（）`); return; }
     console.log(JSON.stringify({
       say: open ? `大家好，我是${me}。今天聊聊周末去哪玩吧！` : end ? '那今天就聊到这里，周日公园见！' : lines[n % lines.length],
       mood: '', end, summary: end ? '大家决定周日上午去公园野餐、放风筝、玩桌游。' : '', topic: open && s.includes('自己出一个') ? '周末去哪玩' : '', next: '',

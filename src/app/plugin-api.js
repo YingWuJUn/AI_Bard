@@ -156,7 +156,9 @@ function makePluginApi(p, mgr) {
       let w = pluginWins.get(key);
       if (w && !w.isDestroyed()) { w.show(); w.focus(); }
       else {
+        // 屏幕放不下就缩到工作区大小，标题栏不能跑到屏幕外面
         const wa = screen.getPrimaryDisplay().workArea;
+        width = Math.min(width, wa.width); height = Math.min(height, wa.height); minWidth = Math.min(minWidth, width); minHeight = Math.min(minHeight, height);
         w = new BrowserWindow({ width, height, minWidth, minHeight, x: wa.x + Math.round((wa.width - width) / 2), y: wa.y + Math.round((wa.height - height) / 3), title: title || p.name, backgroundColor: '#fbf6ef', autoHideMenuBar: true, icon: ctx.icon(),
           webPreferences: ctx.preload() });
         pluginWins.set(key, w);
