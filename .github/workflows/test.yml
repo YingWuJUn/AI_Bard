@@ -1,0 +1,42 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 装依赖
+        run: npm install --no-audit --no-fund && npm i --no-save --no-audit --no-fund playwright-core
+      - name: 读窗口（原生调用）
+        run: ELECTRON_RUN_AS_NODE=1 "$(node -p "require('electron')")" scripts/ci-desktop.js
+      - name: 读窗口（开一个窗口看能不能读到）
+        run: '"$(node -p "require(''electron'')")" scripts/ci-desktop-window.js'
+      - name: 两个桌宠互相同步
+        run: node scripts/e2e-sync.js "$GITHUB_WORKSPACE/e2e-out"
+      - name: 聊天室（假模型跑完一个话题）
+        if: always()
+        run: node scripts/e2e-room.js "$GITHUB_WORKSPACE/e2e-out/room"
+      - name: 工作室（假调度者跑完一轮）
+        if: always()
+        run: node scripts/e2e-studio.js "$GITHUB_WORKSPACE/e2e-out/studio"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-${{ matrix.os }}
+          path: e2e-out
+          retention-days: 7
