@@ -1,6 +1,29 @@
 // 命令行工具适配器：Claude Code、Gemini CLI、opencode、Command Code，以及完全自定义的命令。
 // args 用空格分隔，{prompt} 和 {model} 会被替换；模型为空时，{model} 和它前面的开关一起去掉。
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { run, which } = require('../proc');
+
+const IMG_RE = /\.(png|jpe?g|webp)$/i;
+// 找 dirs 里（往下 depth 层）比 since 新的图片，最新的在前
+function newImages(dirs, since, depth = 1) {
+  const out = [];
+  const walk = (d, n) => { let es = []; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of es) { const p = path.join(d, e.name);
+      if (e.isDirectory()) { if (n > 0 && !e.name.startsWith('.')) walk(p, n - 1); }
+      else if (IMG_RE.test(e.name)) { try { const t = fs.statSync(p).mtimeMs; if (t >= since) out.push({ p, t }); } catch {} } } };
+  for (const d of dirs) walk(d, depth);
+  return out.sort((a, b) => b.t - a.t).map(x => x.p);
+}
+// 存成 PNG（模型可能给 jpg / webp）
+function saveAsPng(src, outPath) {
+  if (/\.png$/i.test(src)) { fs.copyFileSync(src, outPath); return outPath; }
+  const { nativeImage } = require('electron');
+  const img = nativeImage.createFromPath(src); if (img.isEmpty()) throw new Error('生成的图片读不出来');
+  fs.writeFileSync(outPath, img.toPNG()); return outPath;
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function splitArgs(s) { return (s || '').match(/"[^"]*"|\S+/g)?.map(a => a.replace(/^"|"$/g, '')) || []; }
 
@@ -17,9 +40,10 @@ function buildArgs(template, prompt, model, promptVia) {
 const CMD_TIP = '终端里启动这个工具时敲的名字。一般不用改；装在别处时可以填完整路径，比如 C:\\tools\\claude.exe。';
 const ARGS_TIP = '启动时跟在命令后面的参数，用空格隔开。\n{prompt} 会换成发给模型的话，{model} 会换成「模型」页选的模型名。\n一般不用改。';
 
-function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', models = [], env }) {
+function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', models = [], env, imageModels, generateImage }) {
   return {
-    id, name, description, setup, group: '命令行工具（用账号登录）', kinds: ['llm'], models,
+    id, name, description, setup, group: '命令行工具（用账号登录）', kinds: generateImage ? ['llm', 'image'] : ['llm'], models,
+    ...(generateImage ? { imageModels, generateImage } : {}),
     fields: [{ key: 'command', label: '命令', default: command, tip: CMD_TIP }, { key: 'args', label: '参数', default: args, tip: ARGS_TIP }],
     available: o => !!which(o.command || command),
     async chat({ system, messages, schema, model, options: o }) {
@@ -39,11 +63,46 @@ const presets = [
     setup: ['安装：终端运行 npm install -g @google/gemini-cli', '免费的个人 Google 账号登录已经停用（会报 IneligibleTierError / free-tier）。去 aistudio.google.com 创建 API key，存成环境变量 GEMINI_API_KEY，它会自动使用', '其实有了 key，直接添加"Gemini API"连接更简单，效果一样；想用 Gemini 4 Argon 请改用「反重力（Antigravity）」连接', '回到这里点"测试连接"'],
     // 2026-11-09 按 gemini-cli 仓库 packages/core/src/config/models.ts 核对；auto / pro / flash / flash-lite 是它自己的别名
     command: 'gemini', args: '-m {model} -p {prompt}', models: ['auto', 'pro', 'flash', 'flash-lite', 'gemini-3.1-pro-preview', 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-pro'],
-    env: { GEMINI_CLI_TRUST_WORKSPACE: 'true' } }),   // 不然非交互运行会报 "not running in a trusted directory"
+    env: { GEMINI_CLI_TRUST_WORKSPACE: 'true' },   // 不然非交互运行会报 "not running in a trusted directory"
+    // 画图靠官方的 nanobanana 扩展（gemini extensions install https://github.com/gemini-cli-extensions/nanobanana），要 NANOBANANA_API_KEY 或 GEMINI_API_KEY。
+    // 模型通过 NANOBANANA_MODEL 传。还没在真机上试过。
+    imageModels: ['gemini-3.1-flash-image-preview', 'gemini-3-pro-image-preview'],
+    async generateImage({ prompt, refImages = [], outPath, model, options: o = {}, workDir }) {
+      fs.mkdirSync(workDir, { recursive: true });
+      const since = Date.now() - 1000;
+      const text = `Use the nanobanana extension to ${refImages.length ? `edit the reference image ${refImages.map(r => JSON.stringify(r)).join(', ')} (keep the exact same character: face, hair, outfit, colors and art style) into` : 'generate'} ONE image: ${prompt}\nDo not do anything else.`;
+      const env = { GEMINI_CLI_TRUST_WORKSPACE: 'true', ...(model && /image/i.test(model) ? { NANOBANANA_MODEL: model } : {}) };
+      const r = await run(o.command || 'gemini', ['--yolo', ...(refImages.length ? ['--include-directories', path.dirname(refImages[0])] : []), '-p', text], { cwd: workDir, timeout: 400000, env });
+      const img = newImages([workDir], since, 2)[0];
+      if (!img) throw new Error('Gemini CLI 没有生成图片（需要先装 nanobanana 扩展）' + (r.err ? '：' + String(r.err).trim().split('\n').slice(-3).join(' ') : ''));
+      saveAsPng(img, outPath); try { fs.rmSync(img, { force: true }); } catch {}
+      return outPath;
+    } }),
   makeCli({ id: 'cli-agy', name: '反重力（Antigravity）', description: 'Google 的反重力命令行 agy，用 Google 账号（含免费和 Google One）登录，不需要 API key。能用 Gemini 4 Argon。',
     setup: ['安装反重力（antigravity.google），装好后命令行工具是 agy（Windows 在 %LOCALAPPDATA%\\agy\\bin，会自动找到）', '登录：终端运行 agy，按提示用 Google 账号登录', '终端运行 agy models 可以看你的账号能用哪些模型', '回到这里点"测试连接"'],
     // --mode plan 只回答、不改文件
-    command: 'agy', args: '--mode plan --model {model} -p {prompt}', models: ['gemini-4-argon-high', 'gemini-4-argon-medium', 'gemini-4-argon-low', 'gemini-3.8-flash'] }),
+    command: 'agy', args: '--mode plan --model {model} -p {prompt}', models: ['gemini-4-argon-high', 'gemini-4-argon-medium', 'gemini-4-argon-low', 'gemini-3.8-flash'],
+    // 画图：agy 自带 generate_image 工具（交给 image-generator 子代理）。图存在 ~/.gemini/antigravity-cli/brain/<对话 id>/ 里，
+    // 从 stream-json 里拿对话 id 去那里取。--mode auto --sandbox：不用确认、终端受限；提示词里让它别跑命令。2026-11-09 在 Windows 上试画成功。
+    // 「模型」选的是调度画图的模型（画图本身由反重力决定用哪个），用便宜快的就行。
+    imageModels: ['gemini-3.8-flash', 'gemini-4-argon-low'],
+    async generateImage({ prompt, refImages = [], outPath, model, options: o = {}, workDir }) {
+      fs.mkdirSync(workDir, { recursive: true });
+      const since = Date.now() - 1000;
+      const text = `Use your image generation tool to create exactly ONE image. ${refImages.length ? `Use the image file ${refImages.map(r => JSON.stringify(r)).join(', ')} as the exact character reference: same face, hair, outfit, colors and art style. ` : ''}${prompt}\nDo not run any commands and do not copy or move files. Wait until the image has been generated, then reply with its full file path.`;
+      const args = ['--mode', 'auto', '--sandbox', '--output-format', 'stream-json'];
+      if (model) args.push('--model', model);
+      for (const r of refImages) args.push('--add-dir', path.dirname(r));
+      args.push('-p', text);
+      const r = await run(o.command || 'agy', args, { cwd: workDir, timeout: 400000 });
+      const ids = [...new Set([...String(r.out || '').matchAll(/"conversation_id":"([0-9a-f-]{36})"/g)].map(m => m[1]))];
+      const brain = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain');
+      const dirs = [...ids.map(id => path.join(brain, id)), workDir];
+      let img = null;
+      for (let i = 0; i < 60 && !img; i++) { img = newImages(dirs, since)[0]; if (!img) await sleep(3000); }   // 子代理可能比主对话晚一点写完
+      if (!img) throw new Error('反重力没有生成图片' + (/denied|permission/i.test(r.out || '') ? '（被权限拦下了）' : ''));
+      return saveAsPng(img, outPath);
+    } }),
 ];
 const custom = {
   ...makeCli({ id: 'command', name: '自定义命令', description: '接任何"给它一段话、它打印回答"的命令行工具。',

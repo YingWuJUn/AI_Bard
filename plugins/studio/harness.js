@@ -22,7 +22,7 @@ const HARNESSES = {
   },
   agy: {
     name: '反重力（Antigravity）', command: 'agy', site: 'antigravity.google',
-    args: { plan: '--mode plan --model {model} -p {prompt}', edit: '--mode agent --model {model} -p {prompt}', auto: '--mode agent --model {model} -p {prompt}' },
+    args: { plan: '--mode plan --model {model} -p {prompt}', edit: '--mode accept-edits --model {model} -p {prompt}', auto: '--mode auto --dangerously-skip-permissions --model {model} -p {prompt}' },   // agy --help 的 --mode 只有 accept-edits / auto / plan
     models: ['gemini-4-argon-high', 'gemini-4-argon-medium', 'gemini-4-argon-low', 'gemini-3.8-flash', 'claude-opus-5-5'], efforts: [],   // 努力度写在模型名里（-high / -medium / -low）
     memory: 'GEMINI.md', verified: false, priceModel: 'gemini-4-argon',   // 只确认过 --mode plan -p；改文件那一档的参数没在真机上试过
   },

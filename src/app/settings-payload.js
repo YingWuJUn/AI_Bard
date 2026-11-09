@@ -22,7 +22,7 @@ function settingsPayload(pet) {
   const rankOf = p => { const a = adapters.get(p.type); return a ? adapters.groupRank(a.group) : 99; };
   const providers = [...(settings.get('providers') || [])].sort((x, y) => rankOf(x) - rankOf(y)).map(p => {
     const a = adapters.get(p.type), o = a ? { ...adapters.defaults(a), ...p.options } : {};
-    return { ...p, typeName: a ? a.name : p.type + '（类型已不存在）', kinds: a ? a.kinds : [], vision: !!(a && a.vision), visionViaFile: !!(a && a.visionViaFile), models: a ? (a.modelsFor ? a.modelsFor(o) : a.models) : [],
+    return { ...p, typeName: a ? a.name : p.type + '（类型已不存在）', kinds: a ? a.kinds : [], vision: !!(a && a.vision), visionViaFile: !!(a && a.visionViaFile), models: a ? (a.modelsFor ? a.modelsFor(o) : a.models) : [], imageModels: a ? (a.imageModelsFor ? a.imageModelsFor(o) : a.imageModels || []) : [],
       available: a ? avail(a, o) : false, envMissing: a ? (a.fields || []).filter(f => f.env && o[f.key] && !getEnv(o[f.key], o.keyScope)).map(f => o[f.key]) : [] };
   });
   return {
