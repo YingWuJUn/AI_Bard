@@ -83,7 +83,9 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
       field('每小时最多', [h('input', { type: 'number', class: 'num', min: 1, value: W.perHour, 'aria-label': '每小时最多看几次', onchange: e => setW({ perHour: Math.max(1, Number(e.target.value) || 6) }) }), h('span', { class: 'muted' }, `次（这一小时已看 ${S.looksHour} 次）`)]),
       field('看图模型', modelRow, null, '默认用待机模型（没设待机模型时用语言模型）。也可以单独选一个连接，比如便宜的视觉模型。'),
       visionWarn,
-      field('谁来看', sel(S.pets.map(p => [p.id, p.name]), W.who, e => setW({ who: e.target.value }), '谁来看')),
+      field('谁能看', h('div', { class: 'controls', id: 'watchWho' }, S.pets.map(p => check(!(W.exclude || []).includes(p.id), p.name, e => {
+        const ex = new Set(W.exclude || []); if (e.target.checked) ex.delete(p.id); else ex.add(p.id); setW({ exclude: [...ex] });
+      }))), '默认所有角色都能看，轮流来（挑最久没看过、现在有空的那个），各自用自己的看图模型。取消勾选的角色不会看。'),
       check(W.speak, '看完说一句反应（她觉得不该打扰时会不说）', e => setW({ speak: e.target.checked })),
       h('div', { class: 'controls', style: 'margin-top:10px' }, btn('secondary', '3 秒后看一眼当前窗口', async e => {
         const b = e.currentTarget; b.disabled = true; out.textContent = '3 秒内切到要看的窗口…';

@@ -22,15 +22,17 @@ async function t8() {
 }
 
 // 生活方式插件：假的 api 和桌宠，按真代码跑
-function lifestyle({ judge, capture, title = '好看的视频' }) {
+function lifestyle({ judge, capture, title = '好看的视频', more = 0 }) {
   const dataDir = path.join(ROOT, 'life-' + Math.random().toString(36).slice(2)); fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({ level: '不动', watch: { enabled: true, apps: ['player.exe'], speak: false } }));
   const handlers = {}, observed = [];
   const win = { hwnd: 7, title, process: 'player.exe', rect: { x: 0, y: 0, width: 800, height: 600 } };
   const pet = { id: 'main', name: '小克', isMain: true, alive: true, visible: true, busy: false, chatOpen: false, state: 'idle', say() {}, setPos() {}, bounds: () => ({ x: 0, y: 0, width: 100, height: 100 }),
     models: { isSet: () => true, judge }, observe: async o => { observed.push(o); return { observation: '看了', say: '' }; } };
+  const extra = Array.from({ length: more }, (_, i) => ({ ...pet, id: 'p' + (i + 1), name: '角色' + (i + 1), isMain: false, observe: async o => { observed.push({ ...o, by: 'p' + (i + 1) }); return { observation: '看了', say: '' }; } }));
+  pet.observe = async o => { observed.push({ ...o, by: 'main' }); return { observation: '看了', say: '' }; };
   const api = { dataDir, log() {}, on() {}, emit() {}, handle: (k, f) => { handlers[k] = f; }, addMenuItem() {}, addSettingsPage() {}, refreshSettings() {}, idleTime: () => 0,
-    pets: { list: () => [pet], get: () => pet }, window: () => ({ bounds: () => null, isOpen: () => false }),
+    pets: { list: () => [pet, ...extra], get: id => [pet, ...extra].find(p => p.id === id) || null }, window: () => ({ bounds: () => null, isOpen: () => false }),
     desktop: { available: () => true, foreground: () => ({ ...win }), windowInfo: () => win, workAreaAt: () => ({ x: 0, y: 0, width: 1920, height: 1080 }), cursor: () => ({ x: 0, y: 0 }), capture } };
   require('../plugins/lifestyle/index.js')(api);
   return { handlers, observed, win };
@@ -50,6 +52,19 @@ async function t3() {
   const L2 = lifestyle({ judge: async () => ({ look: 1 }), capture: async () => ({ mime: 'image/jpeg', data: 'AAAA' }) });
   const r2 = await L2.handlers.lookNow();
   check('#3 对照：设置没变时照常看', L2.observed.length === 1 && r2.ok === true);
+}
+
+async function tWho() {
+  // 看应用：所有角色轮流看；排除的角色不看
+  const L = lifestyle({ judge: async () => ({ look: 1 }), capture: async () => ({ mime: 'image/jpeg', data: 'AAAA' }), more: 1 });
+  await L.handlers.lookNow(); await L.handlers.lookNow();
+  check('看应用：两个角色轮流看', L.observed.map(o => o.by).sort().join() === 'main,p1');
+  L.handlers.setConfig({ watch: { exclude: ['main'] } });
+  await L.handlers.lookNow();
+  check('看应用：排除的角色不看', L.observed.at(-1).by === 'p1');
+  L.handlers.setConfig({ watch: { exclude: ['main', 'p1'] } });
+  const r = await L.handlers.lookNow();
+  check('看应用：都排除了就不看', r.ok === false && L.observed.length === 3);
 }
 
 async function t13() {
@@ -113,7 +128,7 @@ async function t4() {
 }
 
 (async () => {
-  await t8(); await t3(); await t13(); await t15();
+  await t8(); await t3(); await tWho(); await t13(); await t15();
   if (process.platform !== 'win32') await t4(); else console.log('跳过 #4（Windows 上假 codex 要另写）');
   fs.rmSync(ROOT, { recursive: true, force: true });
   console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);
