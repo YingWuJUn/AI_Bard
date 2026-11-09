@@ -128,6 +128,15 @@ async function t4() {
 }
 
 (async () => {
+  { // 调度者的模型和努力度：空的连同前面的开关一起去掉
+    const H = require('../plugins/studio/harness');
+    const c = H.HARNESSES.claude.args.plan, x = H.HARNESSES.codex.args.plan;
+    const j = a => JSON.stringify(a);
+    check('Claude Code 带模型和努力度', j(H.buildArgs(c, 'P', 'claude-sonnet-5-5', 'high')).includes('"--model","claude-sonnet-5-5","--effort","high"'));
+    check('不填就不带开关', !H.buildArgs(c, 'P', '', '').some(a => a === '--model' || a === '--effort'));
+    check('Codex 努力度用 -c model_reasoning_effort', j(H.buildArgs(x, 'P', '', 'xhigh')).includes('"-c","model_reasoning_effort=xhigh"') && !H.buildArgs(x, 'P', '', '').includes('-c'));
+    check('各家列出了可选模型', H.detect({}).claude.models.length >= 3 && H.detect({}).codex.efforts.includes('high') && !H.detect({}).agy.efforts.length);
+  }
   await t8(); await t3(); await tWho(); await t13(); await t15();
   if (process.platform !== 'win32') await t4(); else console.log('跳过 #4（Windows 上假 codex 要另写）');
   fs.rmSync(ROOT, { recursive: true, force: true });

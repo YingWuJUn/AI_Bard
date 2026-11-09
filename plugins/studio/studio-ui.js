@@ -5,7 +5,8 @@
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const PHASE = { planning: '调度者在拆任务…', review: '任务拆好了，确认后点「开始」', running: '大家在干活…', waiting: '等你确认', reporting: '调度者在检查结果、写报告…', done: '做完了', stopped: '停下了', error: '出错了' };
   const ST = { todo: '等着', doing: '在做', done: '做完了', waiting: '等你确认', skipped: '跳过', failed: '失败了' };
-  let S = null, editing = null;
+  let S = null, editing = null, customModel = false;
+  const CUSTOM = '__custom__';
 
   function render() {
     if (!S) return;
@@ -24,8 +25,16 @@
     $('pPerm').innerHTML = Object.entries(S.perms).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('');
     // 调度者
     $('dispatcher').innerHTML = Object.entries(S.harnesses).map(([id, h]) => `<option value="${id}" ${id === c.dispatcher.harness ? 'selected' : ''}>${esc(h.name)}${h.found ? '' : '（没找到）'}</option>`).join('');
-    if (document.activeElement !== $('dModel')) $('dModel').value = c.dispatcher.model || '';
-    const d = S.harnesses[c.dispatcher.harness];
+    const d = S.harnesses[c.dispatcher.harness], dm = c.dispatcher.model || '';
+    const custom = customModel || (dm && !d.models.includes(dm));
+    $('dModel').innerHTML = `<option value="">它的默认</option>` + d.models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('') + `<option value="${CUSTOM}">自己填…</option>`;
+    $('dModel').value = custom ? CUSTOM : dm;
+    $('dModelCustom').hidden = !custom;
+    if (custom && document.activeElement !== $('dModelCustom')) $('dModelCustom').value = dm;
+    const EFF = { low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' };
+    $('dEffort').innerHTML = `<option value="">它的默认</option>` + d.efforts.map(e => `<option value="${e}">${EFF[e] || e}（${e}）</option>`).join('');
+    $('dEffort').value = d.efforts.includes(c.dispatcher.effort) ? c.dispatcher.effort : '';
+    $('dEffort').hidden = $('dEffortLabel').hidden = !d.efforts.length;
     $('dNote').textContent = d.found ? `项目规则写在 ${d.memory} 里，它会自己读。${d.verified ? '' : '这个工具的参数还没在真机上验证过。'}` : '这台电脑上没找到它，先装好、登录好（或者在设置 → 工作室里填路径）。';
     // 团队
     const workers = [['text', '只出文字（用她自己的语言模型）'], ...Object.entries(S.harnesses).map(([id, h]) => [id, `${h.name}（能改文件）${h.found ? '' : ' 没找到'}`])];
@@ -85,8 +94,13 @@
   };
   $('delProject').onclick = async () => { const p = S.cfg.projects.find(x => x.id === S.cfg.active); if (p && confirm(`从工作室里删掉「${p.name}」？项目文件不会动。`)) apply(await call('removeProject', { id: p.id })); };
   // 调度者 / 团队 / 其他
-  $('dispatcher').onchange = async e => apply(await call('setConfig', { dispatcher: { harness: e.target.value } }));
-  $('dModel').onchange = async e => apply(await call('setConfig', { dispatcher: { model: e.target.value.trim() } }));
+  $('dispatcher').onchange = async e => { customModel = false; apply(await call('setConfig', { dispatcher: { harness: e.target.value } })); };
+  $('dModel').onchange = async e => {
+    if (e.target.value === CUSTOM) { customModel = true; render(); $('dModelCustom').focus(); return; }
+    customModel = false; apply(await call('setConfig', { dispatcher: { model: e.target.value } }));
+  };
+  $('dModelCustom').onchange = async e => apply(await call('setConfig', { dispatcher: { model: e.target.value.trim() } }));
+  $('dEffort').onchange = async e => apply(await call('setConfig', { dispatcher: { effort: e.target.value } }));
   $('team').onchange = async e => { const x = e.target; if (!x.dataset.id) return; apply(await call('setConfig', { team: { [x.dataset.id]: { [x.dataset.k]: x.value.trim() } } })); };
   $('currency').onchange = async e => apply(await call('setConfig', { currency: e.target.value }));
   $('persona').onchange = async e => apply(await call('setConfig', { persona: e.target.checked }));

@@ -6,7 +6,7 @@ const H = require('./harness');
 const { run: exec } = require('../../src/core/proc');
 
 const DEFAULTS = {
-  dispatcher: { harness: 'claude', model: '' },
+  dispatcher: { harness: 'claude', model: '', effort: '' },
   team: {},                 // 桌宠 id → { role: '程序员', worker: 'text' | 'claude' | 'codex' | 'agy' | 'dsh', model: '' }
   currency: 'CNY', persona: false,
   overrides: {},            // harness id → { command, model, args: { plan, edit, auto, cloud } }
@@ -105,7 +105,7 @@ module.exports = function activate(api) {
     const p = project(), d = cfg.dispatcher;
     const perm = p.cloud && (cfg.overrides[d.harness] || {}).args && cfg.overrides[d.harness].args.cloud ? 'cloud' : permission;
     const me = R;
-    const r = await H.run(d.harness, { prompt, model: d.model, permission: perm, cwd: p.path, overrides: cfg.overrides, signal: abort.signal });
+    const r = await H.run(d.harness, { prompt, model: d.model, effort: d.effort, permission: perm, cwd: p.path, overrides: cfg.overrides, signal: abort.signal });
     live(me);
     addCost(null, r.usage, r.costUsd, priceModel(d.harness, d.model));
     if (r.error) throw new Error(r.error);
@@ -323,7 +323,11 @@ module.exports = function activate(api) {
   api.handle('pickFolder', () => api.pickFile({ title: '选项目文件夹', directory: true }));
   api.handle('setConfig', patch => {
     patch = patch || {};
-    if (patch.dispatcher) cfg.dispatcher = { ...cfg.dispatcher, ...patch.dispatcher };
+    if (patch.dispatcher) {
+      // 换了调度者：模型和努力度清空（各家的名字不通用）
+      if (patch.dispatcher.harness && patch.dispatcher.harness !== cfg.dispatcher.harness && !('model' in patch.dispatcher)) patch.dispatcher = { ...patch.dispatcher, model: '', effort: '' };
+      cfg.dispatcher = { ...cfg.dispatcher, ...patch.dispatcher };
+    }
     if (patch.team) for (const [id, v] of Object.entries(patch.team)) cfg.team[id] = { ...(cfg.team[id] || {}), ...v };
     if (patch.currency && fx.CURRENCIES.includes(patch.currency)) cfg.currency = patch.currency;
     if ('persona' in patch) cfg.persona = !!patch.persona;
