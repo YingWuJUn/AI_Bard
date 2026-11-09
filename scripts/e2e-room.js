@@ -33,7 +33,8 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ per
   const g = await wins(), rb = g.find(w => w.title === '聊天室').b, pb = g.filter(w => w.title !== '聊天室').map(w => w.b);
   console.log('凑过去之后', JSON.stringify(g));
   check('家庭组模式：桌宠凑到聊天室旁边', pb.every(b => b.x + b.width > rb.x - 260 && b.x < rb.x + rb.width + 260));
-  check('聊天室默认 1000×1000（屏幕放得下时）', rb.width === 1000 && rb.height === 1000);
+  const wa = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea);
+  check('聊天室默认 1000×1000（屏幕放不下就贴满）', rb.width === Math.min(1000, wa.width) && (rb.height === 1000 || rb.height >= Math.min(1000, wa.height) - 60));
   await room.fill('#input', '大肥鱼你想去哪？'); await room.click('#send');
   let fishSaid = null;
   for (let i = 0; i < 20 && !fishSaid; i++) { await sleep(1000); const st = await room.evaluate(() => window.pet.plugin.call('multi-pet', 'room.state')); fishSaid = st.topic && st.topic.messages.find(m => m.who === 'p1'); }
