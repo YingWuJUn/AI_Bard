@@ -12,10 +12,10 @@
     return el;
   }
   const btn = (cls, label, fn, attrs = {}) => h('button', { type: 'button', class: cls, onclick: fn, ...attrs }, label);
-  const STEPS = [['source', '1 素材'], ['interview', '2 问答'], ['text', '3 文字'], ['main', '4 主图'], ['sprites', '5 表情'], ['saved', '6 完成']];
+  const STEPS = [['source', '1 素材'], ['interview', '2 问答'], ['text', '3 文字'], ['main', '4 主图'], ['prompts', '5 差分提示词'], ['sprites', '6 差分'], ['saved', '7 完成']];
   const ORDER = STEPS.map(s => s[0]);
-  const BUSY = { ask: 'AI 在想下一个问题…', text: 'AI 在写人设、性格、记忆规则和台词…', mains: '在画主图…', set: '在画整套表情…' };
-  const TEXT_TABS = [['identity', '人设'], ['personality', '初始性格'], ['memoryRules', '记忆规则'], ['lines', '台词'], ['style', '画风（英文）']];
+  const BUSY = { ask: 'AI 在想下一个问题…', text: 'AI 在写人设、性格、记忆规则和台词…', mains: '在画主图…', prompts: 'AI 在写差分的提示词…', set: '在画差分…' };
+  const TEXT_TABS = [['identity', '人设'], ['personality', '初始性格'], ['memoryRules', '记忆规则'], ['lines', '台词'], ['style', '外观（英文）']];
   let S = null, tab = 'identity', localErr = '', pending = false;
 
   // 调一个方法；出错就显示在页面上
@@ -36,7 +36,7 @@
     $('title').textContent = D.text && D.text.name && view !== 'source' ? `角色工坊 · ${D.text.name}` : '角色工坊';
     $('reset').disabled = !!S.busy;
     $('steps').replaceChildren(...STEPS.map(([k, n]) => h('li', {}, btn('', n, () => act('goto', k), { 'aria-current': k === view ? 'step' : null, disabled: ORDER.indexOf(k) > ORDER.indexOf(D.step) || !!S.busy || (D.step === 'saved' && k !== 'saved') }))));
-    const body = ({ source, interview, text, main, sprites, saved })[view](D);
+    const body = ({ source, interview, text, main, prompts, sprites, saved })[view](D);
     const top = [];
     if (S.busy) {
       const p = S.progress, name = S.busy.startsWith('rewrite') ? 'AI 在重写…' : S.busy.startsWith('mood:') ? '在重画这一张…' : BUSY[S.busy] || '在忙…';
@@ -115,9 +115,10 @@
         h('div', { class: 'row' }, h('label', { class: 'muted' }, '一句话介绍'), h('input', { class: 'grow', value: T.description, 'aria-label': '一句话介绍', onchange: e => set('description', e.target.value) }))),
       h('section', { class: 'card' },
         h('div', { class: 'tabs', role: 'tablist' }, TEXT_TABS.map(([k, n]) => btn('secondary', n, () => { tab = k; render(); }, { role: 'tab', 'aria-selected': String(k === tab) }))),
-        h('div', { class: 'help' }, ({ identity: '先天设定，以后永远不会被改。', personality: '后天培养的部分，以后她审视自身时可能申请修改，你批准才会变。', memoryRules: '记什么、不记什么。', lines: '每行一句。没接 AI 或者模型出错时她就说这些。', style: '给绘图模型看的画风和外观描述，英文效果更好。改了它，后面画的图会跟着变。' })[tab]),
+        h('div', { class: 'help' }, ({ identity: '先天设定，以后永远不会被改。', personality: '后天培养的部分，以后她审视自身时可能申请修改，你批准才会变。', memoryRules: '记什么、不记什么。', lines: '每行一句。没接 AI 或者模型出错时她就说这些。', style: '给绘图模型看的外观描述（发型、眼睛、衣服、配饰），英文效果更好。画风在下一步选。' })[tab]),
         editor,
         h('div', { class: 'row' }, hint, btn('secondary', '让 AI 按要求重写这一部分', () => act('rewrite', { field: tab, hint: hint.value }), { id: 'rewrite', disabled: !!S.busy }))),
+      artCard(D),
       S.ready.image ? null : h('div', { class: 'warn' }, '还没设置绘图模型：右键她 → 设置 →「模型」里选一个能画图的连接，再回来画图。也可以先「用我自己的图」。'),
       h('div', { class: 'row' }, btn('primary', `下一步：画 ${S.mainCount} 张主图让你挑（调用绘图模型 ${S.mainCount} 次）`, () => act('drawMains'), { id: 'drawMains', disabled: !!S.busy || !S.ready.image }),
         btn('quiet', '用我自己的图当主图', () => act('ownMain'), { disabled: !!S.busy })),
@@ -127,42 +128,70 @@
   // ---------- 4 主图 ----------
   function main(D) {
     const pics = D.mainUrls.map(m => h('button', { type: 'button', class: 'pic', 'aria-pressed': String(m.file === D.main), 'aria-label': '选这张当主图', onclick: () => act('pickMain', { file: m.file }), disabled: !!S.busy }, h('img', { src: m.url, alt: '' }), m.file === D.main ? '✓ 主图' : '选这张'));
-    const left = S.expr.length - 1, todo = S.expr.slice(1).filter(e => (D.moodUrls[e.key] || {}).status !== 'done').length;
+    const count = h('input', { type: 'number', class: 'num', id: 'count', min: 1, max: S.maxVariants, value: D.variantCount, 'aria-label': '差分数量', onchange: e => act('setCount', { count: e.target.value }) });
     return [
-      h('p', { class: 'muted', style: 'margin:0' }, `挑一张当主图，整套表情都照它画。${D.source.ref ? '这批是照你的参考图画的。' : ''}都不满意就再画一批，或者用你自己的图。`),
+      h('p', { class: 'muted', style: 'margin:0' }, `挑一张当主图，差分都照它画。${D.source.ref ? '这批是照你的参考图画的。' : ''}都不满意就再画一批、换个画风，或者用你自己的图。`),
       pics.length ? h('div', { class: 'grid', id: 'mains' }, pics) : h('div', { class: 'muted' }, '还没有主图'),
       h('div', { class: 'row' }, btn('secondary', `再画一批（${S.mainCount} 次）`, () => act('drawMains'), { disabled: !!S.busy || !S.ready.image }), btn('quiet', '用我自己的图', () => act('ownMain'), { disabled: !!S.busy })),
-      h('div', { class: 'row' }, btn('primary', todo === left ? `照这张画整套表情（调用绘图模型 ${left} 次）` : `接着画还没画好的表情（${todo} 次）`, () => act('drawSet', {}), { id: 'drawSet', disabled: !!S.busy || !D.main || !S.ready.image }),
-        D.step === 'sprites' || D.step === 'saved' ? btn('quiet', '去看表情', () => act('goto', 'sprites')) : null),
+      artCard(D),
+      h('section', { class: 'card' }, h('h2', {}, '确认主图'),
+        h('div', { class: 'row' }, h('label', { for: 'count' }, '要几张差分'), count, h('span', { class: 'muted' }, `张（1–${S.maxVariants}）`)),
+        h('div', { class: 'help' }, 'AI 会按她的性格写好每张差分的提示词（表情、动作），你检查改好了再画。'),
+        h('div', { class: 'row' }, btn('primary', D.variants.length ? '重新写差分提示词' : '确认主图，写差分提示词', async () => { await act('setCount', { count: count.value }); act('writeVariants', { count: count.value }); }, { id: 'confirmMain', disabled: !!S.busy || !D.main || !S.ready.chat }),
+          D.variants.length ? btn('quiet', '去看差分提示词', () => act('goto', 'prompts')) : null)),
     ];
   }
 
-  // ---------- 5 表情 ----------
-  function sprites(D) {
-    const todo = S.expr.slice(1).filter(e => (D.moodUrls[e.key] || {}).status !== 'done').length;
-    const cards = S.expr.map((e, i) => {
-      if (i === 0) return h('div', { class: 'pic' }, D.mainUrl ? h('img', { src: D.mainUrl, alt: e.name }) : h('div', { class: 'ph' }, '没有主图'), h('b', {}, `${e.name}（主图）`), btn('quiet', '换主图', () => act('goto', 'main'), { disabled: !!S.busy }));
-      const m = D.moodUrls[e.key] || {};
-      return h('div', { class: 'pic', 'data-key': e.key }, m.url && m.status !== 'doing' ? h('img', { src: m.url, alt: e.name }) : h('div', { class: 'ph' }, m.status === 'doing' ? '在画…' : m.status === 'failed' ? '没画成' : '还没画'),
-        h('b', {}, e.name), m.status === 'failed' ? h('div', { class: 'err', title: m.error || '' }, (m.error || '').slice(0, 40)) : null,
-        h('div', { class: 'row', style: 'justify-content:center' }, btn('secondary redraw', '重画', () => act('redraw', { key: e.key }), { disabled: !!S.busy || !S.ready.image }), btn('quiet', '换成我的图', () => act('ownMood', { key: e.key }), { disabled: !!S.busy })));
-    });
+  // 画风：预设或自己写（主图和差分都用它）
+  function artCard(D) {
+    const a = D.art || {}, sel = h('select', { id: 'artPreset', 'aria-label': '画风', onchange: e => act('setArt', { preset: e.target.value }) },
+      Object.entries(S.art).map(([k, n]) => h('option', { value: k, selected: a.preset === k ? true : null }, n)), h('option', { value: 'custom', selected: a.preset === 'custom' ? true : null }, '自己写…'));
+    return h('section', { class: 'card' }, h('h2', {}, '画风'),
+      h('div', { class: 'row' }, sel, h('span', { class: 'muted' }, '背景都会做成透明的')),
+      a.preset === 'custom' ? h('textarea', { id: 'artCustom', rows: 3, 'aria-label': '自己写画风', placeholder: '用英文写效果更好，比如：thick oil painting, chibi, warm colors', value: a.custom || '', onchange: e => act('setArt', { custom: e.target.value }) })
+        : h('div', { class: 'help' }, S.artPrompt));
+  }
+
+  // ---------- 5 差分提示词 ----------
+  function prompts(D) {
+    const cards = D.variants.map((v, i) => h('div', { class: 'card vp', 'data-key': v.key },
+      h('div', { class: 'row' }, h('b', {}, `${i + 1}.`), h('input', { value: v.name, 'aria-label': `第 ${i + 1} 张的名字`, onchange: e => act('setVariant', { key: v.key, field: 'name', value: e.target.value }) }),
+        h('select', { 'aria-label': `第 ${i + 1} 张什么时候用`, onchange: e => act('setVariant', { key: v.key, field: 'use', value: e.target.value }) }, Object.entries(S.uses).map(([k, n]) => h('option', { value: k, selected: v.use === k ? true : null }, k ? `用在：${n}` : n))),
+        h('span', { class: 'grow' }), v.status === 'done' ? h('span', { class: 'muted' }, '已画') : null, btn('quiet', '删掉', () => act('removeVariant', { key: v.key }), { disabled: !!S.busy })),
+      h('textarea', { class: 'prompt', rows: 2, 'aria-label': `第 ${i + 1} 张的提示词`, placeholder: '英文写表情和动作，比如 big bright smile, one hand waving', value: v.prompt, onchange: e => act('setVariant', { key: v.key, field: 'prompt', value: e.target.value }) })));
+    const todo = D.variants.filter(v => v.status !== 'done').length;
     return [
-      h('p', { class: 'muted', style: 'margin:0' }, '每张都能单独重画，或者换成你自己的图。换了主图的话，可以「全部重画」让表情跟上。'),
+      h('p', { class: 'muted', style: 'margin:0' }, `这是 AI 写的 ${D.variants.length} 张差分的提示词，都照主图「${S.mainName}」画。名字就是表情名（她聊天时会用），提示词用英文写表情和动作；「用在」决定桌宠什么时候换成这张。改好了再画。`),
+      h('div', { id: 'prompts', style: 'display:grid;gap:10px' }, cards),
+      h('div', { class: 'row' }, btn('secondary', '加一张', () => act('addVariant'), { id: 'addVariant', disabled: !!S.busy || D.variants.length >= S.maxVariants }), btn('quiet', '回主图，重新写提示词', () => act('goto', 'main'), { disabled: !!S.busy })),
+      S.ready.image ? null : h('div', { class: 'warn' }, '还没设置绘图模型：右键她 → 设置 →「模型」里选一个能画图的连接。'),
+      h('div', { class: 'row' }, btn('primary', todo ? `确认，开始画（调用绘图模型 ${todo} 次）` : '都画好了，去看差分', () => todo ? act('drawSet', {}) : act('goto', 'sprites'), { id: 'drawSet', disabled: !!S.busy || !D.variants.length || (todo && !S.ready.image) })),
+    ];
+  }
+
+  // ---------- 6 差分 ----------
+  function sprites(D) {
+    const todo = D.variants.filter(v => v.status !== 'done').length;
+    const cards = [h('div', { class: 'pic' }, D.mainUrl ? h('img', { src: D.mainUrl, alt: S.mainName }) : h('div', { class: 'ph' }, '没有主图'), h('b', {}, `${S.mainName}（主图）`), btn('quiet', '换主图', () => act('goto', 'main'), { disabled: !!S.busy }))]
+      .concat(D.variants.map(v => h('div', { class: 'pic', 'data-key': v.key }, v.url && v.status !== 'doing' ? h('img', { src: v.url, alt: v.name }) : h('div', { class: 'ph' }, v.status === 'doing' ? '在画…' : v.status === 'failed' ? '没画成' : '还没画'),
+        h('b', { title: v.prompt }, v.name), v.use ? h('small', { class: 'muted' }, `用在：${S.uses[v.use]}`) : null, v.status === 'failed' ? h('div', { class: 'err', title: v.error || '' }, (v.error || '').slice(0, 40)) : null,
+        h('div', { class: 'row', style: 'justify-content:center' }, btn('secondary redraw', '重画', () => act('redraw', { key: v.key }), { disabled: !!S.busy || !S.ready.image }), btn('quiet', '换成我的图', () => act('ownMood', { key: v.key }), { disabled: !!S.busy })))));
+    return [
+      h('p', { class: 'muted', style: 'margin:0' }, '每张都能单独重画，或者换成你自己的图。想改提示词就回「差分提示词」那一步改，再点重画。'),
       h('div', { class: 'grid', id: 'sprites' }, cards),
       h('div', { class: 'row' }, todo ? btn('secondary', `画还没画好的（${todo} 次）`, () => act('drawSet', {}), { disabled: !!S.busy || !S.ready.image }) : null,
-        btn('quiet', `全部重画（${S.expr.length - 1} 次）`, () => act('drawSet', { all: true }), { disabled: !!S.busy || !S.ready.image })),
-      todo ? h('div', { class: 'warn' }, `还有 ${todo} 张没画好。现在存的话，缺的表情先用主图顶上。`) : null,
+        btn('quiet', `全部重画（${D.variants.length} 次）`, () => act('drawSet', { all: true }), { disabled: !!S.busy || !S.ready.image || !D.variants.length }), btn('quiet', '改提示词', () => act('goto', 'prompts'), { disabled: !!S.busy })),
+      todo ? h('div', { class: 'warn' }, `还有 ${todo} 张没画好。现在存的话，没画的就先不放进角色包。`) : null,
       h('div', { class: 'row' }, btn('primary', '存成角色包', () => act('save'), { id: 'save', disabled: !!S.busy || !D.main })),
     ];
   }
 
-  // ---------- 6 完成 ----------
+  // ---------- 7 完成 ----------
   function saved(D) {
     const s = D.saved || {};
     return [h('section', { class: 'card' }, h('h2', { id: 'savedTitle' }, `「${D.text.name}」做好了`),
       h('p', { style: 'margin:0' }, `已经存成角色包「${s.id}」。想用她：右键桌宠 → 设置 →「角色与记忆」里换角色包；或者在「AI大家族」里新建一个桌宠，角色包选她。`),
-      s.missing && s.missing.length ? h('div', { class: 'muted' }, `这几张没画，先用主图代替：${s.missing.join('、')}。以后她也会在聊天时按需要自己画新表情。`) : null,
+      s.missing && s.missing.length ? h('div', { class: 'muted' }, `这几张没画，没放进角色包：${s.missing.join('、')}。用到的地方先用主图代替。`) : null,
       h('div', { class: 'row' }, btn('secondary', '打开角色包文件夹', () => call('openSaved')), S.workshop ? btn('secondary', '投稿到工坊', () => call('submit'), { id: 'submit' }) : null, btn('quiet', '再做一个新角色', resetAll)),
       S.workshop ? h('div', { class: 'muted' }, '投稿会打开工坊的投稿页（标题和介绍已经填好）和角色包文件夹。把角色包打成 zip 拖进投稿页提交，审核通过后别人就能下载。') : null)];
   }
