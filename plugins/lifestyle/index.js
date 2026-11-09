@@ -160,9 +160,9 @@ module.exports = function activate(api) {
   });
   api.on('dragged', ({ pet }) => { const s = st(pet); s.lastDrag = Date.now(); s.perch = null; markPerch(pet, false); });
   // ---------- 模式：家庭组时聊天室开着就凑到窗口旁边 ----------
-  const roomWin = { bounds: null };
+  const roomWin = { bounds: null };  // 聊天室开着时（任何模式），在桌面上走动的她们走到窗口左右两边站着
   async function gatherAt(bounds, label, { sides = false } = {}) {
-    const list = api.pets.list().filter(p => p.alive && p.visible && !cfg.paused[p.id]);
+    const list = api.pets.list().filter(p => p.alive && p.visible && !cfg.paused[p.id] && LEVELS[levelOf(p.id)]);  // 让她别乱跑、或者活跃程度是「不动」的不过去
     if (!list.length || !bounds) return;
     const wa = api.desktop.workAreaAt(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
     for (const [i, pet] of list.entries()) {
@@ -192,7 +192,7 @@ module.exports = function activate(api) {
     const w = winOf(mode), place = PLACES[mode];
     if (event === 'close') { w.bounds = null; release(place.label); return; }
     w.bounds = bounds;
-    if (cfg.mode !== mode) return;
+    if (mode !== 'family' && cfg.mode !== mode) return;  // 聊天室不管什么模式，开着就走到两边（决策 87）；工作室只在工作室模式
     clearTimeout(w.t); w.t = setTimeout(() => gatherAt(w.bounds, place.label, { sides: mode === 'family' }).catch(e => api.log('凑过去失败', e.message)), event === 'moved' ? 800 : 300);
   });
 
