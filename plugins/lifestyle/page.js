@@ -10,7 +10,7 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
   // ---------- 模式 ----------
   const MODE_HELP = {
     simple: '就是桌宠：在桌面上溜达、坐窗口、陪着你。',
-    family: '多了聊天室。聊天室开着的时候（不管哪个模式），她们会走到聊天室窗口两边听大家聊。聊天室在「AI大家族」页或者右键她 →「打开聊天室」。',
+    family: '多了聊天室。聊天室开着的时候（不管哪个模式），她们会走进聊天室窗口里，站在左右两边听大家聊。聊天室在「AI大家族」页或者右键她 →「打开聊天室」。',
     studio: '工作室开着的时候，她们会走到工作室窗口（工位）旁边；谁在干活，头顶会冒出在做什么。工作室在右键她 →「打开工作室」。',
   };
   const modeBox = h('div', { class: 'list' }, h('div', { class: 'item' },
