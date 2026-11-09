@@ -1,4 +1,4 @@
-// 端到端测试：用假模型（scripts/fake-llm.js）在聊天室里跑完一个话题，检查轮流发言、收尾、日记、记录文件、家庭组模式凑过去。
+// 端到端测试：用假模型（scripts/fake-llm.js）在聊天室里跑完一个话题，检查轮流发言、收尾、日记、记录文件、聊天室开着时她们走到两边、话题栏和标签页靠近才出来。
 // npm i --no-save playwright-core && node scripts/e2e-room.js [输出文件夹]
 const { _electron: electron } = require('playwright-core');
 const fs = require('fs'), path = require('path');
@@ -14,7 +14,7 @@ const plain = { id: 'plain', type: 'command', name: '不按 JSON 回的假模型
 fs.writeFileSync(DATA + '/settings.json', JSON.stringify({ providers: [prov, plain], models: { idle: { adapter: 'fake', model: '' }, chat: { adapter: 'fake', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: '', model: '' } }, moderation: { politics: false, r18: false } }));
 fs.writeFileSync(DATA + '/profiles.json', JSON.stringify([{ id: 'p1', name: '大肥鱼', character: 'dafeiyu', models: { idle: { adapter: 'plain', model: '' } }, scale: null, x: null, y: null, created: Date.now() }]));
 fs.mkdirSync(DATA + '/plugin-data/lifestyle', { recursive: true });
-fs.writeFileSync(DATA + '/plugin-data/lifestyle/config.json', JSON.stringify({ mode: 'family', nightQuiet: false, awaySeconds: 99999 }));
+fs.writeFileSync(DATA + '/plugin-data/lifestyle/config.json', JSON.stringify({ mode: 'simple', nightQuiet: false, awaySeconds: 99999 }));
 fs.mkdirSync(DATA + '/plugin-data/multi-pet', { recursive: true });
 fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ perMinute: 60, maxTurns: 12, minTurns: 6 }));
 
@@ -28,18 +28,41 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ per
   await sleep(2500);
   const room = app.windows().find(w => w.url().includes('room.html'));
   await room.screenshot({ path: OUT + '/room-empty.png' });
+  // 话题栏、话题标签页平时藏着，鼠标靠近窗口上边 / 左边才出来（决策 87）
+  const shown = sel => room.evaluate(s => { const r = document.querySelector(s).getBoundingClientRect(); return r.bottom > 2 && r.right > 2; }, sel);
+  await room.mouse.move(500, 500); await sleep(600);
+  check('鼠标在中间时话题栏和标签页都藏着', !(await shown('#top')) && !(await shown('#tabs')));
+  check('背景图铺满整个窗口（对话区就是整个窗口）', await room.evaluate(() => { const r = document.getElementById('log').getBoundingClientRect(); return r.x === 0 && r.y === 0 && r.width === innerWidth && r.height === innerHeight; }));
+  await room.mouse.move(8, 500); await sleep(400);
+  check('鼠标靠近左边，话题标签页滑出来', await shown('#tabs'));
+  await room.mouse.move(500, 500); await sleep(600);
+  await room.mouse.move(500, 6); await sleep(400);
+  check('鼠标靠近上边，话题栏滑出来', await shown('#top'));
+  await room.mouse.move(500, 40); await sleep(200);  // 移到话题栏上（不再贴着边）也不收
+  check('鼠标在话题栏上时不收回去', await shown('#top'));
+  await room.screenshot({ path: OUT + '/room-top.png' });
   await room.fill('#input', '周末去哪玩？'); await room.click('#send');
+  await room.mouse.move(500, 600); await sleep(700);
+  check('发出去、鼠标离开后话题栏收回去', !(await shown('#top')));
   await sleep(4000);
-  const g = await wins(), rb = g.find(w => w.title === '聊天室').b, pb = g.filter(w => w.title !== '聊天室').map(w => w.b);
+  // 她们走进聊天室窗口里面，站在左右大约 20% / 80% 的地方（决策 87）
+  const mid = b => b.x + b.width / 2;
+  const inRoom = (rb, pb) => pb.some(b => Math.abs(mid(b) - (rb.x + rb.width * 0.2)) < rb.width * 0.08) && pb.some(b => Math.abs(mid(b) - (rb.x + rb.width * 0.8)) < rb.width * 0.08) && pb.every(b => Math.abs(b.y + b.height - (rb.y + rb.height)) < 8 || b.y + b.height <= rb.y + rb.height);
+  let g, rb, pb;
+  for (let i = 0; i < 15; i++) { g = await wins(); rb = g.find(w => w.title === '聊天室').b; pb = g.filter(w => w.title !== '聊天室').map(w => w.b); if (inRoom(rb, pb)) break; await sleep(1000); }
   console.log('凑过去之后', JSON.stringify(g));
-  check('家庭组模式：桌宠凑到聊天室旁边', pb.every(b => b.x + b.width > rb.x - 260 && b.x < rb.x + rb.width + 260));
+  check('聊天室开着（简洁模式也一样）：桌宠站进聊天室窗口里，左右约 20% / 80%', inRoom(rb, pb));
+  check('站在窗口里面（不在框外）', pb.every(b => b.x >= rb.x && b.x + b.width <= rb.x + rb.width && b.y >= rb.y));
   const wa = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea);
   check('聊天室默认 1000×1000（屏幕放不下就贴满）', rb.width === Math.min(1000, wa.width) && (rb.height === 1000 || rb.height >= Math.min(1000, wa.height) - 60));
   check('聊天室标题栏在屏幕里面', rb.y >= wa.y && rb.x >= wa.x);
-  await room.fill('#input', '大肥鱼你想去哪？'); await room.click('#send');
+  await room.keyboard.type('大肥鱼你想去哪？'); await sleep(300);
+  check('没点任何东西直接打字：话题栏出来，字进了输入框', (await shown('#top')) && (await room.inputValue('#input')) === '大肥鱼你想去哪？');
+  await room.keyboard.press('Enter');
   let fishSaid = null;
   for (let i = 0; i < 20 && !fishSaid; i++) { await sleep(1000); const st = await room.evaluate(() => window.pet.plugin.call('multi-pet', 'room.state')); fishSaid = st.topic && st.topic.messages.find(m => m.who === 'p1'); }
   check('模型没按 JSON 回时，直接把那句话当发言（不报错）', fishSaid && fishSaid.text === '大白饭啊，这还用问，西瓜只能排饭后（）');
+  check('对话在中间 70% 宽的一栏里', await room.evaluate(() => { const ms = [...document.querySelectorAll('.msg')].map(m => m.getBoundingClientRect()); return ms.length > 0 && ms.every(r => r.left >= innerWidth * 0.15 - 2 && r.right <= innerWidth * 0.85 + 2); }));
   check('左右两边：气泡分在两侧', await room.evaluate(() => document.querySelectorAll('.msg.left').length > 0 && document.querySelectorAll('.msg.right').length > 0));
   check('话题标签页在左边', await room.evaluate(() => document.querySelectorAll('#tabs .tab').length >= 1));
   for (let i = 0; i < 40; i++) { await sleep(1500); const st = await room.evaluate(() => window.pet.plugin.call('multi-pet', 'room.state')); if (st.topic && st.topic.ended) { console.log('结束时', st.topic.messages.length, '条，用量', JSON.stringify(st.topic.usage)); check('话题由主持者收尾并有总结', !!st.topic.summary); check('两个角色都发言了', new Set(st.topic.messages.filter(m => m.who !== 'user').map(m => m.who)).size === 2); break; } if (i === 39) { console.log('没结束', st.topic && st.topic.messages.length, st.lastError); check('话题结束', false); } }
@@ -49,6 +72,12 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ per
   const lines = fs.readFileSync(path.join(diary, f), 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(m => m.room !== undefined);
   check('小克的日记里记了聊天室的话和总结', lines.length >= 4 && lines.some(m => m.summary));
   check('话题记录存进了记忆文件夹', fs.readdirSync(path.join(DATA, 'memory', '_rooms')).length === 1);
+  await room.screenshot({ path: OUT + '/room-with-pets.png' }).catch(() => {});
+  // 关掉聊天室：她们跳回地面
+  await room.close(); await sleep(3000);
+  const wa2 = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea);
+  const after = (await wins()).filter(w => w.title !== '聊天室').map(w => w.b);
+  check('关掉聊天室后她们回到地面', after.every(b => Math.abs(b.y + b.height - (wa2.y + wa2.height)) < 6));
   // 生活方式设置页
   await pet.evaluate(() => window.pet.openSettings('lifestyle:life')); await sleep(2500);
   const sw = app.windows().find(w => w.url().includes('settings.html'));

@@ -160,20 +160,41 @@ module.exports = function activate(api) {
   });
   api.on('dragged', ({ pet }) => { const s = st(pet); s.lastDrag = Date.now(); s.perch = null; markPerch(pet, false); });
   // ---------- 模式：家庭组时聊天室开着就凑到窗口旁边 ----------
-  const roomWin = { bounds: null };
+  const roomWin = { bounds: null };  // 聊天室开着时（任何模式），在桌面上走动的她们站进窗口里的左右两边
   async function gatherAt(bounds, label, { sides = false } = {}) {
-    const list = api.pets.list().filter(p => p.alive && p.visible && !cfg.paused[p.id]);
+    const list = api.pets.list().filter(p => p.alive && p.visible && !cfg.paused[p.id] && LEVELS[levelOf(p.id)]);  // 让她别乱跑、或者活跃程度是「不动」的不过去
     if (!list.length || !bounds) return;
     const wa = api.desktop.workAreaAt(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
     for (const [i, pet] of list.entries()) {
       const b = pet.bounds(); if (!b) continue;
       const s = st(pet.id); s.perch = null; markPerch(pet.id, false); s.gathered = label;
       const floorY = wa.y + wa.height - b.height, minX = wa.x, maxX = wa.x + wa.width - b.width;
+      if (sides) {  // 聊天室：站进窗口里面，左右大约 20% / 80% 的地方，脚踩在窗口底边上（决策 87）
+        const left = i % 2 === 0, k = Math.floor(i / 2);
+        const cx = bounds.x + bounds.width * (left ? 0.2 : 0.8) + (left ? 1 : -1) * k * b.width * 0.7;  // 同一边多个人往中间排
+        const x = clamp(Math.round(cx - b.width / 2), Math.max(minX, bounds.x), Math.min(maxX, bounds.x + bounds.width - b.width));
+        const y = Math.min(floorY, bounds.y + bounds.height - b.height);
+        const onFloor = Math.abs(b.y - floorY) <= 4;
+        if (y >= floorY - 4) {  // 窗口底边就是地面：直接走过去
+          if (!onFloor) await pet.moveTo(b.x, floorY, { style: 'fall' }).catch(() => {});
+          if (Math.abs(b.x - x) > 20) pet.moveTo(x, floorY, { style: styleOf(pet), speed: 220 }).catch(() => {});
+        } else if (Math.abs(b.y - y) <= 4) {  // 已经在窗口里了（窗口挪了一下）：横着挪过去
+          if (Math.abs(b.x - x) > 2) pet.moveTo(x, y, { style: Math.abs(b.x - x) > 60 ? styleOf(pet) : 'instant', speed: 260 }).catch(() => {});
+        } else {  // 先落地走到下面，再跳进窗口里
+          (async () => {
+            if (!onFloor) await pet.moveTo(b.x, floorY, { style: 'fall' });
+            if (Math.abs(b.x - x) > 20 && !(await pet.moveTo(x, floorY, { style: styleOf(pet), speed: 220 }))) return;
+            if (st(pet.id).gathered === label) await pet.moveTo(x, y, { style: 'jump' });
+          })().catch(() => {});
+        }
+        continue;
+      }
+      // 窗口下面有地方：在窗口下面排开；没地方就左右两边站
       let x;
-      if (!sides && bounds.y + bounds.height <= floorY + 20) {  // 窗口下面有地方：在窗口下面排开
+      if (bounds.y + bounds.height <= floorY + 20) {
         const span = Math.max(0, bounds.width - b.width), step = list.length > 1 ? span / (list.length - 1) : span / 2;
         x = bounds.x + (list.length > 1 ? i * step : step);
-      } else {  // 聊天室、或者窗口挡到地面了：左右两边站
+      } else {
         const left = i % 2 === 0, k = Math.floor(i / 2);
         x = left ? bounds.x - b.width * (0.8 + k * 0.7) : bounds.x + bounds.width - b.width * 0.2 + k * b.width * 0.7;
       }
@@ -182,7 +203,13 @@ module.exports = function activate(api) {
       if (Math.abs(b.x - x) > 20) pet.moveTo(x, floorY, { style: styleOf(pet), speed: 220 }).catch(() => {});
     }
   }
-  function release(label) { for (const s of S.values()) if (s.gathered === label) s.gathered = null; }
+  // 窗口关了：不再围着它；站在聊天室里（半空）的跳回地面
+  function release(label) {
+    for (const [id, s] of S.entries()) if (s.gathered === label) {
+      s.gathered = null;
+      const pet = api.pets.list().find(p => p.id === id); if (pet && pet.alive) toFloor(pet).catch(() => {});
+    }
+  }
   // 家庭组：聊天室窗口；工作室：工作室窗口（工位）
   const PLACES = { family: { plugin: 'multi-pet', id: 'room', label: '聊天室开着，在旁边听' }, studio: { plugin: 'studio', id: 'main', label: '在工作室的工位旁边' } };
   const studioWin = { bounds: null };
@@ -192,7 +219,7 @@ module.exports = function activate(api) {
     const w = winOf(mode), place = PLACES[mode];
     if (event === 'close') { w.bounds = null; release(place.label); return; }
     w.bounds = bounds;
-    if (cfg.mode !== mode) return;
+    if (mode !== 'family' && cfg.mode !== mode) return;  // 聊天室不管什么模式，开着就走到两边（决策 87）；工作室只在工作室模式
     clearTimeout(w.t); w.t = setTimeout(() => gatherAt(w.bounds, place.label, { sides: mode === 'family' }).catch(e => api.log('凑过去失败', e.message)), event === 'moved' ? 800 : 300);
   });
 

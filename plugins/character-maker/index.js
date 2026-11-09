@@ -1,7 +1,7 @@
 // 角色工坊：做新角色包（决策 #81）。
 // 流程：素材（文字初稿 / 人物小志 / 经历，或 .txt .md 文件；可选一张参考图）→ AI 一问一答问清模糊的地方 →
 // 生成人设、性格、记忆规则、台词（都能改、能让 AI 重写）→ 选画风（默认 Q 版水彩、透明背景，可自定义）→ 先画 4 张主图挑一张 →
-// 确认主图后 AI 写差分（不同表情动作）的提示词，默认 8 条、数量可调，用户检查修改后再画 → 每张可单独重画或换图 → 存成角色包（决策 #87）。
+// 确认主图后 AI 写差分（不同表情动作）的提示词，默认 8 条、数量可调，用户检查修改后再画 → 每张可单独重画或换图 → 存成角色包（决策 #88）。
 // 做完只存成角色包，不自动换主角色、不加进 AI大家族。草稿存在插件数据文件夹，关掉窗口下次接着做。
 const fs = require('fs');
 const path = require('path');
@@ -11,7 +11,7 @@ const { removeWhiteBackground, hasTransparency } = require('../../src/core/image
 const MAX_Q = 8, MAIN_COUNT = 4;
 const LINE_KEYS = { click: '被点了一下', idle: '待机时自言自语', drag: '被拎起来', drop: '被放下', wake: '睡醒', sleep: '要睡了', thinking: '正在想回答', error: '模型出错', sit: '提醒用户别坐太久', pat: '被摸头', poke: '被连戳好几下' };
 const GREET_KEYS = { morning: '早上', noon: '中午', evening: '傍晚', night: '深夜' };
-// 画风预设（决策 #87）：默认 Q 版 + 一点水彩，背景透明（让模型画白底，再去掉白色）。也可以自己写
+// 画风预设（决策 #88）：默认 Q 版 + 一点水彩，背景透明（让模型画白底，再去掉白色）。也可以自己写
 const ART = {
   watercolor: { name: 'Q 版水彩（默认）', prompt: 'cute chibi Q-version character, about 2.5 heads tall, with a light touch of watercolor: soft translucent color washes, gentle paper texture inside the figure, clean thin outlines' },
   chibi: { name: 'Q 版动画', prompt: 'cute chibi Q-version character, about 2.5 heads tall, clean anime cel shading, crisp outlines' },
