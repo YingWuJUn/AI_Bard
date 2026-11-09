@@ -3,7 +3,6 @@
 const fs = require('fs');
 const path = require('path');
 const H = require('./harness');
-const makeFx = require('./fx');
 const { run: exec } = require('../../src/core/proc');
 
 const DEFAULTS = {
@@ -29,7 +28,7 @@ module.exports = function activate(api) {
   let cfg = JSON.parse(JSON.stringify(DEFAULTS));
   try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch {}
   const save = () => fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
-  const fx = makeFx(api.dataDir); fx.refresh();
+  const fx = api.fx;
   // 每个项目花了多少（美元）：{ 项目 id: { total, months: { '2026-11': x }, alerted: { 'month:2026-11': true } } }
   const spendFile = path.join(api.dataDir, 'spend.json');
   let spend = {}; try { spend = JSON.parse(fs.readFileSync(spendFile, 'utf8')); } catch {}
@@ -43,6 +42,8 @@ module.exports = function activate(api) {
   const log = text => { if (!R) return; R.log.push({ t: now(), text }); if (R.log.length > 400) R.log.shift(); push(); };
   const member = id => { const p = pets().find(x => x.id === id); const t = cfg.team[id] || {}; return p && { pet: p, role: t.role || (p.isMain ? '产品经理' : '程序员'), worker: t.worker || 'text', model: t.model || '' }; };
 
+  // 没填模型就按这个 harness 的默认模型算价
+  const priceModel = (id, model) => model || (cfg.overrides[id] || {}).model || (H.HARNESSES[id] || {}).priceModel || id;
   // 花费：harness 自己报的（Claude Code 有 total_cost_usd），或者按 token 和单价算，没有单价的只记 token
   const addCost = (task, usage, costUsd, model) => {
     const c = costUsd != null ? costUsd : api.costOf(model, usage.input || 0, usage.output || 0);
@@ -95,7 +96,7 @@ module.exports = function activate(api) {
     const p = project(), d = cfg.dispatcher;
     const perm = p.cloud && (cfg.overrides[d.harness] || {}).args && cfg.overrides[d.harness].args.cloud ? 'cloud' : permission;
     const r = await H.run(d.harness, { prompt, model: d.model, permission: perm, cwd: p.path, overrides: cfg.overrides, signal: abort.signal });
-    addCost(null, r.usage, r.costUsd, d.model || d.harness);
+    addCost(null, r.usage, r.costUsd, priceModel(d.harness, d.model));
     if (r.error) throw new Error(r.error);
     return r;
   }
@@ -187,7 +188,7 @@ module.exports = function activate(api) {
         return finishTask(t, { text: String(text), usage: { input: 0, output: 0 }, costUsd: 0, denials: [], skipCost: true });
       }
       const r = await H.run(m.worker, { prompt, model: m.model, permission: permOverride || p.permission, cwd: p.path, overrides: cfg.overrides, signal: abort.signal });
-      addCost(t, r.usage, r.costUsd, m.model || m.worker);
+      addCost(t, r.usage, r.costUsd, priceModel(m.worker, m.model));
       if (r.error) throw new Error(r.error);
       return finishTask(t, r);
     } finally { calling = null; api.emit('studio-work', { state: 'stop', pets: [m.pet.id] }); }

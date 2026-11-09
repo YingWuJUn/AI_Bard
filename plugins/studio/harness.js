@@ -6,27 +6,27 @@ const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
 
-// 权限三档 → 各家的参数
+// 权限三档 → 各家的参数。priceModel：没填模型时按它的默认模型、用公开 API 价折算花费（订阅制也算个等值）
 const HARNESSES = {
   claude: {
     name: 'Claude Code', command: 'claude', site: 'docs.claude.com/claude-code',
     args: { plan: '-p {prompt} --output-format json --permission-mode plan --model {model}', edit: '-p {prompt} --output-format json --permission-mode acceptEdits --model {model}', auto: '-p {prompt} --output-format json --permission-mode bypassPermissions --model {model}' },
-    memory: 'CLAUDE.md', verified: true,
+    memory: 'CLAUDE.md', verified: true, priceModel: 'claude-opus-5-5',
   },
   codex: {
     name: 'Codex', command: 'codex', site: 'github.com/openai/codex',
     args: { plan: 'exec --json --skip-git-repo-check --sandbox read-only --model {model} {prompt}', edit: 'exec --json --skip-git-repo-check --sandbox workspace-write --model {model} {prompt}', auto: 'exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --model {model} {prompt}' },
-    memory: 'AGENTS.md', verified: true,
+    memory: 'AGENTS.md', verified: true, priceModel: 'gpt-6.1-sol',
   },
   agy: {
     name: '反重力（Antigravity）', command: 'agy', site: 'antigravity.google',
     args: { plan: '--mode plan --model {model} -p {prompt}', edit: '--mode agent --model {model} -p {prompt}', auto: '--mode agent --model {model} -p {prompt}' },
-    memory: 'GEMINI.md', verified: false,   // 只确认过 --mode plan -p；改文件那一档的参数没在真机上试过
+    memory: 'GEMINI.md', verified: false, priceModel: 'gemini-4-argon',   // 只确认过 --mode plan -p；改文件那一档的参数没在真机上试过
   },
   dsh: {
     name: 'DeepSeek Harness', command: 'dsh', site: 'github.com/deepseek-ai/deepseek-harness',
     args: { plan: '--profile headless {prompt}', edit: '--profile headless {prompt}', auto: '--profile headless {prompt}' },
-    memory: 'AGENTS.md', verified: false,   // 没有命令行开关选权限，按它自己的设置（默认 workspace-write）
+    memory: 'AGENTS.md', verified: false, priceModel: 'deepseek-flash',   // 没有命令行开关选权限，按它自己的设置（默认 workspace-write）
   },
 };
 

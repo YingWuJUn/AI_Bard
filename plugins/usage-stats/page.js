@@ -6,25 +6,34 @@
     const S = await call('summary', { period });
     const tabs = h('div', { class: 'controls', role: 'tablist' }, [['today', '今天'], ['7d', '近 7 天'], ['30d', '近 30 天'], ['all', '全部']].map(([id, label]) =>
       btn(id === period ? 'primary' : 'secondary', label, () => { period = id; redraw(); }, null, { role: 'tab', 'aria-selected': id === period ? 'true' : 'false' })));
-    const note = r => [r.estimated ? `${r.estimated} 次是估算` : '', r.onlyTotal ? `${r.onlyTotal} 次只有总数` : '', r.failed ? `${r.failed} 次失败` : ''].filter(Boolean).join('，');
+    const note = r => [r.unpriced && r.unpriced < r.calls ? `${r.unpriced} 次没有单价、没算进价钱` : r.unpriced ? '没有单价' : '',r.estimated ? `${r.estimated} 次是估算` : '', r.onlyTotal ? `${r.onlyTotal} 次只有总数` : '', r.failed ? `${r.failed} 次失败` : ''].filter(Boolean).join('，');
     const table = (title, rows, tip) => [h('h2', {}, title, tip ? info(tip) : null), h('div', { class: 'list' }, h('div', { class: 'item' }, rows.length
       ? h('table', { class: 'usage' },
-          h('thead', {}, h('tr', {}, ['', '次数', '输入', '输出', '合计', ''].map(x => h('th', {}, x)))),
-          h('tbody', {}, rows.map(r => h('tr', {}, h('td', {}, r.label), h('td', {}, r.calls), h('td', {}, r.onlyTotal === r.calls ? '—' : k(r.input)), h('td', {}, r.onlyTotal === r.calls ? '—' : k(r.output)), h('td', {}, h('b', {}, k(r.total))), h('td', { class: 'muted' }, note(r))))))
+          h('thead', {}, h('tr', {}, ['', '次数', '输入', '输出', '合计', 'API 预估价', ''].map(x => h('th', {}, x)))),
+          h('tbody', {}, rows.map(r => h('tr', {}, h('td', {}, r.label), h('td', {}, r.calls), h('td', {}, r.onlyTotal === r.calls ? '—' : k(r.input)), h('td', {}, r.onlyTotal === r.calls ? '—' : k(r.output)), h('td', {}, h('b', {}, k(r.total))), h('td', {}, r.cost || '—'), h('td', { class: 'muted' }, note(r))))))
       : h('div', { class: 'help', style: 'margin:0' }, '这段时间没有调用。')))];
     const A = S.all, max = Math.max(1, ...S.day.map(d => d.total));
     const bars = S.day.length > 1 ? [h('h2', {}, '每天'), h('div', { class: 'list' }, h('div', { class: 'item' }, h('div', { class: 'bars' }, S.day.map(d => h('div', { class: 'bar', 'data-tip': `${d.label}：${k(d.total)} token，${d.calls} 次` }, h('span', { style: `height:${Math.max(2, Math.round(d.total / max * 100))}%` }), h('small', {}, d.label))))))] : null;
-    return [h('style', {}, '.usage{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.usage th{text-align:right;font-weight:500;color:var(--muted,#8a7a6a);font-size:12px;padding:4px 8px}.usage th:first-child,.usage td:first-child{text-align:left}.usage td{text-align:right;padding:6px 8px;border-top:1px solid var(--line,#eadfd2)}.usage td:last-child{text-align:left;font-size:12px}.bars{display:flex;gap:4px;align-items:flex-end;height:120px}.bar{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;min-width:0}.bar span{display:block;width:100%;max-width:28px;background:var(--accent,#c4621f);border-radius:3px 3px 0 0}.bar small{font-size:10px;color:var(--muted,#8a7a6a);margin-top:3px;white-space:nowrap}.stat{display:flex;gap:28px;flex-wrap:wrap}.stat div b{display:block;font-size:22px}.stat div small{color:var(--muted,#8a7a6a)}'),
+    return [h('style', {}, '.usage{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.usage th{text-align:right;font-weight:500;color:var(--muted,#8a7a6a);font-size:12px;padding:4px 8px}.usage th:first-child,.usage td:first-child{text-align:left}.usage td{text-align:right;padding:6px 8px;border-top:1px solid var(--line,#eadfd2)}.usage td:last-child{text-align:left;font-size:12px}.bars{display:flex;gap:4px;align-items:flex-end;height:120px}.bar{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;min-width:0}.bar span{display:block;width:100%;max-width:28px;background:var(--accent,#c4621f);border-radius:3px 3px 0 0}.bar small{font-size:10px;color:var(--muted,#8a7a6a);margin-top:3px;white-space:nowrap}.stat{display:flex;gap:28px;flex-wrap:wrap}.stat div b{display:block;font-size:22px}.stat div small{color:var(--muted,#8a7a6a)}#priceTable td,#priceTable th{text-align:left}#priceTable td:first-child{white-space:nowrap}'),
       h('h1', {}, '用量统计'), h('p', { class: 'lead' }, '每次调用模型用了多少 token，按连接、模型、用途和角色分开算。记录只存在这台电脑上。'),
-      tabs,
+      h('div', { class: 'controls' }, tabs, h('label', { class: 'muted', style: 'margin-left:auto;display:flex;gap:6px;align-items:center' }, '价钱显示成',
+        h('select', { 'aria-label': '币种', onchange: async e => { await call('setCurrency', { currency: e.target.value }); redraw(); } }, S.currencies.map(c => h('option', c === S.currency ? { selected: true } : {}, c))))),
+      h('div', { class: 'help' }, S.fxInfo),
       h('div', { class: 'list', style: 'margin-top:14px' }, h('div', { class: 'item' }, h('div', { class: 'stat' },
-        h('div', {}, h('small', {}, '合计'), h('b', {}, k(A.total))), h('div', {}, h('small', {}, '输入'), h('b', {}, k(A.input))), h('div', {}, h('small', {}, '输出'), h('b', {}, k(A.output))), h('div', {}, h('small', {}, '调用次数'), h('b', {}, A.calls))),
+        h('div', {}, h('small', {}, '合计'), h('b', {}, k(A.total))), h('div', {}, h('small', {}, '输入'), h('b', {}, k(A.input))), h('div', {}, h('small', {}, '输出'), h('b', {}, k(A.output))), h('div', {}, h('small', {}, '调用次数'), h('b', {}, A.calls)), h('div', {}, h('small', {}, 'API 预估价'), h('b', {}, A.cost || '—'))),
         note(A) ? h('div', { class: 'help' }, note(A) + '。') : null)),
       bars,
       table('按连接', S.provider, '"连接"就是你在连接页添加的服务。'),
       table('按模型', S.model),
       table('按用途', S.role, '聊天 = 双击聊天；待机 = 主动搭话、角色之间闲聊、压缩记忆；判断 = 要不要说话、表情、审核、审视时打分；画图 = 画新表情。'),
       table('按角色', S.pet),
+      h('h2', {}, '单价', info('按各家公开的 API 标准价算（美元 / 百万 token），不含缓存、批量、夜间折扣，所以一般偏高一点。订阅制的工具（Codex、反重力、Claude 订阅）也按这个价折算，看的是"如果按 API 付费要多少"。价格不对、或者没有单价的模型，可以在这里自己填。')),
+      h('div', { class: 'list' }, h('div', { class: 'item' }, S.priceRows.length ? h('table', { class: 'usage', id: 'priceTable' },
+        h('thead', {}, h('tr', {}, ['模型', '输入', '输出', '来源', ''].map(x => h('th', {}, x)))),
+        h('tbody', {}, S.priceRows.map(r => { const inp = (i, label) => h('input', { type: 'number', min: '0', step: 'any', value: r.price ? String(r.price[i]) : '', placeholder: '没有', style: 'width:72px', 'aria-label': `${r.model} ${label}单价`, onchange: async e => { const row = e.target.closest('tr').querySelectorAll('input'); const a = +row[0].value, b = +row[1].value; if (row[0].value !== '' && row[1].value !== '' && a >= 0 && b >= 0) { await call('setPrice', { model: r.matched || r.model, price: [a, b] }); redraw(); } } });
+          return h('tr', {}, h('td', {}, r.model, r.matched ? h('div', { class: 'muted' }, `按 ${r.matched} 的价`) : null), h('td', {}, inp(0, '输入')), h('td', {}, inp(1, '输出')), h('td', { class: 'muted' }, r.source || '没有公开价，填了才算'), h('td', {}, r.user ? btn('quiet', '恢复默认', async () => { await call('setPrice', { model: r.matched || r.model, price: null }); redraw(); }) : null)); })))
+        : h('div', { class: 'help', style: 'margin:0' }, '这段时间没有用到带名字的模型。'),
+        h('details', { style: 'margin-top:10px' }, h('summary', {}, '全部内置单价'), h('table', { class: 'usage' }, h('tbody', {}, S.prices.map(p => h('tr', {}, h('td', {}, p.model), h('td', {}, `$${p.price[0]} / $${p.price[1]}`), h('td', { class: 'muted' }, p.source + (p.next ? `；${p.next[0]} 起 $${p.next[1]} / $${p.next[2]}` : ''))))))))),
       h('div', { class: 'hint', style: 'margin-top:14px' }, h('div', {}, '有真实数字的：Claude、OpenAI 兼容（DeepSeek 等）、Gemini、Ollama 的 API 都会返回用量。Codex 命令行只告诉总数（含它自己的系统提示，所以偏大）。自定义命令等不返回用量的，按字数估算（中文约 1.2 token/字）。JEV 不返回时也按字数估算。')),
       h('div', { class: 'controls', style: 'margin-top:14px' }, btn('secondary', '打开记录文件夹', () => call('openFolder'), 'folder'),
         btn('quiet danger', '清空记录', async () => { if (confirm('清空全部用量记录？')) { await call('clear'); redraw(); } }, 'trash'))];

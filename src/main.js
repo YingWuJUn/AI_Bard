@@ -383,6 +383,9 @@ function winHandle(key) {
   };
 }
 
+let fxInst = null;
+const fxShared = () => { if (!fxInst) { fxInst = require('./core/fx')(UD()); fxInst.refresh(); } return fxInst; };
+
 function makePluginApi(p, mgr) {
   return {
     id: p.id, dir: p.dir,
@@ -454,7 +457,15 @@ function makePluginApi(p, mgr) {
     },
     window: id => winHandle(`${p.id}:${id}`),
     // 按模型单价估算花费（美元）；不知道单价返回 null
-    costOf: (model, input, output) => require('./core/prices').costOf(model, input, output, settings.get('prices') || {}),
+    costOf: (model, input, output, t) => require('./core/prices').costOf(model, input, output, settings.get('prices') || {}, t),
+    // 单价表：list() 列出所有模型的价格和来源；set(模型, [输入, 输出]) 改价，set(模型, null) 恢复默认
+    prices: {
+      list: () => require('./core/prices').list(settings.get('prices') || {}),
+      norm: m => require('./core/prices').norm(m),
+      set: (model, price) => { const P = require('./core/prices'), m = P.norm(model); if (!m) return false; const cur = { ...(settings.get('prices') || {}) }; if (price == null) delete cur[m]; else if (P.valid(price)) cur[m] = price; else return false; settings.apply({ prices: cur }); return true; },
+    },
+    // 汇率（美元 → 人民币 / 欧元 / 日元），每天取一次：format(美元, 'CNY') → "¥1.23"
+    get fx() { return fxShared(); },
     // 让用户选一个文件（比如场景图），返回路径或 null
     pickFile: async ({ title, filters, directory } = {}) => { const r = await dialog.showOpenDialog({ title, filters, properties: directory ? ['openDirectory', 'createDirectory'] : ['openFile'] }); return r.canceled ? null : r.filePaths[0]; },
     // 打开一个文件或文件夹（用系统默认程序）

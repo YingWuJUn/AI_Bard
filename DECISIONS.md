@@ -160,10 +160,11 @@
     - 各 harness 的调用：Claude Code `-p … --output-format json --permission-mode plan|acceptEdits|bypassPermissions`（用量和等值花费直接用它报的 total_cost_usd，被拒的操作看 permission_denials，有就停下问用户，同意后这一个任务用全自动重做）；Codex `exec --json --sandbox read-only|workspace-write` / `--dangerously-bypass-approvals-and-sandbox`（用量从 JSON 事件里读，按单价表算）；反重力 `agy --mode plan|agent -p`（agent 那一档没在真机验证）；DeepSeek Harness `dsh --profile headless`（没有权限开关，按它自己的设置；用量按字数估）。参数都能在设置 → 工作室里改；云端参数默认空，填了才用。
     - 汇率每天从 frankfurter.app（欧洲央行数据，免费不要 key）取一次，取不到用上次的或近似值并标明。
     - 只出文字的角色用她自己的语言模型，产出只进报告，不写进项目。
-    - 单价表只收了确认过的 Claude 模型，其他模型显示 token 数，用户可以在设置 prices 里补。
+    - 单价表见 #74。
 
 72. 调度者在后面几轮新加的任务不用再给用户看，直接接着做（用户 2026-11-09：「直接做」）。只有第一轮的任务表要用户点「开始」；遇到要权限的操作照样停下来问。
 73. 工作室每个项目可以设额度预警（用户 2026-11-09）：金额 + 币种，按「每个月」（默认）或「累计」算这个项目的花费；超过时按选的方式提醒，可多选：她在桌面上说一声（默认）、系统通知（默认）、暂停工作等你点继续。每个周期只提醒一次，改了金额会重新算。花费只算得出美元价的部分（harness 自己报的或单价表里有的），记在插件数据 spend.json。预警不是硬上限，默认仍然不限额（#70）。
+74. 花费一律按模型和各家公开的 API 标准价估算（用户 2026-11-09）：单价表 src/core/prices.js 收了 Claude（官方文档）、OpenAI、Gemini、DeepSeek 的现行价，每家写来源和核对日期，已公布的调价（Gemini 4 Argon 12 月 1 日、3.8 Flash 1 月 1 日）按调用时间自动换。不算缓存、批量、夜间折扣，所以偏高。模型名去掉厂商前缀后先找完全一样的，再找最长前缀。订阅制的 harness 没填模型时按它的默认模型折算（Claude Code 用它自己报的 total_cost_usd）。用户可以在「用量统计 → 单价」里改价或给没价的模型填价，存进 settings.prices，会跟着同步。用量统计里每一项都加「API 预估价」，可选人民币 / 美元 / 欧元 / 日元（默认人民币），汇率改成程序共用（src/core/fx.js）。
 
 ## 待定问题
 

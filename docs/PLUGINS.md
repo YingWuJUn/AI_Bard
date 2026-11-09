@@ -97,6 +97,8 @@ api.on('window', ({ plugin, id, event, bounds }) => {});  // event：open / move
 - `api.pickFile({ title, filters })`：让用户选一个文件，返回路径或 null。
 - `api.costOf(model, input, output)`：按模型单价估算美元花费，不知道单价返回 null（单价表在 `src/core/prices.js`，用户可以在设置 `prices` 里补充）。
 - `api.notify({ title, body, onClick })`：弹一条系统通知（Windows 右下角 / Mac 通知中心），系统不支持时返回 false。
+- `api.prices.list()` / `api.prices.set(模型, [输入, 输出] | null)`：单价表（美元 / 百万 token，带来源），`set` 改价或恢复默认。
+- `api.fx.format(美元, 'CNY')`、`api.fx.rates()`、`api.fx.CURRENCIES`：程序共用的汇率，每天取一次。
 - 桌宠句柄新增：`roomTalk({ topic, participants, transcript, moderator, phase, useChat })`、`noteRoom({ topic, name, content, mine, summary })`、`avatar()`。
 
 ## 设置页
