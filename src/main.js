@@ -19,6 +19,8 @@ const ROOT = path.join(__dirname, '..');
 const BASE_W = 240, BASE_H = 320;
 const SCALES = { '小': 0.75, '中': 1, '大': 1.35 };
 
+// 测试或同一台电脑开多份时：XIAOKE_PET_DATA 指定另一个用户数据文件夹
+if (process.env.XIAOKE_PET_DATA) app.setPath('userData', path.resolve(process.env.XIAOKE_PET_DATA));
 if (!app.requestSingleInstanceLock()) { app.quit(); }
 
 const { Profiles, ScopedSettings } = require('./core/profiles');
