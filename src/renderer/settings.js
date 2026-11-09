@@ -395,6 +395,7 @@
   async function draw(refetch) {
     if (refetch || !D) { D = await S.get(); syncPages(); if (D.page && !draw.paged) { page = D.page; draw.paged = true; } drawNav(); }
     document.getElementById('who-name').textContent = D.current.name;
+    document.title = D.scope.isMain ? '设置' : `设置 · ${D.scope.name}`;  // 不然几个 AI 的设置窗在任务栏里都叫「设置」
     if (D.current.avatar) document.getElementById('avatar').style.backgroundImage = `url("${D.current.avatar}")`;
     const scroll = main.scrollTop, active = document.activeElement && document.activeElement.getAttribute('aria-label');
     main.replaceChildren(...[pages[page] ? pages[page]() : pluginPage(page)].flat(2).filter(Boolean));

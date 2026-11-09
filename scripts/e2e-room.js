@@ -83,8 +83,14 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ per
   const sw = app.windows().find(w => w.url().includes('settings.html'));
   await sw.setViewportSize({ width: 900, height: 760 }); await sw.screenshot({ path: OUT + '/life-mode.png' });
   // AI大家族里的其他 AI 也有「她的图片」（决策 91）：从大家族页的按钮打开大肥鱼自己的设置
-  await pet.evaluate(() => window.pet.plugin.call('multi-pet', 'openSettings', { id: 'p1', page: 'look' })); await sleep(2500);
-  const fw = app.windows().find(w => w.url().includes('settings.html') && w !== sw);
+  const opened = await pet.evaluate(() => window.pet.plugin.call('multi-pet', 'openSettings', { id: 'p1', page: 'look' }));
+  // Windows 上新窗口出来得慢：最多等 15 秒，按标题认出大肥鱼的设置窗
+  let fw = null;
+  for (let i = 0; i < 30 && !fw; i++) {
+    await sleep(500);
+    for (const w of app.windows()) if (w !== sw && w.url().includes('settings.html') && (await w.title().catch(() => '')).includes('大肥鱼')) fw = w;
+  }
+  if (!fw) console.log('openSettings 返回', opened, '窗口', JSON.stringify(await wins()), await Promise.all(app.windows().map(async w => w.url() + ' ' + (await w.title().catch(e => e.message)) + ' ' + (w === sw))));
   if (!fw) check('大肥鱼的设置窗打开了', false); else {
     await fw.waitForSelector('#lookGallery figure', { timeout: 8000 }).catch(() => {});
     const info = await fw.evaluate(() => ({ nav: [...document.querySelectorAll('nav *, aside *')].some(e => e.textContent.trim() === '她的图片'), cards: document.querySelectorAll('#lookGallery figure').length, h1: (document.querySelector('h1') || {}).textContent }));
