@@ -84,7 +84,7 @@ execFileSync(process.execPath, [FAKE_IMG, '--prompt', 'reference', '--out', REF]
   s = await until(x => x.draft.mains.length === 4);
   const log = () => fs.readFileSync(LOG, 'utf8').trim().split('\n').map(l => JSON.parse(l));
   check('画了 4 张主图，都照着参考图画', s.draft.mains.length === 4 && log().length === 4 && log().every(x => x.ref && x.ref.includes('ref-')));
-  check('主图提示词：Q 版、水彩、白底（之后去成透明）', log().every(x => /chibi/.test(x.prompt) && /watercolor/.test(x.prompt) && /white background/.test(x.prompt) && x.prompt.includes('pear-colored')));
+  check('主图提示词：Q 版、水彩、写死了透明背景', log().every(x => /chibi/.test(x.prompt) && /watercolor/.test(x.prompt) && /TRANSPARENT BACKGROUND IS REQUIRED/.test(x.prompt) && x.prompt.includes('pear-colored')));
   await w.click('#mains .pic >> nth=1');
   s = await call('state');
   check('挑了第二张当主图', s.draft.main === s.draft.mains[1]);
@@ -117,11 +117,18 @@ execFileSync(process.execPath, [FAKE_IMG, '--prompt', 'reference', '--out', REF]
   await w.click('#drawSet');
   s = await until(x => x.draft.step === 'sprites' && x.draft.variants.filter(v => v.status === 'done').length === 6, 80);
   const L2 = log().slice(4);
-  check('照主图画了 6 张差分，用的是改过的提示词和新画风', L2.length === 6 && L2.every(x => x.ref && x.ref.endsWith(s.draft.main) && x.prompt.startsWith('thick oil painting, chibi')) && L2[0].prompt.includes('jumping with joy') && L2[5].prompt.includes('waving goodbye'));
+  check('照主图画了 6 张差分，用的是改过的提示词和新画风', L2.length === 6 && L2.every(x => x.ref && x.ref.endsWith(s.draft.main) && x.prompt.startsWith('thick oil painting, chibi') && /TRANSPARENT BACKGROUND IS REQUIRED/.test(x.prompt)) && L2[0].prompt.includes('jumping with joy') && L2[5].prompt.includes('waving goodbye'));
   const v1 = s.draft.variants[1], before = v1.file;
   await w.click(`[data-key="${v1.key}"] .redraw`);
   s = await until(x => x.draft.variants[1].file !== before);
   check('单张重画', s.draft.variants[1].status === 'done' && log().length === 11 && !fs.existsSync(path.join(DATA, 'plugin-data', 'character-maker', 'draft', before)));
+  // 模型画了假的透明格子：换成这种图时格子也要去掉
+  const CHK = path.join(OUT, 'checker.png'); execFileSync(process.execPath, [FAKE_IMG, '--prompt', 'checker', '--out', CHK, '--checker']);
+  await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }); }, CHK);
+  s = await call('ownMood', { key: s.draft.variants[2].key });
+  const chkFile = path.join(DATA, 'plugin-data', 'character-maker', 'draft', s.draft.variants[2].file);
+  const corners = await app.evaluate(({ nativeImage }, f) => { const im = nativeImage.createFromPath(f), { width: w, height: h } = im.getSize(), b = im.toBitmap(); return [0, w - 1, (h - 1) * w, h * w - 1].map(p => b[p * 4 + 3]); }, chkFile);
+  check('假的透明格子也去掉了', corners.every(a => a === 0));
   await shot('6-sprites');
 
   // 6 存
