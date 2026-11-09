@@ -41,7 +41,11 @@ module.exports = function activate(api) {
   const win = () => api.window('main');
   const pets = () => api.pets.list().filter(p => p.alive);
   const project = (id = R ? R.projectId : cfg.active) => cfg.projects.find(p => p.id === id);
-  const saveRun = () => { if (R) fs.writeFileSync(path.join(api.dataDir, 'runs', R.id + '.json'), JSON.stringify(R, null, 1)); };
+  const saveRun = () => { if (R) { fs.writeFileSync(path.join(api.dataDir, 'runs', R.id + '.json'), JSON.stringify(R, null, 1)); histCache = null; } };
+  // 找 harness 要扫一遍 PATH，读以前的工作要读一堆文件，都是同步的：存起来，别每次刷新界面都做一遍（不然点按钮会卡一下）
+  let detCache = null, detAt = 0, histCache = null;
+  const detect = () => { if (!detCache || now() - detAt > 60000) { detCache = H.detect(cfg.overrides); detAt = now(); } return detCache; };
+  const history = () => histCache || (histCache = fs.readdirSync(path.join(api.dataDir, 'runs')).filter(f => /^\w+\.json$/.test(f)).sort().reverse().slice(0, 30).map(f => { try { const r = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', f), 'utf8')); return { id: r.id, request: short(r.request, 40), phase: r.phase, started: r.started, projectId: r.projectId }; } catch { return null; } }).filter(Boolean));
   const log = text => { if (!R) return; R.log.push({ t: now(), text }); if (R.log.length > 400) R.log.shift(); push(); };
   const member = id => { const p = pets().find(x => x.id === id); const t = cfg.team[id] || {}; return p && { pet: p, role: t.role || (p.isMain ? '产品经理' : '程序员'), worker: t.worker || 'text', model: t.model || '' }; };
 
@@ -85,13 +89,15 @@ module.exports = function activate(api) {
 
   function view() {
     return {
-      cfg, perms: PERM, notifyKinds: NOTIFY, periods: PERIOD, budget: project() ? budgetInfo(project()) : null, harnesses: H.detect(cfg.overrides), currencies: fx.CURRENCIES, fxInfo: fx.info(),
+      cfg, perms: PERM, notifyKinds: NOTIFY, periods: PERIOD, budget: project() ? budgetInfo(project()) : null, harnesses: detect(), currencies: fx.CURRENCIES, fxInfo: fx.info(),
       pets: pets().map(p => ({ id: p.id, name: p.name, avatar: p.avatar(), isMain: p.isMain })),
       run: R && { ...R, costText: R.cost.usd != null ? `≈ ${fx.format(R.cost.usd, cfg.currency)}${R.cost.partial ? '+' : ''}` : '', tasks: R.tasks.map(t => ({ ...t, costText: t.usd != null ? fx.format(t.usd, cfg.currency) : '' })) },
-      history: fs.readdirSync(path.join(api.dataDir, 'runs')).filter(f => f.endsWith('.json')).sort().reverse().slice(0, 30).map(f => { try { const r = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', f), 'utf8')); return { id: r.id, request: short(r.request, 40), phase: r.phase, started: r.started, project: (project(r.projectId) || {}).name }; } catch { return null; } }).filter(Boolean),
+      history: history().map(h => ({ ...h, project: (project(h.projectId) || {}).name })),
     };
   }
-  const push = () => win().send('studio', view());
+  // 合并短时间里的多次刷新，一次只发一份
+  let pushT = null;
+  const push = () => { if (pushT) return; pushT = setTimeout(() => { pushT = null; win().send('studio', view()); }, 50); };
 
   // ---------- 调度者 ----------
   const teamText = () => pets().map(p => { const m = member(p.id); return `- ${p.name}：工作角色「${m.role}」，${m.worker === 'text' ? '只能输出文字（方案、文案、评审意见），不能改文件' : `可以在项目里改文件、写代码（用 ${H.HARNESSES[m.worker].name}）`}`; }).join('\n');
@@ -119,7 +125,8 @@ module.exports = function activate(api) {
     if (R && ['planning', 'running', 'reporting', 'waiting'].includes(R.phase)) return { ok: false, text: '还有一轮工作在进行，先停下来' };
     const p = project(projectId); if (!p) return { ok: false, text: '先选一个项目' };
     if (!p.path || !fs.existsSync(p.path)) { if (p.type !== 'github') return { ok: false, text: '项目文件夹不存在' }; }
-    if (!H.detect(cfg.overrides)[cfg.dispatcher.harness].found) return { ok: false, text: `没找到调度者 ${H.HARNESSES[cfg.dispatcher.harness].name}，先装好再来` };
+    detCache = null;   // 真要开工时重新找一遍，刚装好的也能认出来
+    if (!detect()[cfg.dispatcher.harness].found) return { ok: false, text: `没找到调度者 ${H.HARNESSES[cfg.dispatcher.harness].name}，先装好再来` };
     const me = R = { id: new Date().toISOString().replace(/[-:T.]/g, '').slice(0, 17) + Math.random().toString(36).slice(2, 4), projectId: p.id, request: String(request || '').trim(), started: now(), phase: 'planning', tasks: [], log: [], cost: { input: 0, output: 0 }, report: '', notes: '', round: 1 };
     abort = new AbortController();
     api.emit('studio-work', { state: 'start', pets: pets().map(x => x.id) });
@@ -165,7 +172,7 @@ module.exports = function activate(api) {
       log(`开工前存了快照（git ${R.snapshot.sha.slice(0, 7)}），做坏了可以还原`);
     } else {
       const dst = path.join(api.dataDir, 'snapshots', R.id);
-      fs.cpSync(p.path, dst, { recursive: true, filter: s => !/[\\/](node_modules|\.git)([\\/]|$)/.test(s) });
+      await fs.promises.cp(p.path, dst, { recursive: true, filter: s => !/[\\/](node_modules|\.git)([\\/]|$)/.test(s) });
       R.snapshot = { type: 'copy', dir: dst };
       log('开工前把项目文件夹复制了一份，做坏了可以还原');
     }
@@ -297,7 +304,7 @@ module.exports = function activate(api) {
     if (!R || !R.snapshot) return { ok: false, text: '这一轮没有快照' };
     const p = project();
     if (R.snapshot.type === 'git') await git(['reset', '--hard', R.snapshot.sha], p.path);
-    else fs.cpSync(R.snapshot.dir, p.path, { recursive: true, force: true });
+    else await fs.promises.cp(R.snapshot.dir, p.path, { recursive: true, force: true });
     log('已经还原到开工前'); saveRun(); push(); return { ok: true };
   }
 
@@ -320,7 +327,7 @@ module.exports = function activate(api) {
     if (patch.team) for (const [id, v] of Object.entries(patch.team)) cfg.team[id] = { ...(cfg.team[id] || {}), ...v };
     if (patch.currency && fx.CURRENCIES.includes(patch.currency)) cfg.currency = patch.currency;
     if ('persona' in patch) cfg.persona = !!patch.persona;
-    if (patch.overrides) for (const [id, v] of Object.entries(patch.overrides)) cfg.overrides[id] = { ...(cfg.overrides[id] || {}), ...v, args: { ...((cfg.overrides[id] || {}).args || {}), ...(v.args || {}) } };
+    if (patch.overrides) for (const [id, v] of Object.entries(patch.overrides)) cfg.overrides[id] = { ...(cfg.overrides[id] || {}), ...v, args: { ...((cfg.overrides[id] || {}).args || {}), ...(v.args || {}) } }; if (patch.overrides) detCache = null;
     if ('active' in patch) cfg.active = patch.active;
     save(); push(); return view();
   });
