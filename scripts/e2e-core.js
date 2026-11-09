@@ -1,0 +1,50 @@
+// 端到端测试：本体的基本通路（拆分 main.js 后防止改坏）：设置、连接、大小、聊天窗、记忆、设置窗口。
+// 需要 playwright-core：npm i --no-save playwright-core && node scripts/e2e-core.js [输出文件夹]
+const { _electron: electron } = require('playwright-core');
+const fs = require('fs'), path = require('path'), os = require('os');
+const APP = path.join(__dirname, '..'), OUT = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'xiaoke-e2e-core'));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
+let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
+
+(async () => {
+  const dir = path.join(OUT, 'data');
+  const app = await electron.launch({ executablePath: require('electron'), args: [APP, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, XIAOKE_PET_DATA: dir }, cwd: APP });
+  const log = path.join(OUT, 'app.log'), errors = [];
+  app.process().stdout.on('data', d => fs.appendFileSync(log, d)); app.process().stderr.on('data', d => { fs.appendFileSync(log, d); if (/TypeError|ReferenceError|is not a function|Cannot read/.test(String(d))) errors.push(String(d)); });
+  try {
+    const win = await app.firstWindow(); await sleep(2500);
+    const P = (fn, arg) => win.evaluate(fn, arg);
+    const init = await P(() => window.pet.init());
+    check('桌宠窗口拿到角色和设置', init && init.character && init.settings && init.isMain);
+    let s = await P(() => window.pet.settings.get());
+    check('设置页数据：连接类型、角色包、插件都有', s.types.length > 5 && s.characters.length >= 1 && s.plugins.length >= 4);
+    check('同步页已注册', s.pluginPages.some(p => p.plugin === 'core-sync'));
+    s = await P(() => window.pet.settings.addProvider('ollama'));
+    check('加连接后自动用到语言/待机模型', s.providers.length === 1 && s.settings.models.chat.adapter === s.providers[0].id);
+    s = await P(id => window.pet.settings.removeProvider(id), s.providers[0].id);
+    check('删连接后模型退回空', s.providers.length === 0 && !s.settings.models.chat.adapter);
+    const b0 = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter(w => /index\.html/.test(w.webContents.getURL())).map(w => w.getBounds()));
+    await P(() => window.pet.settings.set({ scale: 1.35 })); await sleep(400);
+    const b1 = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter(w => /index\.html/.test(w.webContents.getURL())).map(w => w.getBounds()));
+    check('改大小后窗口变大', Math.max(...b1.map(b => b.width)) > Math.max(...b0.map(b => b.width)));
+    s = await P(() => window.pet.settings.memory.add('about', '测试：喜欢橘子'));
+    const item = s.memoryInfo.core.find(c => /橘子/.test(c.text));
+    check('手动加重点记忆', !!item);
+    s = await P(id => window.pet.settings.memory.remove(id), item && item.id);
+    check('删掉重点记忆', !s.memoryInfo.core.some(c => /橘子/.test(c.text)));
+    const h = await P(() => window.pet.chat.history());
+    check('聊天记录接口', h && Array.isArray(h.history));
+    await P(() => window.pet.openChat()); await sleep(1500);
+    await P(() => window.pet.openSettings('models')); await sleep(2000);
+    const titles = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(w => w.getTitle()));
+    check('聊天窗打开', titles.some(t => /聊天/.test(t)));
+    check('设置窗打开', titles.some(t => /设置/.test(t)));
+    const sw = app.windows().find(w => /settings\.html/.test(w.url()));
+    if (sw) { await sw.waitForLoadState(); await sleep(800); await sw.screenshot({ path: path.join(OUT, 'settings.png') }); check('设置窗渲染出侧栏', await sw.evaluate(() => document.querySelectorAll('nav *, aside *').length > 3)); }
+  } catch (e) { console.log('出错', e); failed++; }
+  check('主进程没有报脚本错误', errors.length === 0 || (console.log(errors.join('\n')), false));
+  await app.close().catch(() => {});
+  console.log(failed ? `${failed} 项失败` : '全部通过');
+  process.exit(failed ? 1 : 0);
+})();

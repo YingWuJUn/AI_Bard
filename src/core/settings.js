@@ -7,6 +7,7 @@ const DEFAULTS = {
   scale: 1, x: null, y: null, alwaysOnTop: true,
   hourlyChime: true, sitReminder: true,
   character: 'xiaoke',
+  welcomeDone: false,  // 新手向导做过（或跳过）了
   prices: {},  // 用户补充的模型单价：{ 模型名: [输入, 输出] }（美元/百万 token）
   models: {
     // adapter 填「连接」里添加的连接 id。默认都为空，用户自己添加连接后再选。

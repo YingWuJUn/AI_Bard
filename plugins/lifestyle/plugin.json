@@ -3,5 +3,6 @@
   "name": "生活方式",
   "version": "1.0.0",
   "description": "让桌宠自己在桌面上走动：沿着任务栏溜达、跳上窗口顶上坐着、你打字时让开、你不在或夜里就歇着。还可以（默认关闭）偶尔瞄一眼白名单里的程序，记进日记并说一句反应。",
-  "main": "index.js"
+  "main": "index.js",
+  "permissions": ["pets", "desktop", "capture"]
 }

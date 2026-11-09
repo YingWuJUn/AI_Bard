@@ -23,13 +23,22 @@ jobs:
       - name: 装依赖
         run: npm install --no-audit --no-fund && npm i --no-save --no-audit --no-fund playwright-core
       - name: 回归测试（同步、审视、工作室、看应用）
-        run: node scripts/test-sync.js && node scripts/test-reflect.js && node scripts/test-misc.js
+        run: node scripts/test-sync.js && node scripts/test-sync-host.js && node scripts/test-reflect.js && node scripts/test-misc.js && node scripts/test-plugin-review.js
       - name: 读窗口（原生调用）
         run: ELECTRON_RUN_AS_NODE=1 "$(node -p "require('electron')")" scripts/ci-desktop.js
       - name: 读窗口（开一个窗口看能不能读到）
         run: '"$(node -p "require(''electron'')")" scripts/ci-desktop-window.js'
       - name: 两个桌宠互相同步
         run: node scripts/e2e-sync.js "$GITHUB_WORKSPACE/e2e-out"
+      - name: 本体基本通路（设置、连接、窗口、记忆）
+        if: always()
+        run: node scripts/e2e-core.js "$GITHUB_WORKSPACE/e2e-out/core"
+      - name: 外部插件审查（假模型审、信任、重启加载、改了要重审）
+        if: always()
+        run: node scripts/e2e-plugins.js "$GITHUB_WORKSPACE/e2e-out/plugins"
+      - name: 新手向导（找本机已有的 AI、接上、试聊）
+        if: always()
+        run: node scripts/e2e-welcome.js "$GITHUB_WORKSPACE/e2e-out/welcome"
       - name: 聊天室（假模型跑完一个话题）
         if: always()
         run: node scripts/e2e-room.js "$GITHUB_WORKSPACE/e2e-out/room"

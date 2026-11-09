@@ -15,6 +15,11 @@ process.stdin.on('end', () => {
     }));
     return;
   }
+  // 插件审查：给一份像样的低风险报告
+  if (s.includes('插件安全审查员')) {
+    console.log(JSON.stringify({ summary: '在右键菜单里加一项打招呼', does: ['右键菜单加「打个招呼」'], uses: ['pets'], undeclared: [], suspicious: [], risk: 'low', reason: '只用了声明的能力，没有可疑写法' }));
+    return;
+  }
   // 其他调用：按 required 字段随便填
   const m = s.match(/JSON Schema[^{]*(\{[\s\S]*\})\s*$/);
   let schema = {}; try { schema = JSON.parse(m[1]); } catch {}

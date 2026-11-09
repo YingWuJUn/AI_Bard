@@ -19,7 +19,7 @@ contextBridge.exposeInMainWorld('pet', {
     removeLine: (category, text) => inv('settings:remove-line', { category, text }), genMood: (name, desc) => inv('settings:gen-mood', { name, desc }),
     addProvider: t => inv('providers:add', t), updateProvider: (id, d) => inv('providers:update', { id, ...d }), removeProvider: id => inv('providers:remove', id), listModels: id => ipcRenderer.invoke('providers:models', id),
     testProvider: id => inv('providers:test', id),
-    clearMemory: () => inv('memory:clear'), togglePlugin: (id, enabled) => inv('plugin:toggle', { id, enabled }),
+    clearMemory: () => inv('memory:clear'), togglePlugin: (id, enabled, confirmHigh) => inv('plugin:toggle', { id, enabled, confirmHigh }), reviewPlugin: id => inv('plugin:review', id),
     memory: {
       add: (section, text) => inv('memory:core-add', { section, text }), edit: (id, text, section) => inv('memory:core-edit', { id, text, section }),
       remove: id => inv('memory:core-remove', id), undo: id => inv('memory:undo', id), review: () => inv('memory:review'),
@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('pet', {
     growth: { decide: (id, status, to) => inv('growth:decide', { id, status, to }), restore: () => inv('growth:restore') },
     exportScan: () => inv('export:scan'), exportRun: (selected, version) => inv('export:run', { selected, version }),
   },
+  welcome: { state: () => inv('welcome:state'), detect: () => inv('welcome:detect'), pick: id => inv('welcome:pick', id), done: () => inv('welcome:done'), open: () => ipcRenderer.send('welcome:open') },
   plugin: { call: (plugin, method, args) => inv('plugin:call', { plugin, method, args }) },
   on: (ch, fn) => ipcRenderer.on(ch, (_e, d) => fn(d)),
 });

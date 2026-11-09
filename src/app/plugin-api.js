@@ -1,0 +1,190 @@
+// 给插件用的接口：桌宠句柄、AI大家族管理（api.pets）、插件窗口，以及每个插件拿到的 api 对象。
+const { BrowserWindow, screen, powerMonitor, shell, dialog, Notification, desktopCapturer } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { pathToFileURL } = require('url');
+const ctx = require('./ctx');
+const adapters = require('../core/adapters');
+const desktop = require('../core/desktop');
+const { movePet, cancelMove } = require('./move');
+const { closePet, openChat, openSettings } = require('./windows');
+const { send } = ctx;
+
+// 插件拿到的桌宠句柄：只暴露安全、稳定的东西
+function handleOf(pet) {
+  return {
+    id: pet.id, isMain: pet.isMain,
+    get name() { return pet.name(); },
+    get alive() { return ctx.pets.get(pet.id) === pet && pet.win && !pet.win.isDestroyed(); },
+    get busy() { return !!pet.brain.busy; },
+    get visible() { return !!(pet.win && !pet.win.isDestroyed() && pet.win.isVisible()); },
+    character: () => pet.characters.current,
+    profile: () => (pet.isMain ? null : { ...pet.profile() }),
+    models: pet.models,
+    say: (text, mood, ms) => pet.say(text, mood, ms),
+    peerTalk: opts => pet.brain.peerTalk(opts),
+    notePeer: entry => pet.memory.addPeer(entry),
+    openSettings: page => openSettings(pet, page),
+    openChat: () => openChat(pet),
+    // 状态：idle / happy / talk / think / drag / sleep（渲染进程报上来的）
+    get state() { return pet.rendererState || 'idle'; },
+    get moving() { return !!pet.moving; },
+    get chatOpen() { return !!(pet.chatWin && !pet.chatWin.isDestroyed() && pet.chatWin.isVisible()); },
+    // 窗口位置和大小（DIP）；moveTo 返回 Promise，走完为 true，被打断为 false
+    bounds: () => (pet.win && !pet.win.isDestroyed() ? pet.win.getBounds() : null),
+    moveTo: (x, y, opts) => movePet(pet, x, y, opts),
+    stop: () => cancelMove(pet),
+    hwnd: () => (pet.win && !pet.win.isDestroyed() ? pet.win.getNativeWindowHandle().readUInt32LE(0) : 0),
+    observe: opts => pet.brain.observe(opts),
+    // 聊天室：围绕一个话题说一句；noteRoom 把一句记进她的日记（标明来自聊天室）
+    roomTalk: opts => pet.brain.roomTalk(opts),
+    noteRoom: entry => pet.memory.addRoom(entry),
+    avatar: () => { try { const c = pet.characters.current; return pet.characters.view().moods[c.states.idle]; } catch { return null; } },
+    // 转身：'left' / 'right'，停下后也保持这个朝向
+    face: dir => send(pet.win, 'pet:face', dir),
+  };
+}
+
+// 新建桌宠要用 pet.js，它又间接用到这里，所以用到时再取
+const createPet = id => require('./pet').createPetInstance(id);
+
+const petsApi = {
+  list: () => [...ctx.pets.values()].map(handleOf),
+  get: id => (ctx.pets.get(id) ? handleOf(ctx.pets.get(id)) : null),
+  profiles: () => ctx.profiles.list().map(p => ({ ...p, running: ctx.pets.has(p.id) })),
+  characters: () => ctx.main().characters.list().map(({ id, name }) => ({ id, name })),
+  // 新建档案并让它出现在桌面上
+  create: ({ name, character } = {}) => {
+    const p = ctx.profiles.add({ name, character: character || ctx.settings.get('character') });
+    const pet = createPet(p.id); ctx.refreshAllSettings(); return handleOf(pet);
+  },
+  // 把已保存的档案都放到桌面上（插件启动时调用）
+  startAll: () => { for (const p of ctx.profiles.list()) if (!ctx.pets.has(p.id)) createPet(p.id); },
+  stopAll: () => { for (const pet of [...ctx.pets.values()]) if (!pet.isMain) closePet(pet); },
+  rename: (id, name) => {
+    const p = ctx.profiles.get(id); if (!p || !String(name || '').trim()) return false;
+    p.name = String(name).trim(); ctx.profiles.save();
+    const pet = ctx.pets.get(id); if (pet && pet.settingsWin && !pet.settingsWin.isDestroyed()) pet.settingsWin.setTitle(`设置 · ${p.name}`);
+    ctx.refreshAllSettings(); return true;
+  },
+  setCharacter: (id, character) => { const pet = ctx.pets.get(id); if (pet && !pet.isMain) pet.settings.apply({ character }); ctx.refreshAllSettings(); },
+  // 删除档案；deleteMemory 为 true 时连记忆一起删
+  remove: (id, { deleteMemory = false } = {}) => {
+    if (id === 'main') return false;
+    const pet = ctx.pets.get(id); if (pet) closePet(pet);
+    ctx.profiles.remove(id);
+    if (deleteMemory) fs.rmSync(path.join(ctx.UD(), 'memory', 'profiles', id), { recursive: true, force: true });
+    ctx.refreshAllSettings(); return true;
+  },
+};
+
+// 插件开的窗口
+const pluginWins = new Map();
+function winHandle(key) {
+  const get = () => { const w = pluginWins.get(key); return w && !w.isDestroyed() ? w : null; };
+  return {
+    get isOpen() { return !!get(); },
+    send: (ch, data) => { const w = get(); if (w) w.webContents.send('plugin:' + ch, data); },
+    bounds: () => { const w = get(); return w ? w.getBounds() : null; },
+    focus: () => { const w = get(); if (w) { w.show(); w.focus(); } },
+    close: () => { const w = get(); if (w) w.close(); },
+  };
+}
+
+let fxInst = null;
+const fxShared = () => { if (!fxInst) { fxInst = require('../core/fx')(ctx.UD()); fxInst.refresh(); } return fxInst; };
+const prices = () => require('../core/prices');
+const inside = (dir, f) => path.resolve(dir, String(f)).startsWith(path.resolve(dir) + path.sep);
+const toDip = rect => { if (process.platform === 'win32') try { return screen.screenToDipRect(null, rect); } catch {} return rect; };
+
+function makePluginApi(p, mgr) {
+  const settings = ctx.settings;
+  return {
+    id: p.id, dir: p.dir,
+    registerAdapter: a => adapters.registerAdapter(a),
+    // click 会收到点菜单的那个桌宠的句柄；mainOnly: true 时只在主角色的菜单里出现
+    addMenuItem: item => mgr.menuItems.push(item),
+    on: (ev, fn) => mgr.on(ev, fn),
+    // 发一个事件给所有插件（插件之间打招呼用，比如 AI大家族聊天时让生活方式别乱走）
+    emit: (ev, data) => mgr.emit(ev, data),
+    say: (text, mood, ms) => ctx.main().say(text, mood, ms),
+    settings: { get: k => settings.get(k) },
+    get models() { return ctx.main().models; },
+    character: () => ctx.main().characters.current,
+    pets: petsApi,
+    // 在主角色的设置窗口里加一页：script 是插件目录里的 JS，里面调用 window.registerSettingsPage(id, render)
+    addSettingsPage: ({ id, title, icon = 'puzzle', script }) => !inside(p.dir, script) ? console.error(`[${p.id}] 设置页脚本必须在插件目录里`) : mgr.pages.push({ plugin: p.id, id: `${p.id}:${id}`, title, icon, url: pathToFileURL(path.join(p.dir, script)).href }),
+    // 设置页里 window.pet.plugin.call(插件id, method, args) 会调到这里
+    handle: (method, fn) => { (mgr.rpc[p.id] = mgr.rpc[p.id] || {})[method] = fn; },
+    refreshSettings: ctx.refreshAllSettings,
+    idleTime: () => powerMonitor.getSystemIdleTime(),
+    // 桌面：当前窗口、屏幕工作区、鼠标位置、截某个窗口
+    desktop: {
+      available: desktop.available,
+      foreground: () => {
+        const f = desktop.foreground(); if (!f) return null;
+        const own = new Set(); for (const q of ctx.pets.values()) for (const w of [q.win, q.chatWin, q.settingsWin]) if (w && !w.isDestroyed()) own.add(w.getNativeWindowHandle().readUInt32LE(0));
+        return { ...f, rect: toDip(f.rect), own: process.platform === 'darwin' ? !!f.ownPid : own.has(f.hwnd) };
+      },
+      // 某个窗口现在在哪（DIP）；关掉了返回 null
+      windowInfo: hwnd => { const f = desktop.info(hwnd); return f ? { ...f, rect: toDip(f.rect) } : null; },
+      workAreaAt: (x, y) => screen.getDisplayNearestPoint({ x: Math.round(x), y: Math.round(y) }).workArea,
+      displays: () => screen.getAllDisplays().map(d => d.workArea),
+      cursor: () => screen.getCursorScreenPoint(),
+      // 截一个窗口，返回 { mime, data(base64), width, height }；找不到返回 null。图片只在内存里，不落盘
+      capture: async (hwnd, maxWidth = 1280) => {
+        const src = (await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: maxWidth, height: Math.round(maxWidth * 0.75) } })).find(x => x.id.startsWith(`window:${hwnd}:`));
+        if (!src || src.thumbnail.isEmpty()) return null;
+        const sz = src.thumbnail.getSize();
+        return { mime: 'image/jpeg', data: src.thumbnail.toJPEG(80).toString('base64'), width: sz.width, height: sz.height, name: src.name };
+      },
+    },
+    dataDir: path.join(ctx.UD(), 'plugin-data', p.id),
+    // 要跟着局域网同步的数据放这里（在记忆文件夹里）
+    syncDir: name => path.join(ctx.UD(), 'memory', '_' + String(name).replace(/[^\w-]/g, '')),
+    // 插件自己的窗口：page 是插件目录里的 html。返回 { send, bounds, focus, close, isOpen }
+    openWindow: ({ id, page, title, width = 720, height = 640, minWidth = 420, minHeight = 420 }) => {
+      const key = `${p.id}:${id}`;
+      if (!inside(p.dir, page)) throw new Error('窗口页面必须在插件目录里');
+      let w = pluginWins.get(key);
+      if (w && !w.isDestroyed()) { w.show(); w.focus(); }
+      else {
+        const wa = screen.getPrimaryDisplay().workArea;
+        w = new BrowserWindow({ width, height, minWidth, minHeight, x: wa.x + Math.round((wa.width - width) / 2), y: wa.y + Math.round((wa.height - height) / 3), title: title || p.name, backgroundColor: '#fbf6ef', autoHideMenuBar: true, icon: ctx.icon(),
+          webPreferences: ctx.preload() });
+        pluginWins.set(key, w);
+        w.loadFile(path.resolve(p.dir, String(page)));
+        const fire = ev => () => mgr.emit('window', { plugin: p.id, id, event: ev, bounds: w.isDestroyed() ? null : w.getBounds() });
+        w.on('show', fire('open')); w.webContents.once('did-finish-load', fire('open'));
+        w.on('moved', fire('moved')); w.on('resized', fire('moved'));
+        w.on('closed', () => { pluginWins.delete(key); mgr.emit('window', { plugin: p.id, id, event: 'close', bounds: null }); });
+      }
+      return winHandle(key);
+    },
+    window: id => winHandle(`${p.id}:${id}`),
+    // 按模型单价估算花费（美元）；不知道单价返回 null
+    costOf: (model, input, output, t) => prices().costOf(model, input, output, settings.get('prices') || {}, t),
+    // 单价表：list() 列出所有模型的价格和来源；set(模型, [输入, 输出]) 改价，set(模型, null) 恢复默认
+    prices: {
+      list: () => prices().list(settings.get('prices') || {}),
+      norm: m => prices().norm(m),
+      set: (model, price) => { const P = prices(), m = P.norm(model); if (!m) return false; const cur = { ...(settings.get('prices') || {}) }; if (price == null) delete cur[m]; else if (P.valid(price)) cur[m] = price; else return false; settings.apply({ prices: cur }); return true; },
+    },
+    // 汇率（美元 → 人民币 / 欧元 / 日元），每天取一次：format(美元, 'CNY') → "¥1.23"
+    get fx() { return fxShared(); },
+    // 让用户选一个文件（比如场景图），返回路径或 null
+    pickFile: async ({ title, filters, directory } = {}) => { const r = await dialog.showOpenDialog({ title, filters, properties: directory ? ['openDirectory', 'createDirectory'] : ['openFile'] }); return r.canceled ? null : r.filePaths[0]; },
+    // 打开一个文件或文件夹（用系统默认程序）
+    openPath: f => shell.openPath(String(f)),
+    // 弹一条系统通知（Windows 右下角 / Mac 通知中心）；点通知会调用 onClick。系统不支持时返回 false
+    notify: ({ title, body, onClick } = {}) => {
+      if (!Notification.isSupported()) return false;
+      const n = new Notification({ title: String(title || p.name), body: String(body || ''), icon: ctx.icon() });
+      if (onClick) n.on('click', onClick);
+      n.show(); mgr.emit('notify', { plugin: p.id, title, body }); return true;
+    },
+    log: (...a) => console.log(`[${p.id}]`, ...a),
+  };
+}
+
+module.exports = { handleOf, petsApi, makePluginApi };

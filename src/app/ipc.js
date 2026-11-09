@@ -1,0 +1,146 @@
+// 窗口发来的消息。每个窗口都属于某个桌宠，按发消息的窗口找到是谁。
+const { ipcMain, powerMonitor, shell, dialog } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const ctx = require('./ctx');
+const adapters = require('../core/adapters');
+const exporter = require('../core/export');
+const { clearEnvCache } = require('../core/env');
+const { cancelMove } = require('./move');
+const { openChat, openSettings } = require('./windows');
+const { buildMenu } = require('./menu');
+const { reloadPack } = require('./pet');
+const { settingsPayload } = require('./settings-payload');
+const { send } = ctx;
+
+const P = fn => (e, ...a) => fn(ctx.petOf(e), ...a);
+const H = (ch, fn) => ipcMain.handle(ch, P(fn));
+const O = (ch, fn) => ipcMain.on(ch, P(fn));
+
+function registerPetIpc() {
+  H('init', pet => ({ character: pet.characters.view(), settings: pet.settings.get(), isMain: pet.isMain, name: pet.name() }));
+  O('set-ignore', (pet, v) => pet.win && !pet.win.isDestroyed() && pet.win.setIgnoreMouseEvents(v, { forward: true }));
+  O('pet-state', (pet, st) => { pet.rendererState = st; });
+  O('drag', (pet, { dx, dy }) => { cancelMove(pet); ctx.plugins.emit('dragged', { pet: pet.id }); const w = pet.win; if (!w || w.isDestroyed()) return; const [x, y] = w.getPosition(); w.setPosition(x + dx, y + dy); });
+  O('menu', pet => buildMenu(pet).popup({ window: pet.win }));
+  O('open-chat', pet => openChat(pet));
+  O('open-settings', (pet, page) => openSettings(pet, page));
+  O('bubble-action', (pet, a) => { if (a === 'growth') openSettings(pet, 'growth'); if (a === 'conn') openSettings(pet, ctx.settings.get('providers').length ? 'models' : 'conn'); });
+  ipcMain.handle('idle-time', () => powerMonitor.getSystemIdleTime());
+  H('idle-talk', (pet, c) => pet.brain.idleTalk(c));
+}
+
+function registerChatIpc() {
+  H('chat:history', pet => { const c = pet.characters.current, v = pet.characters.view(); return { name: pet.name(), avatar: v.moods[c.states.idle], history: pet.memory.recent(40) }; });
+  H('chat:send', async (pet, text) => {
+    ctx.plugins.emit('chat', { text, pet: pet.id });
+    send(pet.win, 'pet:think', true);
+    const r = await pet.brain.chat(text);
+    send(pet.win, 'pet:think', false);
+    pet.say(r.say.join('\n'), r.mood, Math.min(15000, 3000 + r.say.join('').length * 250));
+    return r;
+  });
+  H('chat:confirm', (pet, ok) => { const r = pet.brain.confirm(ok); pet.say(r.say.join('\n'), r.mood); return r; });
+}
+
+function registerSettingsIpc() {
+  const settings = ctx.settings;
+  H('settings:get', pet => settingsPayload(pet));
+  H('settings:set', (pet, patch) => pet.settings.apply(patch));
+  H('settings:undo', pet => pet.settings.undo());
+  H('settings:test', async (pet, role) => { clearEnvCache(); try { return { ok: true, text: await pet.models.test(role) }; } catch (e) { return { ok: false, text: e.message }; } });
+  H('providers:add', (pet, type) => {
+    const a = adapters.get(type); if (!a) return settingsPayload(pet);
+    const list = settings.get('providers') || [], id = type + '-' + Date.now().toString(36).slice(-4);
+    const options = adapters.defaults(a), preset = a.PRESETS && a.PRESETS[options.preset];
+    const patch = { providers: [...list, { id, type, name: preset ? preset.label : a.name, options }] };
+    // 第一个能聊天/画图的连接：自动用上，新用户加完连接就能说话
+    const first = a.modelsFor ? a.modelsFor(options) : (a.models || []), mdl = { adapter: id, model: first[0] || '' };
+    const cur = settings.get('models'), has = r => cur[r].adapter && list.some(p => p.id === cur[r].adapter);
+    if (a.kinds.includes('llm')) for (const r of ['chat', 'idle']) if (!has(r)) patch[`models.${r}`] = mdl;
+    if (a.kinds.includes('image') && !has('image')) patch['models.image'] = mdl;
+    if (a.kinds.includes('judge') && !has('judge')) patch['models.judge'] = mdl;
+    settings.apply(patch);
+    return settingsPayload(pet);
+  });
+  H('providers:update', (pet, { id, name, options }) => {
+    const list = (settings.get('providers') || []).map(p => p.id === id ? { ...p, ...(name != null ? { name } : {}), options: { ...p.options, ...(options || {}) } } : p);
+    settings.apply({ providers: list }); return settingsPayload(pet);
+  });
+  H('providers:remove', (pet, id) => {
+    const patch = { providers: (settings.get('providers') || []).filter(p => p.id !== id) };
+    for (const [role, cfg] of Object.entries(settings.get('models'))) if (cfg.adapter === id) patch[`models.${role}`] = { adapter: '', model: '' };
+    settings.apply(patch);
+    // 档案里用到这个连接的模型改回跟随主角色
+    let dirty = false;
+    for (const pr of ctx.profiles.list()) for (const [r, c] of Object.entries(pr.models || {})) if (c && c.adapter === id) { delete pr.models[r]; dirty = true; }
+    if (dirty) { ctx.profiles.save(); ctx.refreshAllSettings(); }
+    return settingsPayload(pet);
+  });
+  H('providers:test', async (pet, id) => {
+    clearEnvCache();
+    try {
+      const { a, options } = pet.models.resolve(id);
+      if (a.judge) { const r = await a.judge({ state: '用户说：早上好', questions: { greet: { type: 'noul', instructions: '这是问候吗？' } }, options }); return { ok: true, text: `能用。"早上好"是问候的概率：${Math.round(Number(r.greet) * 100)}%` }; }
+      if (!a.chat) return { ok: true, text: '这个连接只能画图，画图会消耗额度，请从「自动生成」里手动生成一张来测试' };
+      const model = (a.modelsFor ? a.modelsFor(options) : a.models)[0];
+      return { ok: true, text: await a.chat({ system: '用一句很短的中文打个招呼。', messages: [{ role: 'user', content: '你好' }], model, options, workDir: path.join(ctx.UD(), 'work', 'test') }) };
+    } catch (e) { return { ok: false, text: e.message }; }
+  });
+  H('providers:models', async (pet, id) => { clearEnvCache(); try { return await pet.models.listModels(id); } catch { return { suggested: [], live: [] }; } });
+  H('settings:approve', (pet, name) => { pet.characters.approvePending(name); reloadPack(pet.characters.current.id); return settingsPayload(pet); });
+  H('settings:remove-mood', (pet, { name, pending }) => { pet.characters.removeMood(name, { pending }); reloadPack(pet.characters.current.id); return settingsPayload(pet); });
+  H('settings:remove-line', (pet, { category, text }) => { pet.characters.removeLine(category, text); reloadPack(pet.characters.current.id); return settingsPayload(pet); });
+  H('settings:gen-mood', async (pet, { name, desc }) => pet.brain.generateMood(name, desc, { manual: true }));
+  H('export:scan', pet => exporter.scan({ characters: pet.characters, models: pet.models }));
+  H('export:run', async (pet, { selected, version }) => {
+    const r = await dialog.showOpenDialog(pet.settingsWin, { title: '选择导出到哪个文件夹', properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const out = await exporter.run({ characters: pet.characters, patches: pet.memory.approvedPatches(), outDir: r.filePaths[0], selected, version });
+    shell.showItemInFolder(out.zip || out.dir);
+    return out;
+  });
+  O('open-folder', (pet, which) => {
+    const UD = ctx.UD(), map = { plugins: path.join(UD, 'plugins'), characters: path.join(UD, 'characters'), learned: pet.characters.current.learnedDir, data: UD };
+    if (!map[which]) return;
+    fs.mkdirSync(map[which], { recursive: true }); shell.openPath(map[which]);
+  });
+}
+
+function registerMemoryIpc() {
+  H('memory:clear', pet => { pet.memory.clear(); return settingsPayload(pet); });
+  H('memory:core-add', (pet, { section, text }) => { pet.memory.addCore(section, text, { by: 'user' }); return settingsPayload(pet); });
+  H('memory:core-edit', (pet, { id, text, section }) => { pet.memory.updateCore(id, text, { by: 'user', section }); return settingsPayload(pet); });
+  H('memory:core-remove', (pet, id) => { pet.memory.removeCore(id, { by: 'user' }); return settingsPayload(pet); });
+  H('memory:undo', (pet, id) => { pet.memory.undoChange(id); return settingsPayload(pet); });
+  H('memory:review', async pet => { try { const b = await pet.reflector.run({ manual: true }); return { ok: true, brief: b }; } catch (e) { return { ok: false, text: e.message }; } });
+  H('memory:archive', (pet, { day, q }) => q ? pet.memory.searchArchive(q) : day ? pet.memory.readArchive(day) : pet.memory.archiveDays());
+  H('growth:decide', (pet, { id, status, to }) => { pet.memory.decide(id, status, to); return settingsPayload(pet); });
+  H('growth:restore', pet => { pet.memory.restoreOriginal(); return settingsPayload(pet); });
+}
+
+function registerPluginIpc() {
+  // 勾选/取消插件。外部插件勾选 = 信任：必须审过、文件没改；高风险要带 confirmHigh
+  ipcMain.handle('plugin:toggle', (_e, { id, enabled, confirmHigh }) => {
+    const settings = ctx.settings, d = new Set(settings.get('plugins').disabled), ok = new Set(settings.get('plugins').approved || []);
+    const p = ctx.plugins.loaded.find(x => x.id === id);
+    if (enabled && p && !p.builtin) { const r = ctx.plugins.trust(id, { confirmHigh }); if (!r.ok) return r; ok.add(id); }
+    enabled ? d.delete(id) : d.add(id);
+    settings.apply({ 'plugins.disabled': [...d], 'plugins.approved': [...ok] }); return { ok: true, text: '重启后生效' };
+  });
+  // 让 AI 审查一个外部插件（用主角色的语言模型和判断模型）
+  ipcMain.handle('plugin:review', async (e, id) => {
+    try { await ctx.plugins.review(id, ctx.main().models); return { ok: true, data: settingsPayload(ctx.petOf(e)) }; }
+    catch (err) { return { ok: false, error: err.message }; }
+  });
+  // 插件设置页调用插件自己的方法
+  ipcMain.handle('plugin:call', async (_e, { plugin, method, args }) => {
+    const fn = ctx.plugins.rpc[plugin] && ctx.plugins.rpc[plugin][method];
+    if (!fn) throw new Error(`插件 ${plugin} 没有 ${method}`);
+    return await fn(args);
+  });
+}
+
+function registerIpc() { registerPetIpc(); registerChatIpc(); registerSettingsIpc(); registerMemoryIpc(); registerPluginIpc(); }
+
+module.exports = { registerIpc };
