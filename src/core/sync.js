@@ -122,7 +122,11 @@ class Sync extends EventEmitter {
     this.seen.set(m.id, { id: m.id, name: String(m.name || '').slice(0, 40), host: rinfo.address, port: m.port, t: now() });
     const p = this.peer(m.id);
     if (p && (p.host !== rinfo.address || p.port !== m.port)) { p.host = rinfo.address; p.port = m.port; this.save(); }
-    if (fresh) { this.emit('status'); if (p) this.tick(); }
+    if (fresh) {
+      // 新看到的电脑：直接回它一声，免得要等下一轮广播（15 秒）它才知道我们
+      if (this.udp && this.port) this.udp.send(Buffer.from(JSON.stringify({ xk: MAGIC, id: this.cfg.id, name: this.cfg.name, port: this.port })), DISC_PORT, rinfo.address, () => {});
+      this.emit('status'); if (p) this.tick();
+    }
   }
 
   // ---------- 配对 ----------

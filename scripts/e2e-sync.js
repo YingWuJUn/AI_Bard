@@ -5,7 +5,7 @@ const fs = require('fs'), path = require('path'), os = require('os');
 const APP = path.join(__dirname, '..'), OUT = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'xiaoke-e2e'));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
-let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
+let failed = 0; const check = (name, ok) => { console.log((ok === true ? '通过 ' : ok === 'soft' ? '未通过（不计） ' : ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
 
 async function launch(name) {
   const dir = path.join(OUT, name); fs.mkdirSync(dir, { recursive: true });
@@ -33,7 +33,10 @@ async function launch(name) {
   fs.mkdirSync(path.dirname(fa), { recursive: true });
   fs.appendFileSync(fa, JSON.stringify({ t: Date.now(), role: 'user', content: '同步测试：来自A' }) + '\n');
   const code = await A.call('code'), sa = await A.call('state');
-  console.log('B 在局域网里看到：', JSON.stringify((await B.call('state')).seen));
+  await sleep(1500);
+  const seenA = (await A.call('state')).seen, seenB = (await B.call('state')).seen;
+  console.log('A 在局域网里看到：', JSON.stringify(seenA), ' B 看到：', JSON.stringify(seenB));
+  check('局域网里互相发现（同一台电脑上不一定成功，仅供参考）', seenA.length > 0 && seenB.length > 0 || 'soft');
   const r = await B.call('pair', { host: '127.0.0.1', port: sa.port, code: code.code, prefer: 'them' });
   check('配对 ' + JSON.stringify(r), !r.error);
   await sleep(7000);
