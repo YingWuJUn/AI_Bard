@@ -1,13 +1,21 @@
 // 「审视自身」的回归测试（纯 Node）：用真的 Memory 和 Reflector，模型用替身。
-// 覆盖 issue #2（审视途中换角色）、#7（压缩失败时降级的重点记忆不能丢）。
+// 覆盖 issue #2（审视途中换角色，模型成功或出错）、#7（压缩失败时降级的重点记忆不能丢）、
+// #11（聊天等回复时换角色）、#12（审视途中清空记忆）、#14（新加的重点记忆超上限也要降级）。
 // node scripts/test-reflect.js
 const fs = require('fs'), path = require('path'), os = require('os');
 const { Memory } = require('../src/core/memory');
 const { Reflector } = require('../src/core/reflect');
+// Brain 会引用 Electron 的图片处理，这里用不到，换成空的
+const Module = require('module'), load0 = Module._load;
+Module._load = function (r, ...a) { if (/imagetools$/.test(r) || r === 'electron') return {}; return load0.call(this, r, ...a); };
+const { Brain } = require('../src/core/brain');
+const { Characters } = require('../src/core/character');
+const { Settings } = require('../src/core/settings');
 let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'xk-reflect-'));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const settings = { get: () => ({ autoReview: false, reviewAt: 100000, coreCap: 3000, compressedSize: 1000 }) };
+let CAP = 3000;
+const settings = { get: () => ({ autoReview: false, reviewAt: 100000, coreCap: CAP, compressedSize: 1000 }) };
 const brain = { persona: () => '我是测试角色', char: { memoryRulesText: '记重要的事' } };
 
 // 模型替身：hooks 里可以让某一步变慢或抛错
@@ -59,6 +67,58 @@ function fakeModels(hooks = {}) {
     check('#2 换角色后这次审视取消了', !!(err && err.cancelled) && !r.running);
     check('#2 B 的记忆没被写进 A 的内容', !B.data.compressed && B.data.core.length === 1 && B.data.core[0].text === 'B 的重点' && B.data.reviews.length === 0);
     check('#2 B 的日记没被归档，A 的日记也还在', B.diaryDays().length === 1 && A.diaryDays().length === 1);
+  }
+  // #2 第二种情况：换角色后 A 的模型调用出错 → B 也不能多出 A 的失败简报
+  {
+    const root = path.join(ROOT, 'i2b');
+    const b0 = new Memory(root).load('B'); b0.add('user', 'B 的日记');
+    const m = new Memory(root).load('A'); m.add('user', 'A 的日记');
+    let fail; const gate = new Promise((_, rej) => { fail = rej; });
+    const r = new Reflector({ settings, brain, memory: m, models: fakeModels({ extract: () => gate }) });
+    const p = r.run().then(() => null, e => e);
+    await sleep(50); m.load('B'); fail(new Error('A-provider-error'));
+    const err = await p, B = new Memory(root).load('B');
+    check('#2 换角色后 A 的模型出错：B 没有多出失败简报', !!err && B.data.reviews.length === 0 && !r.running);
+  }
+  // #12：等压缩时清空记忆，再写一条新日记 → 旧内容不回来，新日记还在待审视
+  {
+    const root = path.join(ROOT, 'i12');
+    const m = new Memory(root).load('A'); m.addCore('关于你', '清空前的秘密'); m.add('user', '清空前的日记');
+    let release; const gate = new Promise(r => { release = r; });
+    const r = new Reflector({ settings, brain, memory: m, models: fakeModels({ compress: async t => { await gate; return '压缩：' + t; } }) });
+    const p = r.run().then(() => null, e => e);
+    await sleep(50); m.clear(); m.add('user', '清空后的新日记'); release();
+    const err = await p, A = new Memory(root).load('A');
+    check('#12 审视途中清空：旧内容没回来', !!(err && err.cancelled) && !A.data.compressed && A.data.core.length === 0);
+    check('#12 审视途中清空：新日记还在待审视', A.diaryDays().length === 1 && A.readDiary(A.diaryDays()[0]).some(x => x.content === '清空后的新日记'));
+  }
+  // #14：上限 2000，新加一条 1700 个汉字的条目 → 进压缩记忆，重点记忆不超上限
+  {
+    CAP = 2000;
+    const m = new Memory(path.join(ROOT, 'i14')).load('A'); m.add('user', '说了很长的一件事');
+    const long = '长'.repeat(1700);
+    const models = fakeModels(); const llm0 = models.llm;
+    models.llm = async (role, o) => (o.schema && !o.schema.required.includes('important')) ? { ops: [{ op: 'add', id: '', section: '关于你', text: long, reason: 'r' }], personality: [] } : llm0(role, o);
+    const brief = await new Reflector({ settings, brain, memory: m, models }).run();
+    const A = new Memory(path.join(ROOT, 'i14')).load('A');
+    check('#14 新加的条目超上限：重点记忆没超', A.coreTokens() <= 2000 && !A.data.core.some(c => c.text === long));
+    check('#14 新加的条目超上限：进了压缩输入、记成降级', A.data.compressed.includes('长长长') && brief.demoted === 1 && brief.added === 0);
+    CAP = 3000;
+  }
+  // #11：A 说「忘掉所有记忆」，等回复时切到 B，模型回 forget:'ALL' → B 的数据一点不动
+  for (const kind of ['plain', 'remember', 'forgetAll']) {
+    const root = path.join(ROOT, 'i11-' + kind), UD = path.join(root, 'ud'); fs.mkdirSync(UD, { recursive: true });
+    const st = new Settings(UD).load(); st.apply({ moderation: { politics: false, r18: false } }, { record: false });
+    const chars = new Characters(path.join(__dirname, '..', 'characters'), path.join(UD, 'characters'), path.join(UD, 'learned')); chars.load('xiaoke');
+    const b0 = new Memory(path.join(UD, 'memory')).load('B'); b0.add('user', 'B 的日记'); b0.addCore('关于你', 'B 的重点');
+    const mem = new Memory(path.join(UD, 'memory')).load('A');
+    let release; const gate = new Promise(r => { release = r; });
+    const models = { isSet: () => true, async llm() { await gate; return { say: ['好的'], mood: '', new_mood_desc: '', settings: [], remember: kind === 'remember' ? [{ section: '关于你', text: 'A 让记的' }] : [], forget: kind === 'forgetAll' ? 'ALL' : '' }; }, async judge() { return {}; } };
+    const b = new Brain({ settings: st, models, characters: chars, memory: mem, dataDir: UD });
+    const p = b.chat(kind === 'forgetAll' ? '忘掉所有记忆' : '记住这个');
+    await sleep(30); mem.load('B'); release();
+    const out = await p, B = new Memory(path.join(UD, 'memory')).load('B');
+    check(`#11 等回复时换角色（${kind}）：B 的记忆没被 A 的回复改动`, out.say[0] === '好的' && B.data.core.length === 1 && B.data.core[0].text === 'B 的重点' && B.data.recent.length === 1 && B.diaryDays().length === 1);
   }
   fs.rmSync(ROOT, { recursive: true, force: true });
   console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);

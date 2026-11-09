@@ -32,7 +32,8 @@ window.registerSettingsPage('core-sync:main', async ({ h, btn, field, info, call
     }, 'sync'),
     btn('quiet', '取消配对', async () => { if (confirm(`取消和「${p.name}」的配对？两边的数据都会保留，只是不再同步。`)) { await call('unpair', { id: p.id }); redraw(); } }, 'trash')),
     p.lastError ? h('div', { class: 'help', style: 'color:var(--err)' }, `上次出错：${p.lastError}`) : null,
-    p.tooBig && p.tooBig.length ? h('div', { class: 'help' }, `这些文件超过 20 MB，没有同步（两边各留各的）：${p.tooBig.join('、')}`) : null))
+    p.old ? h('div', { class: 'help', style: 'color:var(--err)' }, '对方的小克版本比较旧：照常同步，但对方删掉的文件先不跟着删。两台都升级后就正常了。') : null,
+    p.tooBig && p.tooBig.length ? h('div', { class: 'help' }, `这些文件这次没有同步（超过 20 MB，或者等对方升级）：${p.tooBig.join('、')}`) : null))
     : [h('div', { class: 'empty' }, '还没有配对的电脑。')];
 
   // 让别的电脑来配对

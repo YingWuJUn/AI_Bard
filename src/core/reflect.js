@@ -48,9 +48,9 @@ class Reflector extends EventEmitter {
     if (!days.length) throw new Error('还没有新日记可以审视');
     if (!this.models.isSet('chat')) throw new Error('还没设置语言模型');
     this.running = true; this.emit('start');
-    // 审视期间如果换了角色，m 会变成另一个角色的记忆：每次等完模型都检查一下，换了就整个取消，什么都不写（issue #2）
-    const charId = m.charId;
-    const alive = () => { if (m.charId !== charId) throw Object.assign(new Error('审视期间换了角色，这次审视取消了'), { cancelled: true }); };
+    // 审视期间换了角色、清空或遗忘了记忆，m 就不是开始时那份了：每次等完模型都检查，变了就整个取消，什么都不写（issue #2 #12）
+    const gen = m.gen;
+    const alive = () => { if (m.gen !== gen) throw Object.assign(new Error('审视期间记忆变了（换了角色、清空或遗忘），这次审视取消了'), { cancelled: true }); };
     const brief = { t: Date.now(), manual, diaryTokens: m.diaryTokens, chunks: 0, added: 0, updated: 0, removed: 0, demoted: 0, skipped: 0, requests: 0, approxTokens: 0 };
     try {
       // 1. 分段读日记，提取重点、次要内容和性格观察
@@ -91,16 +91,16 @@ class Reflector extends EventEmitter {
       const accepted = ops.filter((o, i) => scores.ops[i] >= CORE_P);
       brief.skipped = ops.length - accepted.length;
       const sim = m.data.core.map(c => ({ ...c })), demoted = [];
-      for (const o of accepted) {
-        if (o.op === 'add') sim.push({ id: '', section: o.section, text: o.text, by: 'her', t: Date.now() });
-        else if (o.op === 'update') { const c = sim.find(x => x.id === o.id); if (c) c.text = o.text; }
+      accepted.forEach((o, k) => {
+        if (o.op === 'add') { o.tmp = 'new:' + k; sim.push({ id: o.tmp, section: o.section, text: o.text, by: 'her', t: Date.now() + k }); }
+        else if (o.op === 'update') { const c = sim.find(x => x.id === o.id); if (c) { c.text = o.text; c.t = Date.now() + k; } }
         else { const i = sim.findIndex(x => x.id === o.id); if (i >= 0) { const [c] = sim.splice(i, 1); if (o.op === 'demote') demoted.push(c.text); } }
-      }
+      });
       const tokens = list => list.reduce((n, c) => n + est(c.text), 0), overflow = [];
       while (tokens(sim) > cfg.coreCap) {
         const oldest = sim.filter(c => c.by !== 'user').sort((a, b) => a.t - b.t)[0];
         if (!oldest) break;
-        sim.splice(sim.indexOf(oldest), 1); if (oldest.id) { overflow.push(oldest.id); demoted.push(oldest.text); }
+        sim.splice(sim.indexOf(oldest), 1); overflow.push(oldest.id); demoted.push(oldest.text);   // 新加的条目超了上限也直接进压缩记忆（issue #14）
       }
 
       // 4. 压缩：旧压缩记忆 + 这次的次要内容 + 要降级的条目 → 约 compressedSize token
@@ -115,11 +115,11 @@ class Reflector extends EventEmitter {
       // 从这里开始没有 await 了：一口气提交，中途不会换角色
       accepted.forEach(o => {
         const p = scores.ops[ops.indexOf(o)];
-        if (o.op === 'add') { if (m.addCore(o.section, o.text, { reason: o.reason, p })) brief.added++; }
+        if (o.op === 'add') { if (overflow.includes(o.tmp)) brief.demoted++; else if (m.addCore(o.section, o.text, { reason: o.reason, p })) brief.added++; }
         else if (o.op === 'update') { if (m.updateCore(o.id, o.text, { section: o.section, reason: o.reason, p })) brief.updated++; }
         else if (m.removeCore(o.id, { op: o.op, reason: o.reason, p })) o.op === 'demote' ? brief.demoted++ : brief.removed++;
       });
-      for (const id of overflow) if (m.removeCore(id, { op: 'demote', reason: '重点记忆超过上限，降级最旧的条目' })) brief.demoted++;
+      for (const id of overflow) if (!id.startsWith('new:') && m.removeCore(id, { op: 'demote', reason: '重点记忆超过上限，降级最旧的条目' })) brief.demoted++;
       pers.forEach((p, i) => {
         if (scores.pers[i] >= PERSONA_P) { m.addRequest({ from: p.from, to: p.to, reason: p.reason, evidence: p.evidence || [], p: scores.pers[i] }); brief.requests++; }
       });
@@ -136,7 +136,8 @@ class Reflector extends EventEmitter {
       return brief;
     } catch (e) {
       brief.error = e.message;
-      if (e.cancelled) { this.emit('failed', brief); throw e; }   // 已经是别的角色的记忆了，不往里写
+      // 记忆已经换了（模型成功或出错都一样）：不往现在这份记忆里写任何东西
+      if (e.cancelled || m.gen !== gen) { e.cancelled = true; this.emit('failed', brief); throw e; }
       m.data.reviews.unshift(brief); m.data.reviews = m.data.reviews.slice(0, 100); m.save();
       this.emit('failed', brief); throw e;
     } finally { this.running = false; }

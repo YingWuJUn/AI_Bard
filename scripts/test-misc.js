@@ -2,6 +2,8 @@
 // #8 工作室：有输出但退出码不是 0 的命令要算失败
 // #3 看应用：等模型 / 截图期间关掉了开关或移出白名单，截图不能再发给模型
 // #4 看应用：Codex 这种只能从文件看图的连接，用户没允许就不用；允许了用完马上删
+// #13 看应用：截图期间同一个窗口的标题变成黑名单里的，截图不能发
+// #15 工作室：停下旧工作马上开新的，旧工作的回调不能改新工作
 // node scripts/test-misc.js
 const fs = require('fs'), path = require('path'), os = require('os');
 let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
@@ -20,18 +22,18 @@ async function t8() {
 }
 
 // 生活方式插件：假的 api 和桌宠，按真代码跑
-function lifestyle({ judge, capture }) {
+function lifestyle({ judge, capture, title = '好看的视频' }) {
   const dataDir = path.join(ROOT, 'life-' + Math.random().toString(36).slice(2)); fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({ level: '不动', watch: { enabled: true, apps: ['player.exe'], speak: false } }));
   const handlers = {}, observed = [];
-  const win = { hwnd: 7, title: '好看的视频', process: 'player.exe', rect: { x: 0, y: 0, width: 800, height: 600 } };
+  const win = { hwnd: 7, title, process: 'player.exe', rect: { x: 0, y: 0, width: 800, height: 600 } };
   const pet = { id: 'main', name: '小克', isMain: true, alive: true, visible: true, busy: false, chatOpen: false, state: 'idle', say() {}, setPos() {}, bounds: () => ({ x: 0, y: 0, width: 100, height: 100 }),
     models: { isSet: () => true, judge }, observe: async o => { observed.push(o); return { observation: '看了', say: '' }; } };
   const api = { dataDir, log() {}, on() {}, emit() {}, handle: (k, f) => { handlers[k] = f; }, addMenuItem() {}, addSettingsPage() {}, refreshSettings() {}, idleTime: () => 0,
     pets: { list: () => [pet], get: () => pet }, window: () => ({ bounds: () => null, isOpen: () => false }),
-    desktop: { available: () => true, foreground: () => win, windowInfo: () => win, workAreaAt: () => ({ x: 0, y: 0, width: 1920, height: 1080 }), cursor: () => ({ x: 0, y: 0 }), capture } };
+    desktop: { available: () => true, foreground: () => ({ ...win }), windowInfo: () => win, workAreaAt: () => ({ x: 0, y: 0, width: 1920, height: 1080 }), cursor: () => ({ x: 0, y: 0 }), capture } };
   require('../plugins/lifestyle/index.js')(api);
-  return { handlers, observed };
+  return { handlers, observed, win };
 }
 
 async function t3() {
@@ -48,6 +50,43 @@ async function t3() {
   const L2 = lifestyle({ judge: async () => ({ look: 1 }), capture: async () => ({ mime: 'image/jpeg', data: 'AAAA' }) });
   const r2 = await L2.handlers.lookNow();
   check('#3 对照：设置没变时照常看', L2.observed.length === 1 && r2.ok === true);
+}
+
+async function t13() {
+  let L;
+  L = lifestyle({ title: '普通文档', judge: async () => ({ look: 1 }), capture: async () => { L.win.title = '银行登录'; return { mime: 'image/jpeg', data: 'AAAA', name: '银行登录' }; } });
+  const r = await L.handlers.lookNow();
+  check('#13 截图期间标题变成黑名单的：截图没发', L.observed.length === 0 && r.ok === false);
+  let L2;
+  L2 = lifestyle({ title: '普通文档', judge: async () => ({ look: 1 }), capture: async () => { L2.win.title = '另一个文档'; return { mime: 'image/jpeg', data: 'AAAA', name: '另一个文档' }; } });
+  await L2.handlers.lookNow();
+  check('#13 截图期间标题变了（不在黑名单）：也不发，免得标题和图对不上', L2.observed.length === 0);
+}
+
+async function t15() {
+  // 慢一点的假调度者：等一会儿再按 fake-harness 的格式输出
+  const slow = path.join(ROOT, 'slow-harness.js');
+  fs.writeFileSync(slow, `setTimeout(() => require(${JSON.stringify(path.join(__dirname, 'fake-harness.js'))}), 1500);`);
+  const proj = path.join(ROOT, 'proj'); fs.mkdirSync(proj, { recursive: true });
+  const dataDir = path.join(ROOT, 'studio'); fs.mkdirSync(dataDir, { recursive: true });
+  const args = `"${slow}" plan {prompt}`;
+  fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({ dispatcher: { harness: 'claude', model: '' }, overrides: { claude: { command: process.execPath, args: { plan: args, edit: args, auto: args } } }, projects: [{ id: 'px', name: 'p', type: 'local', path: proj, permission: 'plan' }], active: 'px' }));
+  const handlers = {}, noop = () => {};
+  const fx = { format: u => '$' + u, rates: () => ({ USD: 1 }), info: () => '', refresh: async () => {}, CURRENCIES: ['USD', 'CNY'] };
+  const win = { isOpen: () => false, send: noop, bounds: () => null, focus: noop, close: noop };
+  require('../plugins/studio/index.js')({ dataDir, fx, handle: (k, f) => { handlers[k] = f; }, on: noop, emit: noop, addMenuItem: noop, addSettingsPage: noop, openWindow: () => win, window: () => win, pets: { list: () => [], get: () => null }, costOf: () => null, notify: noop, openPath: noop, pickFile: noop });
+  const A = handlers.plan({ request: '工作 A', projectId: 'px' });
+  await sleep(300);
+  handlers.stop();
+  const B = handlers.plan({ request: '工作 B', projectId: 'px' });
+  await A; await sleep(100);
+  const s1 = handlers.state();
+  check('#15 旧工作 A 结束后：新工作 B 还在拆任务，没被标成停止', s1.run.request === '工作 B' && s1.run.phase === 'planning');
+  await B;
+  const s2 = handlers.state();
+  check('#15 新工作 B 正常拆好任务', s2.run.request === '工作 B' && s2.run.phase === 'review' && s2.run.tasks.length === 2);
+  const runs = fs.readdirSync(path.join(dataDir, 'runs')).map(f => JSON.parse(fs.readFileSync(path.join(dataDir, 'runs', f), 'utf8')));
+  check('#15 A 的记录是「停下了」，B 的记录没被 A 改', runs.some(r => r.request === '工作 A' && r.phase === 'stopped') && runs.some(r => r.request === '工作 B' && r.phase === 'review'));
 }
 
 async function t4() {
@@ -74,7 +113,7 @@ async function t4() {
 }
 
 (async () => {
-  await t8(); await t3();
+  await t8(); await t3(); await t13(); await t15();
   if (process.platform !== 'win32') await t4(); else console.log('跳过 #4（Windows 上假 codex 要另写）');
   fs.rmSync(ROOT, { recursive: true, force: true });
   console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);

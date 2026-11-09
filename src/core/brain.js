@@ -112,17 +112,20 @@ class Brain extends EventEmitter {
         this.pendingConfirm = null;
       }
       this.memory.add('user', text);
+      // 等模型的时候可能换了角色或清空了记忆：回复还是说出来，但记忆、遗忘、设置都不动（issue #11）
+      const gen = this.memory.gen, same = () => this.memory.gen === gen;
       const r = await this.models.llm('chat', { system: this.systemPrompt(), messages: this.memory.recent(), schema: CHAT_SCHEMA });
       let say = (r.say || []).filter(Boolean).slice(0, 3);
       if (!say.length) say = ['嗯'];
       if (!(await this.moderate(say))) say = ['这个话题换一个吧'];
+      if (!same()) return { say, mood: this.char.states.talk || this.char.states.idle, stale: true };
       const extra = r.settings && r.settings.length ? this.handleSettings(r.settings) : {};
       if (extra.confirm) say = ['这个改动会影响费用，你确认一下？'];
       for (const x of r.remember || []) this.memory.addCore(x.section, x.text, { reason: '用户让我记住的' });
       if (r.forget === 'ALL') this.memory.clear();
       else if (r.forget) {  // "忘掉 xx"这一轮本身也不留
         this.memory.dropLast('user');
-        try { await this.forget(r.forget); } catch (e) { console.error('遗忘失败', e.message); }
+        try { await this.forget(r.forget, gen); } catch (e) { console.error('遗忘失败', e.message); }
       } else this.memory.add('assistant', say.join('\n'));
       this.emit('chatted');
 
@@ -137,14 +140,16 @@ class Brain extends EventEmitter {
   }
 
   // 忘掉某件事：让待机模型挑出要删的重点记忆和关键词，日记、归档里含关键词的话一起删
-  async forget(what) {
+  async forget(what, gen = this.memory.gen) {
     const core = this.memory.data.core.map(c => `${c.id}：${c.text}`).join('\n') || '（无）';
     const r = await this.models.llm(this.models.isSet('idle') ? 'idle' : 'chat', {
       system: '用户要求忘掉一件事。从重点记忆里挑出和这件事有关的条目 id，再给出 1~5 个能在聊天原文里找到这件事的关键词（每个至少两个字，尽量具体，不要用"我""今天"这种常见词）。',
       messages: [{ role: 'user', content: `要忘掉的事：${what}\n\n重点记忆：\n${core}` }],
       schema: { type: 'object', additionalProperties: false, required: ['ids', 'keywords'], properties: { ids: { type: 'array', items: { type: 'string' } }, keywords: { type: 'array', items: { type: 'string' } } } },
     });
+    if (this.memory.gen !== gen) return;   // 等模型时换了角色：不删别人的记忆
     this.memory.forget(r.ids || [], r.keywords || []);
+    const gen2 = this.memory.gen;
     // 压缩记忆每次聊天都会带上，里面提到这件事的句子也要删
     const comp = this.memory.data.compressed;
     if (comp && (r.keywords || []).some(k => k.length >= 2 && comp.includes(k))) {
@@ -153,7 +158,7 @@ class Brain extends EventEmitter {
         messages: [{ role: 'user', content: `要忘掉的事：${what}\n\n记忆摘要：\n${comp}` }],
         schema: { type: 'object', additionalProperties: false, required: ['cleaned'], properties: { cleaned: { type: 'string' } } },
       });
-      if (typeof c.cleaned === 'string' && c.cleaned.length <= comp.length) { this.memory.data.compressed = c.cleaned.trim(); this.memory.save(); }
+      if (this.memory.gen === gen2 && typeof c.cleaned === 'string' && c.cleaned.length <= comp.length) { this.memory.data.compressed = c.cleaned.trim(); this.memory.save(); }
     }
   }
 

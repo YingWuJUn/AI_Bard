@@ -18,6 +18,9 @@ const { EventEmitter } = require('events');
 const PORT = 47319, DISC_PORT = 47318, MAGIC = 'xiaoke-sync-1';
 const DIRS = ['memory', 'characters', 'learned'];
 const MAX_FILE = 20 * 1024 * 1024;
+// 这一版能做的事，放在 /manifest 的回复里（键名不是合法路径，旧版会自动忽略）。
+// big：清单里会列出超限文件（不列的旧版，缺项不能当成删除）；expect：/put 会核对接收端当前版本、逐个回报写成功的文件
+const CAPS_KEY = '@caps', CAPS = { big: true, expect: true };
 const sha = b => crypto.createHash('sha1').update(b).digest('hex');
 const lineHash = l => sha(l).slice(0, 12);
 const now = () => Date.now();
@@ -218,15 +221,24 @@ class Sync extends EventEmitter {
     return { box: seal(key, { id: this.cfg.id, name: this.cfg.name }) };
   }
   async serve(peer, route, body) {
-    if (route === '/manifest') return this.manifest();
-    if (route === '/get') { const out = {}; for (const p of body.paths || []) { const b = this.readItem(p); out[p] = b ? b.toString('base64') : null; } return out; }
+    if (route === '/manifest') return { ...this.manifest(), [CAPS_KEY]: { h: 'caps', ...CAPS } };
+    // 超过上限的文件不给（旧版发起方看到清单里的 big 项会来要，给了就把大文件传过去了）
+    if (route === '/get') { const out = {}; for (const p of body.paths || []) { const b = this.readItem(p); out[p] = b && b.length <= MAX_FILE ? b.toString('base64') : null; } return out; }
     if (route === '/put') {
-      const changed = [];
-      for (const [p, v] of Object.entries(body.files || {})) if (this.writeItem(p, v == null ? null : Buffer.from(v, 'base64'), body.mtimes && body.mtimes[p])) changed.push(p);
+      // expect：发起方以为这边现在是哪一版（null = 没有这个文件）。不一样说明这边在清单之后又改了，先不写，等下一轮合并（issue #9）
+      const changed = [], done = [], expect = body.expect || null;
+      for (const [p, v] of Object.entries(body.files || {})) {
+        if (expect && p in expect) { const cur = this.readItem(p); if ((cur ? sha(cur) : null) !== expect[p]) continue; }
+        const data = v == null ? null : Buffer.from(v, 'base64');
+        const r = this.writeItem(p, data, body.mtimes && body.mtimes[p]);
+        if (r) changed.push(p);
+        // 写成功、或者要删的本来就没有，才算这一项完成（issue #10）
+        if (r || (data == null && !this.virtual[p] && this.resolve(p) && !fs.existsSync(this.resolve(p)))) done.push(p);
+      }
       peer.lastSync = now(); this.save();
       if (changed.length) this.emit('changed', changed);
       this.emit('status');
-      return { ok: true, n: changed.length };
+      return { ok: true, n: changed.length, done };
     }
     if (route === '/kick') { setTimeout(() => this.syncWith(peer).catch(() => {}), 500); return { ok: true }; }
     throw new Error('不认识的请求 ' + route);
@@ -329,6 +341,8 @@ class Sync extends EventEmitter {
     try {
       const local = this.manifest(), remote = await this.call(peer, '/manifest', {});
       if (remote.error) throw new Error(remote.error);
+      const caps = remote[CAPS_KEY] || {}; delete remote[CAPS_KEY];
+      peer.old = !caps.big;   // 对方是旧版：它的清单不列超限文件，缺项不能当成删除（issue #6）
       const base = this.cfg.base[peer.id] || {};
       const pull = [], push = [], delLocal = [], delRemote = [], merge = [], same0 = [], tooBig = [];
       for (const p of new Set([...Object.keys(local), ...Object.keys(remote), ...Object.keys(base)])) {
@@ -337,7 +351,7 @@ class Sync extends EventEmitter {
         if ((local[p] && local[p].big) || (remote[p] && remote[p].big)) { tooBig.push(p); continue; }
         const L = local[p] && local[p].h, R = remote[p] && remote[p].h, B = base[p] && base[p].h;
         if (L === R) { if (L) same0.push(p); continue; }
-        if (B && L === B) { R ? pull.push(p) : delLocal.push(p); continue; }
+        if (B && L === B) { if (R) pull.push(p); else if (!peer.old) delLocal.push(p); else tooBig.push(p); continue; }
         if (B && R === B) { L ? push.push(p) : delRemote.push(p); continue; }
         // 两边都变了（或第一次同步、两边不一样）
         if (!L) { pull.push(p); continue; }
@@ -351,7 +365,7 @@ class Sync extends EventEmitter {
       const need = [...pull, ...merge];
       for (let i = 0; i < need.length; i += 40) Object.assign(got, await this.call(peer, '/get', { paths: need.slice(i, i + 40) }));
       // ok：这一轮确认两边一样了的文件 → 那份内容（null = 两边都没有了）。只有这些推进基线，跳过的保留原来的基线
-      const changed = [], toRemote = {}, mtimes = {}, ok = new Map();
+      const changed = [], toRemote = {}, mtimes = {}, ok = new Map(), failedPut = [];
       // 写之前再确认一次本地文件没在这期间被改过（她可能刚记了一句日记），改过就留到下一轮
       const same = p => { const cur = this.readItem(p); return (cur ? sha(cur) : undefined) === (local[p] && local[p].h); };
       for (const p of pull) if (got[p] != null && same(p) && this.writeItem(p, Buffer.from(got[p], 'base64'), remote[p] && remote[p].m)) { changed.push(p); ok.set(p, Buffer.from(got[p], 'base64')); }
@@ -367,8 +381,11 @@ class Sync extends EventEmitter {
       const keys = Object.keys(toRemote);
       for (let i = 0; i < keys.length; i += 40) {
         const part = {}; for (const k of keys.slice(i, i + 40)) part[k] = toRemote[k];
-        const r = await this.call(peer, '/put', { files: part, mtimes });
+        const expect = {}; for (const k of Object.keys(part)) expect[k] = remote[k] ? remote[k].h : null;
+        const r = await this.call(peer, '/put', { files: part, mtimes, expect });
         if (r && r.error) throw new Error(r.error);
+        // 对方没写成的（写失败、或者它那边刚改过）不推进基线，下一轮重来（issue #9 #10）。旧版不回报 done，只能当都成了
+        if (r && Array.isArray(r.done)) { const ok2 = new Set(r.done); for (const k of Object.keys(part)) if (!ok2.has(k)) { ok.delete(k); failedPut.push(k); } }
       }
       // 记下这次同步完的样子，下次用来判断谁改了什么
       // 只用"确认两边一样"的版本推进基线：本轮跳过的（写之前本地又变了）保留原来的基线，下一轮才会正确合并
@@ -382,7 +399,8 @@ class Sync extends EventEmitter {
       for (const p of Object.keys(nb)) if (!(p in local) && !(p in remote) && !ok.has(p)) delete nb[p];
       this.cfg.base[peer.id] = nb;
       peer.tooBig = tooBig.slice(0, 20);
-      peer.lastSync = now(); peer.lastError = null; delete peer.winner; this.save();
+      peer.notWritten = failedPut.slice(0, 20);
+      peer.lastSync = now(); peer.lastError = failedPut.length ? `对方有 ${failedPut.length} 个文件没写成，下次再试：${failedPut.slice(0, 3).join('、')}` : null; delete peer.winner; this.save();
       if (changed.length) this.emit('changed', changed);
       this.emit('status');
       return { pulled: pull.length + delLocal.length, pushed: push.length + delRemote.length, merged: merge.length, tooBig: tooBig.length };
@@ -397,7 +415,7 @@ class Sync extends EventEmitter {
       enabled: this.cfg.enabled, id: this.cfg.id, name: this.cfg.name, port: this.port || null,
       addresses: Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address),
       code: this.code && now() < this.code.until ? { code: this.code.code, until: this.code.until } : null,
-      peers: this.cfg.peers.map(p => ({ id: p.id, name: p.name, host: p.host, lastSync: p.lastSync, lastError: p.lastError || null, tooBig: p.tooBig || [], online: this.seen.has(p.id) && now() - this.seen.get(p.id).t < 90e3, initiator: this.cfg.id < p.id })),
+      peers: this.cfg.peers.map(p => ({ id: p.id, name: p.name, host: p.host, lastSync: p.lastSync, lastError: p.lastError || null, tooBig: p.tooBig || [], old: !!p.old, online: this.seen.has(p.id) && now() - this.seen.get(p.id).t < 90e3, initiator: this.cfg.id < p.id })),
       seen: [...this.seen.values()].filter(s => now() - s.t < 90e3 && !this.peer(s.id)).map(({ id, name, host, port }) => ({ id, name, host, port })),
       lastError: this.lastError || null,
     };

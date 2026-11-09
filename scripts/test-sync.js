@@ -1,21 +1,23 @@
 // 同步的回归测试（纯 Node，不开 Electron）：两个 Sync 实例在本机互相同步。
-// 覆盖 issue #1（同步途中新写的日记）、#5（收到 null 不崩）、#6（文件超过 20 MiB 不删对端副本）。
+// 覆盖 issue #1（同步途中新写的日记）、#5（收到 null 不崩）、#6（文件超过 20 MiB 不删对端副本，含新旧版本混用）、
+// #9（对端在清单之后写的日记）、#10（对端写入失败）。
 // node scripts/test-sync.js
 const fs = require('fs'), path = require('path'), os = require('os'), http = require('http'), crypto = require('crypto');
 const { Sync } = require('../src/core/sync');
+const { Sync: OldSync } = require('./fixtures/sync-0.12.0');
 let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'xk-sync-'));
 
-async function pairOf(tag) {
-  const mk = async id => {
+async function pairOf(tag, { oldA, oldB } = {}) {
+  const mk = async (id, Cls) => {
     const dir = path.join(ROOT, tag, id); fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'sync.json'), JSON.stringify({ id, name: id, enabled: true }));
-    const s = new Sync({ dir });
+    const s = new Cls({ dir });
     s.server = http.createServer((q, r) => s.onRequest(q, r));
     await new Promise(r => s.server.listen(0, '127.0.0.1', r)); s.port = s.server.address().port;
     return s;
   };
-  const A = await mk('a0000000'), B = await mk('b0000000'), secret = crypto.randomBytes(32).toString('base64');
+  const A = await mk('a0000000', oldA ? OldSync : Sync), B = await mk('b0000000', oldB ? OldSync : Sync), secret = crypto.randomBytes(32).toString('base64');
   A.addPeer({ id: B.cfg.id, name: 'B', host: '127.0.0.1', port: B.port, secret });
   B.addPeer({ id: A.cfg.id, name: 'A', host: '127.0.0.1', port: A.port, secret });
   return { A, B, pa: A.peer(B.cfg.id), close: () => { A.server.close(); B.server.close(); } };
@@ -70,6 +72,52 @@ const ts = txt => (txt || '').split('\n').filter(Boolean).map(l => JSON.parse(l)
     fs.writeFileSync(file(A, rel), 'small again');
     await A.syncWith(pa);
     check('#6 文件变小后恢复同步', read(B, rel) === 'small again');
+    close();
+  }
+  // #9：B 读完清单后、处理 /put 之前，B 自己又记了一条
+  {
+    const { A, B, pa, close } = await pairOf('i9'), rel = 'memory/diary.jsonl';
+    write(A, rel, line(1)); write(B, rel, line(1));
+    await A.syncWith(pa);
+    fs.appendFileSync(file(A, rel), line(2));
+    const call = A.call.bind(A);
+    A.call = async (peer, route, body) => { if (route === '/put') fs.appendFileSync(file(B, rel), line(3)); return call(peer, route, body); };
+    await A.syncWith(pa);
+    A.call = call;
+    await A.syncWith(pa);
+    check('#9 对端在清单之后写的日记没丢：两边都有 1、2、3', ts(read(A, rel)).join() === '1,2,3' && ts(read(B, rel)).join() === '1,2,3');
+    close();
+  }
+  // #10：B 暂时写不进去（memory 被一个普通文件占着）→ A 不能把它当成功，挪开障碍后重试要传过去
+  {
+    const { A, B, pa, close } = await pairOf('i10'), rel = 'memory/only.txt';
+    write(A, rel, '唯一的副本');
+    fs.rmSync(path.join(B.dir, 'memory'), { recursive: true, force: true }); fs.writeFileSync(path.join(B.dir, 'memory'), '挡路');
+    await A.syncWith(pa);
+    check('#10 对端没写成：报出来了', !!pa.lastError && read(A, rel) === '唯一的副本');
+    fs.rmSync(path.join(B.dir, 'memory'));
+    await A.syncWith(pa);
+    check('#10 障碍挪开后重试：两边都有这个文件', read(A, rel) === '唯一的副本' && read(B, rel) === '唯一的副本' && !pa.lastError);
+    close();
+  }
+  // #6 新旧混用：新版 A 发起，旧版 B 的文件长到超限 → A 原来的副本不能被删
+  {
+    const { A, B, pa, close } = await pairOf('i6-newA', { oldB: true }), rel = 'memory/big.bin';
+    write(B, rel, 'small'); await A.syncWith(pa);
+    fs.writeFileSync(file(B, rel), Buffer.alloc(20 * 1024 * 1024 + 1, 1));
+    await A.syncWith(pa);
+    check('#6 新版发起、旧版那边文件超限：新版这边的副本还在', read(A, rel) === 'small' && pa.old === true);
+    write(B, 'memory/other.md', '旧版新写的'); await A.syncWith(pa);
+    check('#6 和旧版之间其他文件照常同步', read(A, 'memory/other.md') === '旧版新写的');
+    close();
+  }
+  // #6 新旧混用：旧版 A 发起，新版 B 有超限文件 → A 不会下载这个大文件，也不删 B 的
+  {
+    const { A, B, pa, close } = await pairOf('i6-oldA', { oldA: true }), rel = 'memory/big.bin';
+    write(B, rel, 'small'); await A.syncWith(pa);
+    fs.writeFileSync(file(B, rel), Buffer.alloc(20 * 1024 * 1024 + 1, 1));
+    await A.syncWith(pa); await A.syncWith(pa);
+    check('#6 旧版发起、新版那边文件超限：旧版没下载大文件，新版的大文件还在', read(A, rel) === 'small' && fs.statSync(file(B, rel)).size === 20 * 1024 * 1024 + 1);
     close();
   }
   fs.rmSync(ROOT, { recursive: true, force: true });

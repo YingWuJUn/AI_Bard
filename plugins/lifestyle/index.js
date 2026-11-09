@@ -249,6 +249,9 @@ module.exports = function activate(api) {
       const image = await api.desktop.capture(f.hwnd, 1024);
       if (!image) return { ok: false, text: '截不到这个窗口' };
       if (!allowed(f, force)) return { ok: false, text: '截图的时候设置改了，截图丢掉，没发给模型' };
+      // 截图期间窗口可能换了内容（同一个窗口，标题变成了银行登录之类）：截到的是哪个标题，就按哪个标题再查一遍（issue #13）
+      const now = api.desktop.foreground(), shot = image.name != null ? String(image.name) : null;
+      if ((shot != null && (shot !== f.title || blocked(shot))) || !now || now.hwnd !== f.hwnd || now.title !== f.title || blocked(now.title)) return { ok: false, text: '截图的时候窗口标题变了，截图丢掉，没发给模型' };
       const r = await pet.observe({ app: f.process, title: f.title, image, use: useOf(pet), allowDisk: !!W().allowDisk });
       looks.push(Date.now());
       if (!r) return { ok: false, text: '没有可用的看图模型' };

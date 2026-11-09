@@ -24,7 +24,9 @@ const EMPTY = () => ({ core: [], compressed: '', recent: [], patches: [], change
 class Memory {
   constructor(dir) { this.root = dir; fs.mkdirSync(dir, { recursive: true }); }
 
+  // gen：记忆被换掉（换角色、清空、遗忘）时加一。异步任务开始时记下来，提交前对一下，不一样就作废（issue #2 #11 #12）
   load(charId) {
+    this.gen = (this.gen || 0) + 1;
     this.charId = charId;
     this.dir = path.join(this.root, charId);
     this.diaryDir = path.join(this.dir, 'diary');
@@ -180,6 +182,7 @@ class Memory {
 
   // ---------- 遗忘 ----------
   forget(ids = [], keywords = []) {
+    this.gen = (this.gen || 0) + 1;
     for (const id of ids) this.removeCore(id, { by: 'user' });
     const kws = keywords.filter(k => k && k.length >= 2);
     if (kws.length) {

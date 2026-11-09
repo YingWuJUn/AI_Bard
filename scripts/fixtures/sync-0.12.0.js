@@ -1,0 +1,392 @@
+// 0.12.0 版的同步代码，只给 scripts/test-sync.js 测新旧版本混用用，程序本身不用它。
+// 局域网同步：同一个网络里的两台（或几台）电脑互相同步她的记忆、角色包、学会的表情、AI大家族档案和设置。
+// 不经过任何服务器。第一次用 6 位配对码配对，之后所有通信都用配对时生成的密钥加密（AES-256-GCM）。
+//
+// 同步什么：<用户数据>/memory、characters、learned 三个目录，加上设置和档案（去掉位置这类只属于这台电脑的项）。
+// 不同步：连接里的 key（本来就不存，只存变量名）、插件数据、外部插件的信任列表、窗口位置。
+//
+// 怎么合并：配对的两台电脑里 id 小的那台负责发起同步，记着上次同步完每个文件的样子（base）。
+//   只有一边改了 → 用改了的那边；两边都改了 → 日记这类一行一条的 .jsonl 文件按行三方合并（两边新加的都留，
+//   任一边删掉的都删）；其他文件用后改的那份。id 大的那台有改动时会"敲一下"对方，让对方马上同步。
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const http = require('http');
+const dgram = require('dgram');
+const crypto = require('crypto');
+const { EventEmitter } = require('events');
+
+const PORT = 47319, DISC_PORT = 47318, MAGIC = 'xiaoke-sync-1';
+const DIRS = ['memory', 'characters', 'learned'];
+const MAX_FILE = 20 * 1024 * 1024;
+const sha = b => crypto.createHash('sha1').update(b).digest('hex');
+const lineHash = l => sha(l).slice(0, 12);
+const now = () => Date.now();
+
+function seal(key, obj) {
+  const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ct = Buffer.concat([c.update(JSON.stringify(obj), 'utf8'), c.final()]);
+  return { iv: iv.toString('base64'), ct: ct.toString('base64'), tag: c.getAuthTag().toString('base64') };
+}
+function unseal(key, env) {
+  const d = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(env.iv, 'base64'));
+  d.setAuthTag(Buffer.from(env.tag, 'base64'));
+  return JSON.parse(Buffer.concat([d.update(Buffer.from(env.ct, 'base64')), d.final()]).toString('utf8'));
+}
+const keyOf = secret => Buffer.from(crypto.hkdfSync('sha256', Buffer.from(secret, 'base64'), 'xiaoke-sync', 'v1', 32));
+const codeKey = (code, salt) => crypto.scryptSync(String(code), Buffer.from(salt, 'base64'), 32, { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+
+// 日记行按时间排；解析不了的保持原来的相对顺序
+function sortLines(lines) {
+  return lines.map((l, i) => { let t = Infinity; try { t = JSON.parse(l).t ?? Infinity; } catch {} return { l, i, t: typeof t === 'number' ? t : Date.parse(t) || Infinity }; })
+    .sort((a, b) => (a.t - b.t) || (a.i - b.i)).map(x => x.l);
+}
+// 三方合并：两边都有的留；只有一边有、且上次同步时没有的（新加的）留；上次有、现在某一边没了的（删掉的）丢
+function mergeLines(localTxt, remoteTxt, baseSet) {
+  const L = localTxt.split('\n').filter(Boolean), R = remoteTxt.split('\n').filter(Boolean);
+  const Ls = new Set(L), Rs = new Set(R), base = baseSet ? new Set(baseSet) : null, out = new Set();
+  for (const l of L) if (Rs.has(l) || !base || !base.has(lineHash(l))) out.add(l);
+  for (const l of R) if (!out.has(l) && (Ls.has(l) || !base || !base.has(lineHash(l)))) out.add(l);
+  const merged = sortLines([...out]);
+  return merged.length ? merged.join('\n') + '\n' : '';
+}
+
+class Sync extends EventEmitter {
+  // dir：用户数据目录。virtual：{ '@settings': { read() → 对象, write(对象) }, ... } 不是文件、但也要同步的东西
+  constructor({ dir, virtual = {} }) {
+    super();
+    Object.assign(this, { dir, virtual });
+    this.file = path.join(dir, 'sync.json');
+    this.seen = new Map();      // 局域网里看到的其他小克：id → { name, host, port, t }
+    this.hashCache = new Map(); // 文件路径 → { m, size, h }
+    this.busy = new Set();      // 正在和谁同步
+    this.ivs = new Map();       // 防重放：最近收到的 iv
+    this.code = null;
+    this.load();
+  }
+
+  load() {
+    let d = {}; try { d = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch {}
+    this.cfg = { enabled: false, id: crypto.randomBytes(8).toString('hex'), name: os.hostname().replace(/\.local$/, ''), peers: [], base: {}, vt: {}, ...d };
+    if (!d.id) this.save();
+    return this;
+  }
+  save() { try { fs.writeFileSync(this.file, JSON.stringify(this.cfg, null, 1)); } catch (e) { console.error('[sync]', e.message); } }
+  peer(id) { return this.cfg.peers.find(p => p.id === id); }
+
+  // ---------- 开关 ----------
+  setEnabled(on) { this.cfg.enabled = !!on; this.save(); on ? this.start() : this.stop(); }
+  setName(name) { this.cfg.name = String(name || '').trim().slice(0, 40) || os.hostname(); this.save(); }
+  start() {
+    if (!this.cfg.enabled || this.server) return;
+    this.server = http.createServer((q, s) => this.onRequest(q, s));
+    this.server.on('error', e => {
+      if (e.code === 'EADDRINUSE' && this.port !== 0) { this.port = 0; this.server.listen(0); }
+      else { this.lastError = '同步服务没开起来：' + e.message; this.emit('status'); }
+    });
+    this.server.on('listening', () => { this.port = this.server.address().port; this.announce(); });
+    this.port = PORT; this.server.listen(PORT, '0.0.0.0');
+    try {
+      this.udp = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      this.udp.on('message', (m, r) => this.onAnnounce(m, r));
+      this.udp.on('error', e => console.error('[sync] udp', e.message));
+      this.udp.bind(DISC_PORT, () => { try { this.udp.setBroadcast(true); } catch {} this.announce(); });
+    } catch (e) { console.error('[sync] udp', e.message); }
+    this.timers = [setInterval(() => this.announce(), 15e3), setInterval(() => this.tick(), 60e3)];
+    setTimeout(() => this.tick(), 5e3);
+  }
+  stop() {
+    for (const t of this.timers || []) clearInterval(t); this.timers = [];
+    try { this.server && this.server.close(); } catch {} this.server = null;
+    try { this.udp && this.udp.close(); } catch {} this.udp = null;
+  }
+
+  // ---------- 发现 ----------
+  broadcasts() {
+    const out = new Set(['255.255.255.255']);
+    for (const list of Object.values(os.networkInterfaces())) for (const i of list || []) {
+      if (i.family !== 'IPv4' || i.internal || !i.netmask) continue;
+      const a = i.address.split('.').map(Number), m = i.netmask.split('.').map(Number);
+      out.add(a.map((x, k) => (x | (~m[k] & 255))).join('.'));
+    }
+    return [...out];
+  }
+  announce() {
+    if (!this.udp || !this.server || !this.port) return;
+    const msg = Buffer.from(JSON.stringify({ xk: MAGIC, id: this.cfg.id, name: this.cfg.name, port: this.port }));
+    for (const b of this.broadcasts()) this.udp.send(msg, DISC_PORT, b, () => {});
+  }
+  onAnnounce(buf, rinfo) {
+    let m; try { m = JSON.parse(buf.toString('utf8')); } catch { return; }
+    if (!m || m.xk !== MAGIC || !m.id || m.id === this.cfg.id || !Number.isInteger(m.port)) return;
+    const fresh = !this.seen.has(m.id);
+    this.seen.set(m.id, { id: m.id, name: String(m.name || '').slice(0, 40), host: rinfo.address, port: m.port, t: now() });
+    const p = this.peer(m.id);
+    if (p && (p.host !== rinfo.address || p.port !== m.port)) { p.host = rinfo.address; p.port = m.port; this.save(); }
+    if (fresh) {
+      // 新看到的电脑：直接回它一声，免得要等下一轮广播（15 秒）它才知道我们
+      if (this.udp && this.port) this.udp.send(Buffer.from(JSON.stringify({ xk: MAGIC, id: this.cfg.id, name: this.cfg.name, port: this.port })), DISC_PORT, rinfo.address, () => {});
+      this.emit('status'); if (p) this.tick();
+    }
+  }
+
+  // ---------- 配对 ----------
+  // 被配对的一方：生成 6 位码，5 分钟有效，最多试错 5 次
+  newCode() {
+    this.code = { code: String(crypto.randomInt(0, 1e6)).padStart(6, '0'), until: now() + 5 * 60e3, tries: 0 };
+    return { code: this.code.code, until: this.code.until };
+  }
+  // 发起配对的一方：host 是对方的地址（从发现列表里选，或手动输入 IP）
+  // prefer：第一次同步时两边内容不一样的文件听谁的。'them' = 用对方的（这台是新装的，默认），'me' = 用这台的
+  async pair(host, port, code, prefer = 'them') {
+    code = String(code || '').replace(/\D/g, '');
+    if (code.length !== 6) throw new Error('配对码是 6 位数字');
+    const secret = crypto.randomBytes(32).toString('base64'), salt = crypto.randomBytes(16).toString('base64');
+    const key = codeKey(code, salt);
+    const res = await this.raw(host, port || PORT, '/pair', { from: this.cfg.id, salt, box: seal(key, { secret, id: this.cfg.id, name: this.cfg.name, port: this.port || PORT, prefer, ts: now() }) });
+    if (res.error) throw new Error(res.error);
+    let r; try { r = unseal(key, res.box); } catch { throw new Error('对方的回复解不开，配对码可能不对'); }
+    this.addPeer({ id: r.id, name: r.name, host, port: port || PORT, secret, winner: prefer === 'me' ? this.cfg.id : r.id });
+    this.tick();
+    return { id: r.id, name: r.name };
+  }
+  addPeer(p) {
+    this.cfg.peers = this.cfg.peers.filter(x => x.id !== p.id);
+    this.cfg.peers.push({ ...p, paired: now(), lastSync: null });
+    delete this.cfg.base[p.id]; this.save(); this.emit('status');
+  }
+  unpair(id) { this.cfg.peers = this.cfg.peers.filter(p => p.id !== id); delete this.cfg.base[id]; this.save(); this.emit('status'); }
+
+  // ---------- 网络 ----------
+  raw(host, port, route, body, timeout = 20000) {
+    return new Promise((resolve, reject) => {
+      const data = Buffer.from(JSON.stringify(body));
+      const req = http.request({ host, port, path: route, method: 'POST', timeout, headers: { 'content-type': 'application/json', 'content-length': data.length } }, res => {
+        const chunks = []; res.on('data', c => chunks.push(c));
+        res.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new Error('对方回复看不懂')); } });
+      });
+      req.on('timeout', () => req.destroy(new Error('连不上（超时）')));
+      req.on('error', e => reject(new Error(e.code === 'ECONNREFUSED' ? '对方没开同步' : e.message)));
+      req.end(data);
+    });
+  }
+  async call(peer, route, body) {
+    const key = keyOf(peer.secret);
+    const res = await this.raw(peer.host, peer.port, route, { from: this.cfg.id, box: seal(key, { route, ts: now(), body }) }, 60000);
+    if (res.error) throw new Error(res.error);
+    const r = unseal(key, res.box);
+    if (Math.abs(r.ts - now()) > 120e3) throw new Error('两台电脑的时间差太多（超过 2 分钟），先校准系统时间');
+    return r.body;
+  }
+  onRequest(q, s) {
+    const reply = obj => { const b = Buffer.from(JSON.stringify(obj)); s.writeHead(200, { 'content-type': 'application/json', 'content-length': b.length }); s.end(b); };
+    if (q.method !== 'POST') { s.writeHead(404); return s.end(); }
+    const chunks = []; let size = 0;
+    q.on('data', c => { size += c.length; if (size > 200 * 1024 * 1024) q.destroy(); else chunks.push(c); });
+    q.on('end', async () => {
+      let msg; try { msg = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return reply({ error: '请求格式不对' }); }
+      const host = String(q.socket.remoteAddress || '').replace(/^::ffff:/, '');
+      if (q.url === '/pair') return reply(this.onPair(msg, host));
+      const peer = this.peer(msg.from);
+      if (!peer) return reply({ error: '还没配对' });
+      const key = keyOf(peer.secret);
+      let inner; try { inner = unseal(key, msg.box); } catch { return reply({ error: '解不开，可能需要重新配对' }); }
+      if (inner.route !== q.url || Math.abs(inner.ts - now()) > 120e3) return reply({ error: '请求过期了，检查两台电脑的系统时间' });
+      if (this.ivs.has(msg.box.iv)) return reply({ error: '重复的请求' });
+      this.ivs.set(msg.box.iv, now()); for (const [k, t] of this.ivs) if (now() - t > 180e3) this.ivs.delete(k);
+      if (peer.host !== host) { peer.host = host; this.save(); }
+      try { reply({ box: seal(key, { ts: now(), body: await this.serve(peer, q.url, inner.body || {}) }) }); }
+      catch (e) { reply({ box: seal(key, { ts: now(), body: { error: e.message } }) }); }
+    });
+  }
+  onPair(msg, host) {
+    const c = this.code;
+    if (!c || now() > c.until) return { error: '对方现在没在等配对。在那台电脑的「同步」页点「让别的电脑来配对」' };
+    if (c.tries >= 5) { this.code = null; return { error: '配对码试错太多次，请重新生成' }; }
+    let r; const key = codeKey(c.code, msg.salt || '');
+    try { r = unseal(key, msg.box); } catch { c.tries++; return { error: '配对码不对' }; }
+    if (!r.secret || !r.id || r.id === this.cfg.id) return { error: '配对信息不完整' };
+    this.code = null;
+    this.addPeer({ id: r.id, name: String(r.name || '').slice(0, 40), host, port: r.port || PORT, secret: r.secret, winner: r.prefer === 'me' ? r.id : this.cfg.id });
+    this.emit('paired', { id: r.id, name: r.name });
+    return { box: seal(key, { id: this.cfg.id, name: this.cfg.name }) };
+  }
+  async serve(peer, route, body) {
+    if (route === '/manifest') return this.manifest();
+    if (route === '/get') { const out = {}; for (const p of body.paths || []) { const b = this.readItem(p); out[p] = b ? b.toString('base64') : null; } return out; }
+    if (route === '/put') {
+      const changed = [];
+      for (const [p, v] of Object.entries(body.files || {})) if (this.writeItem(p, v == null ? null : Buffer.from(v, 'base64'), body.mtimes && body.mtimes[p])) changed.push(p);
+      peer.lastSync = now(); this.save();
+      if (changed.length) this.emit('changed', changed);
+      this.emit('status');
+      return { ok: true, n: changed.length };
+    }
+    if (route === '/kick') { setTimeout(() => this.syncWith(peer).catch(() => {}), 500); return { ok: true }; }
+    throw new Error('不认识的请求 ' + route);
+  }
+
+  // ---------- 文件 ----------
+  // 只允许这几个目录下的相对路径（/ 分隔），防止对方写到别的地方
+  resolve(rel) {
+    if (typeof rel !== 'string' || rel.includes('\0') || rel.includes('\\')) return null;
+    const top = rel.split('/')[0];
+    if (!DIRS.includes(top) || rel.split('/').some(x => x === '..' || x === '' || x === '.')) return null;
+    const full = path.resolve(this.dir, ...rel.split('/'));
+    return full.startsWith(path.resolve(this.dir, top) + path.sep) ? full : null;
+  }
+  walk() {
+    const out = [];
+    const rec = (abs, rel) => {
+      let list; try { list = fs.readdirSync(abs, { withFileTypes: true }); } catch { return; }
+      for (const e of list) {
+        if (e.name.startsWith('.') || e.name.endsWith('.tmp')) continue;
+        const a = path.join(abs, e.name), r = rel + '/' + e.name;
+        if (e.isDirectory()) rec(a, r); else if (e.isFile()) out.push([r, a]);
+      }
+    };
+    for (const d of DIRS) rec(path.join(this.dir, d), d);
+    return out;
+  }
+  manifest() {
+    const files = {};
+    for (const [rel, abs] of this.walk()) {
+      let st; try { st = fs.statSync(abs); } catch { continue; }
+      if (st.size > MAX_FILE) continue;
+      const c = this.hashCache.get(abs);
+      let h = c && c.m === st.mtimeMs && c.size === st.size ? c.h : null;
+      if (!h) { try { h = sha(fs.readFileSync(abs)); } catch { continue; } this.hashCache.set(abs, { m: st.mtimeMs, size: st.size, h }); }
+      files[rel] = { h, m: Math.round(st.mtimeMs) };
+    }
+    for (const [name, v] of Object.entries(this.virtual)) {
+      const h = sha(this.readItem(name)), vt = this.cfg.vt[name];
+      if (!vt || vt.h !== h) { this.cfg.vt[name] = { h, m: vt ? now() : 0 }; this.save(); }  // 第一次见到时记成 0，让对方已有的设置优先
+      files[name] = { h, m: this.cfg.vt[name].m };
+    }
+    return files;
+  }
+  readItem(p) {
+    if (this.virtual[p]) return Buffer.from(JSON.stringify(this.virtual[p].read()));
+    const f = this.resolve(p); if (!f) return null;
+    try { return fs.readFileSync(f); } catch { return null; }
+  }
+  // 写入（data 为 null 是删除）；返回是否真的改了
+  writeItem(p, data, mtime) {
+    if (this.virtual[p]) {
+      if (data == null) return false;
+      let obj; try { obj = JSON.parse(data.toString('utf8')); } catch { return false; }
+      this.virtual[p].write(obj);
+      this.cfg.vt[p] = { h: sha(this.readItem(p)), m: mtime || now() }; this.save();
+      return true;
+    }
+    const f = this.resolve(p); if (!f) return false;
+    try {
+      if (data == null) { if (!fs.existsSync(f)) return false; fs.rmSync(f, { force: true }); return true; }
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      const tmp = f + '.' + process.pid + '.tmp';
+      fs.writeFileSync(tmp, data); fs.renameSync(tmp, f);
+      return true;
+    } catch (e) { console.error('[sync] 写入失败', p, e.message); return false; }
+  }
+
+  // ---------- 同步 ----------
+  reachable(p) { const s = this.seen.get(p.id); return !!(p.host && (s ? now() - s.t < 90e3 : true)); }
+  tick() {
+    if (!this.cfg.enabled) return;
+    for (const p of this.cfg.peers) {
+      if (!this.reachable(p)) continue;
+      if (this.cfg.id < p.id) this.syncWith(p).catch(() => {});
+      else this.kickIfChanged(p).catch(() => {});
+    }
+  }
+  // 本地有改动时，让负责发起的那台来同步
+  async kickIfChanged(p) {
+    const sig = sha(JSON.stringify(this.manifest()));
+    if (sig === p.lastSig) return;
+    await this.call(p, '/kick', {}); p.lastSig = sig; this.save();
+  }
+  // 立即同步（设置页的按钮）：自己是发起方就直接同步，否则让对方来
+  async syncNow(id) {
+    const list = id ? [this.peer(id)].filter(Boolean) : this.cfg.peers;
+    const out = [];
+    for (const p of list) {
+      try { if (this.cfg.id < p.id) out.push({ name: p.name, ...(await this.syncWith(p)) }); else { await this.call(p, '/kick', {}); out.push({ name: p.name, kicked: true }); } }
+      catch (e) { out.push({ name: p.name, error: e.message }); }
+    }
+    return out;
+  }
+
+  async syncWith(peer) {
+    if (this.busy.has(peer.id)) return { skipped: true };
+    this.busy.add(peer.id);
+    try {
+      const local = this.manifest(), remote = await this.call(peer, '/manifest', {});
+      if (remote.error) throw new Error(remote.error);
+      const base = this.cfg.base[peer.id] || {};
+      const pull = [], push = [], delLocal = [], delRemote = [], merge = [];
+      for (const p of new Set([...Object.keys(local), ...Object.keys(remote), ...Object.keys(base)])) {
+        if (!this.virtual[p] && !this.resolve(p)) continue;
+        const L = local[p] && local[p].h, R = remote[p] && remote[p].h, B = base[p] && base[p].h;
+        if (L === R) continue;
+        if (B && L === B) { R ? pull.push(p) : delLocal.push(p); continue; }
+        if (B && R === B) { L ? push.push(p) : delRemote.push(p); continue; }
+        // 两边都变了（或第一次同步、两边不一样）
+        if (!L) { pull.push(p); continue; }
+        if (!R) { push.push(p); continue; }
+        if (p.endsWith('.jsonl')) merge.push(p);
+        else if (!B && peer.winner) (peer.winner === this.cfg.id ? push : pull).push(p);  // 第一次同步：听配对时选的那台
+        else (remote[p].m > local[p].m ? pull : push).push(p);
+      }
+      // 从对方拿内容（分批，免得一次太大）
+      const got = {};
+      const need = [...pull, ...merge];
+      for (let i = 0; i < need.length; i += 40) Object.assign(got, await this.call(peer, '/get', { paths: need.slice(i, i + 40) }));
+      const changed = [], toRemote = {}, mtimes = {};
+      // 写之前再确认一次本地文件没在这期间被改过（她可能刚记了一句日记），改过就留到下一轮
+      const same = p => { const cur = this.readItem(p); return (cur ? sha(cur) : undefined) === (local[p] && local[p].h); };
+      for (const p of pull) if (got[p] != null && same(p) && this.writeItem(p, Buffer.from(got[p], 'base64'), remote[p] && remote[p].m)) changed.push(p);
+      for (const p of delLocal) if (same(p) && this.writeItem(p, null)) changed.push(p);
+      for (const p of merge) {
+        if (got[p] == null || !same(p)) continue;
+        const merged = Buffer.from(mergeLines(this.readItem(p).toString('utf8'), Buffer.from(got[p], 'base64').toString('utf8'), base[p] && base[p].lines));
+        if (this.writeItem(p, merged)) changed.push(p);
+        toRemote[p] = merged.toString('base64');
+      }
+      for (const p of push) { const b = this.readItem(p); if (b) { toRemote[p] = b.toString('base64'); mtimes[p] = local[p].m; } }
+      for (const p of delRemote) toRemote[p] = null;
+      const keys = Object.keys(toRemote);
+      for (let i = 0; i < keys.length; i += 40) {
+        const part = {}; for (const k of keys.slice(i, i + 40)) part[k] = toRemote[k];
+        const r = await this.call(peer, '/put', { files: part, mtimes });
+        if (r && r.error) throw new Error(r.error);
+      }
+      // 记下这次同步完的样子，下次用来判断谁改了什么
+      const after = this.manifest(), nb = {};
+      for (const [p, v] of Object.entries(after)) {
+        nb[p] = { h: v.h };
+        if (p.endsWith('.jsonl')) { const b = this.readItem(p); nb[p].lines = b ? b.toString('utf8').split('\n').filter(Boolean).map(lineHash) : []; }
+      }
+      this.cfg.base[peer.id] = nb;
+      peer.lastSync = now(); peer.lastError = null; delete peer.winner; this.save();
+      if (changed.length) this.emit('changed', changed);
+      this.emit('status');
+      return { pulled: pull.length + delLocal.length, pushed: push.length + delRemote.length, merged: merge.length };
+    } catch (e) {
+      peer.lastError = e.message; this.save(); this.emit('status');
+      throw e;
+    } finally { this.busy.delete(peer.id); }
+  }
+
+  status() {
+    return {
+      enabled: this.cfg.enabled, id: this.cfg.id, name: this.cfg.name, port: this.port || null,
+      addresses: Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address),
+      code: this.code && now() < this.code.until ? { code: this.code.code, until: this.code.until } : null,
+      peers: this.cfg.peers.map(p => ({ id: p.id, name: p.name, host: p.host, lastSync: p.lastSync, lastError: p.lastError || null, online: this.seen.has(p.id) && now() - this.seen.get(p.id).t < 90e3, initiator: this.cfg.id < p.id })),
+      seen: [...this.seen.values()].filter(s => now() - s.t < 90e3 && !this.peer(s.id)).map(({ id, name, host, port }) => ({ id, name, host, port })),
+      lastError: this.lastError || null,
+    };
+  }
+}
+
+module.exports = { Sync, mergeLines, PORT };
