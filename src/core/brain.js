@@ -4,7 +4,7 @@ const path = require('path');
 const { EventEmitter } = require('events');
 const { bestChoice } = require('./models');
 const adapters = require('./adapters');
-const { removeWhiteBackground, hasTransparency } = require('./imagetools');
+const { removeWhiteBackground, hasTransparency, TRANSPARENT_BG } = require('./imagetools');
 const { SECTIONS } = require('./memory');
 const { validate } = require('./settings');
 
@@ -216,7 +216,8 @@ class Brain extends EventEmitter {
       const slug = Date.now().toString(36);
       const raw = path.join(this.char.learnedDir, 'sprites', `${slug}-raw.png`);
       const final = path.join(this.char.learnedDir, 'sprites', `${slug}.png`);
-      await this.models.image({ prompt: `${this.char.style}. Expression and pose: ${desc}. Keep the same character design.`, refImages: [this.char.referencePath], outPath: raw });
+      const style = /transparent background/i.test(this.char.style || '') ? this.char.style : `${String(this.char.style || '').replace(/,?\s*(full body, )?(standing, )?centered, plain pure white background\.?\s*$/i, '')}. ${TRANSPARENT_BG}`;
+      await this.models.image({ prompt: `${style}. Expression and pose: ${desc}. Keep exactly the same character design as the reference image.`, refImages: [this.char.referencePath], outPath: raw });
       if (hasTransparency(raw)) fs.renameSync(raw, final); else { removeWhiteBackground(raw, final); fs.rmSync(raw, { force: true }); }
       this.characters.addMood(name, final, { pending: ag.reviewImages && !manual });
       if (!manual) { const { f, log, n } = this.imagesToday(); log[today()] = n + 1; fs.writeFileSync(f, JSON.stringify(log)); }

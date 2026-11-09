@@ -2,7 +2,7 @@
   const S = window.pet.settings, main = document.getElementById('main');
   const ALL_PAGES = [
     ['models', '模型', 'model'], ['conn', '连接', 'plug'], ['gen', '自动生成', 'spark'],
-    ['char', '角色与记忆', 'heart'], ['growth', '成长', 'sprout'], ['desk', '桌面', 'desk'], ['plugins', '插件', 'puzzle'],
+    ['char', '角色与记忆', 'heart'], ['look', '她的图片', 'brush'], ['growth', '成长', 'sprout'], ['desk', '桌面', 'desk'], ['plugins', '插件', 'puzzle'],
   ];
   const ROLES = [
     ['chat', '语言模型', '双击她聊天时用的模型，决定她说话的水平。用得不算频繁，可以选好一点的。', ['llm']],
@@ -194,6 +194,37 @@
         h('h2', {}, '她攒的台词'),
         h('div', { class: 'list' }, lines.length ? h('ul', { class: 'lines' }, lines.map(([c, t]) => h('li', {}, h('span', {}, t), btn('quiet danger', '删除', async () => { D = await S.removeLine(c, t); draw(); })))) : h('div', { class: 'empty' }, '还没有。她主动说的话里觉得以后还能用的，会存到这里。')),
         h('div', { style: 'margin-top:14px' }, btn('secondary', '打开图片文件夹', () => window.pet.openFolder('learned'), 'folder'))];
+    },
+
+    // 她的图片：看所有表情，随时换图、重画、恢复原图，改每个状态用哪张
+    look() {
+      const STATE = { idle: '待机', happy: '开心', talk: '说话', think: '思考', drag: '被拎起来', sleep: '睡觉', pat: '被摸头', poke: '被戳' };
+      const KIND = { pack: '角色包原图', changed: '改过', own: '后来加的' };
+      const msg = h('div', { class: 'help', role: 'status', 'aria-live': 'polite' });
+      const errText = e => String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      const run = async (label, fn) => { msg.style.color = ''; msg.textContent = label; try { D = await fn(); draw(); } catch (e) { msg.style.color = 'var(--err)'; msg.textContent = errText(e); } };
+      const names = D.moodGallery.map(m => m.name);
+      const cards = D.moodGallery.map(m => {
+        const hint = h('input', { placeholder: '想怎么改（可不填）', 'aria-label': `重画「${m.name}」的要求`, style: 'width:100%;height:28px;font-size:12px' });
+        return h('figure', { class: 'shot look', style: 'margin:0', 'data-name': m.name }, h('img', { src: m.url, alt: m.name }),
+          h('figcaption', {}, h('b', {}, m.name), h('small', { class: 'muted', style: 'display:block' }, [KIND[m.kind], ...m.states.map(s => STATE[s] || s)].filter(Boolean).join(' · '))),
+          hint,
+          h('div', { class: 'acts' }, btn('secondary', '换成我的图', () => run('', () => S.mood.replace(m.name))),
+            btn('quiet', '重画', e => { e.currentTarget.disabled = true; run(`在重画「${m.name}」，大约一分钟…`, () => S.mood.redraw(m.name, hint.value)); }, null, { 'data-tip': '用绘图模型照她的参考图重画这一张（透明背景）' })),
+          m.kind === 'changed' ? h('div', { class: 'acts' }, btn('quiet', '恢复原图', () => run('', () => S.mood.restore(m.name)))) : m.kind === 'own' ? h('div', { class: 'acts' }, btn('quiet danger', '删除', () => { if (confirm(`删掉「${m.name}」？`)) run('', () => S.removeMood(m.name, false)); })) : null);
+      });
+      const states = h('div', { class: 'states-grid' }, Object.entries(STATE).map(([k, n]) => h('label', { class: 'k' }, n, h('select', { 'aria-label': `${n}时用哪张`, onchange: e => run('', () => S.mood.state(k, e.target.value)) },
+        names.map(x => h('option', { value: x, selected: D.moodStates[k] === x ? true : null }, x)), D.moodStates[k] && !names.includes(D.moodStates[k]) ? h('option', { value: '', selected: true }, '（没有这张，用待机的）') : null))));
+      const newName = h('input', { placeholder: '新表情的名字，比如：吃西瓜', 'aria-label': '新表情的名字', style: 'flex:1' });
+      return [h('h1', {}, '她的图片'), h('p', { class: 'lead' }, `${D.current.name}现在用的所有表情。可以随时换成你自己的图，或者让绘图模型重画（透明背景）。改过的图存在她自己的文件夹里，角色包本身不动，点「恢复原图」就回去了。`),
+        msg,
+        h('div', { class: 'list' }, h('div', { class: 'gallery', id: 'lookGallery' }, cards)),
+        h('h2', {}, '加一张'),
+        h('div', { class: 'list' }, h('div', { class: 'item' }, h('div', { class: 'controls' }, newName, btn('secondary', '选一张图', () => run('', () => S.mood.add(newName.value)), 'plus'),
+          btn('quiet', '让她画', e => { if (!newName.value.trim()) return newName.focus(); e.currentTarget.disabled = true; run('画图中，大约一分钟…', () => S.mood.redraw(newName.value)); }, 'spark')),
+          h('div', { class: 'help' }, '名字就是表情名，她聊天时会按情绪挑。'))),
+        h('h2', {}, '什么时候用哪张'),
+        h('div', { class: 'list' }, h('div', { class: 'item' }, states))];
     },
 
     char() {

@@ -34,6 +34,9 @@ function settingsPayload(pet) {
     permNames: PERMS,
     pluginPages: pet.isMain ? plugins.pages.map(({ plugin, id, title, icon, url }) => ({ plugin, id, title, icon, url })) : [],
     learnedMoods: Object.entries(readJ('moods.json')).map(([name, f]) => ({ name, url: rel(f) })),
+    // 「她的图片」：所有表情。kind：pack 角色包原图 / changed 换过的原图 / own 后来加的
+    moodGallery: (() => { const v = characters.view(); return Object.entries(c.moods).map(([name, m]) => ({ name, url: v.moods[name], kind: m.builtin ? 'pack' : m.pack ? 'changed' : 'own', states: Object.entries(c.states).filter(([k, n]) => k !== 'idleVariants' && n === name).map(([k]) => k) })); })(),
+    moodStates: Object.fromEntries(Object.entries(c.states).filter(([k]) => k !== 'idleVariants')),
     pendingMoods: Object.entries(readJ('pending.json')).map(([name, f]) => ({ name, url: rel(f) })),
     learnedLines: c.learnedLines,
     imagesToday: brain.imagesToday().n,

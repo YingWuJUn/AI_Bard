@@ -42,6 +42,35 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
     check('设置窗打开', titles.some(t => /设置/.test(t)));
     const sw = app.windows().find(w => /settings\.html/.test(w.url()));
     if (sw) { await sw.waitForLoadState(); await sleep(800); await sw.screenshot({ path: path.join(OUT, 'settings.png') }); check('设置窗渲染出侧栏', await sw.evaluate(() => document.querySelectorAll('nav *, aside *').length > 3)); }
+    // 她的图片：看所有表情、换图、恢复原图、加图、改状态用哪张（改动只进 learned，角色包不动）
+    if (sw) {
+      await P(() => window.pet.openSettings('look')); await sleep(1200);
+      const IMG = path.join(OUT, 'mine.png'); require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'fake-image.js'), '--prompt', 'mine', '--out', IMG]);
+      await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }); }, IMG);
+      const SS = (fn, a) => sw.evaluate(fn, a);
+      let g = await SS(() => window.pet.settings.get());
+      const cards = await sw.locator('#lookGallery figure').count();
+      check('「她的图片」列出所有表情', g.moodGallery.length > 3 && cards === g.moodGallery.length && g.moodGallery.every(m => m.kind === 'pack'));
+      await sw.screenshot({ path: path.join(OUT, 'settings-look.png') });
+      const idle = g.moodStates.idle;
+      g = await SS(n => window.pet.settings.mood.replace(n), idle);
+      const changed = g.moodGallery.find(m => m.name === idle);
+      check('换成我的图：存在 learned 里，原包不动', changed.kind === 'changed' && /learned/.test(changed.url) && fs.existsSync(path.join(APP, 'characters', 'xiaoke', 'character.json')));
+      const petView = await P(() => window.pet.init()); 
+      check('桌宠马上用上新图', /learned/.test(petView.character.moods[idle]));
+      g = await SS(n => window.pet.settings.mood.state('happy', n), idle);
+      check('改「开心时」用哪张', g.moodStates.happy === idle);
+      g = await SS(n => window.pet.settings.mood.restore(n), idle);
+      check('恢复原图', g.moodGallery.find(m => m.name === idle).kind === 'pack');
+      g = await SS(() => window.pet.settings.mood.add('吃西瓜'));
+      check('加一张自己的图', (g.moodGallery.find(m => m.name === '吃西瓜') || {}).kind === 'own');
+      let err = ''; try { await SS(() => window.pet.settings.mood.add('吃西瓜')); } catch (e) { err = e.message; }
+      check('同名的不能再加', /已经有/.test(err));
+      err = ''; try { await SS(n => window.pet.settings.mood.redraw(n), idle); } catch (e) { err = e.message; }
+      check('没设绘图模型时重画会说清楚', /绘图模型/.test(err));
+      g = await SS(() => window.pet.settings.removeMood('吃西瓜', false));
+      check('删掉加的图', !g.moodGallery.some(m => m.name === '吃西瓜'));
+    }
   } catch (e) { console.log('出错', e); failed++; }
   check('主进程没有报脚本错误', errors.length === 0 || (console.log(errors.join('\n')), false));
   await app.close().catch(() => {});

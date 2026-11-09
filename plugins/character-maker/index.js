@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { removeWhiteBackground, hasTransparency } = require('../../src/core/imagetools');
+const { removeWhiteBackground, hasTransparency, TRANSPARENT_BG } = require('../../src/core/imagetools');
 
 const MAX_Q = 8, MAIN_COUNT = 4;
 const LINE_KEYS = { click: '被点了一下', idle: '待机时自言自语', drag: '被拎起来', drop: '被放下', wake: '睡醒', sleep: '要睡了', thinking: '正在想回答', error: '模型出错', sit: '提醒用户别坐太久', pat: '被摸头', poke: '被连戳好几下' };
@@ -20,7 +20,7 @@ const ART = {
 };
 const MAIN = { name: '平静微笑', desc: 'gentle calm smile, standing relaxed, facing the viewer' };
 // 背景一定要透明（用户 2026-11-09 要求写死在提示词里）。模型给不了透明通道时，退一步画纯白底，再由程序去掉
-const BG = 'full body, centered. TRANSPARENT BACKGROUND IS REQUIRED: output a PNG with a real alpha channel where everything outside the character is fully transparent. Do not draw any background, scenery, floor, shadow, frame, text, or a fake checkerboard pattern. If true transparency is impossible, use a flat pure white #FFFFFF background instead';
+const BG = TRANSPARENT_BG;
 const OLD_BG = /,?\s*full body, standing, centered, plain pure white background\.?\s*$/i;
 // 差分用在哪：桌宠的几种状态（存角色包时据此填 states）
 const USES = { '': '不指定', happy: '开心时', think: '思考时', talk: '说话时', sleep: '睡觉', drag: '被拎起来', pat: '被摸头', poke: '被戳', idle: '待机时偶尔换' };

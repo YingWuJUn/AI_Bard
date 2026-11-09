@@ -45,4 +45,12 @@ function hasTransparency(p) {
   for (let i = 3; i < b.length; i += 4 * 97) if (b[i] < 250) return true;
   return false;
 }
-module.exports = { removeWhiteBackground, hasTransparency };
+// 背景一定要透明（决策 89）：画立绘、表情的提示词都带上这一句
+const TRANSPARENT_BG = 'full body, centered. TRANSPARENT BACKGROUND IS REQUIRED: output a PNG with a real alpha channel where everything outside the character is fully transparent. Do not draw any background, scenery, floor, shadow, frame, text, or a fake checkerboard pattern. If true transparency is impossible, use a flat pure white #FFFFFF background instead';
+// 一张图（模型画的或用户给的）→ 透明背景的 PNG：本来就透明的直接复制，白底的去掉白底
+function toTransparentPng(src, out) {
+  if (hasTransparency(src)) { if (src !== out) require('fs').copyFileSync(src, out); }
+  else removeWhiteBackground(src, out);
+  return out;
+}
+module.exports = { removeWhiteBackground, hasTransparency, toTransparentPng, TRANSPARENT_BG };

@@ -100,6 +100,10 @@
   .shot { text-align: center; font-size: 12.5px; }
   .shot img { width: 100%; aspect-ratio: 3 / 4; object-fit: contain; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); }
   .shot .acts { display: flex; justify-content: center; gap: 4px; margin-top: 4px; }
+  .shot.look img { aspect-ratio: 1 / 1; }
+  .shot.look input { margin-top: 4px; }
+  .states-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .states-grid label { display: grid; gap: 4px; font-size: 12.5px; }
   .shot .acts button { height: 26px; font-size: 12.5px; padding: 0 8px; }
   .lines li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
   .lines li:first-child { border-top: 0; }

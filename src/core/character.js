@@ -26,15 +26,21 @@ class Characters {
     const learnedLines = readJSON(path.join(learned, 'lines.json'), {});
     for (const [k, arr] of Object.entries(learnedLines)) if (Array.isArray(arr)) lines[k] = [...(lines[k] || []), ...arr];
     const moods = {};
-    for (const [k, f] of Object.entries(meta.moods || {})) moods[k] = { file: path.join(dir, f), builtin: true };
-    for (const [k, f] of Object.entries(readJSON(path.join(learned, 'moods.json'), {}))) moods[k] = { file: path.join(learned, f), builtin: false };
+    for (const [k, f] of Object.entries(meta.moods || {})) moods[k] = { file: path.join(dir, f), builtin: true, pack: true };
+    // learned 里同名的表情盖过角色包里的（设置里「换成我的图」「重画」就是这样改的，原包不动，「恢复原图」删掉 learned 里的就回来了）
+    for (const [k, f] of Object.entries(readJSON(path.join(learned, 'moods.json'), {}))) moods[k] = { file: path.join(learned, f), builtin: false, pack: !!(meta.moods || {})[k] };
+    // 状态用哪张图：角色包里定的，加上设置里改过的
+    const states = { ...(meta.states || {}), ...readJSON(path.join(learned, 'states.json'), {}) };
+    // 参考图：角色包的参考图是某个表情的话，那个表情被换过就用换过的
+    const refName = Object.keys(meta.moods || {}).find(k => meta.moods[k] === meta.reference);
+    const referencePath = refName && moods[refName] && !moods[refName].builtin ? moods[refName].file : path.join(dir, meta.reference || '');
     this.current = {
-      ...meta, dir, learnedDir: learned, lines, learnedLines, moods,
+      ...meta, dir, learnedDir: learned, lines, learnedLines, moods, states,
       // 人设（先天，不变）+ 初始性格（后天，可以被批准的补丁改变）。旧包只有 persona.md 时整份当人设。
       identityText: read(meta.identity || meta.persona || 'persona.md'),
       personalityText: meta.personality ? read(meta.personality) : '',
       memoryRulesText: read(meta.memoryRules || 'memory-rules.md'),
-      referencePath: path.join(dir, meta.reference || ''),
+      referencePath,
       pending: readJSON(path.join(learned, 'pending.json'), {}),
     };
     this.current.personaText = [this.current.identityText, this.current.personalityText].filter(Boolean).join('\n\n');
@@ -64,13 +70,21 @@ class Characters {
   }
   addMood(name, absFile, { pending = false } = {}) {
     const c = this.current, key = pending ? 'pending.json' : 'moods.json', f = path.join(c.learnedDir, key);
-    const data = readJSON(f, {}); data[name] = path.relative(c.learnedDir, absFile).replace(/\\/g, '/');
+    const data = readJSON(f, {}), rel = path.relative(c.learnedDir, absFile).replace(/\\/g, '/');
+    if (data[name] && data[name] !== rel) fs.rm(path.join(c.learnedDir, data[name]), { force: true }, () => {});   // 换掉的旧图删掉
+    data[name] = rel;
     fs.writeFileSync(f, JSON.stringify(data, null, 2)); this.load(c.id);
   }
   approvePending(name) {
     const c = this.current, pf = path.join(c.learnedDir, 'pending.json'), p = readJSON(pf, {});
     if (!p[name]) return; const file = path.join(c.learnedDir, p[name]); delete p[name];
     fs.writeFileSync(pf, JSON.stringify(p, null, 2)); this.addMood(name, file);
+  }
+  // 某个状态（待机、开心……）用哪张图；name 为空就恢复角色包里的设定
+  setState(state, name) {
+    const c = this.current, f = path.join(c.learnedDir, 'states.json'), data = readJSON(f, {});
+    if (name && c.moods[name]) data[state] = name; else delete data[state];
+    fs.writeFileSync(f, JSON.stringify(data, null, 2)); this.load(c.id);
   }
   removeMood(name, { pending = false } = {}) {
     const c = this.current, f = path.join(c.learnedDir, pending ? 'pending.json' : 'moods.json'), data = readJSON(f, {});
