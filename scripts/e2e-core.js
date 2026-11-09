@@ -24,9 +24,9 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
     check('加连接后自动用到语言/待机模型', s.providers.length === 1 && s.settings.models.chat.adapter === s.providers[0].id);
     s = await P(id => window.pet.settings.removeProvider(id), s.providers[0].id);
     check('删连接后模型退回空', s.providers.length === 0 && !s.settings.models.chat.adapter);
-    const b0 = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(w => w.getBounds()));
+    const b0 = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter(w => /index\.html/.test(w.webContents.getURL())).map(w => w.getBounds()));
     await P(() => window.pet.settings.set({ scale: 1.35 })); await sleep(400);
-    const b1 = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(w => w.getBounds()));
+    const b1 = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter(w => /index\.html/.test(w.webContents.getURL())).map(w => w.getBounds()));
     check('改大小后窗口变大', Math.max(...b1.map(b => b.width)) > Math.max(...b0.map(b => b.width)));
     s = await P(() => window.pet.settings.memory.add('about', '测试：喜欢橘子'));
     const item = s.memoryInfo.core.find(c => /橘子/.test(c.text));

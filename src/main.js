@@ -1,7 +1,7 @@
 // 程序入口：启动顺序都在这里，具体的事分在 src/app/ 里：
 //   ctx.js 共用状态 · pet.js 一个桌宠 · windows.js 窗口 · move.js 走动 · menu.js 菜单和托盘
 //   ipc.js 窗口消息 · settings-payload.js 设置页数据 · plugin-api.js 给插件的接口
-//   sync-setup.js 局域网同步接线 · migrate.js 旧设置升级
+//   sync-setup.js 局域网同步接线 · migrate.js 旧设置升级 · welcome.js 新手向导
 const { app, screen, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -23,6 +23,7 @@ const { setupTray } = require('./app/menu');
 const { registerIpc } = require('./app/ipc');
 const { makePluginApi } = require('./app/plugin-api');
 const { setupSync } = require('./app/sync-setup');
+const { maybeWelcome, registerWelcomeIpc } = require('./app/welcome');
 
 app.whenReady().then(() => {
   if (process.platform === 'darwin' && app.dock) app.dock.hide();  // 桌宠不占程序坞，从菜单栏图标操作
@@ -33,7 +34,7 @@ app.whenReady().then(() => {
   ctx.settings.setMaxListeners(50);
   fs.mkdirSync(path.join(UD, 'plugins'), { recursive: true });
   ctx.plugins = new Plugins({ dirs: [path.join(UD, 'plugins'), path.join(ctx.ROOT, 'plugins')], builtinDir: path.join(ctx.ROOT, 'plugins'), settings: ctx.settings, makeApi: makePluginApi, reviewsFile: path.join(UD, 'plugin-reviews.json') });
-  registerIpc();
+  registerIpc(); registerWelcomeIpc();
 
   createPetInstance('main');
   screen.on('display-removed', () => setTimeout(rescueAll, 500));
@@ -44,6 +45,7 @@ app.whenReady().then(() => {
   const daily = () => { for (const p of ctx.pets.values()) p.daily(); };
   setTimeout(daily, 60e3); setInterval(daily, 24 * 3600e3);
   setupTray();
+  maybeWelcome();
 
   setInterval(() => ctx.plugins.emit('tick', { idle: powerMonitor.getSystemIdleTime() }), 60e3);
   ctx.plugins.emit('ready', {});

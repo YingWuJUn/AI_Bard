@@ -36,6 +36,9 @@ jobs:
       - name: 外部插件审查（假模型审、信任、重启加载、改了要重审）
         if: always()
         run: node scripts/e2e-plugins.js "$GITHUB_WORKSPACE/e2e-out/plugins"
+      - name: 新手向导（找本机已有的 AI、接上、试聊）
+        if: always()
+        run: node scripts/e2e-welcome.js "$GITHUB_WORKSPACE/e2e-out/welcome"
       - name: 聊天室（假模型跑完一个话题）
         if: always()
         run: node scripts/e2e-room.js "$GITHUB_WORKSPACE/e2e-out/room"

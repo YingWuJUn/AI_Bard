@@ -134,7 +134,8 @@
       const menu = h('div', { class: 'menu', hidden: true, role: 'menu' },
         Object.entries(groups).map(([g, ts]) => [h('div', { class: 'grp' }, g), ts.map(t => h('button', { type: 'button', role: 'menuitem', onclick: async () => { menu.hidden = true; D = await S.addProvider(t.id); draw(); } }, t.name, h('small', {}, t.description)))]));
       const add = h('div', { class: 'adder' }, btn('primary', '添加连接', e => { e.stopPropagation(); menu.hidden = !menu.hidden; if (!menu.hidden) menu.querySelector('button').focus(); }, 'plus', { 'aria-haspopup': 'menu' }), menu,
-        info('不知道选哪个？\n有 ChatGPT 订阅：选 Codex CLI（不用 key，还能画图）。\n有 Claude 订阅：选 Claude Code。\n有某家的 API key：选对应的 API。\n想免费、在自己电脑上跑：选 Ollama。\n判断模型想省钱：加一个 JEV（有 TypeSafe 的 key 用官方 API，没有就通过 Command Code）。'));
+        info('不知道选哪个？\n有 ChatGPT 订阅：选 Codex CLI（不用 key，还能画图）。\n有 Claude 订阅：选 Claude Code。\n有某家的 API key：选对应的 API。\n想免费、在自己电脑上跑：选 Ollama。\n判断模型想省钱：加一个 JEV（有 TypeSafe 的 key 用官方 API，没有就通过 Command Code）。'),
+        D.scope.isMain ? btn('quiet', '新手向导', () => window.pet.welcome.open(), 'spark', { 'data-tip': '自动找你电脑上已有的 AI 工具和 key，点一下就接上' }) : null);
       document.addEventListener('click', () => (menu.hidden = true), { once: true });
       menu.addEventListener('keydown', e => { if (e.key === 'Escape') menu.hidden = true; });
 
