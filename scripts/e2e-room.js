@@ -62,6 +62,7 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ per
   let fishSaid = null;
   for (let i = 0; i < 20 && !fishSaid; i++) { await sleep(1000); const st = await room.evaluate(() => window.pet.plugin.call('multi-pet', 'room.state')); fishSaid = st.topic && st.topic.messages.find(m => m.who === 'p1'); }
   check('模型没按 JSON 回时，直接把那句话当发言（不报错）', fishSaid && fishSaid.text === '大白饭啊，这还用问，西瓜只能排饭后（）');
+  check('对话在中间 70% 宽的一栏里', await room.evaluate(() => { const ms = [...document.querySelectorAll('.msg')].map(m => m.getBoundingClientRect()); return ms.length > 0 && ms.every(r => r.left >= innerWidth * 0.15 - 2 && r.right <= innerWidth * 0.85 + 2); }));
   check('左右两边：气泡分在两侧', await room.evaluate(() => document.querySelectorAll('.msg.left').length > 0 && document.querySelectorAll('.msg.right').length > 0));
   check('话题标签页在左边', await room.evaluate(() => document.querySelectorAll('#tabs .tab').length >= 1));
   for (let i = 0; i < 40; i++) { await sleep(1500); const st = await room.evaluate(() => window.pet.plugin.call('multi-pet', 'room.state')); if (st.topic && st.topic.ended) { console.log('结束时', st.topic.messages.length, '条，用量', JSON.stringify(st.topic.usage)); check('话题由主持者收尾并有总结', !!st.topic.summary); check('两个角色都发言了', new Set(st.topic.messages.filter(m => m.who !== 'user').map(m => m.who)).size === 2); break; } if (i === 39) { console.log('没结束', st.topic && st.topic.messages.length, st.lastError); check('话题结束', false); } }
