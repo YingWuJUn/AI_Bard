@@ -48,6 +48,9 @@ class Reflector extends EventEmitter {
     if (!days.length) throw new Error('还没有新日记可以审视');
     if (!this.models.isSet('chat')) throw new Error('还没设置语言模型');
     this.running = true; this.emit('start');
+    // 审视期间如果换了角色，m 会变成另一个角色的记忆：每次等完模型都检查一下，换了就整个取消，什么都不写（issue #2）
+    const charId = m.charId;
+    const alive = () => { if (m.charId !== charId) throw Object.assign(new Error('审视期间换了角色，这次审视取消了'), { cancelled: true }); };
     const brief = { t: Date.now(), manual, diaryTokens: m.diaryTokens, chunks: 0, added: 0, updated: 0, removed: 0, demoted: 0, skipped: 0, requests: 0, approxTokens: 0 };
     try {
       // 1. 分段读日记，提取重点、次要内容和性格观察
@@ -63,6 +66,7 @@ class Reflector extends EventEmitter {
         const text = fmt(c);
         brief.approxTokens += est(sys) + est(text);
         const r = await this.models.llm('chat', { system: sys, messages: [{ role: 'user', content: text }], schema: EXTRACT_SCHEMA });
+        alive();
         important.push(...(r.important || [])); if (r.minor) minor.push(r.minor); traits.push(...(r.traits || []));
         brief.chunks++;
       }
@@ -74,36 +78,51 @@ class Reflector extends EventEmitter {
       const user2 = `# 现有重点记忆（id｜栏目｜来源｜内容）\n${coreList}\n\n# 这次发现的重要内容\n${important.map(x => `- [${x.section}] ${x.text}`).join('\n') || '（无）'}\n\n# 性格观察\n${traits.map(t => `- ${t.observation}（原话：${(t.quotes || []).join(' / ')}）`).join('\n') || '（无）'}`;
       brief.approxTokens += est(sys2) + est(user2);
       const plan = await this.models.llm('chat', { system: sys2, messages: [{ role: 'user', content: user2 }], schema: CONSOLIDATE_SCHEMA });
+      alive();
 
       // 3. 判断模型打分
       const ops = (plan.ops || []).filter(o => o.op === 'add' || m.data.core.some(c => c.id === o.id && c.by !== 'user'));
       const pers = (plan.personality || []).filter(p => p.to);
       const scores = await this.score(ops, pers, persona);
-      const demoted = [];
-      ops.forEach((o, i) => {
-        const p = scores.ops[i];
-        if (!(p >= CORE_P)) { brief.skipped++; return; }
-        if (o.op === 'add') { if (m.addCore(o.section, o.text, { reason: o.reason, p })) brief.added++; }
-        else if (o.op === 'update') { if (m.updateCore(o.id, o.text, { section: o.section, reason: o.reason, p })) brief.updated++; }
-        else { const c = m.removeCore(o.id, { op: o.op, reason: o.reason, p }); if (c) { o.op === 'demote' ? (brief.demoted++, demoted.push(c.text)) : brief.removed++; } }
-      });
-      // 超过上限：把最旧的、她自己记的条目降级
-      while (m.coreTokens() > cfg.coreCap) {
-        const oldest = m.data.core.filter(c => c.by !== 'user').sort((a, b) => a.t - b.t)[0];
-        if (!oldest) break;
-        m.removeCore(oldest.id, { op: 'demote', reason: '重点记忆超过上限，降级最旧的条目' }); demoted.push(oldest.text); brief.demoted++;
-      }
-      pers.forEach((p, i) => {
-        if (scores.pers[i] >= PERSONA_P) { m.addRequest({ from: p.from, to: p.to, reason: p.reason, evidence: p.evidence || [], p: scores.pers[i] }); brief.requests++; }
-      });
+      alive();
 
-      // 4. 压缩：旧压缩记忆 + 这次的次要内容 + 降级的条目 → 约 compressedSize token
+      // 先只在副本上演算：哪些条目会被降级（包括超过上限时降级最旧的）。真正改记忆要等压缩成功之后，
+      // 免得压缩模型出错时，降级的条目已经从重点记忆删掉、又没进压缩记忆（issue #7）
+      const accepted = ops.filter((o, i) => scores.ops[i] >= CORE_P);
+      brief.skipped = ops.length - accepted.length;
+      const sim = m.data.core.map(c => ({ ...c })), demoted = [];
+      for (const o of accepted) {
+        if (o.op === 'add') sim.push({ id: '', section: o.section, text: o.text, by: 'her', t: Date.now() });
+        else if (o.op === 'update') { const c = sim.find(x => x.id === o.id); if (c) c.text = o.text; }
+        else { const i = sim.findIndex(x => x.id === o.id); if (i >= 0) { const [c] = sim.splice(i, 1); if (o.op === 'demote') demoted.push(c.text); } }
+      }
+      const tokens = list => list.reduce((n, c) => n + est(c.text), 0), overflow = [];
+      while (tokens(sim) > cfg.coreCap) {
+        const oldest = sim.filter(c => c.by !== 'user').sort((a, b) => a.t - b.t)[0];
+        if (!oldest) break;
+        sim.splice(sim.indexOf(oldest), 1); if (oldest.id) { overflow.push(oldest.id); demoted.push(oldest.text); }
+      }
+
+      // 4. 压缩：旧压缩记忆 + 这次的次要内容 + 要降级的条目 → 约 compressedSize token
       const role = this.models.isSet('idle') ? 'idle' : 'chat';
       const chars = Math.round(cfg.compressedSize / 1.2);
       const sys3 = `把下面的内容压缩成一段不超过 ${chars} 字的中文记忆，按时间从旧到新，只保留以后聊天可能用得上的事实、话题和梗。不要密码、密钥和别人的隐私。提到用户时用用户的称呼，不要猜用户的性别（不写他/她）。直接输出压缩后的文字。`;
       const user3 = `# 原来的压缩记忆\n${m.data.compressed || '（无）'}\n\n# 新的次要内容\n${minor.join('\n') || '（无）'}\n\n# 从重点记忆降级下来的\n${demoted.map(t => '- ' + t).join('\n') || '（无）'}`;
       brief.approxTokens += est(sys3) + est(user3);
       const compressed = await this.models.llm(role, { system: sys3, messages: [{ role: 'user', content: user3 }] });
+      alive();
+
+      // 从这里开始没有 await 了：一口气提交，中途不会换角色
+      accepted.forEach(o => {
+        const p = scores.ops[ops.indexOf(o)];
+        if (o.op === 'add') { if (m.addCore(o.section, o.text, { reason: o.reason, p })) brief.added++; }
+        else if (o.op === 'update') { if (m.updateCore(o.id, o.text, { section: o.section, reason: o.reason, p })) brief.updated++; }
+        else if (m.removeCore(o.id, { op: o.op, reason: o.reason, p })) o.op === 'demote' ? brief.demoted++ : brief.removed++;
+      });
+      for (const id of overflow) if (m.removeCore(id, { op: 'demote', reason: '重点记忆超过上限，降级最旧的条目' })) brief.demoted++;
+      pers.forEach((p, i) => {
+        if (scores.pers[i] >= PERSONA_P) { m.addRequest({ from: p.from, to: p.to, reason: p.reason, evidence: p.evidence || [], p: scores.pers[i] }); brief.requests++; }
+      });
       m.data.compressed = String(compressed).trim().slice(0, chars * 2);
       brief.compressedTokens = est(m.data.compressed);
 
@@ -116,7 +135,9 @@ class Reflector extends EventEmitter {
       this.emit('done', brief);
       return brief;
     } catch (e) {
-      brief.error = e.message; m.data.reviews.unshift(brief); m.data.reviews = m.data.reviews.slice(0, 100); m.save();
+      brief.error = e.message;
+      if (e.cancelled) { this.emit('failed', brief); throw e; }   // 已经是别的角色的记忆了，不往里写
+      m.data.reviews.unshift(brief); m.data.reviews = m.data.reviews.slice(0, 100); m.save();
       this.emit('failed', brief); throw e;
     } finally { this.running = false; }
   }

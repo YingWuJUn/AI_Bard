@@ -19,12 +19,15 @@ module.exports = {
     '回到这里点"测试连接"。画图要 ChatGPT Plus 及以上的订阅',
   ],
   kinds: ['llm', 'image'], vision: true,
+  visionViaFile: true,   // codex 只能用 -i 文件看图：截图要先存成临时文件，看完马上删
   fields: [],
   models: ['gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-astra'],
   available: () => !!which('codex'),
 
   async chat({ system, messages, schema, images, model, workDir, onUsage }) {
     fs.mkdirSync(workDir, { recursive: true });
+    // 上次程序被强制关掉时可能没删掉的临时图片，先清掉
+    try { for (const f of fs.readdirSync(workDir)) if (/^img-/.test(f) && Date.now() - fs.statSync(path.join(workDir, f)).mtimeMs > 600e3) fs.rmSync(path.join(workDir, f), { force: true }); } catch {}
     const id = Date.now() + '-' + Math.random().toString(36).slice(2, 7);
     const outFile = path.join(workDir, `out-${id}.txt`);
     const args = ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '-o', outFile];
@@ -43,7 +46,7 @@ module.exports = {
       const r = await run('codex', args, { input: prompt, cwd: workDir, timeout: 180000 });
       reportCodex(r, onUsage);
       return fs.readFileSync(outFile, 'utf8').trim();
-    } finally { fs.rm(outFile, { force: true }, () => {}); if (sf) fs.rm(sf, { force: true }, () => {}); for (const f of imgFiles) fs.rm(f, { force: true }, () => {}); }
+    } finally { for (const f of [outFile, sf, ...imgFiles].filter(Boolean)) try { fs.rmSync(f, { force: true }); } catch {} }
   },
 
   async generateImage({ prompt, refImages = [], outPath, model, workDir, onUsage }) {

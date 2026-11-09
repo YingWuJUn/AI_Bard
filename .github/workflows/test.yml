@@ -22,6 +22,8 @@ jobs:
           node-version: 22
       - name: 装依赖
         run: npm install --no-audit --no-fund && npm i --no-save --no-audit --no-fund playwright-core
+      - name: 回归测试（同步、审视、工作室、看应用）
+        run: node scripts/test-sync.js && node scripts/test-reflect.js && node scripts/test-misc.js
       - name: 读窗口（原生调用）
         run: ELECTRON_RUN_AS_NODE=1 "$(node -p "require('electron')")" scripts/ci-desktop.js
       - name: 读窗口（开一个窗口看能不能读到）

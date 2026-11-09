@@ -311,7 +311,7 @@ const OBSERVE_SCHEMA = {
     worth_remembering: { type: 'boolean', description: '这件事以后聊天可能用得上（比如用户的爱好、在做的项目），值得记进日记时为 true' },
   },
 };
-Brain.prototype.observe = async function ({ app, title, image, use }) {
+Brain.prototype.observe = async function ({ app, title, image, use, allowDisk = false }) {
   const role = this.models.isSet('idle') ? 'idle' : 'chat';
   if (!(use && use.adapter) && !this.models.isSet(role)) return null;
   const now = new Date();
@@ -319,7 +319,7 @@ Brain.prototype.observe = async function ({ app, title, image, use }) {
     `你在用户桌面上，偷偷瞄了一眼用户正在用的窗口（用户允许你看这个程序）。附上的图片就是这个窗口的截图。` +
     `看懂用户在干什么，像朋友在旁边瞄了一眼那样反应：可以吐槽、好奇、夸一句，或者干脆不说话。用户在专心工作、看严肃内容时别打扰，say 留空。` +
     `不要念出屏幕上的隐私（账号、聊天记录、金额、别人的名字等），也别说"我看到了你的截图"这种话。现有表情：${this.characters.moodNames().join('、')}。`;
-  const r = await this.models.llm(role, { system, messages: [{ role: 'user', content: `程序：${app}\n窗口标题：${title}` }], images: [image], schema: OBSERVE_SCHEMA, use, label: 'vision' });
+  const r = await this.models.llm(role, { system, messages: [{ role: 'user', content: `程序：${app}\n窗口标题：${title}` }], images: [image], schema: OBSERVE_SCHEMA, use, label: 'vision', allowDisk });
   const obs = String(r.observation || '').trim();
   if (obs && r.worth_remembering !== false) this.memory.addObserve({ app, title, content: obs });
   let say = String(r.say || '').trim();

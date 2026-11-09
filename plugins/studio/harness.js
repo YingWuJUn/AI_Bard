@@ -103,7 +103,9 @@ function run(id, { prompt, model, permission = 'edit', cwd, overrides = {}, sign
       const r = parseOutput(id, out); r.ms = Date.now() - t0;
       if (signal && signal.aborted) return reject(new Error('已停止'));
       if (code !== 0 && !r.text) return reject(new Error(`${h.name} 退出码 ${code}：${(err || out).slice(-400)}`));
-      r.ok = !r.error; resolve(r);
+      // 有输出但退出码不是 0：也算失败（输出留着给人看，用量照样记）
+      if (code !== 0 && !r.error) r.error = `${h.name} 退出码 ${code}：${(err.trim() || r.text).slice(-400)}`;
+      r.stderr = err.slice(-4000); r.ok = !r.error; resolve(r);
     });
   });
 }

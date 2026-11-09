@@ -221,12 +221,12 @@ function settingsPayload(pet) {
   const avail = (a, o) => { try { return !!a.available(o); } catch { return false; } };
   const types = [...adapters.registry.values()].map(a => ({
     id: a.id, name: a.name, group: a.group || '其他', description: a.description || '', setup: a.setup || [],
-    kinds: a.kinds, vision: !!a.vision, models: a.models, fields: a.fields || [], cli: /命令行/.test(a.group || ''), available: avail(a, adapters.defaults(a)),
+    kinds: a.kinds, vision: !!a.vision, visionViaFile: !!a.visionViaFile, models: a.models, fields: a.fields || [], cli: /命令行/.test(a.group || ''), available: avail(a, adapters.defaults(a)),
   })).sort((x, y) => adapters.groupRank(x.group) - adapters.groupRank(y.group));
   const rankOf = p => { const a = adapters.get(p.type); return a ? adapters.groupRank(a.group) : 99; };
   const providers = [...(settings.get('providers') || [])].sort((x, y) => rankOf(x) - rankOf(y)).map(p => {
     const a = adapters.get(p.type), o = a ? { ...adapters.defaults(a), ...p.options } : {};
-    return { ...p, typeName: a ? a.name : p.type + '（类型已不存在）', kinds: a ? a.kinds : [], vision: !!(a && a.vision), models: a ? (a.modelsFor ? a.modelsFor(o) : a.models) : [],
+    return { ...p, typeName: a ? a.name : p.type + '（类型已不存在）', kinds: a ? a.kinds : [], vision: !!(a && a.vision), visionViaFile: !!(a && a.visionViaFile), models: a ? (a.modelsFor ? a.modelsFor(o) : a.models) : [],
       available: a ? avail(a, o) : false, envMissing: a ? (a.fields || []).filter(f => f.env && o[f.key] && !getEnv(o[f.key], o.keyScope)).map(f => o[f.key]) : [] };
   });
   return {

@@ -62,7 +62,10 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
     const role = m.mode === 'chat' ? 'chat' : m.mode === 'idle' ? (data.settings.models.idle.adapter ? 'idle' : 'chat') : null;
     const c = role ? conns.find(x => x.id === data.settings.models[role].adapter) : conn;
     if (!c) return m.mode === 'custom' && !m.adapter ? null : h('div', { class: 'help', style: 'color:var(--err)' }, '这个模型还没设置，看不了图。');
-    return c.vision ? null : h('div', { class: 'help', style: 'color:var(--err)' }, `「${c.name}」不能看图，换一个支持看图的连接（Claude、OpenAI、Gemini、Ollama 的视觉模型、Codex）。`);
+    if (!c.vision) return h('div', { class: 'help', style: 'color:var(--err)' }, `「${c.name}」不能看图，换一个支持看图的连接（Claude、OpenAI、Gemini、Ollama 的视觉模型、Codex）。`);
+    if (c.visionViaFile) return h('div', {}, h('div', { class: 'help', style: 'color:var(--warn, var(--err))' }, `「${c.name}」只能从文件看图：截图会先存成临时文件（在数据文件夹的 work 里），看完马上删。不允许的话她就不会用它看。`),
+      check(!!W.allowDisk, '允许把截图临时存成文件', e => setW({ allowDisk: e.target.checked })));
+    return null;
   })();
 
   const out = h('span', { class: 'help', style: 'margin:0', 'aria-live': 'polite' });
@@ -70,7 +73,7 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
     h('small', {}, new Date(o.t).toLocaleTimeString('zh-CN', { hour12: false })), `${o.pet} 看了 ${o.app}：${o.observation}`, o.say ? h('div', { class: 'muted' }, `她说：${o.say}`) : null))) : h('div', { class: 'empty' }, '还没看过。');
 
   const watch = h('div', { class: 'list' }, h('div', { class: 'item' },
-    check(W.enabled, '允许她偶尔看一眼白名单里的程序', e => setW({ enabled: e.target.checked }), '只看白名单里的程序。窗口标题变了、停稳 15 秒后，先用判断模型看标题值不值得看；值得才截这个窗口给看图模型。截图只在内存里，看完就丢，日记里只留一句话。'),
+    check(W.enabled, '允许她偶尔看一眼白名单里的程序', e => setW({ enabled: e.target.checked }), '只看白名单里的程序。窗口标题变了、停稳 15 秒后，先用判断模型看标题值不值得看；值得才截这个窗口给看图模型。截图只在内存里，看完就丢，日记里只留一句话（用 Codex 看图例外，见下面的说明）。'),
     !S.available ? h('div', { class: 'help', style: 'color:var(--err)' }, '这个系统上读不到窗口信息（目前支持 Windows 和 macOS），这部分功能不会生效。') : null,
     h('div', { style: W.enabled ? '' : 'opacity:.55' },
       field('白名单', [h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px' }, apps.length ? apps : h('span', { class: 'muted' }, '空：她什么都不看'))], null, '按程序名匹配，不区分大小写。Windows 是任务管理器「详细信息」里的名字（chrome.exe），Mac 是程序的名字（Safari、Google Chrome）。Mac 要在「系统设置 → 隐私与安全性 → 屏幕录制」里允许小克桌宠（或终端），才读得到窗口标题、截得到图。'),

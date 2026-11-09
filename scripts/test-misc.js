@@ -1,0 +1,81 @@
+// 几个零散的回归测试（纯 Node，不开 Electron）。
+// #8 工作室：有输出但退出码不是 0 的命令要算失败
+// #3 看应用：等模型 / 截图期间关掉了开关或移出白名单，截图不能再发给模型
+// #4 看应用：Codex 这种只能从文件看图的连接，用户没允许就不用；允许了用完马上删
+// node scripts/test-misc.js
+const fs = require('fs'), path = require('path'), os = require('os');
+let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
+const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'xk-misc-'));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function t8() {
+  const H = require('../plugins/studio/harness');
+  const worker = path.join(ROOT, 'worker.js');
+  fs.writeFileSync(worker, "process.stdout.write('123'); process.exit(7);");
+  const r = await H.run('dsh', { prompt: 'x', cwd: ROOT, overrides: { dsh: { command: process.execPath, args: { edit: `"${worker}"` } } } });
+  check('#8 有输出但退出码 7：算失败，输出还留着', r.ok === false && /退出码 7/.test(r.error || '') && r.text === '123');
+  fs.writeFileSync(worker, "process.stdout.write('done');");
+  const ok = await H.run('dsh', { prompt: 'x', cwd: ROOT, overrides: { dsh: { command: process.execPath, args: { edit: `"${worker}"` } } } });
+  check('#8 退出码 0 照常算成功', ok.ok === true && ok.text === 'done');
+}
+
+// 生活方式插件：假的 api 和桌宠，按真代码跑
+function lifestyle({ judge, capture }) {
+  const dataDir = path.join(ROOT, 'life-' + Math.random().toString(36).slice(2)); fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({ level: '不动', watch: { enabled: true, apps: ['player.exe'], speak: false } }));
+  const handlers = {}, observed = [];
+  const win = { hwnd: 7, title: '好看的视频', process: 'player.exe', rect: { x: 0, y: 0, width: 800, height: 600 } };
+  const pet = { id: 'main', name: '小克', isMain: true, alive: true, visible: true, busy: false, chatOpen: false, state: 'idle', say() {}, setPos() {}, bounds: () => ({ x: 0, y: 0, width: 100, height: 100 }),
+    models: { isSet: () => true, judge }, observe: async o => { observed.push(o); return { observation: '看了', say: '' }; } };
+  const api = { dataDir, log() {}, on() {}, emit() {}, handle: (k, f) => { handlers[k] = f; }, addMenuItem() {}, addSettingsPage() {}, refreshSettings() {}, idleTime: () => 0,
+    pets: { list: () => [pet], get: () => pet }, window: () => ({ bounds: () => null, isOpen: () => false }),
+    desktop: { available: () => true, foreground: () => win, windowInfo: () => win, workAreaAt: () => ({ x: 0, y: 0, width: 1920, height: 1080 }), cursor: () => ({ x: 0, y: 0 }), capture } };
+  require('../plugins/lifestyle/index.js')(api);
+  return { handlers, observed };
+}
+
+async function t3() {
+  // 截图还没回来时把程序移出白名单 → 截好的图丢掉
+  let release; const gate = new Promise(r => { release = r; });
+  const L = lifestyle({ judge: async () => ({ look: 1 }), capture: async () => { await gate; return { mime: 'image/jpeg', data: 'AAAA' }; } });
+  const p = L.handlers.lookNow();
+  await sleep(3300);
+  L.handlers.setConfig({ watch: { apps: [] } });
+  release();
+  const r = await p;
+  check('#3 截图期间移出白名单：截图没发给模型', L.observed.length === 0 && r.ok === false);
+  // 对照：不改设置时照常看
+  const L2 = lifestyle({ judge: async () => ({ look: 1 }), capture: async () => ({ mime: 'image/jpeg', data: 'AAAA' }) });
+  const r2 = await L2.handlers.lookNow();
+  check('#3 对照：设置没变时照常看', L2.observed.length === 1 && r2.ok === true);
+}
+
+async function t4() {
+  const { ModelHub } = require('../src/core/models');
+  const adapters = require('../src/core/adapters');
+  // 假的 codex：把 -i 的图片路径记下来，看它在不在
+  const bin = path.join(ROOT, 'bin'); fs.mkdirSync(bin, { recursive: true });
+  const log = path.join(ROOT, 'codex-args.json');
+  const fake = path.join(bin, 'codex');
+  fs.writeFileSync(fake, `#!/usr/bin/env node\nconst a = process.argv.slice(2); const fs = require('fs');\nconst imgs = a.filter((x, i) => a[i - 1] === '-i');\nfs.writeFileSync(${JSON.stringify(log)}, JSON.stringify({ imgs, existed: imgs.map(f => fs.existsSync(f)) }));\nconst o = a[a.indexOf('-o') + 1]; fs.writeFileSync(o, JSON.stringify({ observation: '看了', say: '', mood: '', worth_remembering: false }));\n`);
+  fs.chmodSync(fake, 0o755);
+  if (process.platform === 'win32') fs.writeFileSync(fake + '.cmd', `@node "%~dp0codex" %*\r\n`);
+  process.env.PATH = bin + path.delimiter + process.env.PATH;
+  const store = { providers: [{ id: 'cx', type: 'codex-cli', name: 'Codex', options: {} }], models: { idle: { adapter: 'cx', model: '' }, chat: { adapter: 'cx', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: '', model: '' } } };
+  const settings = { get: k => k ? store[k] : store };
+  const hub = new ModelHub(settings, path.join(ROOT, 'work'));
+  const img = { mime: 'image/jpeg', data: Buffer.from('fake-jpeg').toString('base64') };
+  let err = null; try { await hub.llm('idle', { system: 's', messages: [{ role: 'user', content: 'x' }], images: [img] }); } catch (e) { err = e; }
+  check('#4 Codex 看图：没允许存文件就不看', !!err && err.code === 'disk' && !fs.existsSync(log));
+  await hub.llm('idle', { system: 's', messages: [{ role: 'user', content: 'x' }], images: [img], allowDisk: true });
+  const a = JSON.parse(fs.readFileSync(log, 'utf8'));
+  check('#4 允许后：临时图片调用时在，调用完就删了', a.imgs.length === 1 && a.existed[0] === true && !fs.existsSync(a.imgs[0]));
+  check('#4 连接信息里标出了「只能从文件看图」', adapters.get('codex-cli').visionViaFile === true && !adapters.get('claude-api').visionViaFile);
+}
+
+(async () => {
+  await t8(); await t3();
+  if (process.platform !== 'win32') await t4(); else console.log('跳过 #4（Windows 上假 codex 要另写）');
+  fs.rmSync(ROOT, { recursive: true, force: true });
+  console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);
+})().catch(e => { console.error('出错', e); process.exit(1); });

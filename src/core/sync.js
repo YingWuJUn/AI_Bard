@@ -182,21 +182,28 @@ class Sync extends EventEmitter {
     if (q.method !== 'POST') { s.writeHead(404); return s.end(); }
     const chunks = []; let size = 0;
     q.on('data', c => { size += c.length; if (size > 200 * 1024 * 1024) q.destroy(); else chunks.push(c); });
-    q.on('end', async () => {
+    q.on('end', () => this.handle(q, chunks, reply).catch(() => { try { reply({ error: '处理请求出错' }); } catch {} }));
+  }
+  async handle(q, chunks, reply) {
+    {
       let msg; try { msg = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return reply({ error: '请求格式不对' }); }
+      // JSON 能解析不代表是我们要的样子（比如 null、数组）：先检查信封
+      const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+      if (!isObj(msg) || !isObj(msg.box) || (q.url !== '/pair' && typeof msg.from !== 'string')) return reply({ error: '请求格式不对' });
       const host = String(q.socket.remoteAddress || '').replace(/^::ffff:/, '');
       if (q.url === '/pair') return reply(this.onPair(msg, host));
       const peer = this.peer(msg.from);
       if (!peer) return reply({ error: '还没配对' });
       const key = keyOf(peer.secret);
       let inner; try { inner = unseal(key, msg.box); } catch { return reply({ error: '解不开，可能需要重新配对' }); }
+      if (!isObj(inner)) return reply({ error: '请求格式不对' });
       if (inner.route !== q.url || Math.abs(inner.ts - now()) > 120e3) return reply({ error: '请求过期了，检查两台电脑的系统时间' });
       if (this.ivs.has(msg.box.iv)) return reply({ error: '重复的请求' });
       this.ivs.set(msg.box.iv, now()); for (const [k, t] of this.ivs) if (now() - t > 180e3) this.ivs.delete(k);
       if (peer.host !== host) { peer.host = host; this.save(); }
       try { reply({ box: seal(key, { ts: now(), body: await this.serve(peer, q.url, inner.body || {}) }) }); }
       catch (e) { reply({ box: seal(key, { ts: now(), body: { error: e.message } }) }); }
-    });
+    }
   }
   onPair(msg, host) {
     const c = this.code;
@@ -204,7 +211,7 @@ class Sync extends EventEmitter {
     if (c.tries >= 5) { this.code = null; return { error: '配对码试错太多次，请重新生成' }; }
     let r; const key = codeKey(c.code, msg.salt || '');
     try { r = unseal(key, msg.box); } catch { c.tries++; return { error: '配对码不对' }; }
-    if (!r.secret || !r.id || r.id === this.cfg.id) return { error: '配对信息不完整' };
+    if (!r || typeof r !== 'object' || !r.secret || !r.id || r.id === this.cfg.id) return { error: '配对信息不完整' };
     this.code = null;
     this.addPeer({ id: r.id, name: String(r.name || '').slice(0, 40), host, port: r.port || PORT, secret: r.secret, winner: r.prefer === 'me' ? r.id : this.cfg.id });
     this.emit('paired', { id: r.id, name: r.name });
@@ -251,7 +258,8 @@ class Sync extends EventEmitter {
     const files = {};
     for (const [rel, abs] of this.walk()) {
       let st; try { st = fs.statSync(abs); } catch { continue; }
-      if (st.size > MAX_FILE) continue;
+      // 太大的文件不传，但要留在清单里（标成 big），不然对方会以为这边把它删了
+      if (st.size > MAX_FILE) { files[rel] = { h: `big:${st.size}:${Math.round(st.mtimeMs)}`, m: Math.round(st.mtimeMs), big: true }; continue; }
       const c = this.hashCache.get(abs);
       let h = c && c.m === st.mtimeMs && c.size === st.size ? c.h : null;
       if (!h) { try { h = sha(fs.readFileSync(abs)); } catch { continue; } this.hashCache.set(abs, { m: st.mtimeMs, size: st.size, h }); }
@@ -322,11 +330,13 @@ class Sync extends EventEmitter {
       const local = this.manifest(), remote = await this.call(peer, '/manifest', {});
       if (remote.error) throw new Error(remote.error);
       const base = this.cfg.base[peer.id] || {};
-      const pull = [], push = [], delLocal = [], delRemote = [], merge = [];
+      const pull = [], push = [], delLocal = [], delRemote = [], merge = [], same0 = [], tooBig = [];
       for (const p of new Set([...Object.keys(local), ...Object.keys(remote), ...Object.keys(base)])) {
         if (!this.virtual[p] && !this.resolve(p)) continue;
+        // 任一边超过大小上限：这一轮不碰它（不传、不删），基线也不动
+        if ((local[p] && local[p].big) || (remote[p] && remote[p].big)) { tooBig.push(p); continue; }
         const L = local[p] && local[p].h, R = remote[p] && remote[p].h, B = base[p] && base[p].h;
-        if (L === R) continue;
+        if (L === R) { if (L) same0.push(p); continue; }
         if (B && L === B) { R ? pull.push(p) : delLocal.push(p); continue; }
         if (B && R === B) { L ? push.push(p) : delRemote.push(p); continue; }
         // 两边都变了（或第一次同步、两边不一样）
@@ -340,19 +350,20 @@ class Sync extends EventEmitter {
       const got = {};
       const need = [...pull, ...merge];
       for (let i = 0; i < need.length; i += 40) Object.assign(got, await this.call(peer, '/get', { paths: need.slice(i, i + 40) }));
-      const changed = [], toRemote = {}, mtimes = {};
+      // ok：这一轮确认两边一样了的文件 → 那份内容（null = 两边都没有了）。只有这些推进基线，跳过的保留原来的基线
+      const changed = [], toRemote = {}, mtimes = {}, ok = new Map();
       // 写之前再确认一次本地文件没在这期间被改过（她可能刚记了一句日记），改过就留到下一轮
       const same = p => { const cur = this.readItem(p); return (cur ? sha(cur) : undefined) === (local[p] && local[p].h); };
-      for (const p of pull) if (got[p] != null && same(p) && this.writeItem(p, Buffer.from(got[p], 'base64'), remote[p] && remote[p].m)) changed.push(p);
-      for (const p of delLocal) if (same(p) && this.writeItem(p, null)) changed.push(p);
+      for (const p of pull) if (got[p] != null && same(p) && this.writeItem(p, Buffer.from(got[p], 'base64'), remote[p] && remote[p].m)) { changed.push(p); ok.set(p, Buffer.from(got[p], 'base64')); }
+      for (const p of delLocal) if (same(p) && this.writeItem(p, null)) { changed.push(p); ok.set(p, null); }
       for (const p of merge) {
         if (got[p] == null || !same(p)) continue;
         const merged = Buffer.from(mergeLines(this.readItem(p).toString('utf8'), Buffer.from(got[p], 'base64').toString('utf8'), base[p] && base[p].lines));
-        if (this.writeItem(p, merged)) changed.push(p);
-        toRemote[p] = merged.toString('base64');
+        if (!this.writeItem(p, merged)) continue;
+        changed.push(p); toRemote[p] = merged.toString('base64'); ok.set(p, merged);
       }
-      for (const p of push) { const b = this.readItem(p); if (b) { toRemote[p] = b.toString('base64'); mtimes[p] = local[p].m; } }
-      for (const p of delRemote) toRemote[p] = null;
+      for (const p of push) { const b = this.readItem(p); if (b) { toRemote[p] = b.toString('base64'); mtimes[p] = local[p].m; ok.set(p, b); } }
+      for (const p of delRemote) { toRemote[p] = null; ok.set(p, null); }
       const keys = Object.keys(toRemote);
       for (let i = 0; i < keys.length; i += 40) {
         const part = {}; for (const k of keys.slice(i, i + 40)) part[k] = toRemote[k];
@@ -360,16 +371,21 @@ class Sync extends EventEmitter {
         if (r && r.error) throw new Error(r.error);
       }
       // 记下这次同步完的样子，下次用来判断谁改了什么
-      const after = this.manifest(), nb = {};
-      for (const [p, v] of Object.entries(after)) {
-        nb[p] = { h: v.h };
-        if (p.endsWith('.jsonl')) { const b = this.readItem(p); nb[p].lines = b ? b.toString('utf8').split('\n').filter(Boolean).map(lineHash) : []; }
+      // 只用"确认两边一样"的版本推进基线：本轮跳过的（写之前本地又变了）保留原来的基线，下一轮才会正确合并
+      const nb = { ...base };
+      const entry = (p, b) => { const e = { h: this.virtual[p] ? sha(b) : sha(b) }; if (p.endsWith('.jsonl')) e.lines = b.toString('utf8').split('\n').filter(Boolean).map(lineHash); return e; };
+      for (const p of same0) {   // 本来就一样：用清单里的哈希；.jsonl 要行列表，读到的内容必须还是那一版
+        if (!p.endsWith('.jsonl')) { nb[p] = { h: local[p].h }; continue; }
+        const b = this.readItem(p); if (b && sha(b) === local[p].h) nb[p] = entry(p, b);
       }
+      for (const [p, b] of ok) { if (b == null) delete nb[p]; else nb[p] = entry(p, b); }
+      for (const p of Object.keys(nb)) if (!(p in local) && !(p in remote) && !ok.has(p)) delete nb[p];
       this.cfg.base[peer.id] = nb;
+      peer.tooBig = tooBig.slice(0, 20);
       peer.lastSync = now(); peer.lastError = null; delete peer.winner; this.save();
       if (changed.length) this.emit('changed', changed);
       this.emit('status');
-      return { pulled: pull.length + delLocal.length, pushed: push.length + delRemote.length, merged: merge.length };
+      return { pulled: pull.length + delLocal.length, pushed: push.length + delRemote.length, merged: merge.length, tooBig: tooBig.length };
     } catch (e) {
       peer.lastError = e.message; this.save(); this.emit('status');
       throw e;
@@ -381,7 +397,7 @@ class Sync extends EventEmitter {
       enabled: this.cfg.enabled, id: this.cfg.id, name: this.cfg.name, port: this.port || null,
       addresses: Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address),
       code: this.code && now() < this.code.until ? { code: this.code.code, until: this.code.until } : null,
-      peers: this.cfg.peers.map(p => ({ id: p.id, name: p.name, host: p.host, lastSync: p.lastSync, lastError: p.lastError || null, online: this.seen.has(p.id) && now() - this.seen.get(p.id).t < 90e3, initiator: this.cfg.id < p.id })),
+      peers: this.cfg.peers.map(p => ({ id: p.id, name: p.name, host: p.host, lastSync: p.lastSync, lastError: p.lastError || null, tooBig: p.tooBig || [], online: this.seen.has(p.id) && now() - this.seen.get(p.id).t < 90e3, initiator: this.cfg.id < p.id })),
       seen: [...this.seen.values()].filter(s => now() - s.t < 90e3 && !this.peer(s.id)).map(({ id, name, host, port }) => ({ id, name, host, port })),
       lastError: this.lastError || null,
     };

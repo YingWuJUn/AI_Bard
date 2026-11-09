@@ -13,7 +13,7 @@ const DEFAULTS = {
   style: 'auto',                                  // auto：角色包有行走帧就走，没有就蹦跳；hop / walk 固定
   climb: true, dodge: true, nightQuiet: true, awaySeconds: 120,
   watch: {
-    enabled: false, apps: [], blacklist: BLACKLIST, cooldown: 10, perHour: 6, speak: true, who: 'main',
+    enabled: false, apps: [], blacklist: BLACKLIST, cooldown: 10, perHour: 6, speak: true, who: 'main', allowDisk: false,
     model: { mode: 'idle', adapter: '', model: '' },  // idle 待机模型 / chat 语言模型 / custom 自己选
   },
 };
@@ -221,6 +221,8 @@ module.exports = function activate(api) {
   let cand = null, lastJudge = 0, watching = false, lastError = '', lastSkip = '';
   const W = () => cfg.watch;
   const blocked = title => W().blacklist.some(k => k && lc(title).includes(lc(k)));
+  // 现在还允许看这个窗口吗：自动观察要开关开着；白名单、黑名单随时生效（等模型的时候用户可能刚改了设置）
+  const allowed = (f, force) => (force || W().enabled) && W().apps.some(a => lc(a) === lc(f.process)) && !blocked(f.title);
   const watcher = () => { const all = api.pets.list(); return all.find(p => p.id === W().who && p.alive) || all.find(p => p.isMain); };
   const useOf = pet => {
     const m = W().model;
@@ -242,10 +244,12 @@ module.exports = function activate(api) {
       }
       const again = api.desktop.foreground();  // 截图前再确认一次还是那个窗口
       if (!again || again.hwnd !== f.hwnd || again.title !== f.title || blocked(again.title)) return { ok: false, text: '窗口已经换了' };
+      if (!allowed(f, force)) return { ok: false, text: '看应用关掉了，或者这个程序不在白名单里了，没看' };
       if (W().speak) pet.say('（瞄一眼）', undefined, 1500);  // 截图前让她先出个声，不偷偷看
       const image = await api.desktop.capture(f.hwnd, 1024);
       if (!image) return { ok: false, text: '截不到这个窗口' };
-      const r = await pet.observe({ app: f.process, title: f.title, image, use: useOf(pet) });
+      if (!allowed(f, force)) return { ok: false, text: '截图的时候设置改了，截图丢掉，没发给模型' };
+      const r = await pet.observe({ app: f.process, title: f.title, image, use: useOf(pet), allowDisk: !!W().allowDisk });
       looks.push(Date.now());
       if (!r) return { ok: false, text: '没有可用的看图模型' };
       observations.unshift({ t: Date.now(), pet: pet.name, app: f.process, observation: r.observation, say: r.say, remembered: r.remembered });

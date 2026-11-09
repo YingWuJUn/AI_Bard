@@ -4,7 +4,7 @@
   const call = (m, a) => window.pet.plugin.call('studio', m, a);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const PHASE = { planning: '调度者在拆任务…', review: '任务拆好了，确认后点「开始」', running: '大家在干活…', waiting: '等你确认', reporting: '调度者在检查结果、写报告…', done: '做完了', stopped: '停下了', error: '出错了' };
-  const ST = { todo: '等着', doing: '在做', done: '做完了', waiting: '等你确认', skipped: '跳过' };
+  const ST = { todo: '等着', doing: '在做', done: '做完了', waiting: '等你确认', skipped: '跳过', failed: '失败了' };
   let S = null, editing = null;
 
   function render() {

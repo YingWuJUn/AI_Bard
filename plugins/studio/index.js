@@ -127,7 +127,7 @@ module.exports = function activate(api) {
       if (!j || !Array.isArray(j.tasks) || !j.tasks.length) throw new Error('调度者没给出任务表：' + short(r.text, 300));
       R.tasks = toTasks(j.tasks); R.notes = String(j.notes || ''); R.phase = 'review';
       log(`拆好了 ${R.tasks.length} 个任务，等你点「开始」`);
-    } catch (e) { R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; log('出错：' + e.message); }
+    } catch (e) { R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; failDoing(R.phase); log('出错：' + e.message); }
     api.emit('studio-work', { state: 'stop', pets: pets().map(x => x.id) });
     saveRun(); push(); return { ok: R.phase === 'review' };
   }
@@ -189,7 +189,7 @@ module.exports = function activate(api) {
       }
       const r = await H.run(m.worker, { prompt, model: m.model, permission: permOverride || p.permission, cwd: p.path, overrides: cfg.overrides, signal: abort.signal });
       addCost(t, r.usage, r.costUsd, priceModel(m.worker, m.model));
-      if (r.error) throw new Error(r.error);
+      if (r.error) { t.output = [r.text, r.stderr].filter(Boolean).join('\n\n'); throw new Error(r.error); }
       return finishTask(t, r);
     } finally { calling = null; api.emit('studio-work', { state: 'stop', pets: [m.pet.id] }); }
   }
@@ -203,6 +203,8 @@ module.exports = function activate(api) {
     t.status = 'done'; log(`${t.who} 做完了：${t.title}`); return true;
   }
 
+  // 出错或停下时，正在做的任务不能还显示「在做」
+  const failDoing = phase => { if (R) for (const t of R.tasks) if (t.status === 'doing') t.status = phase === 'stopped' ? 'todo' : 'failed'; };
   function budgetStop() {
     if (!R.budgetPause) return false;
     R.budgetPause = false; R.phase = 'waiting'; R.confirm = { type: 'budget', denials: [R.budgetAlert.text, '要继续做的话点「继续」，这一轮不会再因为额度停下'] };
@@ -258,7 +260,7 @@ module.exports = function activate(api) {
     if (!R || R.phase !== 'review') return { ok: false, text: '先让调度者拆好任务' };
     R.phase = 'running'; abort = new AbortController(); push();
     try { await prepare(project()); await runAll(); }
-    catch (e) { R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; log((R.phase === 'stopped' ? '停下了' : '出错：') + (R.phase === 'stopped' ? '' : e.message)); saveRun(); push(); }
+    catch (e) { R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; failDoing(R.phase); log((R.phase === 'stopped' ? '停下了' : '出错：') + (R.phase === 'stopped' ? '' : e.message)); saveRun(); push(); }
     return { ok: true };
   }
   async function answer({ allow }) {
@@ -268,14 +270,14 @@ module.exports = function activate(api) {
       if (!allow) { R.phase = 'stopped'; log('超过额度，你让大家停下'); saveRun(); push(); return view(); }
       log('你让大家接着做');
       R.phase = 'running'; abort = new AbortController(); push();
-      runAll().catch(e => { R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; log('出错：' + e.message); saveRun(); push(); });
+      runAll().catch(e => { R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; failDoing(R.phase); log('出错：' + e.message); saveRun(); push(); });
       return view();
     }
     const t = R.tasks.find(x => x.id === R.confirm.task); R.confirm = null;
     if (allow) { t.status = 'todo'; t.allowOnce = true; log(`你同意了，${t.who} 重新做这个任务（这一次不再问）`); }
     else { t.status = 'done'; t.output += '\n（用户没同意运行需要确认的操作，这部分没做）'; log('你没同意，跳过这一步'); }
     R.phase = 'running'; abort = new AbortController(); push();
-    runAll().catch(e => { R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; log('出错：' + e.message); saveRun(); push(); });
+    runAll().catch(e => { R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; failDoing(R.phase); log('出错：' + e.message); saveRun(); push(); });
     return view();
   }
   async function restore() {
@@ -294,7 +296,7 @@ module.exports = function activate(api) {
   api.handle('state', () => view());
   api.handle('plan', opts => plan(opts || {}));
   api.handle('start', () => { start(); return view(); });
-  api.handle('stop', () => { if (abort) abort.abort(); if (R && ['planning', 'running', 'reporting', 'waiting'].includes(R.phase)) { R.phase = 'stopped'; log('你让大家停下'); saveRun(); } push(); return view(); });
+  api.handle('stop', () => { if (abort) abort.abort(); if (R && ['planning', 'running', 'reporting', 'waiting'].includes(R.phase)) { R.phase = 'stopped'; failDoing('stopped'); log('你让大家停下'); saveRun(); } push(); return view(); });
   api.handle('answer', a => answer(a || {}));
   api.handle('restore', () => restore());
   api.handle('load', ({ id }) => { if (R && ['planning', 'running', 'reporting', 'waiting'].includes(R.phase)) return view(); try { R = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', String(id).replace(/\W/g, '') + '.json'), 'utf8')); } catch {} push(); return view(); });
