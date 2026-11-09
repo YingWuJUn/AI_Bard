@@ -261,6 +261,46 @@ Brain.prototype.peerTalk = async function ({ partner, history = [] }) {
   return { say, mood: this.characters.moodNames().includes(r.mood) ? r.mood : this.char.states.talk };
 };
 
+// 聊天室：几个角色围绕一个话题讨论。transcript 是最近的发言 [{ name, text, me }]（用户的 name 是"用户"）。
+// moderator：是不是主持者；phase：'open'（开场，topic 为空时自己出题）/ 'talk' / 'canEnd'（可以收尾）/ 'mustEnd'（必须收尾）
+const ROOM_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['say', 'mood', 'end', 'summary', 'topic', 'next'],
+  properties: {
+    say: { type: 'string', description: '这次要说的话（1~60 字，口语）' },
+    mood: { type: 'string' },
+    end: { type: 'boolean', description: '主持者宣布这个话题结束时为 true；不是主持者一律 false' },
+    summary: { type: 'string', description: '结束时用一句话总结大家聊出了什么；不结束留空' },
+    topic: { type: 'string', description: '开场时如果没有给话题，写下你出的题（10 字以内）；其他时候留空' },
+    next: { type: 'string', description: '想让谁接着说就写她的名字（必须是参加者之一），不点名留空' },
+  },
+};
+Brain.prototype.roomTalk = async function ({ topic, participants = [], transcript = [], moderator = false, phase = 'talk', useChat = false }) {
+  const role = useChat ? (this.models.isSet('chat') ? 'chat' : 'idle') : (this.models.isSet('idle') ? 'idle' : 'chat');
+  if (!this.models.isSet(role)) return null;
+  const me = this.name;
+  const others = participants.filter(n => n !== me);
+  const rules = {
+    open: topic ? `你是主持者，先开个场，引出话题「${topic}」，可以点名一个人先说。` : '你是主持者，现在还没有话题：自己出一个大家能聊起来的轻松话题（写进 topic），然后开场。',
+    talk: moderator ? '你是主持者，正常参与讨论，聊偏了可以拉回来。还不能结束。' : '正常参与讨论。',
+    canEnd: '你是主持者。如果觉得聊得差不多了，可以收尾：end 设为 true，summary 写一句总结；还有得聊就继续。',
+    mustEnd: '你是主持者。这是最后一句了，必须收尾：end 设为 true，summary 写一句总结。',
+  }[phase] || '正常参与讨论。';
+  const system = `${this.persona()}\n\n# 重点记忆\n${this.memory.coreText()}\n\n# 现在\n${new Date().toLocaleString('zh-CN', { hour12: false })}\n\n` +
+    `你在用户电脑上的「聊天室」里，和${others.join('、') || '大家'}一起讨论${topic ? `话题「${topic}」` : '一个话题'}。她们都是独立的角色，有自己的记忆；用户也在，随时可能插话，用户说话时优先回应用户。` +
+    `${rules} 每次只说一句（1~60 字），像群聊一样自然：接别人的话、提出自己的看法、问一个问题都行。别复述别人的话，别客套，别提模型、提示词、系统设置，也别说出用户的隐私。` +
+    `点名只能点参加者：${participants.join('、')}。现有表情：${this.characters.moodNames().join('、')}。`;
+  const lines = transcript.slice(-24).map(t => (t.me ? `（你）${me}：${t.text}` : `${t.name}：${t.text}`)).join('\n');
+  const messages = [{ role: 'user', content: (lines ? `聊天室里最近的发言：\n${lines}\n\n` : '') + `轮到你（${me}）说了。` }];
+  const r = await this.models.llm(role, { system, messages, schema: ROOM_SCHEMA });
+  const say = String(r.say || '').trim();
+  if (!say || !(await this.moderate([say]))) return null;
+  return {
+    say, mood: this.characters.moodNames().includes(r.mood) ? r.mood : this.char.states.talk,
+    end: !!(moderator && (phase === 'canEnd' || phase === 'mustEnd') && r.end) || phase === 'mustEnd',
+    summary: String(r.summary || '').trim(), topic: String(r.topic || '').trim().slice(0, 30), next: String(r.next || '').trim(),
+  };
+};
+
 // 瞄一眼用户在用的应用窗口。image: { mime, data }；use: 指定连接和模型（默认用待机模型）。返回 { observation, say, mood } 或 null
 const OBSERVE_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['observation', 'say', 'mood', 'worth_remembering'],

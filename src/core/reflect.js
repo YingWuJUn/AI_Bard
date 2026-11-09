@@ -27,7 +27,7 @@ const CONSOLIDATE_SCHEMA = {
   },
 };
 
-const fmt = msgs => msgs.map(m => `[${new Date(m.t).toLocaleString('zh-CN', { hour12: false })}] ${m.role === 'user' ? '用户' : m.role === 'observe' ? `（我瞄了一眼用户在用的 ${m.app}）` : m.role === 'peer' ? `${m.name}（另一个桌宠）` : m.to ? `我（对${m.to}说）` : '我'}：${m.content}`).join('\n');
+const fmt = msgs => msgs.map(m => `[${new Date(m.t).toLocaleString('zh-CN', { hour12: false })}] ${m.room ? `（聊天室·${m.room}）` : ''}${m.role === 'user' ? '用户' : m.role === 'observe' ? `（我瞄了一眼用户在用的 ${m.app}）` : m.role === 'room' ? '这个话题的总结' : m.role === 'peer' ? `${m.name}（另一个桌宠）` : m.to ? `我（对${m.to}说）` : '我'}：${m.content}`).join('\n');
 
 class Reflector extends EventEmitter {
   constructor({ settings, models, memory, brain }) { super(); Object.assign(this, { settings, models, memory, brain }); this.running = false; }

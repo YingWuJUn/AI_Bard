@@ -43,5 +43,8 @@ window.registerSettingsPage('multi-pet:pets', async ({ h, btn, field, info, call
     h('h2', {}, '桌面上的角色'),
     h('div', { class: 'list' }, main ? h('div', { class: 'item' }, h('div', { class: 'controls' }, h('b', {}, main.name), h('span', { class: 'muted' }, '主角色，设置就是这个窗口'))) : null,
       rows.length ? rows : h('div', { class: 'empty' }, '还没有别的角色。在下面起个名字、选个角色包就能添加。'), add),
-    h('h2', {}, '角色之间聊天', info('两个角色在桌面上轮流冒气泡聊几句。聊的内容会记进双方各自的日记，审视时一起整理，但不会混进和你的聊天里。')), talk];
+    h('h2', {}, '聊天室', info('家庭组模式：几个角色围绕一个话题在聊天室窗口里讨论，你可以抛话题、插话；主持者聊够了会收尾。聊的内容记进参加者各自的日记，完整记录可以在窗口里翻。')),
+    h('div', { class: 'list' }, h('div', { class: 'item' }, h('div', { class: 'help', style: 'margin:0 0 8px' }, '右键她 →「打开聊天室」也能打开。默认每分钟最多 4 句、每个话题最多 30 句，用各自的待机模型。'),
+      btn('primary', '打开聊天室', () => call('room.open'), 'users'))),
+    h('h2', {}, '角色之间聊天', info('两个角色在桌面上轮流冒气泡聊几句。聊的内容会记进双方各自的日记，审视时一起整理，但不会混进和你的聊天里。聊天室有话题在聊时，这个先停。')), talk];
 });

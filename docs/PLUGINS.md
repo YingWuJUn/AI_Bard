@@ -80,6 +80,24 @@ module.exports = function activate(api) {
 
 截图和窗口标题都是隐私：只在用户明确允许的范围里用，别存盘、别发到用户没选的服务。
 
+## 插件自己的窗口
+
+```js
+const win = api.openWindow({ id: 'room', page: 'room.html', title: '聊天室', width: 760, height: 680 });
+win.send('room', data);          // 窗口里 window.pet.on('plugin:room', d => …) 收到
+win.isOpen; win.bounds(); win.focus(); win.close();
+api.window('room')               // 之后随时拿到这个窗口
+api.on('window', ({ plugin, id, event, bounds }) => {});  // event：open / moved / close（所有插件的窗口都会广播，生活方式靠它让桌宠凑过去）
+```
+
+页面必须在插件目录里，窗口里用 `window.pet.plugin.call(插件id, 方法, 参数)` 调插件的 `api.handle`。
+
+其他：
+- `api.syncDir(name)`：记忆文件夹里的 `_name` 目录，放这里的文件会跟着局域网同步（聊天室记录就放在 `_rooms`）。`api.dataDir` 不同步。
+- `api.pickFile({ title, filters })`：让用户选一个文件，返回路径或 null。
+- `api.costOf(model, input, output)`：按模型单价估算美元花费，不知道单价返回 null（单价表在 `src/core/prices.js`，用户可以在设置 `prices` 里补充）。
+- 桌宠句柄新增：`roomTalk({ topic, participants, transcript, moderator, phase, useChat })`、`noteRoom({ topic, name, content, mine, summary })`、`avatar()`。
+
 ## 设置页
 
 ```js

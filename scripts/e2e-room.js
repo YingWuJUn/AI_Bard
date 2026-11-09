@@ -1,0 +1,49 @@
+// 端到端测试：用假模型（scripts/fake-llm.js）在聊天室里跑完一个话题，检查轮流发言、收尾、日记、记录文件、家庭组模式凑过去。
+// npm i --no-save playwright-core && node scripts/e2e-room.js [输出文件夹]
+const { _electron: electron } = require('playwright-core');
+const fs = require('fs'), path = require('path');
+const os = require('os');
+const APP = path.join(__dirname, '..'), OUT = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'xiaoke-room')), DATA = path.join(OUT, 'data');
+const FAKE = path.join(__dirname, 'fake-llm.js');
+let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(DATA, { recursive: true });
+// Windows 上不能直接执行 .js：用 node 跑，提示词从标准输入传
+const prov = { id: 'fake', type: 'command', name: '假模型', options: { command: process.execPath, args: `"${FAKE}"`, promptVia: 'stdin' } };
+fs.writeFileSync(DATA + '/settings.json', JSON.stringify({ providers: [prov], models: { idle: { adapter: 'fake', model: '' }, chat: { adapter: 'fake', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: '', model: '' } }, moderation: { politics: false, r18: false } }));
+fs.writeFileSync(DATA + '/profiles.json', JSON.stringify([{ id: 'p1', name: '大肥鱼', character: 'dafeiyu', models: {}, scale: null, x: null, y: null, created: Date.now() }]));
+fs.mkdirSync(DATA + '/plugin-data/lifestyle', { recursive: true });
+fs.writeFileSync(DATA + '/plugin-data/lifestyle/config.json', JSON.stringify({ mode: 'family', nightQuiet: false, awaySeconds: 99999 }));
+fs.mkdirSync(DATA + '/plugin-data/multi-pet', { recursive: true });
+fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ perMinute: 60, maxTurns: 12, minTurns: 6 }));
+
+(async () => {
+  const app = await electron.launch({ executablePath: require('electron'), args: [APP, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, XIAOKE_PET_DATA: DATA }, cwd: APP });
+  app.process().stderr.on('data', d => fs.appendFileSync(OUT + '/app.log', d)); app.process().stdout.on('data', d => fs.appendFileSync(OUT + '/app.log', d));
+  const pet = await app.firstWindow(); await sleep(4000);
+  const wins = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(w => ({ title: w.getTitle(), b: w.getBounds() })));
+  console.log('before', JSON.stringify(await wins()));
+  await pet.evaluate(() => window.pet.plugin.call('multi-pet', 'room.open'));
+  await sleep(2500);
+  const room = app.windows().find(w => w.url().includes('room.html'));
+  await room.screenshot({ path: OUT + '/room-empty.png' });
+  await room.fill('#input', '周末去哪玩？'); await room.click('#send');
+  await sleep(4000);
+  const g = await wins(), rb = g.find(w => w.title === '聊天室').b, pb = g.filter(w => w.title !== '聊天室').map(w => w.b);
+  console.log('凑过去之后', JSON.stringify(g));
+  check('家庭组模式：桌宠凑到聊天室旁边', pb.every(b => b.x + b.width > rb.x - 260 && b.x < rb.x + rb.width + 260));
+  await room.fill('#input', '大肥鱼你想去哪？'); await room.click('#send');
+  for (let i = 0; i < 40; i++) { await sleep(1500); const st = await room.evaluate(() => window.pet.plugin.call('multi-pet', 'room.state')); if (st.topic && st.topic.ended) { console.log('结束时', st.topic.messages.length, '条，用量', JSON.stringify(st.topic.usage)); check('话题由主持者收尾并有总结', !!st.topic.summary); check('两个角色都发言了', new Set(st.topic.messages.filter(m => m.who !== 'user').map(m => m.who)).size === 2); break; } if (i === 39) { console.log('没结束', st.topic && st.topic.messages.length, st.lastError); check('话题结束', false); } }
+  await sleep(800);
+  await room.screenshot({ path: OUT + '/room-ended.png' });
+  const diary = path.join(DATA, 'memory', 'xiaoke', 'diary'); const f = fs.readdirSync(diary)[0];
+  const lines = fs.readFileSync(path.join(diary, f), 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(m => m.room !== undefined);
+  check('小克的日记里记了聊天室的话和总结', lines.length >= 4 && lines.some(m => m.summary));
+  check('话题记录存进了记忆文件夹', fs.readdirSync(path.join(DATA, 'memory', '_rooms')).length === 1);
+  // 生活方式设置页
+  await pet.evaluate(() => window.pet.openSettings('lifestyle:life')); await sleep(2500);
+  const sw = app.windows().find(w => w.url().includes('settings.html'));
+  await sw.setViewportSize({ width: 900, height: 760 }); await sw.screenshot({ path: OUT + '/life-mode.png' });
+  await app.close();
+  console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);
+})().catch(e => { console.error('FAIL', e); process.exit(1); });

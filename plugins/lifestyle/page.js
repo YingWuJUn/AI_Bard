@@ -7,6 +7,18 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
   const sel = (opts, value, onchange, label) => h('select', { 'aria-label': label, onchange }, opts.map(([v, n]) => h('option', { value: v, selected: v === value }, n)));
   const lv = S.levels.map(l => [l, l]);
 
+  // ---------- 模式 ----------
+  const MODE_HELP = {
+    simple: '就是桌宠：在桌面上溜达、坐窗口、陪着你。',
+    family: '聊天室开着的时候，她们会凑到聊天室窗口旁边听大家聊。聊天室在「AI大家族」页或者右键她 →「打开聊天室」。',
+    studio: '工作室开着、她们在干活的时候，会走到工位旁边。工作室插件还在做，做好之前这个模式和「简洁」一样。',
+  };
+  const modeBox = h('div', { class: 'list' }, h('div', { class: 'item' },
+    h('div', { class: 'controls', role: 'radiogroup', 'aria-label': '模式' }, Object.entries(S.modes).map(([k, n]) =>
+      h('label', { class: 'check', style: 'margin-right:14px' }, h('input', { type: 'radio', name: 'life-mode', value: k, checked: cfg.mode === k, onchange: () => set({ mode: k }) }), n))),
+    h('div', { class: 'help', style: 'margin:6px 0 0' }, MODE_HELP[cfg.mode] || ''),
+    cfg.mode === 'family' ? h('div', { class: 'controls', style: 'margin-top:8px' }, btn('secondary', S.roomOpen ? '聊天室已经开着' : '打开聊天室', () => window.pet.plugin.call('multi-pet', 'room.open'), 'users')) : null));
+
   // ---------- 走动 ----------
   const petRows = S.pets.map(p => h('div', { class: 'item' }, h('div', { class: 'controls' },
     h('b', { style: 'min-width:90px' }, p.name),
@@ -78,6 +90,7 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
     h('div', { class: 'item' }, h('div', { class: 'help', style: 'margin:0 0 4px' }, '最近看过的（只在这次运行里保留；值得记的已经写进她的日记）'), obs));
 
   return [h('h1', {}, '生活方式'), h('p', { class: 'lead' }, '让她在桌面上自己过日子：溜达、跳上窗口坐着、你忙的时候让开。走动不花额度。'),
+    h('h2', {}, '模式', info('简洁：就是桌宠。家庭组：多了聊天室，她们会围过去聊天。工作室：接上 Claude Code、Codex 这些工具，大家一起干活。')), modeBox,
     h('h2', {}, '走动'), move,
     h('h2', {}, '看应用', info('默认关闭。打开后她会偶尔瞄一眼你允许的程序，记进日记，可能说一句。会调用模型，花额度。')), watch];
 });

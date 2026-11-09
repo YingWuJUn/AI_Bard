@@ -5,6 +5,8 @@ const path = require('path');
 const DEFAULTS = { talkEvery: 30, turns: 4, pauseWhenAway: true };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+const makeRoom = require('./room');
+
 module.exports = function activate(api) {
   fs.mkdirSync(api.dataDir, { recursive: true });
   const file = path.join(api.dataDir, 'config.json');
@@ -65,10 +67,26 @@ module.exports = function activate(api) {
 
   api.on('ready', () => { api.pets.startAll(); schedule(); });
   api.on('tick', ({ idle }) => {
-    if (!next || Date.now() < next || talking) return;
+    if (!next || Date.now() < next || talking || busyRoom()) return;
     if (cfg.pauseWhenAway && idle > 600) { schedule(); return; }  // 没人看就不聊，省点额度
     converse().then(r => api.log('闲聊结果', r.text)).catch(e => api.log(e.message));
   });
+  // ---------- 聊天室（家庭组模式） ----------
+  const room = makeRoom(api);
+  api.addMenuItem({ label: '打开聊天室', click: () => room.open() });
+  api.handle('room.open', () => { room.open(); return true; });
+  api.handle('room.state', () => room.view());
+  api.handle('room.say', ({ text }) => room.userSay(text));
+  api.handle('room.new', opts => room.newTopic(opts || {}));
+  api.handle('room.pause', ({ on }) => room.pause(on));
+  api.handle('room.end', () => room.end());
+  api.handle('room.load', ({ id }) => room.load(id));
+  api.handle('room.cfg', patch => room.setCfg(patch || {}));
+  api.handle('room.drawScene', () => room.drawScene());
+  api.handle('room.pickScene', async () => { const f = await api.pickFile({ title: '选一张场景图', filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }] }); return f ? room.setCfg({ scene: f }) : room.view(); });
+  // 聊天室开着的时候，桌面上的随机闲聊先停
+  const busyRoom = () => room.active;
+
   api.addMenuItem({ label: '让大家聊几句', click: pet => converse().then(r => { if (!r.ok && pet) pet.say(r.text, undefined, 4000); }) });
   api.addSettingsPage({ id: 'pets', title: 'AI大家族', icon: 'users', script: 'page.js' });
 

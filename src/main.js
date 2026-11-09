@@ -276,6 +276,10 @@ function handleOf(pet) {
     stop: () => cancelMove(pet),
     hwnd: () => (pet.win && !pet.win.isDestroyed() ? pet.win.getNativeWindowHandle().readUInt32LE(0) : 0),
     observe: opts => pet.brain.observe(opts),
+    // 聊天室：围绕一个话题说一句；noteRoom 把一句记进她的日记（标明来自聊天室）
+    roomTalk: opts => pet.brain.roomTalk(opts),
+    noteRoom: entry => pet.memory.addRoom(entry),
+    avatar: () => { try { const c = pet.characters.current; return pet.characters.view().moods[c.states.idle]; } catch { return null; } },
     // 转身：'left' / 'right'，停下后也保持这个朝向
     face: dir => send(pet.win, 'pet:face', dir),
   };
@@ -366,6 +370,19 @@ function setupSync() {
 
 function refreshAllSettings() { for (const w of allSettingsWins()) send(w, 'settings:changed', null); }
 
+// 插件开的窗口
+const pluginWins = new Map();
+function winHandle(key) {
+  const get = () => { const w = pluginWins.get(key); return w && !w.isDestroyed() ? w : null; };
+  return {
+    get isOpen() { return !!get(); },
+    send: (ch, data) => { const w = get(); if (w) w.webContents.send('plugin:' + ch, data); },
+    bounds: () => { const w = get(); return w ? w.getBounds() : null; },
+    focus: () => { const w = get(); if (w) { w.show(); w.focus(); } },
+    close: () => { const w = get(); if (w) w.close(); },
+  };
+}
+
 function makePluginApi(p, mgr) {
   return {
     id: p.id, dir: p.dir,
@@ -414,6 +431,32 @@ function makePluginApi(p, mgr) {
       },
     },
     dataDir: path.join(UD(), 'plugin-data', p.id),
+    // 要跟着局域网同步的数据放这里（在记忆文件夹里）
+    syncDir: name => path.join(UD(), 'memory', '_' + String(name).replace(/[^\w-]/g, '')),
+    // 插件自己的窗口：page 是插件目录里的 html。返回 { send, bounds, focus, close, isOpen, on }
+    openWindow: ({ id, page, title, width = 720, height = 640, minWidth = 420, minHeight = 420 }) => {
+      const key = `${p.id}:${id}`, file = path.resolve(p.dir, String(page));
+      if (!file.startsWith(path.resolve(p.dir) + path.sep)) throw new Error('窗口页面必须在插件目录里');
+      let w = pluginWins.get(key);
+      if (w && !w.isDestroyed()) { w.show(); w.focus(); }
+      else {
+        const wa = screen.getPrimaryDisplay().workArea;
+        w = new BrowserWindow({ width, height, minWidth, minHeight, x: wa.x + Math.round((wa.width - width) / 2), y: wa.y + Math.round((wa.height - height) / 3), title: title || p.name, backgroundColor: '#fbf6ef', autoHideMenuBar: true, icon: path.join(ROOT, 'assets', 'icon.png'),
+          webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true } });
+        pluginWins.set(key, w);
+        w.loadFile(file);
+        const fire = ev => () => mgr.emit('window', { plugin: p.id, id, event: ev, bounds: w.isDestroyed() ? null : w.getBounds() });
+        w.on('show', fire('open')); w.webContents.once('did-finish-load', fire('open'));
+        w.on('moved', fire('moved')); w.on('resized', fire('moved'));
+        w.on('closed', () => { pluginWins.delete(key); mgr.emit('window', { plugin: p.id, id, event: 'close', bounds: null }); });
+      }
+      return winHandle(key);
+    },
+    window: id => winHandle(`${p.id}:${id}`),
+    // 按模型单价估算花费（美元）；不知道单价返回 null
+    costOf: (model, input, output) => require('./core/prices').costOf(model, input, output, settings.get('prices') || {}),
+    // 让用户选一个文件（比如场景图），返回路径或 null
+    pickFile: async ({ title, filters } = {}) => { const r = await dialog.showOpenDialog({ title, filters, properties: ['openFile'] }); return r.canceled ? null : r.filePaths[0]; },
     log: (...a) => console.log(`[${p.id}]`, ...a),
   };
 }

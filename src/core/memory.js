@@ -63,6 +63,13 @@ class Memory {
     const m = mine ? { role: 'assistant', to: partner, content, t: Date.now() } : { role: 'peer', name: partner, content, t: Date.now() };
     this.appendDiary(m); this.diaryTokens += est(content);
   }
+  // 聊天室里的一句（自己说的 mine，别人说的带名字；用户说的 name 为 null）
+  addRoom({ topic, name, content, mine, summary }) {
+    const m = mine ? { role: 'assistant', room: topic, content, t: Date.now() }
+      : summary ? { role: 'room', room: topic, summary: true, content, t: Date.now() }
+      : name ? { role: 'peer', room: topic, name, content, t: Date.now() } : { role: 'user', room: topic, content, t: Date.now() };
+    this.appendDiary(m); this.diaryTokens += est(content);
+  }
   // 看了一眼用户屏幕上的应用：只记她看到了什么（一句话），不存截图
   // 窗口标题可能带聊天对象、文件名等隐私，不落盘
   addObserve({ app, content }) {

@@ -6,7 +6,9 @@ const path = require('path');
 const LEVELS = { 好动: [25, 60], 一般: [60, 150], 安静: [180, 420], 不动: null };  // 两次行动之间隔几秒（随机）
 const BLACKLIST = ['密码', 'password', '银行', 'bank', '支付', '登录', 'login', 'sign in', '无痕', 'incognito', 'inprivate', 'private',
   '邮箱', 'mail', 'outlook', '账单', '钱包', 'wallet', 'secret', '.env', '身份证', '简历', '病历', '私信'];
+const MODES = { simple: '简洁', family: '家庭组', studio: '工作室' };
 const DEFAULTS = {
+  mode: 'simple',                                 // 简洁 / 家庭组（聊天室开着时凑过去）/ 工作室（干活时走到工位旁）
   level: '一般', levels: {}, paused: {}, perched: {},        // levels / paused：按桌宠 id 单独设
   style: 'auto',                                  // auto：角色包有行走帧就走，没有就蹦跳；hop / walk 固定
   climb: true, dodge: true, nightQuiet: true, awaySeconds: 120,
@@ -95,6 +97,7 @@ module.exports = function activate(api) {
     if (pet.busy || talking.has(pet.id)) return '正在说话';
     if (pet.state === 'sleep') return '在睡觉';
     if (['drag', 'think', 'talk'].includes(pet.state)) return '正在忙';
+    if (s.gathered) return s.gathered;
     if (now < s.holdUntil) return '叫她过来后待一会儿';
     if (now - s.lastDrag < 90e3) return '刚被你拖过';
     if (cfg.nightQuiet && night()) return '夜里歇着';
@@ -156,6 +159,38 @@ module.exports = function activate(api) {
     setTimeout(() => { for (const p of api.pets.list()) if (cfg.perched[p.id] && !st(p.id).perch) toFloor(p).catch(() => {}); }, 3000);
   });
   api.on('dragged', ({ pet }) => { const s = st(pet); s.lastDrag = Date.now(); s.perch = null; markPerch(pet, false); });
+  // ---------- 模式：家庭组时聊天室开着就凑到窗口旁边 ----------
+  const roomWin = { bounds: null };
+  async function gatherAt(bounds, label) {
+    const list = api.pets.list().filter(p => p.alive && p.visible && !cfg.paused[p.id]);
+    if (!list.length || !bounds) return;
+    const wa = api.desktop.workAreaAt(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    for (const [i, pet] of list.entries()) {
+      const b = pet.bounds(); if (!b) continue;
+      const s = st(pet.id); s.perch = null; markPerch(pet.id, false); s.gathered = label;
+      const floorY = wa.y + wa.height - b.height, minX = wa.x, maxX = wa.x + wa.width - b.width;
+      let x;
+      if (bounds.y + bounds.height <= floorY + 20) {  // 窗口下面有地方：在窗口下面排开
+        const span = Math.max(0, bounds.width - b.width), step = list.length > 1 ? span / (list.length - 1) : span / 2;
+        x = bounds.x + (list.length > 1 ? i * step : step);
+      } else {  // 窗口挡到地面了：左右两边站
+        const left = i % 2 === 0, k = Math.floor(i / 2);
+        x = left ? bounds.x - b.width * (0.8 + k * 0.7) : bounds.x + bounds.width - b.width * 0.2 + k * b.width * 0.7;
+      }
+      x = clamp(Math.round(x), minX, maxX);
+      if (Math.abs(b.y - floorY) > 4) await pet.moveTo(b.x, floorY, { style: 'fall' }).catch(() => {});
+      if (Math.abs(b.x - x) > 20) pet.moveTo(x, floorY, { style: styleOf(pet), speed: 220 }).catch(() => {});
+    }
+  }
+  function release(label) { for (const s of S.values()) if (s.gathered === label) s.gathered = null; }
+  api.on('window', ({ plugin, id, event, bounds }) => {
+    if (plugin !== 'multi-pet' || id !== 'room') return;
+    if (event === 'close') { roomWin.bounds = null; release('聊天室开着，在旁边听'); return; }
+    roomWin.bounds = bounds;
+    if (cfg.mode !== 'family') return;
+    clearTimeout(roomWin.t); roomWin.t = setTimeout(() => gatherAt(roomWin.bounds, '聊天室开着，在旁边听').catch(e => api.log('凑过去失败', e.message)), event === 'moved' ? 800 : 300);
+  });
+
   api.on('peer-talk', ({ state, pets }) => { for (const id of pets || []) state === 'start' ? talking.add(id) : talking.delete(id); });
 
   // 右键菜单
@@ -238,12 +273,17 @@ module.exports = function activate(api) {
   // ---------- 设置页 ----------
   api.addSettingsPage({ id: 'life', title: '生活方式', icon: 'walk', script: 'page.js' });
   api.handle('state', () => ({
-    cfg, levels: Object.keys(LEVELS), defaultBlacklist: BLACKLIST, available: api.desktop.available(),
+    cfg, modes: MODES, roomOpen: !!roomWin.bounds, levels: Object.keys(LEVELS), defaultBlacklist: BLACKLIST, available: api.desktop.available(),
     pets: api.pets.list().map(p => ({ id: p.id, name: p.name, isMain: p.isMain, perched: !!(S.get(p.id) || {}).perch, why: why(p) })),
     seen: [...seen.values()].sort((a, b) => b.t - a.t).map(s => s.process),
     observations, lastError, lastSkip, looksHour: looks.filter(t => Date.now() - t < 3600e3).length, watching, night: night(),
   }));
   api.handle('setConfig', patch => {
+    if (patch && 'mode' in patch) {
+      patch.mode = MODES[patch.mode] ? patch.mode : 'simple';
+      if (patch.mode === 'family' && roomWin.bounds) setTimeout(() => gatherAt(roomWin.bounds, '聊天室开着，在旁边听').catch(() => {}), 200);
+      if (patch.mode !== 'family') release('聊天室开着，在旁边听');
+    }
     for (const [k, v] of Object.entries(patch || {})) {
       if (k === 'watch') cfg.watch = { ...cfg.watch, ...v, model: { ...cfg.watch.model, ...(v.model || {}) } };
       else if (k === 'levels' || k === 'paused') { cfg[k] = { ...cfg[k], ...v }; for (const [id, x] of Object.entries(v)) if (x == null || x === false) delete cfg[k][id]; }
