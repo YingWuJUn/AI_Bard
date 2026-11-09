@@ -1,6 +1,6 @@
 {
   "name": "xiaoke-pet",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "吟游诗人小克 桌宠",
   "main": "src/main.js",
   "private": true,

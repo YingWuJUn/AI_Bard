@@ -68,6 +68,7 @@ module.exports = function activate(api) {
 | `api.refreshSettings()` | 让打开着的设置窗口刷新 |
 | `api.idleTime()` | 用户多少秒没碰键盘鼠标 |
 | `api.dataDir` | 这个插件可以用来存东西的文件夹 |
+| `api.charactersDir` | 用户自己的角色包文件夹，放进 `<id>/` 的角色包会出现在列表里（角色工坊就存在这里） |
 | `api.emit(event, data)` | 发事件给所有插件（插件之间打招呼） |
 | `api.desktop` | 读桌面（目前只有 Windows），见下面 |
 | `api.log(...)` | 打日志 |

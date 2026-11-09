@@ -252,7 +252,7 @@
 
       return [h('h1', {}, '角色与记忆'), h('p', { class: 'lead' }, (D.scope.isMain ? '' : `这是${D.scope.name}自己的记忆，和其他角色分开存放，所以就算用同一个角色包，她也是另一个人。`) + '换角色包、导出角色包，或者看看、改改她记住的事。记忆只存在这台电脑上，导出角色包时不会带上。'),
         h('div', { class: 'list' }, h('div', { class: 'item' }, field('角色包', [h('select', { 'aria-label': '角色包', onchange: e => set({ character: e.target.value }) }, D.characters.map(c => h('option', { value: c.id, selected: c.id === D.settings.character }, `${c.name}（${c.id}）`))),
-          btn('secondary', '导出角色包', openExport, 'export'), btn('quiet', '打开角色包文件夹', () => window.pet.openFolder('characters'), 'folder')], null, '角色包里有人设、初始性格、立绘、台词和记忆规则。自己做的包放进角色包文件夹就会出现在列表里。导出时不含任何记忆。'))),
+          btn('secondary', '做新角色', () => window.pet.plugin.call('character-maker', 'open').catch(() => alert('「角色工坊」插件没有加载，去「插件」页看看是不是停用了')), 'spark'), btn('secondary', '导出角色包', openExport, 'export'), btn('quiet', '打开角色包文件夹', () => window.pet.openFolder('characters'), 'folder')], null, '角色包里有人设、初始性格、立绘、台词和记忆规则。「做新角色」打开角色工坊：给一段性格初稿或人物小志（或一张参考图），AI 问几个问题、写好人设和台词、画好表情，存成新的角色包。自己做的包放进角色包文件夹也会出现在列表里。导出时不含任何记忆。'))),
         h('h2', {}, '重点记忆', info('最重要的事，每次聊天都会带上。她自己记的条目，审视时有 80% 以上把握才会改，改动在「成长」页能看到也能撤销；你写的条目她不会动。')), coreList,
         h('h2', {}, '压缩记忆', info('不太重要但可能用得上的事，压成一段。每次审视都会重写，不能手动改。')),
         h('div', { class: 'list' }, h('div', { class: 'item' }, h('div', { class: 'compressed' }, M.compressed || '还没有'), h('div', { class: 'help' }, `约 ${k(M.compressedTokens)} token，上限约 ${k(cfg.compressedSize)}`))),

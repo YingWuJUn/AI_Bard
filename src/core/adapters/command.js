@@ -48,6 +48,8 @@ const custom = {
     { key: 'args', label: '参数', default: '{prompt}', tip: ARGS_TIP + '\n例子：chat --model {model} --text {prompt}' },
     { key: 'promptVia', label: '提示词怎么传', type: 'select', options: [['arg', '放在参数里'], ['stdin', '从标准输入传']], default: 'arg',
       tip: '大多数工具是"放在参数里"。如果工具是从键盘输入读问题的（比如 echo 你好 | mytool），选"从标准输入传"。' },
+    { key: 'imageArgs', label: '画图参数（可选）', placeholder: '比如 draw.py --prompt {prompt} --out {out} --ref {ref}',
+      tip: '这个命令也能画图时才填。{prompt} 换成画面描述，{out} 换成要存的 PNG 路径，{ref} 换成参考图路径（没有参考图时连同前面的开关一起去掉）。命令把图存到 {out} 就算画好。' },
   ],
 };
 custom.chat = async function ({ system, messages, schema, model, options: o }) {
@@ -55,6 +57,20 @@ custom.chat = async function ({ system, messages, schema, model, options: o }) {
   const prompt = [system, ...messages.map(m => `${m.role === 'user' ? '用户' : '你'}：${m.content}`), schema ? `只输出一个符合这个 JSON Schema 的 JSON 对象：${JSON.stringify(schema)}` : ''].join('\n\n');
   const { out } = await run(o.command, buildArgs(o.args, prompt, model, o.promptVia), { input: o.promptVia === 'stdin' ? prompt : null, timeout: 180000 });
   return out.trim();
+};
+// 自定义命令画图：填了「画图参数」才能用
+custom.kinds = ['llm', 'image'];
+custom.generateImage = async function ({ prompt, refImages = [], outPath, options: o }) {
+  if (!o.command) throw new Error('自定义命令还没填命令');
+  if (!String(o.imageArgs || '').trim()) throw new Error('这个自定义命令没填「画图参数」，不能画图');
+  const out = [];
+  for (const t of splitArgs(o.imageArgs)) {
+    if (t.includes('{ref}')) { if (!refImages.length) { if (out.length && out.at(-1).startsWith('-')) out.pop(); continue; } out.push(t.replace('{ref}', refImages[0])); continue; }
+    out.push(t.replace('{prompt}', prompt).replace('{out}', outPath));
+  }
+  await run(o.command, out, { timeout: 400000 });
+  if (!require('fs').existsSync(outPath)) throw new Error('命令跑完了，但没有生成图片文件');
+  return outPath;
 };
 custom.group = '其他';
 custom.available = o => !!(o.command && which(o.command));

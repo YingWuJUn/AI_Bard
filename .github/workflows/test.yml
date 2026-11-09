@@ -45,6 +45,9 @@ jobs:
       - name: 工作室（假调度者跑完一轮）
         if: always()
         run: node scripts/e2e-studio.js "$GITHUB_WORKSPACE/e2e-out/studio"
+      - name: 角色工坊（假模型问答、假绘图画整套、存成角色包）
+        if: always()
+        run: node scripts/e2e-maker.js "$GITHUB_WORKSPACE/e2e-out/maker"
       - name: 用量统计（API 预估价）
         if: always()
         run: node scripts/e2e-usage.js "$GITHUB_WORKSPACE/e2e-out/usage"

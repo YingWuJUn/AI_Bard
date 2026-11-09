@@ -140,6 +140,8 @@ function makePluginApi(p, mgr) {
       },
     },
     dataDir: path.join(ctx.UD(), 'plugin-data', p.id),
+    // 用户自己的角色包放在这里（characters/<id>/），放进来就会出现在角色包列表里
+    charactersDir: path.join(ctx.UD(), 'characters'),
     // 要跟着局域网同步的数据放这里（在记忆文件夹里）
     syncDir: name => path.join(ctx.UD(), 'memory', '_' + String(name).replace(/[^\w-]/g, '')),
     // 插件自己的窗口：page 是插件目录里的 html。返回 { send, bounds, focus, close, isOpen }

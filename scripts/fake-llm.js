@@ -20,6 +20,20 @@ process.stdin.on('end', () => {
     console.log(JSON.stringify({ summary: '在右键菜单里加一项打招呼', does: ['右键菜单加「打个招呼」'], uses: ['pets'], undeclared: [], suspicious: [], risk: 'low', reason: '只用了声明的能力，没有可疑写法' }));
     return;
   }
+  // 角色工坊：先问两个问题，再写角色；重写时在原文后面标一句
+  if (s.includes('角色工坊')) {
+    const L = k => [`${k}一`, `${k}二`, `${k}三`];
+    const lines = { click: L('点我'), idle: L('发呆'), drag: L('拎我'), drop: L('放下'), wake: L('醒了'), sleep: L('睡了'), thinking: L('想想'), error: L('坏了'), sit: L('起来走走'), pat: L('摸头'), poke: L('别戳'), greet: { morning: ['早'], noon: ['午安'], evening: ['晚上好'], night: ['快睡'] }, hourly: '{h} 点啦' };
+    if (s.includes('一次只问一个问题')) {
+      const asked = (s.match(/\n\d+\. 问：/g) || []).length;
+      console.log(JSON.stringify(asked < 2 ? { done: false, question: asked ? '她平时说话是什么样的？' : '她叫什么名字？', options: asked ? ['慢吞吞', '很毒舌'] : ['阿梨', '小雨'] } : { done: true, question: '', options: [] }));
+    } else if (s.includes('写一个桌宠角色包的文字部分')) {
+      const name = (s.match(/答：(阿梨|小雨)/) || [])[1] || '无名';
+      console.log(JSON.stringify({ id: 'Ali Cat!', name, description: `${name}是住在旧书店里的猫娘`, identity: `# ${name}的人设（先天设定，永远不变）\n- 住在旧书店`, personality: `# ${name}的初始性格\n- 慢吞吞`, memoryRules: `# ${name}的记忆规则\n- 记重要的事`, style: 'soft anime chibi illustration, a cat girl with pear-colored hair', lines }));
+    } else if (s.includes('"lines"')) console.log(JSON.stringify({ lines: { ...lines, click: ['重写过的点我'] } }));
+    else console.log(JSON.stringify({ text: '# 重写过的\n按要求改好了' }));
+    return;
+  }
   // 其他调用：按 required 字段随便填
   const m = s.match(/JSON Schema[^{]*(\{[\s\S]*\})\s*$/);
   let schema = {}; try { schema = JSON.parse(m[1]); } catch {}
