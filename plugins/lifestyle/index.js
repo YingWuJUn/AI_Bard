@@ -161,7 +161,7 @@ module.exports = function activate(api) {
   api.on('dragged', ({ pet }) => { const s = st(pet); s.lastDrag = Date.now(); s.perch = null; markPerch(pet, false); });
   // ---------- 模式：家庭组时聊天室开着就凑到窗口旁边 ----------
   const roomWin = { bounds: null };
-  async function gatherAt(bounds, label) {
+  async function gatherAt(bounds, label, { sides = false } = {}) {
     const list = api.pets.list().filter(p => p.alive && p.visible && !cfg.paused[p.id]);
     if (!list.length || !bounds) return;
     const wa = api.desktop.workAreaAt(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
@@ -170,10 +170,10 @@ module.exports = function activate(api) {
       const s = st(pet.id); s.perch = null; markPerch(pet.id, false); s.gathered = label;
       const floorY = wa.y + wa.height - b.height, minX = wa.x, maxX = wa.x + wa.width - b.width;
       let x;
-      if (bounds.y + bounds.height <= floorY + 20) {  // 窗口下面有地方：在窗口下面排开
+      if (!sides && bounds.y + bounds.height <= floorY + 20) {  // 窗口下面有地方：在窗口下面排开
         const span = Math.max(0, bounds.width - b.width), step = list.length > 1 ? span / (list.length - 1) : span / 2;
         x = bounds.x + (list.length > 1 ? i * step : step);
-      } else {  // 窗口挡到地面了：左右两边站
+      } else {  // 聊天室、或者窗口挡到地面了：左右两边站
         const left = i % 2 === 0, k = Math.floor(i / 2);
         x = left ? bounds.x - b.width * (0.8 + k * 0.7) : bounds.x + bounds.width - b.width * 0.2 + k * b.width * 0.7;
       }
@@ -193,7 +193,7 @@ module.exports = function activate(api) {
     if (event === 'close') { w.bounds = null; release(place.label); return; }
     w.bounds = bounds;
     if (cfg.mode !== mode) return;
-    clearTimeout(w.t); w.t = setTimeout(() => gatherAt(w.bounds, place.label).catch(e => api.log('凑过去失败', e.message)), event === 'moved' ? 800 : 300);
+    clearTimeout(w.t); w.t = setTimeout(() => gatherAt(w.bounds, place.label, { sides: mode === 'family' }).catch(e => api.log('凑过去失败', e.message)), event === 'moved' ? 800 : 300);
   });
 
   api.on('peer-talk', ({ state, pets }) => { for (const id of pets || []) state === 'start' ? talking.add(id) : talking.delete(id); });

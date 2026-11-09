@@ -8,6 +8,7 @@ const SOURCES = {
   openai: { name: 'aipricing.guru 汇总的 OpenAI 标准价', checked: '2026-11-08' },
   google: { name: 'morphllm.com 汇总的 Gemini API 价（对照 ai.google.dev）', checked: '2026-10-25' },
   deepseek: { name: 'benchlm.ai 汇总的 DeepSeek 价（高峰时段价）', checked: '2026-10-29' },
+  typesafe: { name: 'OpenRouter 上 TypeSafe: Jev 1.13 的报价（只收输入，输出免费）', checked: '2026-11-09' },
 };
 // [输入, 输出]，或者 [[生效日期, 输入, 输出], …]（按日期从早到晚）
 const BUILTIN = {
@@ -27,8 +28,10 @@ const BUILTIN = {
   'gemini-2.5-pro': [1.25, 10], 'gemini-2.5-flash-lite': [0.1, 0.4], 'gemini-2.5-flash': [0.3, 2.5],
   // DeepSeek
   'deepseek-v4-pro': [1.32, 3.96], 'deepseek-flash': [0.3, 1.2], 'deepseek-v4.1-flash': [0.3, 1.2], 'deepseek-v4-flash': [0.3, 1.2],
+  // TypeSafe JEV（判断模型）：jev-latest、jev-preview 等按最长前缀落到 jev
+  'jev-1.13': [0.042, 0], 'jev': [0.042, 0],
 };
-const sourceOf = k => k.startsWith('claude') ? 'anthropic' : k.startsWith('gpt') ? 'openai' : k.startsWith('gemini') ? 'google' : k.startsWith('deepseek') ? 'deepseek' : null;
+const sourceOf = k => k.startsWith('claude') ? 'anthropic' : k.startsWith('gpt') ? 'openai' : k.startsWith('gemini') ? 'google' : k.startsWith('deepseek') ? 'deepseek' : k.startsWith('jev') ? 'typesafe' : null;
 
 // 统一模型名：去掉 "openai/"、"anthropic." 这样的前缀，"[1m]" 后缀，大小写
 const norm = model => String(model || '').trim().toLowerCase().replace(/^.*\//, '').replace(/^(anthropic|google|openai|deepseek)\./, '').replace(/\[.*\]$/, '');

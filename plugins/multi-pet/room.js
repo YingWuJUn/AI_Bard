@@ -33,12 +33,18 @@ module.exports = function makeRoom(api) {
     let sceneUrl = null; try { if (cfg.scene && fs.existsSync(cfg.scene)) sceneUrl = require('url').pathToFileURL(cfg.scene).href; } catch {}
     return {
       cfg, sceneUrl, paused, busy, lastError, drawing,
-      pets: live.map(p => ({ id: p.id, name: p.name, avatar: p.avatar(), isMain: p.isMain })),
+      pets: live.map((p, i) => ({ id: p.id, name: p.name, avatar: p.avatar(), isMain: p.isMain, side: sideOf(p, i) })),
       topic: t && { ...t, messages: t.messages.map(m => ({ ...m, avatar: m.who === 'user' ? null : (live.find(p => p.id === m.who) || { avatar: () => null }).avatar() })) },
       archive: list(),
     };
   }
   const push = () => win().send('room', view());
+  // 她站在聊天室的哪一边：在窗口中线左边就是左，右边就是右；窗口没开时按顺序左右交替
+  function sideOf(p, i) {
+    const rb = win().bounds(), b = p.bounds();
+    if (rb && b) return b.x + b.width / 2 < rb.x + rb.width / 2 ? 'left' : 'right';
+    return i % 2 ? 'right' : 'left';
+  }
   function list() {
     try {
       return fs.readdirSync(dir).filter(f => f.endsWith('.json')).map(f => { try { const t = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); return { id: t.id, title: t.title || '（还没定题）', started: t.started, n: t.messages.length, ended: t.ended }; } catch { return null; } })
@@ -130,7 +136,7 @@ module.exports = function makeRoom(api) {
 
   return {
     view, newTopic, userSay,
-    open: () => { api.openWindow({ id: 'room', page: 'room.html', title: '聊天室', width: 760, height: 680 }); setTimeout(push, 300); },
+    open: () => { api.openWindow({ id: 'room', page: 'room.html', title: '聊天室', width: 1000, height: 1000, minWidth: 520, minHeight: 520 }); setTimeout(push, 300); },
     pause: on => { paused = !!on; if (!paused) schedule(300); push(); return view(); },
     end: () => { if (topic && !topic.ended) { endAsked = true; paused = false; schedule(200); } push(); return view(); },
     load: id => { try { return view(JSON.parse(fs.readFileSync(path.join(dir, String(id).replace(/[^\w]/g, '') + '.json'), 'utf8'))).topic; } catch { return null; } },
@@ -150,7 +156,7 @@ module.exports = function makeRoom(api) {
       drawing = true; push();
       try {
         const out = path.join(api.dataDir, `scene-${Date.now()}.png`);
-        const r = await m.models.image({ prompt: '一张横版场景插画，用作群聊窗口的背景：温馨的 Q 版水彩风客厅，有沙发、茶几、窗外的天空和植物，暖色调，柔和光线，画面里没有人物、没有文字，中间留出空白区域。宽高比 16:9。', outPath: out });
+        const r = await m.models.image({ prompt: '一张正方形场景插画，铺满整个聊天窗口当背景：温馨的 Q 版水彩风客厅，有沙发、茶几、窗外的天空和植物，暖色调，柔和光线，颜色偏淡，画面里没有人物、没有文字，中间大片留白方便放对话。宽高比 1:1。', outPath: out });
         const file = typeof r === 'string' && fs.existsSync(r) ? r : fs.existsSync(out) ? out : (r && r.path) || null;
         if (!file) return { ok: false, text: '没画出来' };
         cfg.scene = file; saveCfg(); return { ok: true };
