@@ -30,6 +30,9 @@ jobs:
         run: '"$(node -p "require(''electron'')")" scripts/ci-desktop-window.js'
       - name: 两个桌宠互相同步
         run: node scripts/e2e-sync.js "$GITHUB_WORKSPACE/e2e-out"
+      - name: 本体基本通路（设置、连接、窗口、记忆）
+        if: always()
+        run: node scripts/e2e-core.js "$GITHUB_WORKSPACE/e2e-out/core"
       - name: 聊天室（假模型跑完一个话题）
         if: always()
         run: node scripts/e2e-room.js "$GITHUB_WORKSPACE/e2e-out/room"

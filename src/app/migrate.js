@@ -1,0 +1,22 @@
+// 旧版设置升级：以前模型直接写的是类型 id（比如 codex-cli、jev），自动转成连接。
+const adapters = require('../core/adapters');
+const { getEnv } = require('../core/env');
+
+function migrateSettings(settings) {
+  const provs = [...(settings.get('providers') || [])], patch = {};
+  for (const [role, cfg] of Object.entries(settings.get('models'))) {
+    if (!cfg.adapter || provs.some(p => p.id === cfg.adapter)) continue;
+    const a = adapters.get(cfg.adapter);
+    if (!a) { patch[`models.${role}`] = { adapter: '', model: '' }; continue; }
+    let p = provs.find(x => x.type === a.id);
+    if (!p) {
+      const options = adapters.defaults(a);
+      if (a.id === 'jev' && !getEnv(options.apiKeyEnv)) options.mode = 'cli';  // 以前用的是命令行登录
+      p = { id: a.id + '-' + Math.random().toString(36).slice(2, 6), type: a.id, name: a.name, options }; provs.push(p);
+    }
+    patch[`models.${role}.adapter`] = p.id;
+  }
+  if (Object.keys(patch).length) settings.apply({ providers: provs, ...patch }, { record: false });
+}
+
+module.exports = { migrateSettings };
