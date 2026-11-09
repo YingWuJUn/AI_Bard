@@ -82,6 +82,17 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ per
   await pet.evaluate(() => window.pet.openSettings('lifestyle:life')); await sleep(2500);
   const sw = app.windows().find(w => w.url().includes('settings.html'));
   await sw.setViewportSize({ width: 900, height: 760 }); await sw.screenshot({ path: OUT + '/life-mode.png' });
+  // AI大家族里的其他 AI 也有「她的图片」（决策 91）：从大家族页的按钮打开大肥鱼自己的设置
+  await pet.evaluate(() => window.pet.plugin.call('multi-pet', 'openSettings', { id: 'p1', page: 'look' })); await sleep(2500);
+  const fw = app.windows().find(w => w.url().includes('settings.html') && w !== sw);
+  if (!fw) check('大肥鱼的设置窗打开了', false); else {
+    await fw.waitForSelector('#lookGallery figure', { timeout: 8000 }).catch(() => {});
+    const info = await fw.evaluate(() => ({ nav: [...document.querySelectorAll('nav *, aside *')].some(e => e.textContent.trim() === '她的图片'), cards: document.querySelectorAll('#lookGallery figure').length, h1: (document.querySelector('h1') || {}).textContent }));
+    check('大肥鱼的设置里有「她的图片」页，并直接打开', info.nav && info.h1 === '她的图片');
+    const g = await fw.evaluate(() => window.pet.settings.get());
+    check('列出的是大肥鱼自己角色包的表情', info.cards > 0 && info.cards === g.moodGallery.length && g.scope.petId === 'p1');
+    await fw.screenshot({ path: OUT + '/look-dafeiyu.png' });
+  }
   await app.close();
   console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);
 })().catch(e => { console.error('FAIL', e); process.exit(1); });

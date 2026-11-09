@@ -10,7 +10,7 @@
     ['judge', '判断模型', '只做是非题和选择题：现在适不适合主动说话、现有表情对不对得上情绪、台词审核。JEV 只返回概率，最省。不选的话用语言模型代替。', ['judge', 'llm']],
     ['image', '绘图模型', '现有表情都对不上时，参考角色立绘画一张新差分；手动生成也用它。', ['image']],
   ];
-  const EXTRA_PAGES = ['models', 'char', 'growth', 'desk'];  // AI大家族的其他角色只有这几页，其余和主角色共用
+  const EXTRA_PAGES = ['models', 'char', 'look', 'growth', 'desk'];  // AI大家族的其他角色只有这几页，其余和主角色共用
   let PAGES = ALL_PAGES, page = 'models', D = null;
   const FOLLOW = '__follow__';
   // 插件加的设置页：插件脚本里调用 window.registerSettingsPage(id, render)
@@ -216,7 +216,7 @@
       const states = h('div', { class: 'states-grid' }, Object.entries(STATE).map(([k, n]) => h('label', { class: 'k' }, n, h('select', { 'aria-label': `${n}时用哪张`, onchange: e => run('', () => S.mood.state(k, e.target.value)) },
         names.map(x => h('option', { value: x, selected: D.moodStates[k] === x ? true : null }, x)), D.moodStates[k] && !names.includes(D.moodStates[k]) ? h('option', { value: '', selected: true }, '（没有这张，用待机的）') : null))));
       const newName = h('input', { placeholder: '新表情的名字，比如：吃西瓜', 'aria-label': '新表情的名字', style: 'flex:1' });
-      return [h('h1', {}, '她的图片'), h('p', { class: 'lead' }, `${D.current.name}现在用的所有表情。可以随时换成你自己的图，或者让绘图模型重画（透明背景）。改过的图存在她自己的文件夹里，角色包本身不动，点「恢复原图」就回去了。`),
+      return [h('h1', {}, '她的图片'), h('p', { class: 'lead' }, `${D.current.name}现在用的所有表情。可以随时换成你自己的图，或者让绘图模型重画（透明背景）。改过的图存在她自己的文件夹里，角色包本身不动，点「恢复原图」就回去了。` + (D.sharedPack && D.sharedPack.length ? `（${D.sharedPack.join('、')}也用这个角色包，这里改了她们也会跟着变。）` : '')),
         msg,
         h('div', { class: 'list' }, h('div', { class: 'gallery', id: 'lookGallery' }, cards)),
         h('h2', {}, '加一张'),

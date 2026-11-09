@@ -19,6 +19,7 @@ window.registerSettingsPage('multi-pet:pets', async ({ h, btn, field, info, call
     h('input', { value: p.name, 'aria-label': '名字', style: 'width:140px', onchange: async e => { if (e.target.value.trim()) await call('rename', { id: p.id, name: e.target.value.trim() }); redraw(); } }),
     packSel(p.character, async e => { await call('setCharacter', { id: p.id, character: e.target.value }); redraw(); }, `${p.name}的角色包`),
     btn('secondary', '模型和记忆…', () => call('openSettings', { id: p.id }), 'gear', { 'data-tip': '打开她自己的设置：单独选模型、看她的记忆和成长' }),
+    btn('quiet', '她的图片', () => call('openSettings', { id: p.id, page: 'look' }), 'brush', { 'data-tip': '看她所有的表情，换图、重画、改每个状态用哪张' }),
     btn('quiet danger', '', () => askRemove(p), 'trash', { 'aria-label': `删除${p.name}`, 'data-tip': '删除这个角色' }))));
 
   const name = h('input', { placeholder: '给她起个名字', 'aria-label': '新角色的名字', style: 'width:140px' });
