@@ -47,6 +47,7 @@ function setupSync() {
     ctx.refreshAllSettings();
   });
   sync.on('status', ctx.refreshAllSettings);
+  sync.on('host-changed', () => ctx.refreshAllSettings());
   sync.on('paired', ({ name }) => ctx.main() && ctx.main().say(`和「${name}」上的我连上了，以后会自动同步记忆`, undefined, 6000));
   sync.start();
   plugins.pages.push({ plugin: 'core-sync', id: 'core-sync:main', title: '同步', icon: 'sync', url: pathToFileURL(path.join(ctx.SRC, 'renderer', 'sync-page.js')).href });
@@ -59,6 +60,7 @@ function setupSync() {
     pair: wrap(async ({ host, port, code, prefer }) => sync.pair(String(host || '').trim(), Number(port) || undefined, code, prefer)),
     unpair: wrap(({ id }) => { sync.unpair(id); return sync.status(); }),
     syncNow: wrap(({ id }) => sync.syncNow(id)),
+    handover: wrap(({ id }) => sync.handover(id)),
   };
 }
 

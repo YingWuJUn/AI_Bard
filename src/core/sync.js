@@ -4,9 +4,12 @@
 // 同步什么：<用户数据>/memory、characters、learned 三个目录，加上设置和档案（去掉位置这类只属于这台电脑的项）。
 // 不同步：连接里的 key（本来就不存，只存变量名）、插件数据、外部插件的信任列表、窗口位置。
 //
-// 怎么合并：配对的两台电脑里 id 小的那台负责发起同步，记着上次同步完每个文件的样子（base）。
+// 几台电脑：星形结构（决策 #79）。一台是主机，其他电脑只和主机同步、互相不直接同步。发出配对码的那台当主机，
+//   只有主机能配对新电脑；主机可以把位置交给另一台（先和所有电脑同步一遍，再把连接转过去）。
+// 怎么合并：每台跟着主机的电脑负责发起和主机的同步，记着上次同步完每个文件的样子（base）。
 //   只有一边改了 → 用改了的那边；两边都改了 → 日记这类一行一条的 .jsonl 文件按行三方合并（两边新加的都留，
-//   任一边删掉的都删）；其他文件用后改的那份。id 大的那台有改动时会"敲一下"对方，让对方马上同步。
+//   任一边删掉的都删）；其他文件用后改的那份。主机有改动时会"敲一下"其他电脑，让它们马上来同步；
+//   一台电脑传上来新东西后，主机马上敲其他电脑。
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -75,6 +78,15 @@ class Sync extends EventEmitter {
   }
   save() { try { fs.writeFileSync(this.file, JSON.stringify(this.cfg, null, 1)); } catch (e) { console.error('[sync]', e.message); } }
   peer(id) { return this.cfg.peers.find(p => p.id === id); }
+  // 这台在星形结构里的位置：host 主机 / member 跟着主机 / null 还没配对。
+  // 旧版配对的（没记角色）：两两之间 id 小的那台当主机，和以前"id 小的发起"保持一致
+  role() {
+    if (this.cfg.role && this.cfg.peers.length) return this.cfg.role;
+    if (!this.cfg.peers.length) return null;
+    return this.cfg.peers.every(p => this.cfg.id < p.id) ? 'host' : 'member';
+  }
+  hostPeer() { return this.role() === 'member' ? this.cfg.peers[0] : null; }
+  initiates(p) { return this.role() === 'member' || (!this.cfg.role && this.cfg.id < p.id); }
 
   // ---------- 开关 ----------
   setEnabled(on) { this.cfg.enabled = !!on; this.save(); on ? this.start() : this.stop(); }
@@ -135,6 +147,7 @@ class Sync extends EventEmitter {
   // ---------- 配对 ----------
   // 被配对的一方：生成 6 位码，5 分钟有效，最多试错 5 次
   newCode() {
+    if (this.role() === 'member') throw new Error(`这台跟着「${this.hostPeer().name}」同步，新电脑要在主机上配对`);
     this.code = { code: String(crypto.randomInt(0, 1e6)).padStart(6, '0'), until: now() + 5 * 60e3, tries: 0 };
     return { code: this.code.code, until: this.code.until };
   }
@@ -143,12 +156,15 @@ class Sync extends EventEmitter {
   async pair(host, port, code, prefer = 'them') {
     code = String(code || '').replace(/\D/g, '');
     if (code.length !== 6) throw new Error('配对码是 6 位数字');
+    if (this.role() === 'member') throw new Error(`这台已经跟着「${this.hostPeer().name}」同步了，要换主机先取消配对`);
+    if (this.role() === 'host') throw new Error('这台是主机，已经连着别的电脑。要加入别的主机，先把这里的配对都取消（或者把主机交给别的电脑）');
     const secret = crypto.randomBytes(32).toString('base64'), salt = crypto.randomBytes(16).toString('base64');
     const key = codeKey(code, salt);
     const res = await this.raw(host, port || PORT, '/pair', { from: this.cfg.id, salt, box: seal(key, { secret, id: this.cfg.id, name: this.cfg.name, port: this.port || PORT, prefer, ts: now() }) });
     if (res.error) throw new Error(res.error);
     let r; try { r = unseal(key, res.box); } catch { throw new Error('对方的回复解不开，配对码可能不对'); }
     this.addPeer({ id: r.id, name: r.name, host, port: port || PORT, secret, winner: prefer === 'me' ? this.cfg.id : r.id });
+    this.cfg.role = 'member'; this.save(); this.emit('status');
     this.tick();
     return { id: r.id, name: r.name };
   }
@@ -157,7 +173,29 @@ class Sync extends EventEmitter {
     this.cfg.peers.push({ ...p, paired: now(), lastSync: null });
     delete this.cfg.base[p.id]; this.save(); this.emit('status');
   }
-  unpair(id) { this.cfg.peers = this.cfg.peers.filter(p => p.id !== id); delete this.cfg.base[id]; this.save(); this.emit('status'); }
+  unpair(id) { this.cfg.peers = this.cfg.peers.filter(p => p.id !== id); delete this.cfg.base[id]; if (!this.cfg.peers.length) delete this.cfg.role; this.save(); this.emit('status'); }
+
+  // 把主机交给另一台（决策 #79）：所有电脑都要在线。先和每台同步一遍，再让新主机接手其他电脑的连接，
+  // 告诉其他电脑换主机，最后这台变成跟着新主机的电脑。
+  async handover(toId) {
+    if (this.role() !== 'host') throw new Error('只有主机能把主机交给别的电脑');
+    const to = this.peer(toId); if (!to) throw new Error('找不到这台电脑');
+    // 先和每台都同步一遍；有一台连不上就整个不换（什么都还没改）
+    for (const p of this.cfg.peers) {
+      while (this.busy.has(p.id)) await new Promise(r => setTimeout(r, 200));
+      try { await this.syncWith(p); } catch (e) { throw new Error(`「${p.name}」连不上（${e.message}）。换主机时所有电脑都要开着同步`); }
+    }
+    const others = this.cfg.peers.filter(p => p.id !== toId);
+    await this.call(to, '/become-host', { members: others.map(({ id, name, host, port, secret }) => ({ id, name, host, port, secret })) });
+    const failed = [];
+    for (const p of others) {
+      try { await this.call(p, '/new-host', { id: to.id, name: to.name, host: to.host, port: to.port }); }
+      catch (e) { failed.push(p.name); }
+    }
+    this.cfg.peers = [to]; for (const p of others) delete this.cfg.base[p.id];
+    this.cfg.role = 'member'; this.save(); this.emit('status');
+    return { ok: true, failed };
+  }
 
   // ---------- 网络 ----------
   raw(host, port, route, body, timeout = 20000) {
@@ -210,6 +248,7 @@ class Sync extends EventEmitter {
   }
   onPair(msg, host) {
     const c = this.code;
+    if (this.role() === 'member') return { error: '这台不是主机。请在主机上生成配对码' };
     if (!c || now() > c.until) return { error: '对方现在没在等配对。在那台电脑的「同步」页点「让别的电脑来配对」' };
     if (c.tries >= 5) { this.code = null; return { error: '配对码试错太多次，请重新生成' }; }
     let r; const key = codeKey(c.code, msg.salt || '');
@@ -217,6 +256,7 @@ class Sync extends EventEmitter {
     if (!r || typeof r !== 'object' || !r.secret || !r.id || r.id === this.cfg.id) return { error: '配对信息不完整' };
     this.code = null;
     this.addPeer({ id: r.id, name: String(r.name || '').slice(0, 40), host, port: r.port || PORT, secret: r.secret, winner: r.prefer === 'me' ? r.id : this.cfg.id });
+    this.cfg.role = 'host'; this.save(); this.emit('status');
     this.emit('paired', { id: r.id, name: r.name });
     return { box: seal(key, { id: this.cfg.id, name: this.cfg.name }) };
   }
@@ -238,9 +278,33 @@ class Sync extends EventEmitter {
       peer.lastSync = now(); this.save();
       if (changed.length) this.emit('changed', changed);
       this.emit('status');
+      // 主机收到新东西：马上敲其他电脑来拿
+      if (changed.length && this.role() === 'host') setTimeout(() => { for (const q of this.cfg.peers) if (q.id !== peer.id && this.reachable(q)) this.kickIfChanged(q).catch(() => {}); }, 300);
       return { ok: true, n: changed.length, done };
     }
     if (route === '/kick') { setTimeout(() => this.syncWith(peer).catch(() => {}), 500); return { ok: true }; }
+    // 旧主机把位置交给这台：接手其他电脑的连接（用它们和旧主机之间的密钥），旧主机变成跟着这台
+    if (route === '/become-host') {
+      if (this.role() !== 'member' || this.hostPeer().id !== peer.id) throw new Error('只有现在的主机能把主机交过来');
+      for (const m of Array.isArray(body.members) ? body.members : []) {
+        if (!m || typeof m.id !== 'string' || typeof m.secret !== 'string' || m.id === this.cfg.id) continue;
+        this.cfg.peers = this.cfg.peers.filter(x => x.id !== m.id);
+        this.cfg.peers.push({ id: m.id, name: String(m.name || '').slice(0, 40), host: m.host, port: m.port, secret: m.secret, paired: now(), lastSync: null });
+        delete this.cfg.base[m.id];
+      }
+      this.cfg.role = 'host'; this.save(); this.emit('status'); this.emit('host-changed', { host: this.cfg.id });
+      return { ok: true };
+    }
+    // 主机换了：以后跟着新主机（密钥沿用这台和旧主机之间的那把，新主机已经从旧主机那里拿到了）
+    if (route === '/new-host') {
+      if (this.role() !== 'member' || this.hostPeer().id !== peer.id) throw new Error('只有现在的主机能通知换主机');
+      if (typeof body.id !== 'string' || body.id === this.cfg.id) throw new Error('新主机信息不对');
+      const old = this.hostPeer();
+      this.cfg.peers = [{ id: body.id, name: String(body.name || '').slice(0, 40), host: body.host, port: body.port, secret: old.secret, paired: now(), lastSync: null }];
+      this.cfg.base = {}; this.cfg.role = 'member'; this.save(); this.emit('status'); this.emit('host-changed', { host: body.id });
+      setTimeout(() => this.tick(), 1000);
+      return { ok: true };
+    }
     throw new Error('不认识的请求 ' + route);
   }
 
@@ -314,7 +378,7 @@ class Sync extends EventEmitter {
     if (!this.cfg.enabled) return;
     for (const p of this.cfg.peers) {
       if (!this.reachable(p)) continue;
-      if (this.cfg.id < p.id) this.syncWith(p).catch(() => {});
+      if (this.initiates(p)) this.syncWith(p).catch(() => {});
       else this.kickIfChanged(p).catch(() => {});
     }
   }
@@ -329,7 +393,7 @@ class Sync extends EventEmitter {
     const list = id ? [this.peer(id)].filter(Boolean) : this.cfg.peers;
     const out = [];
     for (const p of list) {
-      try { if (this.cfg.id < p.id) out.push({ name: p.name, ...(await this.syncWith(p)) }); else { await this.call(p, '/kick', {}); out.push({ name: p.name, kicked: true }); } }
+      try { if (this.initiates(p)) out.push({ name: p.name, ...(await this.syncWith(p)) }); else { await this.call(p, '/kick', {}); out.push({ name: p.name, kicked: true }); } }
       catch (e) { out.push({ name: p.name, error: e.message }); }
     }
     return out;
@@ -413,9 +477,10 @@ class Sync extends EventEmitter {
   status() {
     return {
       enabled: this.cfg.enabled, id: this.cfg.id, name: this.cfg.name, port: this.port || null,
+      role: this.role(), host: this.hostPeer() ? this.hostPeer().name : null,
       addresses: Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address),
       code: this.code && now() < this.code.until ? { code: this.code.code, until: this.code.until } : null,
-      peers: this.cfg.peers.map(p => ({ id: p.id, name: p.name, host: p.host, lastSync: p.lastSync, lastError: p.lastError || null, tooBig: p.tooBig || [], old: !!p.old, online: this.seen.has(p.id) && now() - this.seen.get(p.id).t < 90e3, initiator: this.cfg.id < p.id })),
+      peers: this.cfg.peers.map(p => ({ id: p.id, name: p.name, host: p.host, lastSync: p.lastSync, lastError: p.lastError || null, tooBig: p.tooBig || [], old: !!p.old, online: this.seen.has(p.id) && now() - this.seen.get(p.id).t < 90e3, initiator: this.initiates(p) })),
       seen: [...this.seen.values()].filter(s => now() - s.t < 90e3 && !this.peer(s.id)).map(({ id, name, host, port }) => ({ id, name, host, port })),
       lastError: this.lastError || null,
     };
