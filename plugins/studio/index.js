@@ -11,9 +11,13 @@ const DEFAULTS = {
   team: {},                 // 桌宠 id → { role: '程序员', worker: 'text' | 'claude' | 'codex' | 'agy' | 'dsh', model: '' }
   currency: 'CNY', persona: false,
   overrides: {},            // harness id → { command, model, args: { plan, edit, auto, cloud } }
-  projects: [],             // { id, name, type: 'local' | 'github', path, repo, permission: 'plan' | 'edit' | 'auto', cloud }
+  projects: [],             // { id, name, type: 'local' | 'github', path, repo, permission: 'plan' | 'edit' | 'auto', cloud, budget }
+                            // budget: { amount, currency, period: 'month' | 'total', notify: ['pet', 'system', 'pause'] }，amount 为 0 表示不预警
   active: null,
 };
+const NOTIFY = { pet: '她在桌面上说一声', system: '系统通知', pause: '暂停工作，等你点继续' };
+const PERIOD = { month: '每个月', total: '累计' };
+const month = (t = Date.now()) => new Date(t).toISOString().slice(0, 7);
 const PERM = { plan: '只出方案（只读）', edit: '可以改文件（运行命令要先问你）', auto: '全自动（什么都不问）' };
 const now = () => Date.now();
 const firstJson = s => { const a = s.indexOf('{'), b = s.lastIndexOf('}'); if (a < 0 || b <= a) return null; try { return JSON.parse(s.slice(a, b + 1)); } catch { return null; } };
@@ -26,6 +30,10 @@ module.exports = function activate(api) {
   try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch {}
   const save = () => fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
   const fx = makeFx(api.dataDir); fx.refresh();
+  // 每个项目花了多少（美元）：{ 项目 id: { total, months: { '2026-11': x }, alerted: { 'month:2026-11': true } } }
+  const spendFile = path.join(api.dataDir, 'spend.json');
+  let spend = {}; try { spend = JSON.parse(fs.readFileSync(spendFile, 'utf8')); } catch {}
+  const saveSpend = () => fs.writeFileSync(spendFile, JSON.stringify(spend, null, 1));
 
   let R = null, abort = null, calling = null;   // 当前这一轮工作
   const win = () => api.window('main');
@@ -43,7 +51,29 @@ module.exports = function activate(api) {
       if (c == null) o.partial = true; else o.usd = (o.usd || 0) + c;
       if (usage.estimated) o.estimated = true;
     }
+    if (c) { const s = spend[R.projectId] = spend[R.projectId] || { total: 0, months: {}, alerted: {} }; s.total += c; s.months[month()] = (s.months[month()] || 0) + c; saveSpend(); checkBudget(); }
   };
+
+  // ---------- 额度预警 ----------
+  const budgetOf = p => { const b = (p && p.budget) || {}; return { amount: +b.amount > 0 ? +b.amount : 0, currency: fx.CURRENCIES.includes(b.currency) ? b.currency : cfg.currency, period: PERIOD[b.period] ? b.period : 'month', notify: Array.isArray(b.notify) ? b.notify.filter(k => NOTIFY[k]) : ['pet', 'system'] }; };
+  const spentUsd = (id, period) => { const s = spend[id]; return !s ? 0 : period === 'total' ? s.total : (s.months[month()] || 0); };
+  const toCur = (usd, cur) => usd * (fx.rates()[cur] || 1);
+  function budgetInfo(p) {
+    const b = budgetOf(p), used = spentUsd(p.id, b.period);
+    return { ...b, used: toCur(used, b.currency), usedText: fx.format(used, b.currency), over: !!b.amount && toCur(used, b.currency) >= b.amount, amountText: b.amount ? fx.format(b.amount / (fx.rates()[b.currency] || 1), b.currency) : '' };
+  }
+  function checkBudget() {
+    const p = project(); if (!p || !R) return;
+    const b = budgetInfo(p); if (!b.over) return;
+    const s = spend[p.id], key = b.period === 'total' ? `total:${b.amount}${b.currency}` : `month:${month()}:${b.amount}${b.currency}`;
+    if (s.alerted[key]) return;
+    s.alerted[key] = true; saveSpend();
+    const text = `「${p.name}」${b.period === 'total' ? '累计' : '这个月'}的花费到了 ${b.usedText}，超过了你设的预警额度 ${b.amountText}`;
+    R.budgetAlert = { text, t: now() }; log('额度预警：' + text);
+    if (b.notify.includes('pet')) { const m = api.pets.get('main'); if (m) m.say(`工作室那边花了 ${b.usedText}，超过预警额度了`, undefined, 10000); }
+    if (b.notify.includes('system') && api.notify) api.notify({ title: '工作室额度预警', body: text, onClick: () => win().focus() });
+    if (b.notify.includes('pause')) R.budgetPause = true;   // 当前这个任务做完后停下
+  }
   api.on('usage', u => {   // 只出文字的角色用的是她自己的连接，用量从这里来
     if (!R || !calling || u.pet !== calling.pet) return;
     addCost(calling.task, { input: u.input, output: u.output }, null, u.model);
@@ -51,7 +81,7 @@ module.exports = function activate(api) {
 
   function view() {
     return {
-      cfg, perms: PERM, harnesses: H.detect(cfg.overrides), currencies: fx.CURRENCIES, fxInfo: fx.info(),
+      cfg, perms: PERM, notifyKinds: NOTIFY, periods: PERIOD, budget: project() ? budgetInfo(project()) : null, harnesses: H.detect(cfg.overrides), currencies: fx.CURRENCIES, fxInfo: fx.info(),
       pets: pets().map(p => ({ id: p.id, name: p.name, avatar: p.avatar(), isMain: p.isMain })),
       run: R && { ...R, costText: R.cost.usd != null ? `≈ ${fx.format(R.cost.usd, cfg.currency)}${R.cost.partial ? '+' : ''}` : '', tasks: R.tasks.map(t => ({ ...t, costText: t.usd != null ? fx.format(t.usd, cfg.currency) : '' })) },
       history: fs.readdirSync(path.join(api.dataDir, 'runs')).filter(f => f.endsWith('.json')).sort().reverse().slice(0, 30).map(f => { try { const r = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', f), 'utf8')); return { id: r.id, request: short(r.request, 40), phase: r.phase, started: r.started, project: (project(r.projectId) || {}).name }; } catch { return null; } }).filter(Boolean),
@@ -172,17 +202,24 @@ module.exports = function activate(api) {
     t.status = 'done'; log(`${t.who} 做完了：${t.title}`); return true;
   }
 
+  function budgetStop() {
+    if (!R.budgetPause) return false;
+    R.budgetPause = false; R.phase = 'waiting'; R.confirm = { type: 'budget', denials: [R.budgetAlert.text, '要继续做的话点「继续」，这一轮不会再因为额度停下'] };
+    log('超过预警额度，先停下等你决定'); saveRun(); push(); return true;
+  }
   async function runAll() {
     const p = project();
     while (true) {
       for (const t of R.tasks) {
         if (t.status === 'done' || t.status === 'skipped') continue;
         if (abort.signal.aborted) throw new Error('已停止');
+        if (budgetStop()) return;
         const ok = await doTask(t, t.allowOnce ? 'auto' : null);
         t.allowOnce = false; saveRun(); push();
         if (!ok) return;   // 等用户确认
       }
       // 都做完了：调度者检查，决定再加任务还是收尾
+      if (budgetStop()) return;
       R.phase = 'reporting'; push(); log('调度者在检查结果…');
       const results = R.tasks.map(x => `- ${x.id}（${x.who}）${x.title}：${short(x.output, 1500)}`).join('\n');
       const r = await dispatcher(`你是这个团队的调度者。用户的需求：\n${R.request}\n\n这一轮任务都做完了，结果如下：\n${results}\n\n请检查项目文件夹里的实际改动，判断需求是否完成。\n- 还需要继续做：只输出 JSON {"done":false,"tasks":[...同之前的格式...]}\n- 已经完成，或者需要用户来决定才能继续：只输出 JSON {"done":true,"report":"给用户的总结报告，Markdown 格式：做了什么、改了哪些文件、每个人做了什么、还剩什么问题或需要用户决定的事"}`);
@@ -225,6 +262,14 @@ module.exports = function activate(api) {
   }
   async function answer({ allow }) {
     if (!R || R.phase !== 'waiting' || !R.confirm) return view();
+    if (R.confirm.type === 'budget') {
+      R.confirm = null;
+      if (!allow) { R.phase = 'stopped'; log('超过额度，你让大家停下'); saveRun(); push(); return view(); }
+      log('你让大家接着做');
+      R.phase = 'running'; abort = new AbortController(); push();
+      runAll().catch(e => { R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; log('出错：' + e.message); saveRun(); push(); });
+      return view();
+    }
     const t = R.tasks.find(x => x.id === R.confirm.task); R.confirm = null;
     if (allow) { t.status = 'todo'; t.allowOnce = true; log(`你同意了，${t.who} 重新做这个任务（这一次不再问）`); }
     else { t.status = 'done'; t.output += '\n（用户没同意运行需要确认的操作，这部分没做）'; log('你没同意，跳过这一步'); }
@@ -265,7 +310,9 @@ module.exports = function activate(api) {
   });
   api.handle('saveProject', p => {
     p = p || {};
-    const item = { id: p.id || 'p' + now().toString(36), name: String(p.name || '').trim() || '新项目', type: p.type === 'github' ? 'github' : 'local', path: String(p.path || '').trim(), repo: String(p.repo || '').trim().replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, ''), permission: PERM[p.permission] ? p.permission : 'edit', cloud: !!p.cloud };
+    const item = { id: p.id || 'p' + now().toString(36), name: String(p.name || '').trim() || '新项目', type: p.type === 'github' ? 'github' : 'local', path: String(p.path || '').trim(), repo: String(p.repo || '').trim().replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, ''), permission: PERM[p.permission] ? p.permission : 'edit', cloud: !!p.cloud,
+      budget: { amount: Math.max(0, +(p.budget || {}).amount || 0), currency: fx.CURRENCIES.includes((p.budget || {}).currency) ? p.budget.currency : cfg.currency, period: PERIOD[(p.budget || {}).period] ? p.budget.period : 'month', notify: Array.isArray((p.budget || {}).notify) ? p.budget.notify.filter(k => NOTIFY[k]) : ['pet', 'system'] } };
+    if (item.budget.amount && !item.budget.notify.length) return { ok: false, text: '设了预警额度的话，至少选一种提醒方式' };
     if (item.type === 'github' && !/^[\w.-]+\/[\w.-]+$/.test(item.repo)) return { ok: false, text: 'GitHub 仓库写成 用户名/仓库名' };
     cfg.projects = cfg.projects.filter(x => x.id !== item.id).concat(item); cfg.active = item.id; save(); push(); return view();
   });

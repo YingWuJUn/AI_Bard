@@ -13,6 +13,14 @@
     // 项目
     $('project').innerHTML = (c.projects.length ? '' : '<option value="">还没有项目，在下面新建</option>') + c.projects.map(p => `<option value="${esc(p.id)}" ${p.id === c.active ? 'selected' : ''}>${esc(p.name)}（${p.type === 'github' ? esc(p.repo) : '本地'}）</option>`).join('');
     $('delProject').disabled = !c.active;
+    const B = S.budget, spentWord = B && B.period === 'total' ? '一共花了' : '这个月花了';
+    $('budgetLine').textContent = B ? (B.amount ? `${spentWord} ${B.usedText}，预警额度 ${B.amountText}${B.over ? '，已经超过了' : ''}` : `${spentWord} ${B.usedText}，没设预警`) : '';
+    $('budgetLine').className = B && B.over ? 'over' : 'muted';
+    if (!$('editor').open) {
+      $('bCur').innerHTML = S.currencies.map(x => `<option>${x}</option>`).join('');
+      $('bPeriod').innerHTML = Object.entries(S.periods).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('');
+      $('bNotify').innerHTML = Object.entries(S.notifyKinds).map(([k, n]) => `<label class="small"><input type="checkbox" value="${k}"> ${esc(n)}</label>`).join('');
+    }
     $('pPerm').innerHTML = Object.entries(S.perms).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('');
     // 调度者
     $('dispatcher').innerHTML = Object.entries(S.harnesses).map(([id, h]) => `<option value="${id}" ${id === c.dispatcher.harness ? 'selected' : ''}>${esc(h.name)}${h.found ? '' : '（没找到）'}</option>`).join('');
@@ -40,7 +48,7 @@
       const name = id => id === 'dispatcher' ? '调度者' : (S.pets.find(p => p.id === id) || { name: id }).name;
       $('tasks').innerHTML = R.tasks.map(t => `<tr><td>${esc(t.id)}</td><td>${esc(t.who || name(t.assignee))}</td><td><b>${esc(t.title)}</b><div class="muted">${esc(t.detail)}</div>${t.output ? `<details><summary>产出</summary><div style="white-space:pre-wrap">${esc(t.output)}</div></details>` : ''}</td><td class="st s-${t.status}">${ST[t.status] || t.status}</td><td>${esc(t.costText || '')}</td></tr>`).join('');
       $('confirm').hidden = !R.confirm;
-      if (R.confirm) $('confirm').innerHTML = `<b>需要你同意</b><div>${R.confirm.denials.map(esc).join('<br>')}</div><div class="row"><button class="primary" type="button" id="allow">同意，这一次让它做</button><button class="secondary" type="button" id="deny">不同意，跳过</button></div>`;
+      if (R.confirm) $('confirm').innerHTML = `<b>${R.confirm.type === 'budget' ? '超过额度预警了' : '需要你同意'}</b><div>${R.confirm.denials.map(esc).join('<br>')}</div><div class="row"><button class="primary" type="button" id="allow">${R.confirm.type === 'budget' ? '继续' : '同意，这一次让它做'}</button><button class="secondary" type="button" id="deny">${R.confirm.type === 'budget' ? '停下' : '不同意，跳过'}</button></div>`;
       $('reportCard').hidden = !R.report; $('report').textContent = R.report || '';
       $('log').textContent = R.log.map(l => `${new Date(l.t).toLocaleTimeString('zh-CN', { hour12: false })}  ${l.text}`).join('\n');
       if (R.pr) $('report').textContent += `\n\nPR：${R.pr}`;
@@ -58,9 +66,11 @@
     const p = S.cfg.projects.find(x => x.id === S.cfg.active);
     editing = null; $('editorTitle').textContent = '新建项目';
     $('pName').value = ''; $('pPath').value = ''; $('pRepo').value = ''; $('pPerm').value = 'edit'; $('pCloud').checked = false;
+    const setB = b => { b = b || {}; $('bAmount').value = b.amount || ''; $('bCur').value = b.currency || S.cfg.currency; $('bPeriod').value = b.period || 'month'; $('bNotify').querySelectorAll('input').forEach(x => { x.checked = (b.notify || ['pet', 'system']).includes(x.value); }); };
+    setB();
     if (p && confirm(`改「${p.name}」？点取消就是新建一个项目。`)) {
       editing = p.id; $('editorTitle').textContent = `改项目：${p.name}`;
-      $('pName').value = p.name; $('pPath').value = p.path; $('pRepo').value = p.repo || ''; $('pPerm').value = p.permission; $('pCloud').checked = !!p.cloud;
+      $('pName').value = p.name; $('pPath').value = p.path; $('pRepo').value = p.repo || ''; $('pPerm').value = p.permission; $('pCloud').checked = !!p.cloud; setB(p.budget);
       document.querySelector(`input[name=ptype][value=${p.type}]`).checked = true;
     }
     $('pRepo').hidden = ptype() !== 'github';
@@ -68,7 +78,8 @@
   $('pickPath').onclick = async () => { const f = await call('pickFolder'); if (f) $('pPath').value = f; };
   $('saveProject').onclick = async () => {
     if ($('pPerm').value === 'auto' && !confirm('全自动：它运行命令、联网、改文件都不会再问你。确定吗？')) return;
-    const r = await call('saveProject', { id: editing, name: $('pName').value, type: ptype(), path: $('pPath').value, repo: $('pRepo').value, permission: $('pPerm').value, cloud: $('pCloud').checked });
+    const r = await call('saveProject', { id: editing, name: $('pName').value, type: ptype(), path: $('pPath').value, repo: $('pRepo').value, permission: $('pPerm').value, cloud: $('pCloud').checked,
+      budget: { amount: +$('bAmount').value || 0, currency: $('bCur').value, period: $('bPeriod').value, notify: [...$('bNotify').querySelectorAll('input:checked')].map(x => x.value) } });
     if (r && r.text) { $('pErr').textContent = r.text; return; }
     $('pErr').textContent = ''; $('editor').open = false; apply(r);
   };

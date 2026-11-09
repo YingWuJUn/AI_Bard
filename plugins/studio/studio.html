@@ -6,7 +6,7 @@
 <style>
   [hidden] { display: none !important; }
   body { margin: 0; height: 100vh; display: grid; grid-template-columns: 290px 1fr; }
-  aside { background: var(--side); border-right: 1px solid var(--line); overflow-y: auto; padding: 14px; display: grid; gap: 14px; align-content: start; }
+  aside { overflow-x: hidden; background: var(--side); border-right: 1px solid var(--line); overflow-y: auto; padding: 14px; display: grid; gap: 14px; align-content: start; }
   main { overflow-y: auto; padding: 16px 20px 24px; display: grid; gap: 14px; align-content: start; }
   h2 { font-size: 14px; margin: 0 0 6px; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }
@@ -31,6 +31,7 @@
   .cost { font-size: 13px; color: var(--muted); }
   details summary { cursor: pointer; font-size: 13px; }
   .err { color: var(--err); font-size: 13px; }
+  .over { color: var(--err); font-weight: 600; }
   @media (max-width: 760px) { body { grid-template-columns: 1fr; height: auto; } aside { border-right: 0; border-bottom: 1px solid var(--line); } }
 </style></head>
 <body>
@@ -38,6 +39,7 @@
   <section><h2>项目</h2>
     <div class="card">
       <div class="row"><select id="project" class="grow" aria-label="选项目"></select><button class="quiet" type="button" id="delProject" aria-label="删除这个项目" title="删除这个项目">删除</button></div>
+      <div class="muted" id="budgetLine"></div>
       <details id="editor"><summary id="editorTitle">新建项目</summary>
         <div style="display:grid;gap:6px;margin-top:8px">
           <input id="pName" placeholder="项目名" aria-label="项目名">
@@ -46,6 +48,9 @@
           <div class="row"><input id="pPath" class="grow" placeholder="项目文件夹（GitHub 项目：克隆到哪）" aria-label="项目文件夹"><button class="secondary" type="button" id="pickPath">选…</button></div>
           <label class="small">权限</label>
           <select id="pPerm" aria-label="权限"></select>
+          <label class="small">额度预警（花费超过这个数就提醒你，填 0 不预警）</label>
+          <div style="display:grid;grid-template-columns:1fr auto auto;gap:6px"><input id="bAmount" type="number" min="0" step="any" placeholder="0" aria-label="预警金额"><select id="bCur" aria-label="预警金额的币种"></select><select id="bPeriod" aria-label="按月还是累计"></select></div>
+          <div class="row" id="bNotify"></div>
           <label class="small"><input type="checkbox" id="pCloud"> 调度者有云端版本时用云端（要在设置 → 工作室里填云端参数）</label>
           <div class="row"><button class="primary" type="button" id="saveProject">保存项目</button><span class="err" id="pErr"></span></div>
         </div>

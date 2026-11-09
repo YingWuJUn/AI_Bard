@@ -96,6 +96,7 @@ api.on('window', ({ plugin, id, event, bounds }) => {});  // event：open / move
 - `api.syncDir(name)`：记忆文件夹里的 `_name` 目录，放这里的文件会跟着局域网同步（聊天室记录就放在 `_rooms`）。`api.dataDir` 不同步。
 - `api.pickFile({ title, filters })`：让用户选一个文件，返回路径或 null。
 - `api.costOf(model, input, output)`：按模型单价估算美元花费，不知道单价返回 null（单价表在 `src/core/prices.js`，用户可以在设置 `prices` 里补充）。
+- `api.notify({ title, body, onClick })`：弹一条系统通知（Windows 右下角 / Mac 通知中心），系统不支持时返回 false。
 - 桌宠句柄新增：`roomTalk({ topic, participants, transcript, moderator, phase, useChat })`、`noteRoom({ topic, name, content, mine, summary })`、`avatar()`。
 
 ## 设置页

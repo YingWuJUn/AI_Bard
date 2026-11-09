@@ -55,6 +55,30 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSO
   const sb = g2.find(x => x.t === '工作室').b, pb = g2.filter(x => x.t !== '工作室').map(x => x.b);
   check('工作室模式：桌宠走到工作室窗口旁边', pb.every(b => b.x + b.width > sb.x - 260 && b.x < sb.x + sb.width + 260));
   await sleep(500); await w.screenshot({ path: path.join(OUT, 'studio-done.png') });
+
+  // 额度预警：把预警额度设成刚好比已经花的多一点，下一轮调度者拆任务时就会超
+  const used = s.budget.used;
+  check('记下了这个项目这个月花了多少', used > 0 && /¥/.test(s.budget.usedText));
+  w.on('dialog', d => d.accept());
+  await w.click('#editorTitle'); await sleep(500);
+  await w.fill('#bAmount', String(+(used * 1.1).toFixed(4))); await w.selectOption('#bCur', 'CNY'); await w.selectOption('#bPeriod', 'month');
+  for (const k of ['pet', 'system', 'pause']) await w.setChecked(`#bNotify input[value=${k}]`, k !== 'system');
+  await w.screenshot({ path: path.join(OUT, 'studio-budget-edit.png') });
+  await w.click('#saveProject'); await sleep(800);
+  s = await state();
+  check('项目里存了预警设置', s.cfg.projects[0].budget.amount > 0 && s.cfg.projects[0].budget.notify.join() === 'pet,pause');
+  await w.fill('#req', '再加一个 hello.txt'); await w.click('#plan');
+  s = await waitPhase(['review', 'error']);
+  check('拆任务时花费超过额度，记了预警', s.budget.over && s.run.log.some(l => l.text.startsWith('额度预警')));
+  await w.click('#start');
+  s = await waitPhase(['waiting', 'error', 'done']);
+  check('选了「暂停」：开工前就停下来等你决定', s.run.phase === 'waiting' && s.run.confirm && s.run.confirm.type === 'budget' && s.run.tasks.every(t => t.status === 'todo'));
+  check('侧边栏显示已经超过额度', await w.evaluate(() => document.getElementById('budgetLine').className === 'over'));
+  await w.screenshot({ path: path.join(OUT, 'studio-budget-alert.png') });
+  await w.click('#allow');
+  s = await waitPhase(['waiting', 'error', 'done']);
+  if (s.run.phase === 'waiting' && s.run.confirm && s.run.confirm.type !== 'budget') { await w.click('#allow'); s = await waitPhase(['waiting', 'error', 'done']); }
+  check('点继续后做完，这一轮没再因为额度停', s.run.phase === 'done' && s.run.log.filter(l => l.text.startsWith('额度预警')).length === 1);
   await app.close();
   console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);
 })().catch(e => { console.error('出错', e); process.exit(1); });

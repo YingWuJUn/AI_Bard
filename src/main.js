@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, screen, powerMonitor, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, screen, powerMonitor, shell, dialog, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Settings } = require('./core/settings');
@@ -459,6 +459,13 @@ function makePluginApi(p, mgr) {
     pickFile: async ({ title, filters, directory } = {}) => { const r = await dialog.showOpenDialog({ title, filters, properties: directory ? ['openDirectory', 'createDirectory'] : ['openFile'] }); return r.canceled ? null : r.filePaths[0]; },
     // 打开一个文件或文件夹（用系统默认程序）
     openPath: p => shell.openPath(String(p)),
+    // 弹一条系统通知（Windows 右下角 / Mac 通知中心）；点通知会调用 onClick。系统不支持时返回 false
+    notify: ({ title, body, onClick } = {}) => {
+      if (!Notification.isSupported()) return false;
+      const n = new Notification({ title: String(title || p.name), body: String(body || ''), icon: path.join(ROOT, 'assets', 'icon.png') });
+      if (onClick) n.on('click', onClick);
+      n.show(); mgr.emit('notify', { plugin: p.id, title, body }); return true;
+    },
     log: (...a) => console.log(`[${p.id}]`, ...a),
   };
 }
