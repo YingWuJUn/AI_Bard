@@ -11,13 +11,14 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
   const MODE_HELP = {
     simple: '就是桌宠：在桌面上溜达、坐窗口、陪着你。',
     family: '聊天室开着的时候，她们会凑到聊天室窗口旁边听大家聊。聊天室在「AI大家族」页或者右键她 →「打开聊天室」。',
-    studio: '工作室开着、她们在干活的时候，会走到工位旁边。工作室插件还在做，做好之前这个模式和「简洁」一样。',
+    studio: '工作室开着的时候，她们会走到工作室窗口（工位）旁边；谁在干活，头顶会冒出在做什么。工作室在右键她 →「打开工作室」。',
   };
   const modeBox = h('div', { class: 'list' }, h('div', { class: 'item' },
     h('div', { class: 'controls', role: 'radiogroup', 'aria-label': '模式' }, Object.entries(S.modes).map(([k, n]) =>
       h('label', { class: 'check', style: 'margin-right:14px' }, h('input', { type: 'radio', name: 'life-mode', value: k, checked: cfg.mode === k, onchange: () => set({ mode: k }) }), n))),
     h('div', { class: 'help', style: 'margin:6px 0 0' }, MODE_HELP[cfg.mode] || ''),
-    cfg.mode === 'family' ? h('div', { class: 'controls', style: 'margin-top:8px' }, btn('secondary', S.roomOpen ? '聊天室已经开着' : '打开聊天室', () => window.pet.plugin.call('multi-pet', 'room.open'), 'users')) : null));
+    cfg.mode === 'family' ? h('div', { class: 'controls', style: 'margin-top:8px' }, btn('secondary', S.roomOpen ? '聊天室已经开着' : '打开聊天室', () => window.pet.plugin.call('multi-pet', 'room.open'), 'users')) : null,
+    cfg.mode === 'studio' ? h('div', { class: 'controls', style: 'margin-top:8px' }, btn('secondary', S.studioOpen ? '工作室已经开着' : '打开工作室', () => window.pet.plugin.call('studio', 'open'), 'desk')) : null));
 
   // ---------- 走动 ----------
   const petRows = S.pets.map(p => h('div', { class: 'item' }, h('div', { class: 'controls' },

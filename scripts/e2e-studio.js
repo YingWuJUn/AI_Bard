@@ -1,0 +1,60 @@
+// 端到端测试：工作室。假调度者（scripts/fake-harness.js，模仿 Claude Code 的输出）+ 假语言模型（scripts/fake-llm.js）。
+// 检查：拆任务 → 开始 → 开工前快照 → 需要确认时停下 → 同意后继续 → 调度者写报告 → 花费显示。
+// npm i --no-save playwright-core && node scripts/e2e-studio.js [输出文件夹]
+const { _electron: electron } = require('playwright-core');
+const fs = require('fs'), path = require('path'), os = require('os');
+const { execFileSync } = require('child_process');
+const APP = path.join(__dirname, '..'), OUT = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'xiaoke-studio')), DATA = path.join(OUT, 'data'), PROJ = path.join(OUT, 'proj');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
+fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(DATA, { recursive: true }); fs.mkdirSync(PROJ, { recursive: true });
+fs.writeFileSync(path.join(PROJ, 'README.md'), '# 测试项目\n');
+const g = a => execFileSync('git', a, { cwd: PROJ, stdio: 'ignore' });
+g(['init', '-q']); g(['-c', 'user.email=t@t', '-c', 'user.name=t', 'add', '-A']); g(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init']);
+execFileSync('git', ['config', 'user.email', 't@t'], { cwd: PROJ }); execFileSync('git', ['config', 'user.name', 't'], { cwd: PROJ });
+fs.writeFileSync(path.join(PROJ, 'dirty.txt'), '没提交的改动\n');
+
+const FAKE_LLM = path.join(__dirname, 'fake-llm.js'), FAKE_H = path.join(__dirname, 'fake-harness.js');
+fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ providers: [{ id: 'fake', type: 'command', name: '假模型', options: { command: process.execPath, args: `"${FAKE_LLM}"`, promptVia: 'stdin' } }], models: { idle: { adapter: 'fake', model: '' }, chat: { adapter: 'fake', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: '', model: '' } }, moderation: { politics: false, r18: false } }));
+fs.writeFileSync(path.join(DATA, 'profiles.json'), JSON.stringify([{ id: 'p1', name: '大肥鱼', character: 'dafeiyu', models: {}, scale: null, x: null, y: null, created: Date.now() }]));
+const args = m => `"${FAKE_H}" ${m} {prompt}`;
+fs.mkdirSync(path.join(DATA, 'plugin-data', 'studio'), { recursive: true });
+fs.writeFileSync(path.join(DATA, 'plugin-data', 'studio', 'config.json'), JSON.stringify({
+  dispatcher: { harness: 'claude', model: '' }, currency: 'CNY',
+  team: { main: { role: '产品经理', worker: 'text' }, p1: { role: '程序员', worker: 'claude' } },
+  overrides: { claude: { command: process.execPath, args: { plan: args('plan'), edit: args('edit'), auto: args('auto') } } },
+  projects: [{ id: 'px', name: '测试项目', type: 'local', path: PROJ, permission: 'edit' }], active: 'px',
+}));
+fs.mkdirSync(path.join(DATA, 'plugin-data', 'lifestyle'), { recursive: true });
+fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSON.stringify({ mode: 'studio', nightQuiet: false, awaySeconds: 99999 }));
+
+(async () => {
+  const app = await electron.launch({ executablePath: require('electron'), args: [APP, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, XIAOKE_PET_DATA: DATA }, cwd: APP });
+  app.process().stderr.on('data', d => fs.appendFileSync(path.join(OUT, 'app.log'), d)); app.process().stdout.on('data', d => fs.appendFileSync(path.join(OUT, 'app.log'), d));
+  const pet = await app.firstWindow(); await sleep(4000);
+  await pet.evaluate(() => window.pet.plugin.call('studio', 'open')); await sleep(2500);
+  const w = app.windows().find(x => x.url().includes('studio.html'));
+  await w.setViewportSize({ width: 1100, height: 820 }).catch(() => {});
+  const state = () => w.evaluate(() => window.pet.plugin.call('studio', 'state'));
+  const waitPhase = async (ph, n = 40) => { for (let i = 0; i < n; i++) { const s = await state(); if (s.run && ph.includes(s.run.phase)) return s; await sleep(1000); } return state(); };
+  await w.fill('#req', '加一个 hello.txt'); await w.click('#plan');
+  let s = await waitPhase(['review', 'error']);
+  check('调度者拆好了任务（2 个，分给两个人）', s.run.phase === 'review' && s.run.tasks.length === 2 && s.run.tasks[0].assignee === 'main' && s.run.tasks[1].assignee === 'p1');
+  await w.screenshot({ path: path.join(OUT, 'studio-review.png') });
+  await w.click('#start');
+  s = await waitPhase(['waiting', 'error', 'done']);
+  check('需要权限时停下来等确认', s.run.phase === 'waiting' && s.run.confirm && s.run.confirm.denials[0].includes('npm test'));
+  check('开工前存了 git 快照（没提交的改动先提交了）', s.run.snapshot && s.run.snapshot.type === 'git' && execFileSync('git', ['status', '--porcelain'], { cwd: PROJ }).toString().trim() === '?? hello.txt');
+  await w.screenshot({ path: path.join(OUT, 'studio-confirm.png') });
+  await w.click('#allow');
+  s = await waitPhase(['done', 'error']);
+  check('同意后做完，调度者写了报告', s.run.phase === 'done' && s.run.report.includes('总结'));
+  check('文件真的改了', fs.existsSync(path.join(PROJ, 'hello.txt')));
+  check('花费按人民币显示', /¥/.test(s.run.costText || ''));
+  const g2 = (await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(x => ({ t: x.getTitle(), b: x.getBounds() }))));
+  const sb = g2.find(x => x.t === '工作室').b, pb = g2.filter(x => x.t !== '工作室').map(x => x.b);
+  check('工作室模式：桌宠走到工作室窗口旁边', pb.every(b => b.x + b.width > sb.x - 260 && b.x < sb.x + sb.width + 260));
+  await sleep(500); await w.screenshot({ path: path.join(OUT, 'studio-done.png') });
+  await app.close();
+  console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);
+})().catch(e => { console.error('出错', e); process.exit(1); });

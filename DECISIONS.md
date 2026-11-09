@@ -156,9 +156,14 @@
 
 设计问完了（2026-11-09）。实现顺序：模式开关 + 家庭组聊天室 → 工作室。
 
-待问（实现时再定）：
-- 各 harness 的非交互调用方式、怎么拿到用量（token）来折算花费。
-- 汇率从哪个免费接口取。
+71. 实现时定下的细节（2026-11-09，v0.9.0 聊天室 / v0.10.0 工作室）：
+    - 各 harness 的调用：Claude Code `-p … --output-format json --permission-mode plan|acceptEdits|bypassPermissions`（用量和等值花费直接用它报的 total_cost_usd，被拒的操作看 permission_denials，有就停下问用户，同意后这一个任务用全自动重做）；Codex `exec --json --sandbox read-only|workspace-write` / `--dangerously-bypass-approvals-and-sandbox`（用量从 JSON 事件里读，按单价表算）；反重力 `agy --mode plan|agent -p`（agent 那一档没在真机验证）；DeepSeek Harness `dsh --profile headless`（没有权限开关，按它自己的设置；用量按字数估）。参数都能在设置 → 工作室里改；云端参数默认空，填了才用。
+    - 汇率每天从 frankfurter.app（欧洲央行数据，免费不要 key）取一次，取不到用上次的或近似值并标明。
+    - 只出文字的角色用她自己的语言模型，产出只进报告，不写进项目。
+    - 单价表只收了确认过的 Claude 模型，其他模型显示 token 数，用户可以在设置 prices 里补。
+
+待问：
+- 工作室里调度者每一轮要不要先让用户看新加的任务（现在是调度者说继续就直接继续）。
 
 ## 待定问题
 

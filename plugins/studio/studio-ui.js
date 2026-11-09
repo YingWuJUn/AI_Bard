@@ -1,0 +1,91 @@
+// 工作室窗口
+(() => {
+  const $ = id => document.getElementById(id);
+  const call = (m, a) => window.pet.plugin.call('studio', m, a);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const PHASE = { planning: '调度者在拆任务…', review: '任务拆好了，确认后点「开始」', running: '大家在干活…', waiting: '等你确认', reporting: '调度者在检查结果、写报告…', done: '做完了', stopped: '停下了', error: '出错了' };
+  const ST = { todo: '等着', doing: '在做', done: '做完了', waiting: '等你确认', skipped: '跳过' };
+  let S = null, editing = null;
+
+  function render() {
+    if (!S) return;
+    const c = S.cfg, R = S.run, busy = R && ['planning', 'running', 'reporting', 'waiting'].includes(R.phase);
+    // 项目
+    $('project').innerHTML = (c.projects.length ? '' : '<option value="">还没有项目，在下面新建</option>') + c.projects.map(p => `<option value="${esc(p.id)}" ${p.id === c.active ? 'selected' : ''}>${esc(p.name)}（${p.type === 'github' ? esc(p.repo) : '本地'}）</option>`).join('');
+    $('delProject').disabled = !c.active;
+    $('pPerm').innerHTML = Object.entries(S.perms).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('');
+    // 调度者
+    $('dispatcher').innerHTML = Object.entries(S.harnesses).map(([id, h]) => `<option value="${id}" ${id === c.dispatcher.harness ? 'selected' : ''}>${esc(h.name)}${h.found ? '' : '（没找到）'}</option>`).join('');
+    if (document.activeElement !== $('dModel')) $('dModel').value = c.dispatcher.model || '';
+    const d = S.harnesses[c.dispatcher.harness];
+    $('dNote').textContent = d.found ? `项目规则写在 ${d.memory} 里，它会自己读。${d.verified ? '' : '这个工具的参数还没在真机上验证过。'}` : '这台电脑上没找到它，先装好、登录好（或者在设置 → 工作室里填路径）。';
+    // 团队
+    const workers = [['text', '只出文字（用她自己的语言模型）'], ...Object.entries(S.harnesses).map(([id, h]) => [id, `${h.name}（能改文件）${h.found ? '' : ' 没找到'}`])];
+    $('team').innerHTML = S.pets.map(p => { const t = c.team[p.id] || {}; return `<div class="member"><div class="av" style="${p.avatar ? `background-image:url('${esc(p.avatar)}')` : ''}"></div>
+      <div class="row"><b>${esc(p.name)}</b><input data-id="${esc(p.id)}" data-k="role" value="${esc(t.role || (p.isMain ? '产品经理' : '程序员'))}" aria-label="${esc(p.name)}的工作角色" class="grow"></div>
+      <select data-id="${esc(p.id)}" data-k="worker" aria-label="${esc(p.name)}用什么干活">${workers.map(([k, n]) => `<option value="${k}" ${(t.worker || 'text') === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>`; }).join('') || '<div class="muted">桌面上还没有角色</div>';
+    $('currency').innerHTML = S.currencies.map(x => `<option ${x === c.currency ? 'selected' : ''}>${x}</option>`).join('');
+    $('fx').textContent = S.fxInfo; $('persona').checked = !!c.persona;
+    $('history').innerHTML = `<option value="">${S.history.length ? '翻看以前的工作…' : '还没有以前的工作'}</option>` + S.history.map(h => `<option value="${esc(h.id)}">${esc(h.request || '（空）')} · ${esc(h.project || '')} · ${PHASE[h.phase] || h.phase}</option>`).join('');
+    // 本轮
+    $('title').textContent = R ? (PHASE[R.phase] || R.phase) : '工作室';
+    $('cost').textContent = R ? [R.costText, (R.cost.input + R.cost.output) ? `${((R.cost.input + R.cost.output) / 1000).toFixed(1)}K token${R.cost.estimated ? '（部分是估算）' : ''}` : ''].filter(Boolean).join(' · ') : '';
+    $('plan').disabled = !!busy; $('start').hidden = !(R && R.phase === 'review'); $('stop').hidden = !busy;
+    $('restore').hidden = !(R && R.snapshot && !busy);
+    $('err').textContent = R && R.phase === 'error' ? R.error : '';
+    $('tasksCard').hidden = !(R && R.tasks.length);
+    if (R) {
+      $('tasksTitle').textContent = `任务${R.round > 1 ? `（第 ${R.round} 轮）` : ''}`;
+      $('notes').textContent = R.notes || '';
+      const name = id => id === 'dispatcher' ? '调度者' : (S.pets.find(p => p.id === id) || { name: id }).name;
+      $('tasks').innerHTML = R.tasks.map(t => `<tr><td>${esc(t.id)}</td><td>${esc(t.who || name(t.assignee))}</td><td><b>${esc(t.title)}</b><div class="muted">${esc(t.detail)}</div>${t.output ? `<details><summary>产出</summary><div style="white-space:pre-wrap">${esc(t.output)}</div></details>` : ''}</td><td class="st s-${t.status}">${ST[t.status] || t.status}</td><td>${esc(t.costText || '')}</td></tr>`).join('');
+      $('confirm').hidden = !R.confirm;
+      if (R.confirm) $('confirm').innerHTML = `<b>需要你同意</b><div>${R.confirm.denials.map(esc).join('<br>')}</div><div class="row"><button class="primary" type="button" id="allow">同意，这一次让它做</button><button class="secondary" type="button" id="deny">不同意，跳过</button></div>`;
+      $('reportCard').hidden = !R.report; $('report').textContent = R.report || '';
+      $('log').textContent = R.log.map(l => `${new Date(l.t).toLocaleTimeString('zh-CN', { hour12: false })}  ${l.text}`).join('\n');
+      if (R.pr) $('report').textContent += `\n\nPR：${R.pr}`;
+    }
+  }
+  const apply = r => { if (r && r.cfg) S = r; else if (r && r.text) { $('err').textContent = r.text; return; } render(); };
+  window.pet.on('plugin:studio', d => { S = d; render(); });
+
+  // 项目编辑
+  const ptype = () => document.querySelector('input[name=ptype]:checked').value;
+  document.querySelectorAll('input[name=ptype]').forEach(r => r.onchange = () => { $('pRepo').hidden = ptype() !== 'github'; });
+  $('project').onchange = async e => apply(await call('setConfig', { active: e.target.value }));
+  $('editor').ontoggle = () => {
+    if (!$('editor').open) return;
+    const p = S.cfg.projects.find(x => x.id === S.cfg.active);
+    editing = null; $('editorTitle').textContent = '新建项目';
+    $('pName').value = ''; $('pPath').value = ''; $('pRepo').value = ''; $('pPerm').value = 'edit'; $('pCloud').checked = false;
+    if (p && confirm(`改「${p.name}」？点取消就是新建一个项目。`)) {
+      editing = p.id; $('editorTitle').textContent = `改项目：${p.name}`;
+      $('pName').value = p.name; $('pPath').value = p.path; $('pRepo').value = p.repo || ''; $('pPerm').value = p.permission; $('pCloud').checked = !!p.cloud;
+      document.querySelector(`input[name=ptype][value=${p.type}]`).checked = true;
+    }
+    $('pRepo').hidden = ptype() !== 'github';
+  };
+  $('pickPath').onclick = async () => { const f = await call('pickFolder'); if (f) $('pPath').value = f; };
+  $('saveProject').onclick = async () => {
+    if ($('pPerm').value === 'auto' && !confirm('全自动：它运行命令、联网、改文件都不会再问你。确定吗？')) return;
+    const r = await call('saveProject', { id: editing, name: $('pName').value, type: ptype(), path: $('pPath').value, repo: $('pRepo').value, permission: $('pPerm').value, cloud: $('pCloud').checked });
+    if (r && r.text) { $('pErr').textContent = r.text; return; }
+    $('pErr').textContent = ''; $('editor').open = false; apply(r);
+  };
+  $('delProject').onclick = async () => { const p = S.cfg.projects.find(x => x.id === S.cfg.active); if (p && confirm(`从工作室里删掉「${p.name}」？项目文件不会动。`)) apply(await call('removeProject', { id: p.id })); };
+  // 调度者 / 团队 / 其他
+  $('dispatcher').onchange = async e => apply(await call('setConfig', { dispatcher: { harness: e.target.value } }));
+  $('dModel').onchange = async e => apply(await call('setConfig', { dispatcher: { model: e.target.value.trim() } }));
+  $('team').onchange = async e => { const x = e.target; if (!x.dataset.id) return; apply(await call('setConfig', { team: { [x.dataset.id]: { [x.dataset.k]: x.value.trim() } } })); };
+  $('currency').onchange = async e => apply(await call('setConfig', { currency: e.target.value }));
+  $('persona').onchange = async e => apply(await call('setConfig', { persona: e.target.checked }));
+  $('history').onchange = async e => { if (e.target.value) apply(await call('load', { id: e.target.value })); };
+  // 本轮
+  $('plan').onclick = async () => { const v = $('req').value.trim(); if (!v) { $('err').textContent = '先写需求'; return; } $('err').textContent = ''; apply(await call('plan', { request: v, projectId: S.cfg.active })); };
+  $('start').onclick = async () => apply(await call('start'));
+  $('stop').onclick = async () => apply(await call('stop'));
+  $('restore').onclick = async () => { if (confirm('把项目还原到开工前的样子？这一轮的改动都会丢掉。')) apply(await call('restore')); };
+  $('openReport').onclick = () => call('openReport');
+  $('confirm').onclick = async e => { if (e.target.id === 'allow' || e.target.id === 'deny') apply(await call('answer', { allow: e.target.id === 'allow' })); };
+  call('state').then(apply);
+})();

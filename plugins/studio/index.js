@@ -1,0 +1,275 @@
+// 工作室插件：选一个 harness 当调度者，把需求拆成任务、分给各个角色，大家在项目里协同干活。设计见 DECISIONS #68-70。
+// 我们只做"调用的集合"：记忆和工具都用各家 harness 自己的（CLAUDE.md、AGENTS.md…），工作室里默认不带她的人设和记忆。
+const fs = require('fs');
+const path = require('path');
+const H = require('./harness');
+const makeFx = require('./fx');
+const { run: exec } = require('../../src/core/proc');
+
+const DEFAULTS = {
+  dispatcher: { harness: 'claude', model: '' },
+  team: {},                 // 桌宠 id → { role: '程序员', worker: 'text' | 'claude' | 'codex' | 'agy' | 'dsh', model: '' }
+  currency: 'CNY', persona: false,
+  overrides: {},            // harness id → { command, model, args: { plan, edit, auto, cloud } }
+  projects: [],             // { id, name, type: 'local' | 'github', path, repo, permission: 'plan' | 'edit' | 'auto', cloud }
+  active: null,
+};
+const PERM = { plan: '只出方案（只读）', edit: '可以改文件（运行命令要先问你）', auto: '全自动（什么都不问）' };
+const now = () => Date.now();
+const firstJson = s => { const a = s.indexOf('{'), b = s.lastIndexOf('}'); if (a < 0 || b <= a) return null; try { return JSON.parse(s.slice(a, b + 1)); } catch { return null; } };
+const short = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n) + '…' : s; };
+
+module.exports = function activate(api) {
+  fs.mkdirSync(path.join(api.dataDir, 'runs'), { recursive: true });
+  const file = path.join(api.dataDir, 'config.json');
+  let cfg = JSON.parse(JSON.stringify(DEFAULTS));
+  try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch {}
+  const save = () => fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
+  const fx = makeFx(api.dataDir); fx.refresh();
+
+  let R = null, abort = null, calling = null;   // 当前这一轮工作
+  const win = () => api.window('main');
+  const pets = () => api.pets.list().filter(p => p.alive);
+  const project = (id = R ? R.projectId : cfg.active) => cfg.projects.find(p => p.id === id);
+  const saveRun = () => { if (R) fs.writeFileSync(path.join(api.dataDir, 'runs', R.id + '.json'), JSON.stringify(R, null, 1)); };
+  const log = text => { if (!R) return; R.log.push({ t: now(), text }); if (R.log.length > 400) R.log.shift(); push(); };
+  const member = id => { const p = pets().find(x => x.id === id); const t = cfg.team[id] || {}; return p && { pet: p, role: t.role || (p.isMain ? '产品经理' : '程序员'), worker: t.worker || 'text', model: t.model || '' }; };
+
+  // 花费：harness 自己报的（Claude Code 有 total_cost_usd），或者按 token 和单价算，没有单价的只记 token
+  const addCost = (task, usage, costUsd, model) => {
+    const c = costUsd != null ? costUsd : api.costOf(model, usage.input || 0, usage.output || 0);
+    for (const o of [R.cost, task].filter(Boolean)) {
+      o.input = (o.input || 0) + (usage.input || 0); o.output = (o.output || 0) + (usage.output || 0);
+      if (c == null) o.partial = true; else o.usd = (o.usd || 0) + c;
+      if (usage.estimated) o.estimated = true;
+    }
+  };
+  api.on('usage', u => {   // 只出文字的角色用的是她自己的连接，用量从这里来
+    if (!R || !calling || u.pet !== calling.pet) return;
+    addCost(calling.task, { input: u.input, output: u.output }, null, u.model);
+  });
+
+  function view() {
+    return {
+      cfg, perms: PERM, harnesses: H.detect(cfg.overrides), currencies: fx.CURRENCIES, fxInfo: fx.info(),
+      pets: pets().map(p => ({ id: p.id, name: p.name, avatar: p.avatar(), isMain: p.isMain })),
+      run: R && { ...R, costText: R.cost.usd != null ? `≈ ${fx.format(R.cost.usd, cfg.currency)}${R.cost.partial ? '+' : ''}` : '', tasks: R.tasks.map(t => ({ ...t, costText: t.usd != null ? fx.format(t.usd, cfg.currency) : '' })) },
+      history: fs.readdirSync(path.join(api.dataDir, 'runs')).filter(f => f.endsWith('.json')).sort().reverse().slice(0, 30).map(f => { try { const r = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', f), 'utf8')); return { id: r.id, request: short(r.request, 40), phase: r.phase, started: r.started, project: (project(r.projectId) || {}).name }; } catch { return null; } }).filter(Boolean),
+    };
+  }
+  const push = () => win().send('studio', view());
+
+  // ---------- 调度者 ----------
+  const teamText = () => pets().map(p => { const m = member(p.id); return `- ${p.name}：工作角色「${m.role}」，${m.worker === 'text' ? '只能输出文字（方案、文案、评审意见），不能改文件' : `可以在项目里改文件、写代码（用 ${H.HARNESSES[m.worker].name}）`}`; }).join('\n');
+  async function dispatcher(prompt, permission = 'plan') {
+    const p = project(), d = cfg.dispatcher;
+    const perm = p.cloud && (cfg.overrides[d.harness] || {}).args && cfg.overrides[d.harness].args.cloud ? 'cloud' : permission;
+    const r = await H.run(d.harness, { prompt, model: d.model, permission: perm, cwd: p.path, overrides: cfg.overrides, signal: abort.signal });
+    addCost(null, r.usage, r.costUsd, d.model || d.harness);
+    if (r.error) throw new Error(r.error);
+    return r;
+  }
+  const PLAN_FORMAT = '最后只输出一个 JSON，不要别的文字：{"tasks":[{"id":"t1","assignee":"名字","title":"十几个字的标题","detail":"具体要做什么、做完的标准","deps":[]}],"notes":"给用户的一句话说明"}';
+  function toTasks(list, offset = 0) {
+    const byName = new Map(pets().map(p => [p.name, p.id]));
+    return (list || []).slice(0, 30).map((t, i) => ({
+      id: String(t.id || `t${offset + i + 1}`), assignee: byName.get(String(t.assignee || '').trim()) || 'dispatcher',
+      title: short(t.title || '未命名任务', 40), detail: String(t.detail || ''), deps: Array.isArray(t.deps) ? t.deps.map(String) : [],
+      status: 'todo', output: '', input: 0, output_tokens: 0,
+    }));
+  }
+
+  async function plan({ request, projectId }) {
+    if (R && ['planning', 'running', 'reporting', 'waiting'].includes(R.phase)) return { ok: false, text: '还有一轮工作在进行，先停下来' };
+    const p = project(projectId); if (!p) return { ok: false, text: '先选一个项目' };
+    if (!p.path || !fs.existsSync(p.path)) { if (p.type !== 'github') return { ok: false, text: '项目文件夹不存在' }; }
+    if (!H.detect(cfg.overrides)[cfg.dispatcher.harness].found) return { ok: false, text: `没找到调度者 ${H.HARNESSES[cfg.dispatcher.harness].name}，先装好再来` };
+    R = { id: new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14), projectId: p.id, request: String(request || '').trim(), started: now(), phase: 'planning', tasks: [], log: [], cost: { input: 0, output: 0 }, report: '', notes: '', round: 1 };
+    abort = new AbortController();
+    api.emit('studio-work', { state: 'start', pets: pets().map(x => x.id) });
+    push();
+    try {
+      if (p.type === 'github') await ensureClone(p);
+      log(`${H.HARNESSES[cfg.dispatcher.harness].name} 在看项目、拆任务…`);
+      const r = await dispatcher(`你是一个小团队的调度者，现在在项目文件夹里（这一步只读文件了解项目，不要改任何东西）。\n\n用户的需求：\n${R.request}\n\n团队成员（任务只能分给这些人；你自己也可以接，名字写「调度者」）：\n${teamText()}\n\n把需求拆成几个任务，按执行顺序列出，每个任务交给最合适的人。${PLAN_FORMAT}`);
+      const j = firstJson(r.text);
+      if (!j || !Array.isArray(j.tasks) || !j.tasks.length) throw new Error('调度者没给出任务表：' + short(r.text, 300));
+      R.tasks = toTasks(j.tasks); R.notes = String(j.notes || ''); R.phase = 'review';
+      log(`拆好了 ${R.tasks.length} 个任务，等你点「开始」`);
+    } catch (e) { R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; log('出错：' + e.message); }
+    api.emit('studio-work', { state: 'stop', pets: pets().map(x => x.id) });
+    saveRun(); push(); return { ok: R.phase === 'review' };
+  }
+
+  // ---------- 开工前：分支 / 快照 ----------
+  const git = (args, cwd) => exec('git', args, { cwd, timeout: 600000 });
+  async function ensureClone(p) {
+    if (!p.path) throw new Error('GitHub 项目要选一个本地文件夹放代码');
+    if (fs.existsSync(path.join(p.path, '.git'))) return;
+    fs.mkdirSync(path.dirname(p.path), { recursive: true });
+    log(`第一次用这个仓库，正在克隆 ${p.repo} …`);
+    await git(['clone', `https://github.com/${p.repo}.git`, p.path]);
+  }
+  async function prepare(p) {
+    if (p.permission === 'plan') return;
+    const isGit = fs.existsSync(path.join(p.path, '.git'));
+    if (p.type === 'github') {
+      R.branch = `studio/${R.id}`;
+      await git(['checkout', '-b', R.branch], p.path);
+      log(`在新分支 ${R.branch} 上干活，不动主分支`);
+      return;
+    }
+    if (isGit) {
+      const st = (await git(['status', '--porcelain'], p.path)).out.trim();
+      if (st) { await git(['add', '-A'], p.path); await git(['commit', '-m', '工作室开工前的快照', '--no-verify'], p.path); }
+      R.snapshot = { type: 'git', sha: (await git(['rev-parse', 'HEAD'], p.path)).out.trim() };
+      log(`开工前存了快照（git ${R.snapshot.sha.slice(0, 7)}），做坏了可以还原`);
+    } else {
+      const dst = path.join(api.dataDir, 'snapshots', R.id);
+      fs.cpSync(p.path, dst, { recursive: true, filter: s => !/[\\/](node_modules|\.git)([\\/]|$)/.test(s) });
+      R.snapshot = { type: 'copy', dir: dst };
+      log('开工前把项目文件夹复制了一份，做坏了可以还原');
+    }
+  }
+
+  // ---------- 干活 ----------
+  async function doTask(t, permOverride) {
+    const p = project(), done = R.tasks.filter(x => x.status === 'done');
+    const ctx = done.length ? `\n\n前面已经完成的任务：\n${done.map(x => `- ${x.id}（${x.who}）${x.title}：${short(x.output, 1200)}`).join('\n')}` : '';
+    t.status = 'doing'; t.started = now(); push();
+    if (t.assignee === 'dispatcher') {
+      t.who = '调度者'; log(`调度者在做：${t.title}`);
+      const r = await dispatcher(`你是这个团队的调度者，现在亲自做一个任务。\n\n用户的需求：${R.request}\n\n你的任务：${t.title}\n${t.detail}${ctx}\n\n做完后用几句话说明做了什么、改了哪些文件。`, permOverride || p.permission);
+      return finishTask(t, r);
+    }
+    const m = member(t.assignee); if (!m) throw new Error('这个角色不在桌面上了');
+    t.who = m.pet.name;
+    const persona = cfg.persona ? `（你是${m.pet.name}，说话可以带一点自己的性格，但活要干好。）` : '';
+    const prompt = `你是团队里的「${m.role}」${persona}。\n\n用户的需求：${R.request}\n\n你的任务：${t.title}\n${t.detail}${ctx}\n\n做完后用几句话说明你做了什么${m.worker === 'text' ? '，然后给出完整的产出' : '、改了哪些文件'}。`;
+    api.emit('studio-work', { state: 'start', pets: [m.pet.id], title: t.title });
+    m.pet.say(`在做：${short(t.title, 14)}`, undefined, 4000);
+    log(`${m.pet.name}（${m.role}）在做：${t.title}`);
+    try {
+      if (m.worker === 'text') {
+        calling = { pet: m.pet.id, task: t };
+        const text = await m.pet.models.llm('chat', { system: `你是一个小团队里的「${m.role}」，认真完成分给你的任务。${persona}`, messages: [{ role: 'user', content: prompt }] });
+        calling = null;
+        return finishTask(t, { text: String(text), usage: { input: 0, output: 0 }, costUsd: 0, denials: [], skipCost: true });
+      }
+      const r = await H.run(m.worker, { prompt, model: m.model, permission: permOverride || p.permission, cwd: p.path, overrides: cfg.overrides, signal: abort.signal });
+      addCost(t, r.usage, r.costUsd, m.model || m.worker);
+      if (r.error) throw new Error(r.error);
+      return finishTask(t, r);
+    } finally { calling = null; api.emit('studio-work', { state: 'stop', pets: [m.pet.id] }); }
+  }
+  function finishTask(t, r) {
+    t.output = r.text; t.ms = now() - t.started;
+    if (r.denials && r.denials.length && project().permission !== 'auto') {
+      t.status = 'waiting'; R.phase = 'waiting'; R.confirm = { task: t.id, denials: r.denials.slice(0, 8) };
+      log(`${t.who} 想做的事需要你同意：${r.denials.slice(0, 3).join('；')}`);
+      return false;
+    }
+    t.status = 'done'; log(`${t.who} 做完了：${t.title}`); return true;
+  }
+
+  async function runAll() {
+    const p = project();
+    while (true) {
+      for (const t of R.tasks) {
+        if (t.status === 'done' || t.status === 'skipped') continue;
+        if (abort.signal.aborted) throw new Error('已停止');
+        const ok = await doTask(t, t.allowOnce ? 'auto' : null);
+        t.allowOnce = false; saveRun(); push();
+        if (!ok) return;   // 等用户确认
+      }
+      // 都做完了：调度者检查，决定再加任务还是收尾
+      R.phase = 'reporting'; push(); log('调度者在检查结果…');
+      const results = R.tasks.map(x => `- ${x.id}（${x.who}）${x.title}：${short(x.output, 1500)}`).join('\n');
+      const r = await dispatcher(`你是这个团队的调度者。用户的需求：\n${R.request}\n\n这一轮任务都做完了，结果如下：\n${results}\n\n请检查项目文件夹里的实际改动，判断需求是否完成。\n- 还需要继续做：只输出 JSON {"done":false,"tasks":[...同之前的格式...]}\n- 已经完成，或者需要用户来决定才能继续：只输出 JSON {"done":true,"report":"给用户的总结报告，Markdown 格式：做了什么、改了哪些文件、每个人做了什么、还剩什么问题或需要用户决定的事"}`);
+      const j = firstJson(r.text);
+      if (j && j.done === false && Array.isArray(j.tasks) && j.tasks.length) {
+        R.round++; const more = toTasks(j.tasks, R.tasks.length); R.tasks.push(...more);
+        R.phase = 'running'; log(`调度者觉得还没做完，又加了 ${more.length} 个任务（第 ${R.round} 轮）`); continue;
+      }
+      R.report = (j && j.report) || r.text;
+      break;
+    }
+    await deliver(p);
+    R.phase = 'done'; R.finished = now(); saveRun(); push();
+    const m = api.pets.get('main'); if (m) m.say('工作室那边做完啦，报告在工作室窗口里', undefined, 8000);
+    win().focus();
+  }
+
+  // GitHub 项目：提交、推送、开 PR（推送和开 PR 用你电脑上 git / gh 的登录）
+  async function deliver(p) {
+    if (p.type !== 'github' || p.permission === 'plan' || !R.branch) return;
+    try {
+      const st = (await git(['status', '--porcelain'], p.path)).out.trim();
+      if (st) { await git(['add', '-A'], p.path); await git(['commit', '-m', `工作室：${short(R.request, 60)}`, '--no-verify'], p.path); }
+      await git(['push', '-u', 'origin', R.branch], p.path);
+      log(`已推送分支 ${R.branch}`);
+      if (H.which('gh')) {
+        const body = path.join(api.dataDir, 'runs', R.id + '-pr.md'); fs.writeFileSync(body, R.report || R.request);
+        const r = await exec('gh', ['pr', 'create', '--head', R.branch, '--title', `工作室：${short(R.request, 60)}`, '--body-file', body], { cwd: p.path, timeout: 120000 });
+        R.pr = r.out.trim().split('\n').pop(); log(`开好了 PR：${R.pr}`);
+      } else log('没找到 gh 命令，PR 要你自己在 GitHub 上开');
+    } catch (e) { log('推送或开 PR 失败：' + e.message); }
+  }
+
+  async function start() {
+    if (!R || R.phase !== 'review') return { ok: false, text: '先让调度者拆好任务' };
+    R.phase = 'running'; abort = new AbortController(); push();
+    try { await prepare(project()); await runAll(); }
+    catch (e) { R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; log((R.phase === 'stopped' ? '停下了' : '出错：') + (R.phase === 'stopped' ? '' : e.message)); saveRun(); push(); }
+    return { ok: true };
+  }
+  async function answer({ allow }) {
+    if (!R || R.phase !== 'waiting' || !R.confirm) return view();
+    const t = R.tasks.find(x => x.id === R.confirm.task); R.confirm = null;
+    if (allow) { t.status = 'todo'; t.allowOnce = true; log(`你同意了，${t.who} 重新做这个任务（这一次不再问）`); }
+    else { t.status = 'done'; t.output += '\n（用户没同意运行需要确认的操作，这部分没做）'; log('你没同意，跳过这一步'); }
+    R.phase = 'running'; abort = new AbortController(); push();
+    runAll().catch(e => { R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; log('出错：' + e.message); saveRun(); push(); });
+    return view();
+  }
+  async function restore() {
+    if (!R || !R.snapshot) return { ok: false, text: '这一轮没有快照' };
+    const p = project();
+    if (R.snapshot.type === 'git') await git(['reset', '--hard', R.snapshot.sha], p.path);
+    else fs.cpSync(R.snapshot.dir, p.path, { recursive: true, force: true });
+    log('已经还原到开工前'); saveRun(); push(); return { ok: true };
+  }
+
+  // ---------- 桌面 / 设置 ----------
+  const open = () => { api.openWindow({ id: 'main', page: 'studio.html', title: '工作室', width: 980, height: 720, minWidth: 640 }); setTimeout(push, 300); };
+  api.addMenuItem({ label: '打开工作室', click: open });
+  api.addSettingsPage({ id: 'studio', title: '工作室', icon: 'desk', script: 'page.js' });
+  api.handle('open', () => { open(); return true; });
+  api.handle('state', () => view());
+  api.handle('plan', opts => plan(opts || {}));
+  api.handle('start', () => { start(); return view(); });
+  api.handle('stop', () => { if (abort) abort.abort(); if (R && ['planning', 'running', 'reporting', 'waiting'].includes(R.phase)) { R.phase = 'stopped'; log('你让大家停下'); saveRun(); } push(); return view(); });
+  api.handle('answer', a => answer(a || {}));
+  api.handle('restore', () => restore());
+  api.handle('load', ({ id }) => { if (R && ['planning', 'running', 'reporting', 'waiting'].includes(R.phase)) return view(); try { R = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', String(id).replace(/\W/g, '') + '.json'), 'utf8')); } catch {} push(); return view(); });
+  api.handle('pickFolder', () => api.pickFile({ title: '选项目文件夹', directory: true }));
+  api.handle('setConfig', patch => {
+    patch = patch || {};
+    if (patch.dispatcher) cfg.dispatcher = { ...cfg.dispatcher, ...patch.dispatcher };
+    if (patch.team) for (const [id, v] of Object.entries(patch.team)) cfg.team[id] = { ...(cfg.team[id] || {}), ...v };
+    if (patch.currency && fx.CURRENCIES.includes(patch.currency)) cfg.currency = patch.currency;
+    if ('persona' in patch) cfg.persona = !!patch.persona;
+    if (patch.overrides) for (const [id, v] of Object.entries(patch.overrides)) cfg.overrides[id] = { ...(cfg.overrides[id] || {}), ...v, args: { ...((cfg.overrides[id] || {}).args || {}), ...(v.args || {}) } };
+    if ('active' in patch) cfg.active = patch.active;
+    save(); push(); return view();
+  });
+  api.handle('saveProject', p => {
+    p = p || {};
+    const item = { id: p.id || 'p' + now().toString(36), name: String(p.name || '').trim() || '新项目', type: p.type === 'github' ? 'github' : 'local', path: String(p.path || '').trim(), repo: String(p.repo || '').trim().replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, ''), permission: PERM[p.permission] ? p.permission : 'edit', cloud: !!p.cloud };
+    if (item.type === 'github' && !/^[\w.-]+\/[\w.-]+$/.test(item.repo)) return { ok: false, text: 'GitHub 仓库写成 用户名/仓库名' };
+    cfg.projects = cfg.projects.filter(x => x.id !== item.id).concat(item); cfg.active = item.id; save(); push(); return view();
+  });
+  api.handle('removeProject', ({ id }) => { cfg.projects = cfg.projects.filter(x => x.id !== id); if (cfg.active === id) cfg.active = (cfg.projects[0] || {}).id || null; save(); push(); return view(); });
+  api.handle('openReport', () => { if (!R || !R.report) return false; const f = path.join(api.dataDir, 'runs', R.id + '-report.md'); fs.writeFileSync(f, R.report); api.openPath(f); return true; });
+  api.on('ready', () => fx.refresh().then(push));
+};

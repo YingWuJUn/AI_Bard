@@ -183,12 +183,17 @@ module.exports = function activate(api) {
     }
   }
   function release(label) { for (const s of S.values()) if (s.gathered === label) s.gathered = null; }
+  // 家庭组：聊天室窗口；工作室：工作室窗口（工位）
+  const PLACES = { family: { plugin: 'multi-pet', id: 'room', label: '聊天室开着，在旁边听' }, studio: { plugin: 'studio', id: 'main', label: '在工作室的工位旁边' } };
+  const studioWin = { bounds: null };
+  const winOf = mode => (mode === 'family' ? roomWin : mode === 'studio' ? studioWin : null);
   api.on('window', ({ plugin, id, event, bounds }) => {
-    if (plugin !== 'multi-pet' || id !== 'room') return;
-    if (event === 'close') { roomWin.bounds = null; release('聊天室开着，在旁边听'); return; }
-    roomWin.bounds = bounds;
-    if (cfg.mode !== 'family') return;
-    clearTimeout(roomWin.t); roomWin.t = setTimeout(() => gatherAt(roomWin.bounds, '聊天室开着，在旁边听').catch(e => api.log('凑过去失败', e.message)), event === 'moved' ? 800 : 300);
+    const mode = Object.keys(PLACES).find(k => PLACES[k].plugin === plugin && PLACES[k].id === id); if (!mode) return;
+    const w = winOf(mode), place = PLACES[mode];
+    if (event === 'close') { w.bounds = null; release(place.label); return; }
+    w.bounds = bounds;
+    if (cfg.mode !== mode) return;
+    clearTimeout(w.t); w.t = setTimeout(() => gatherAt(w.bounds, place.label).catch(e => api.log('凑过去失败', e.message)), event === 'moved' ? 800 : 300);
   });
 
   api.on('peer-talk', ({ state, pets }) => { for (const id of pets || []) state === 'start' ? talking.add(id) : talking.delete(id); });
@@ -273,7 +278,7 @@ module.exports = function activate(api) {
   // ---------- 设置页 ----------
   api.addSettingsPage({ id: 'life', title: '生活方式', icon: 'walk', script: 'page.js' });
   api.handle('state', () => ({
-    cfg, modes: MODES, roomOpen: !!roomWin.bounds, levels: Object.keys(LEVELS), defaultBlacklist: BLACKLIST, available: api.desktop.available(),
+    cfg, modes: MODES, roomOpen: !!roomWin.bounds, studioOpen: !!studioWin.bounds, levels: Object.keys(LEVELS), defaultBlacklist: BLACKLIST, available: api.desktop.available(),
     pets: api.pets.list().map(p => ({ id: p.id, name: p.name, isMain: p.isMain, perched: !!(S.get(p.id) || {}).perch, why: why(p) })),
     seen: [...seen.values()].sort((a, b) => b.t - a.t).map(s => s.process),
     observations, lastError, lastSkip, looksHour: looks.filter(t => Date.now() - t < 3600e3).length, watching, night: night(),
@@ -281,8 +286,8 @@ module.exports = function activate(api) {
   api.handle('setConfig', patch => {
     if (patch && 'mode' in patch) {
       patch.mode = MODES[patch.mode] ? patch.mode : 'simple';
-      if (patch.mode === 'family' && roomWin.bounds) setTimeout(() => gatherAt(roomWin.bounds, '聊天室开着，在旁边听').catch(() => {}), 200);
-      if (patch.mode !== 'family') release('聊天室开着，在旁边听');
+      for (const [m, place] of Object.entries(PLACES)) if (patch.mode !== m) release(place.label);
+      const w = winOf(patch.mode); if (w && w.bounds) setTimeout(() => gatherAt(w.bounds, PLACES[patch.mode].label).catch(() => {}), 200);
     }
     for (const [k, v] of Object.entries(patch || {})) {
       if (k === 'watch') cfg.watch = { ...cfg.watch, ...v, model: { ...cfg.watch.model, ...(v.model || {}) } };

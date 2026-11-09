@@ -456,7 +456,9 @@ function makePluginApi(p, mgr) {
     // 按模型单价估算花费（美元）；不知道单价返回 null
     costOf: (model, input, output) => require('./core/prices').costOf(model, input, output, settings.get('prices') || {}),
     // 让用户选一个文件（比如场景图），返回路径或 null
-    pickFile: async ({ title, filters } = {}) => { const r = await dialog.showOpenDialog({ title, filters, properties: ['openFile'] }); return r.canceled ? null : r.filePaths[0]; },
+    pickFile: async ({ title, filters, directory } = {}) => { const r = await dialog.showOpenDialog({ title, filters, properties: directory ? ['openDirectory', 'createDirectory'] : ['openFile'] }); return r.canceled ? null : r.filePaths[0]; },
+    // 打开一个文件或文件夹（用系统默认程序）
+    openPath: p => shell.openPath(String(p)),
     log: (...a) => console.log(`[${p.id}]`, ...a),
   };
 }
