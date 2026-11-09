@@ -14,7 +14,7 @@ module.exports = {
     { key: 'baseUrl', label: '接口地址', default: 'https://api.anthropic.com', tip: '一般不用改。用了中转服务时才填中转商给的地址。' }],
   available: o => !!getEnv(o.apiKeyEnv, o.keyScope),
 
-  async chat({ system, messages, schema, images, model, options: o, onUsage }) {
+  async chat({ system, messages, schema, images, maxTokens, model, options: o, onUsage }) {
     const key = getEnv(o.apiKeyEnv, o.keyScope);
     if (!key) throw new Error(`没有找到环境变量 ${o.apiKeyEnv}`);
     const sys = schema ? `${system}\n\n只输出一个 JSON 对象，符合这个 JSON Schema，不要任何其他文字：\n${JSON.stringify(schema)}` : system;
@@ -22,11 +22,14 @@ module.exports = {
     const res = await fetch(`${o.baseUrl.replace(/\/$/, '')}/v1/messages`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', ...(o.workspaceId ? { 'anthropic-workspace-id': o.workspaceId } : {}) },
-      body: JSON.stringify({ model: model || this.models[0], max_tokens: 1024, system: sys, messages: messages.length ? messages : [{ role: 'user', content: '（开始）' }] }),
+      body: JSON.stringify({ model: model || this.models[0], max_tokens: maxTokens || 1024, system: sys, messages: messages.length ? messages : [{ role: 'user', content: '（开始）' }] }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(res.status === 401 ? `Claude API 拒绝了这个 key（401）：环境变量 ${o.apiKeyEnv} 里的 key 不对或已经作废，去 Console 的 API keys 页面看看它是不是过期、停用或被删除了` : `Claude API ${res.status}: ${data.error?.message || ''}`);
     if (onUsage && data.usage) onUsage({ input: (data.usage.input_tokens || 0) + (data.usage.cache_read_input_tokens || 0) + (data.usage.cache_creation_input_tokens || 0), output: data.usage.output_tokens || 0 });
-    return data.content.filter(b => b.type === 'text').map(b => b.text).join('').trim();
+    const text = data.content.filter(b => b.type === 'text').map(b => b.text).join('').trim();
+    // 写到一半被长度上限截断：JSON 肯定不完整，直接说清楚，别让后面报「不是有效的 JSON」
+    if (data.stop_reason === 'max_tokens' && schema) throw new Error(`模型的回答太长，写到 ${data.usage?.output_tokens || maxTokens || 1024} token 被截断了，再试一次或者换个模型`);
+    return text;
   },
 };

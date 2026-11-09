@@ -74,8 +74,8 @@ module.exports = function activate(api) {
     try { return { mime: ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png', data: fs.readFileSync(p).toString('base64') }; } catch { return null; }
   };
   // 调语言模型；有参考图时附上，连接不能看图就不带图再试一次
-  async function llm({ system, content, schema, label }) {
-    const img = refImage(), base = { system, messages: [{ role: 'user', content }], schema, label: label || '角色工坊' };
+  async function llm({ system, content, schema, label, maxTokens = 2000 }) {
+    const img = refImage(), base = { system, messages: [{ role: 'user', content }], schema, maxTokens, label: label || '角色工坊' };
     if (img) {
       try { return await api.models.llm('chat', { ...base, images: [img] }); }
       catch (e) { if (!/看图|vision|image/i.test(e.message || '')) throw e; }
@@ -164,7 +164,7 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
   // 差分提示词：AI 按角色写 n 条，用户检查修改后再画
   const V_SCHEMA = { type: 'object', properties: { variants: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, prompt: { type: 'string' }, use: { type: 'string', enum: Object.keys(USES) } }, required: ['name', 'prompt', 'use'] } } }, required: ['variants'] };
   async function writeVariants(n) {
-    const r = await llm({ label: '角色工坊 · 差分提示词', schema: V_SCHEMA,
+    const r = await llm({ label: '角色工坊 · 差分提示词', schema: V_SCHEMA, maxTokens: 6000,
       system: `你在角色工坊里给桌宠角色「${D.text.name}」写差分的提示词。主图是「${MAIN.name}」（${MAIN.desc}），差分就是照着主图画的同一个角色、不同表情和动作。
 要 ${n} 个差分，每个：
 - name：中文短名字（两三个字，比如 开心、犯困、害羞），不要和「${MAIN.name}」重复，彼此也不要重复
@@ -267,7 +267,7 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
   }));
   api.handle('generate', () => job('text', async () => {
     if (!api.models.isSet('chat')) throw new Error('还没设置语言模型');
-    const r = await llm({ label: '角色工坊 · 写角色', schema: TEXT_SCHEMA,
+    const r = await llm({ label: '角色工坊 · 写角色', schema: TEXT_SCHEMA, maxTokens: 16000,
       system: `你在角色工坊里根据用户的素材和问答，写一个桌宠角色包的文字部分。用户的原话优先，素材里没说、问答里也说"你来定"的，按角色气质合理补上，但不要编造和素材矛盾的东西。全部用中文写（style 用英文）。\n\n${FORMAT()}`,
       content: material() });
     D.text = cleanText(r || {}); D.question = null;
@@ -286,7 +286,7 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
     const names = { identity: '人设', personality: '初始性格', memoryRules: '记忆规则', lines: '预设台词', style: '画风描述（英文）', description: '一句话介绍' };
     if (!names[field]) throw new Error('这一部分不能重写');
     const cur = isLines ? JSON.stringify(D.text.lines, null, 1) : D.text[field];
-    const r = await llm({ label: '角色工坊 · 重写', schema,
+    const r = await llm({ label: '角色工坊 · 重写', schema, maxTokens: 12000,
       system: `你在角色工坊里改写桌宠角色「${D.text.name}」的「${names[field]}」。按用户的要求改，其他部分保持一致，不要和人设矛盾。\n\n${FORMAT()}`,
       content: `${material()}\n\n【这个角色的人设】\n${D.text.identity.slice(0, 4000)}\n\n【现在的${names[field]}】\n${cur}\n\n【用户的要求】\n${String(hint || '').trim() || '整体再写好一点'}` });
     if (isLines) D.text.lines = cleanText({ lines: r && r.lines, style: D.text.style }).lines;
