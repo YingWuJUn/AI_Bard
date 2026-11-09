@@ -99,7 +99,7 @@ module.exports = function activate(api) {
   api.handle('rename', ({ id, name }) => api.pets.rename(id, name));
   api.handle('setCharacter', ({ id, character }) => { api.pets.setCharacter(id, character); return true; });
   api.handle('remove', ({ id, deleteMemory }) => api.pets.remove(id, { deleteMemory }));
-  api.handle('openSettings', ({ id }) => { const p = api.pets.get(id); if (p) p.openSettings(); return !!p; });
+  api.handle('openSettings', ({ id, page }) => { const p = api.pets.get(id); if (p) p.openSettings(typeof page === 'string' ? page : undefined); return !!p; });
   api.handle('setConfig', patch => {
     for (const k of Object.keys(DEFAULTS)) if (k in patch) cfg[k] = typeof DEFAULTS[k] === 'number' ? Math.max(0, Number(patch[k]) || 0) : !!patch[k];
     cfg.turns = Math.min(20, Math.max(2, cfg.turns || 2));

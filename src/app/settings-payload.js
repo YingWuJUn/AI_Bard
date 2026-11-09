@@ -36,6 +36,8 @@ function settingsPayload(pet) {
     learnedMoods: Object.entries(readJ('moods.json')).map(([name, f]) => ({ name, url: rel(f) })),
     // 「她的图片」：所有表情。kind：pack 角色包原图 / changed 换过的原图 / own 后来加的
     moodGallery: (() => { const v = characters.view(); return Object.entries(c.moods).map(([name, m]) => ({ name, url: v.moods[name], kind: m.builtin ? 'pack' : m.pack ? 'changed' : 'own', states: Object.entries(c.states).filter(([k, n]) => k !== 'idleVariants' && n === name).map(([k]) => k) })); })(),
+    // 同一个角色包的图改动存在 learned/<角色包id>/，用同一个包的其他 AI 会一起变
+    sharedPack: [...ctx.pets.values()].filter(p => p !== pet && p.characters.current.id === c.id).map(p => p.name()),
     moodStates: Object.fromEntries(Object.entries(c.states).filter(([k]) => k !== 'idleVariants')),
     pendingMoods: Object.entries(readJ('pending.json')).map(([name, f]) => ({ name, url: rel(f) })),
     learnedLines: c.learnedLines,
