@@ -96,7 +96,7 @@
       field('性格', ver),
       boxes.length ? h('div', { class: 'export-list' }, boxes.map(({ x, el }) => h('label', { class: 'check' }, el, x.kind === 'mood' ? `表情：${x.name}` : x.text, x.personal ? h('small', { class: 'badge warn' }, '含个人信息') : null))) : h('div', { class: 'help' }, '她还没有攒台词或画表情。'),
       h('div', { class: 'controls', style: 'margin-top:14px;justify-content:flex-end' }, btn('secondary', '取消', () => dlg.close()),
-        btn('primary', '选择位置并导出', async e => { e.currentTarget.disabled = true; out.textContent = '导出中…'; const r = await S.exportRun(boxes.filter(b => b.el.checked).map(b => b.x.id), ver.value); out.textContent = r ? `已导出到 ${r.zip || r.dir}` : '取消了'; e.target.closest('button').disabled = false; }, 'export')), out);
+        btn('primary', '选择位置并导出', async e => { e.currentTarget.disabled = true; out.textContent = '导出中…'; const r = await S.exportRun(boxes.filter(b => b.el.checked).map(b => b.x.id), ver.value); out.textContent = r ? `已导出到 ${r.zip || r.dir}` : '取消了'; if (r && (D.settings.workshop || {}).submitUrl) out.append(' ', btn('secondary', '投稿到工坊', () => S.workshopSubmit({ kind: 'character', id: D.settings.character, name: (D.characters.find(c => c.id === D.settings.character) || {}).name || D.current.name, file: r.zip || r.dir }), 'export')); e.target.closest('button').disabled = false; }, 'export')), out);
     dlg.addEventListener('close', () => dlg.remove());
   }
 

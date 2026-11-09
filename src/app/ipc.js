@@ -1,5 +1,6 @@
 // 窗口发来的消息。每个窗口都属于某个桌宠，按发消息的窗口找到是谁。
 const { ipcMain, powerMonitor, shell, dialog } = require('electron');
+const workshop = require('../core/workshop');
 const path = require('path');
 const fs = require('fs');
 const ctx = require('./ctx');
@@ -99,6 +100,13 @@ function registerSettingsIpc() {
     const out = await exporter.run({ characters: pet.characters, patches: pet.memory.approvedPatches(), outDir: r.filePaths[0], selected, version });
     shell.showItemInFolder(out.zip || out.dir);
     return out;
+  });
+  // 投稿到工坊：打开投稿页（预填标题和说明）并打开要拖的文件所在文件夹
+  H('workshop:submit', (pet, info = {}) => {
+    const base = workshop.enabled(ctx.settings); if (!base) return false;
+    shell.openExternal(workshop.submitLink(base, info));
+    if (info.file) shell.showItemInFolder(String(info.file));
+    return true;
   });
   O('open-folder', (pet, which) => {
     const UD = ctx.UD(), map = { plugins: path.join(UD, 'plugins'), characters: path.join(UD, 'characters'), learned: pet.characters.current.learnedDir, data: UD };

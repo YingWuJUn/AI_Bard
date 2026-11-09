@@ -163,7 +163,8 @@
     return [h('section', { class: 'card' }, h('h2', { id: 'savedTitle' }, `「${D.text.name}」做好了`),
       h('p', { style: 'margin:0' }, `已经存成角色包「${s.id}」。想用她：右键桌宠 → 设置 →「角色与记忆」里换角色包；或者在「AI大家族」里新建一个桌宠，角色包选她。`),
       s.missing && s.missing.length ? h('div', { class: 'muted' }, `这几张没画，先用主图代替：${s.missing.join('、')}。以后她也会在聊天时按需要自己画新表情。`) : null,
-      h('div', { class: 'row' }, btn('secondary', '打开角色包文件夹', () => call('openSaved')), btn('quiet', '再做一个新角色', resetAll)))];
+      h('div', { class: 'row' }, btn('secondary', '打开角色包文件夹', () => call('openSaved')), S.workshop ? btn('secondary', '投稿到工坊', () => call('submit'), { id: 'submit' }) : null, btn('quiet', '再做一个新角色', resetAll)),
+      S.workshop ? h('div', { class: 'muted' }, '投稿会打开工坊的投稿页（标题和介绍已经填好）和角色包文件夹。把角色包打成 zip 拖进投稿页提交，审核通过后别人就能下载。') : null)];
   }
 
   async function resetAll() {

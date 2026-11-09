@@ -26,7 +26,7 @@ contextBridge.exposeInMainWorld('pet', {
       archive: (day, q) => inv('memory:archive', { day, q }),
     },
     growth: { decide: (id, status, to) => inv('growth:decide', { id, status, to }), restore: () => inv('growth:restore') },
-    exportScan: () => inv('export:scan'), exportRun: (selected, version) => inv('export:run', { selected, version }),
+    exportScan: () => inv('export:scan'), exportRun: (selected, version) => inv('export:run', { selected, version }), workshopSubmit: info => inv('workshop:submit', info),
   },
   welcome: { state: () => inv('welcome:state'), detect: () => inv('welcome:detect'), pick: id => inv('welcome:pick', id), done: () => inv('welcome:done'), open: () => ipcRenderer.send('welcome:open') },
   plugin: { call: (plugin, method, args) => inv('plugin:call', { plugin, method, args }) },

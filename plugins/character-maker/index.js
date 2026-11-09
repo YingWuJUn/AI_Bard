@@ -48,7 +48,7 @@ module.exports = function activate(api) {
       draft: { ...D, refUrl: url(D.source.ref), mainUrls: D.mains.map(f => ({ file: f, url: url(f) })), mainUrl: url(D.main),
         moodUrls: Object.fromEntries(EXPR.map(e => { const m = D.moods[e.key] || {}; return [e.key, { ...m, url: url(m.file) }]; })) },
       busy, progress, error, expr: EXPR, lineKeys: LINE_KEYS, greetKeys: GREET_KEYS, maxQ: MAX_Q, mainCount: MAIN_COUNT,
-      ready: { chat: api.models.isSet('chat'), image: api.models.isSet('image') },
+      ready: { chat: api.models.isSet('chat'), image: api.models.isSet('image') }, workshop: api.workshop.enabled(),
     };
   }
   const push = () => { const w = api.window('maker'); if (w.isOpen) w.send('maker', view()); };
@@ -322,6 +322,8 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
     return view();
   });
   api.handle('openSaved', () => { if (D.saved) api.openPath(D.saved.dir); return true; });
+  // 投稿到工坊（决策 #82，设置里填了投稿页才有这个按钮）
+  api.handle('submit', () => D.saved && D.text ? api.workshop.submit({ kind: 'character', id: D.saved.id, name: D.text.name, description: D.text.description, version: '1.0.0', file: D.saved.dir }) : false);
 
   api.addMenuItem({ label: '做新角色（角色工坊）', mainOnly: true, click: open });
 };

@@ -16,7 +16,7 @@ fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({
     { id: 'fakeimg', type: 'command', name: '假绘图', options: { command: process.execPath, args: '{prompt}', imageArgs: `"${FAKE_IMG}" --prompt {prompt} --out {out} --ref {ref}` } },
   ],
   models: { idle: { adapter: 'fake', model: '' }, chat: { adapter: 'fake', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: 'fakeimg', model: '' } },
-  moderation: { politics: false, r18: false }, welcomeDone: true,
+  moderation: { politics: false, r18: false }, welcomeDone: true, workshop: { submitUrl: 'https://github.com/example/workshop/issues/new?template=submit.yml' },
 }));
 // 参考图：用假绘图命令先画一张
 const REF = path.join(OUT, 'ref.png');
@@ -110,6 +110,11 @@ execFileSync(process.execPath, [FAKE_IMG, '--prompt', 'reference', '--out', REF]
   check('人设、性格、记忆规则、台词写进去了', fs.readFileSync(path.join(dir, 'identity.md'), 'utf8').includes('我手改过') && JSON.parse(fs.readFileSync(path.join(dir, 'lines.json'), 'utf8')).click[0] === '重写过的点我' && fs.existsSync(path.join(dir, 'memory-rules.md')));
   const transparent = await app.evaluate(({ nativeImage }, f) => { const b = nativeImage.createFromPath(f).toBitmap(); return b[3] === 0; }, path.join(dir, 'sprites', '01_calm.png'));
   check('白底去掉了', transparent);
+  // 工坊接口：填了投稿页才有按钮；点了打开预填好的投稿页
+  await app.evaluate(({ shell }) => { global.__opened = []; shell.openExternal = async u => { global.__opened.push(u); }; shell.showItemInFolder = () => {}; });
+  await w.click('#submit'); await sleep(300);
+  const opened = await app.evaluate(() => global.__opened);
+  check('投稿到工坊：打开预填好的投稿页', opened.length === 1 && opened[0].startsWith('https://github.com/example/workshop/issues/new?template=submit.yml&title=') && decodeURIComponent(opened[0].replace(/\+/g, ' ')).includes('id：ali-cat'));
   const settingsChars = await pet.evaluate(() => window.pet.plugin.call('character-maker', 'state').then(() => true));
   check('角色包文件夹里有她', settingsChars && fs.readdirSync(path.join(DATA, 'characters')).includes('ali-cat'));
   const cur = JSON.parse(fs.readFileSync(path.join(DATA, 'settings.json'), 'utf8')).character;
