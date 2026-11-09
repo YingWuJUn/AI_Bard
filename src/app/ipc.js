@@ -13,6 +13,7 @@ const { buildMenu } = require('./menu');
 const { reloadPack } = require('./pet');
 const { settingsPayload } = require('./settings-payload');
 const { send } = ctx;
+const { toTransparentPng } = require('../core/imagetools');
 
 const P = fn => (e, ...a) => fn(ctx.petOf(e), ...a);
 const H = (ch, fn) => ipcMain.handle(ch, P(fn));
@@ -93,6 +94,23 @@ function registerSettingsIpc() {
   H('settings:remove-mood', (pet, { name, pending }) => { pet.characters.removeMood(name, { pending }); reloadPack(pet.characters.current.id); return settingsPayload(pet); });
   H('settings:remove-line', (pet, { category, text }) => { pet.characters.removeLine(category, text); reloadPack(pet.characters.current.id); return settingsPayload(pet); });
   H('settings:gen-mood', async (pet, { name, desc }) => pet.brain.generateMood(name, desc, { manual: true }));
+  // 「她的图片」：换图、加图、重画、恢复原图、改状态用哪张。改动都存在 learned 里，角色包本身不动
+  const pickImage = async (pet, title) => { const r = await dialog.showOpenDialog(pet.settingsWin, { title, properties: ['openFile'], filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] }); return r.canceled ? null : r.filePaths[0]; };
+  const useImage = (pet, name, src) => {
+    const c = pet.characters.current, slug = Date.now().toString(36), tmp = path.join(c.learnedDir, 'sprites', `${slug}-in${path.extname(src).toLowerCase() || '.png'}`), out = path.join(c.learnedDir, 'sprites', `${slug}.png`);
+    fs.copyFileSync(src, tmp);
+    try { toTransparentPng(tmp, out); } finally { fs.rmSync(tmp, { force: true }); }
+    pet.characters.addMood(name, out); reloadPack(c.id);
+  };
+  const moodName = n => { n = String(n || '').trim().slice(0, 20); if (!n) throw new Error('先写个名字'); return n; };
+  H('settings:mood-replace', async (pet, { name }) => { if (!pet.characters.current.moods[name]) throw new Error('没有这张图'); const f = await pickImage(pet, `选「${name}」用的图`); if (f) useImage(pet, name, f); return settingsPayload(pet); });
+  H('settings:mood-add', async (pet, { name }) => { name = moodName(name); if (pet.characters.current.moods[name]) throw new Error(`已经有「${name}」了，要换图就点那张的「换成我的图」`); const f = await pickImage(pet, `选「${name}」的图`); if (f) useImage(pet, name, f); return settingsPayload(pet); });
+  H('settings:mood-redraw', async (pet, { name, hint }) => {
+    const r = await pet.brain.generateMood(moodName(name), String(hint || '').trim() || name, { manual: true });
+    if (!r.ok) throw new Error(r.error || '没画成'); reloadPack(pet.characters.current.id); return settingsPayload(pet);
+  });
+  H('settings:mood-restore', (pet, { name }) => { const m = pet.characters.current.moods[name]; if (m && m.pack && !m.builtin) { pet.characters.removeMood(name); reloadPack(pet.characters.current.id); } return settingsPayload(pet); });
+  H('settings:mood-state', (pet, { state, name }) => { pet.characters.setState(String(state), name || null); reloadPack(pet.characters.current.id); return settingsPayload(pet); });
   H('export:scan', pet => exporter.scan({ characters: pet.characters, models: pet.models }));
   H('export:run', async (pet, { selected, version }) => {
     const r = await dialog.showOpenDialog(pet.settingsWin, { title: '选择导出到哪个文件夹', properties: ['openDirectory', 'createDirectory'] });

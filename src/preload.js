@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('pet', {
     get: () => inv('settings:get'), set: p => inv('settings:set', p), undo: () => inv('settings:undo'), test: r => inv('settings:test', r),
     approve: n => inv('settings:approve', n), removeMood: (name, pending) => inv('settings:remove-mood', { name, pending }),
     removeLine: (category, text) => inv('settings:remove-line', { category, text }), genMood: (name, desc) => inv('settings:gen-mood', { name, desc }),
+    mood: { replace: name => inv('settings:mood-replace', { name }), add: name => inv('settings:mood-add', { name }), redraw: (name, hint) => inv('settings:mood-redraw', { name, hint }), restore: name => inv('settings:mood-restore', { name }), state: (state, name) => inv('settings:mood-state', { state, name }) },
     addProvider: t => inv('providers:add', t), updateProvider: (id, d) => inv('providers:update', { id, ...d }), removeProvider: id => inv('providers:remove', id), listModels: id => ipcRenderer.invoke('providers:models', id),
     testProvider: id => inv('providers:test', id),
     clearMemory: () => inv('memory:clear'), togglePlugin: (id, enabled, confirmHigh) => inv('plugin:toggle', { id, enabled, confirmHigh }), reviewPlugin: id => inv('plugin:review', id),
