@@ -18,7 +18,7 @@ module.exports = {
   description: 'Google AI Studio 的 Gemini 接口。聊天和画图都能用，有免费额度。',
   setup: ['打开 aistudio.google.com，点 Get API key 创建 key', '把 key 存成环境变量 GEMINI_API_KEY', '回到这里点"测试连接"'],
   kinds: ['llm', 'image'], vision: true,
-  models: ['gemini-3-pro', 'gemini-3-flash'],
+  models: ['gemini-4-argon', 'gemini-3.1-pro-preview', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'],   // 常用；能联网时会列出 key 能用的全部模型
   fields: [
     ...keyFields('GEMINI_API_KEY'),
     { key: 'imageModel', label: '画图模型', default: 'gemini-3-pro-image', tip: '当绘图模型时用的模型名。不画图可以不管。' },

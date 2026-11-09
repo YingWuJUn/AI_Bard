@@ -54,7 +54,7 @@ Mac 上的不同：她不占程序坞，从屏幕顶部菜单栏的图标操作�
 「连接」是她能用的 AI 服务，全部要自己添加，默认为空。每种连接里都有「怎么用」的步骤，填写项旁边的 ⓘ 有说明。
 
 - **API**（key 放在环境变量里，设置里只填变量名，可以选只读用户变量或系统变量）：Claude API、DeepSeek API、OpenAI 兼容 API（OpenAI、OpenRouter、硅基流动、通义千问、Kimi、智谱、xAI 或自填地址）、Command Code API、OpenCode Zen API、Gemini API。
-- **命令行工具**（用账号登录，不要 key）：Codex CLI（ChatGPT 订阅，能聊天能画图）、Claude Code、Gemini CLI（Google 已停止个人账号登录，需要 `GEMINI_API_KEY`）。
+- **命令行工具**（用账号登录，不要 key）：Codex CLI（ChatGPT 订阅，能聊天能画图）、Claude Code、反重力 Antigravity（`agy`，Google 账号登录，能用 Gemini 4 Argon）、Gemini CLI（免费个人账号已停用，需要 `GEMINI_API_KEY`；还不支持 Gemini 4）。
 - **本机**：Ollama。
 - **JEV 判断模型**：TypeSafe 官方 API（`TYPESAFE_API_KEY`），或者通过 Command Code（API 或 commandcode 命令行）。
 - **其他**：自定义命令（填了「画图参数」也能当绘图模型用）。插件也能加新的连接类型。

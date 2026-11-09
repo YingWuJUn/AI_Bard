@@ -17,7 +17,7 @@ function buildArgs(template, prompt, model, promptVia) {
 const CMD_TIP = '终端里启动这个工具时敲的名字。一般不用改；装在别处时可以填完整路径，比如 C:\\tools\\claude.exe。';
 const ARGS_TIP = '启动时跟在命令后面的参数，用空格隔开。\n{prompt} 会换成发给模型的话，{model} 会换成「模型」页选的模型名。\n一般不用改。';
 
-function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', models = [] }) {
+function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', models = [], env }) {
   return {
     id, name, description, setup, group: '命令行工具（用账号登录）', kinds: ['llm'], models,
     fields: [{ key: 'command', label: '命令', default: command, tip: CMD_TIP }, { key: 'args', label: '参数', default: args, tip: ARGS_TIP }],
@@ -25,7 +25,7 @@ function makeCli({ id, name, description, setup, command, args, promptVia = 'arg
     async chat({ system, messages, schema, model, options: o }) {
       const prompt = [system, ...messages.map(m => `${m.role === 'user' ? '用户' : '你'}：${m.content}`),
         schema ? `只输出一个符合这个 JSON Schema 的 JSON 对象，不要其他文字：${JSON.stringify(schema)}` : ''].join('\n\n');
-      const { out } = await run(o.command || command, buildArgs(o.args || args, prompt, model, promptVia), { input: promptVia === 'stdin' ? prompt : null, timeout: 180000 });
+      const { out } = await run(o.command || command, buildArgs(o.args || args, prompt, model, promptVia), { input: promptVia === 'stdin' ? prompt : null, timeout: 180000, env });
       return out.trim();
     },
   };
@@ -35,9 +35,15 @@ const presets = [
   makeCli({ id: 'cli-claude', name: 'Claude Code', description: 'Anthropic 的 claude 命令行，用 Claude 订阅（Pro/Max）登录，不需要 API key。',
     setup: ['安装：终端运行 npm install -g @anthropic-ai/claude-code', '登录：终端运行 claude，按提示用 Claude 账号登录，然后输入 /exit 退出', '回到这里点"测试连接"'],
     command: 'claude', args: '-p {prompt} --model {model}', models: ['sonnet', 'haiku', 'opus'] }),
-  makeCli({ id: 'cli-gemini', name: 'Gemini CLI', description: 'Google 的 gemini 命令行。注意：Google 已经不让个人账号直接登录使用，需要 API key。',
-    setup: ['安装：终端运行 npm install -g @google/gemini-cli', '个人 Google 账号登录已经停用（会报 IneligibleTierError）。去 aistudio.google.com 创建 API key，存成环境变量 GEMINI_API_KEY，它会自动使用', '其实有了 key，直接添加"Gemini API"连接更简单，效果一样', '回到这里点"测试连接"'],
-    command: 'gemini', args: '-m {model} -p {prompt}', models: ['gemini-3-pro', 'gemini-3-flash'] }),
+  makeCli({ id: 'cli-gemini', name: 'Gemini CLI', description: 'Google 的 gemini 命令行。免费个人账号已经不能用（要 Gemini API key 或付费账号），也还不支持 Gemini 4 Argon；想用 Gemini 4 请添加「反重力（Antigravity）」连接。',
+    setup: ['安装：终端运行 npm install -g @google/gemini-cli', '免费的个人 Google 账号登录已经停用（会报 IneligibleTierError / free-tier）。去 aistudio.google.com 创建 API key，存成环境变量 GEMINI_API_KEY，它会自动使用', '其实有了 key，直接添加"Gemini API"连接更简单，效果一样；想用 Gemini 4 Argon 请改用「反重力（Antigravity）」连接', '回到这里点"测试连接"'],
+    // 2026-11-09 按 gemini-cli 仓库 packages/core/src/config/models.ts 核对；auto / pro / flash / flash-lite 是它自己的别名
+    command: 'gemini', args: '-m {model} -p {prompt}', models: ['auto', 'pro', 'flash', 'flash-lite', 'gemini-3.1-pro-preview', 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-pro'],
+    env: { GEMINI_CLI_TRUST_WORKSPACE: 'true' } }),   // 不然非交互运行会报 "not running in a trusted directory"
+  makeCli({ id: 'cli-agy', name: '反重力（Antigravity）', description: 'Google 的反重力命令行 agy，用 Google 账号（含免费和 Google One）登录，不需要 API key。能用 Gemini 4 Argon。',
+    setup: ['安装反重力（antigravity.google），装好后命令行工具是 agy（Windows 在 %LOCALAPPDATA%\\agy\\bin，会自动找到）', '登录：终端运行 agy，按提示用 Google 账号登录', '终端运行 agy models 可以看你的账号能用哪些模型', '回到这里点"测试连接"'],
+    // --mode plan 只回答、不改文件
+    command: 'agy', args: '--mode plan --model {model} -p {prompt}', models: ['gemini-4-argon-high', 'gemini-4-argon-medium', 'gemini-4-argon-low', 'gemini-3.8-flash'] }),
 ];
 const custom = {
   ...makeCli({ id: 'command', name: '自定义命令', description: '接任何"给它一段话、它打印回答"的命令行工具。',
