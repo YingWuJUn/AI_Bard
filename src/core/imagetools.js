@@ -9,6 +9,10 @@ function removeWhiteBackground(srcPath, outPath, { maxH = 700, threshold = 236 }
   const buf = Buffer.from(img.toBitmap()); // BGRA
   const lum = i => Math.min(buf[i], buf[i + 1], buf[i + 2]);
   const sat = i => Math.max(buf[i], buf[i + 1], buf[i + 2]) - Math.min(buf[i], buf[i + 1], buf[i + 2]);
+  // 模型画了假的透明格子（白 + 浅灰交替）时：四周一圈几乎全是浅色的无彩色，就把门槛降到格子里较暗的那种灰
+  const edge = []; for (let x = 0; x < W; x++) edge.push(x, (H - 1) * W + x); for (let y = 0; y < H; y++) edge.push(y * W, y * W + W - 1);
+  const light = edge.filter(p => { const i = p * 4; return buf[i + 3] >= 10 && sat(i) < 18 && lum(i) >= 180; });
+  if (light.length > edge.length * 0.9) { const darkest = Math.min(...light.map(p => lum(p * 4))); if (darkest < threshold) threshold = Math.max(180, darkest - 4); }
   const isBg = p => { const i = p * 4; return buf[i + 3] < 10 || (lum(i) >= threshold && sat(i) < 18); };
   const bg = new Uint8Array(W * H), stack = [];
   for (let x = 0; x < W; x++) stack.push(x, (H - 1) * W + x);
