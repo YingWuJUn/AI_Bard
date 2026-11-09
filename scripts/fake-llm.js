@@ -29,6 +29,10 @@ process.stdin.on('end', () => {
     if (s.includes('一次只问一个问题')) {
       const asked = (s.match(/\n\d+\. 问：/g) || []).length;
       console.log(JSON.stringify(asked < 2 ? { done: false, question: asked ? '她平时说话是什么样的？' : '她叫什么名字？', options: asked ? ['慢吞吞', '很毒舌'] : ['阿梨', '小雨'] } : { done: true, question: '', options: [] }));
+    } else if (s.includes('写差分的提示词')) {
+      const n = +((s.match(/要 (\d+) 个差分/) || [])[1] || 8), uses = ['happy', 'think', 'sleep', 'drag', 'pat', 'poke', 'idle', ''];
+      const names = ['开心', '思考', '犯困', '吃惊', '害羞', '生气', '得意', '发呆', '大笑', '委屈'];
+      console.log(JSON.stringify({ variants: Array.from({ length: n + 1 }, (_, i) => ({ name: i === n ? '开心' : names[i % names.length] + (i >= names.length ? i : ''), prompt: `pose ${i + 1}`, use: uses[i] || '' })) }));
     } else if (s.includes('写一个桌宠角色包的文字部分')) {
       const name = (s.match(/答：(阿梨|小雨)/) || [])[1] || '无名';
       console.log(JSON.stringify({ id: 'Ali Cat!', name, description: `${name}是住在旧书店里的猫娘`, identity: `# ${name}的人设（先天设定，永远不变）\n- 住在旧书店`, personality: `# ${name}的初始性格\n- 慢吞吞`, memoryRules: `# ${name}的记忆规则\n- 记重要的事`, style: 'soft anime chibi illustration, a cat girl with pear-colored hair', lines }));

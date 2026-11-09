@@ -1,5 +1,5 @@
 // 端到端测试：角色工坊（决策 #81）。假语言模型（scripts/fake-llm.js）+ 假绘图命令（scripts/fake-image.js）。
-// 检查：素材（文字 + 文件 + 参考图）→ 一问一答 → 生成文字 → 重写台词 → 画 4 张主图挑一张 → 照主图画整套 → 单张重画 → 存成角色包 → 出现在角色包列表里。
+// 检查：素材（文字 + 文件 + 参考图）→ 一问一答 → 生成文字 → 重写台词 → 画风（默认 Q 版水彩，可自定义）→ 画 4 张主图挑一张 → 确认主图后 AI 写差分提示词（数量可调、可改）→ 照主图画差分 → 单张重画 → 存成角色包。
 // npm i --no-save playwright-core && node scripts/e2e-maker.js [输出文件夹]
 const { _electron: electron } = require('playwright-core');
 const fs = require('fs'), path = require('path'), os = require('os');
@@ -65,7 +65,8 @@ execFileSync(process.execPath, [FAKE_IMG, '--prompt', 'reference', '--out', REF]
   s = await until(x => x.draft.step === 'text');
   const T = s.draft.text;
   check('生成了人设、性格、记忆规则和台词', T.name === '阿梨' && T.identity.includes('人设') && T.personality && T.memoryRules && T.lines.click.length === 3 && T.lines.greet.morning[0] === '早');
-  check('画风描述补上了白底全身', /plain pure white background$/.test(T.style));
+  check('外观描述里不带画风和背景', !/white background/.test(T.style));
+  check('画风默认 Q 版水彩', s.draft.art.preset === 'watercolor' && /chibi/.test(s.artPrompt) && /watercolor/.test(s.artPrompt));
   await shot('3-text');
   await w.click('[role=tab] >> text=台词');
   await w.fill('#hint', '更可爱一点');
@@ -83,32 +84,56 @@ execFileSync(process.execPath, [FAKE_IMG, '--prompt', 'reference', '--out', REF]
   s = await until(x => x.draft.mains.length === 4);
   const log = () => fs.readFileSync(LOG, 'utf8').trim().split('\n').map(l => JSON.parse(l));
   check('画了 4 张主图，都照着参考图画', s.draft.mains.length === 4 && log().length === 4 && log().every(x => x.ref && x.ref.includes('ref-')));
+  check('主图提示词：Q 版、水彩、白底（之后去成透明）', log().every(x => /chibi/.test(x.prompt) && /watercolor/.test(x.prompt) && /white background/.test(x.prompt) && x.prompt.includes('pear-colored')));
   await w.click('#mains .pic >> nth=1');
   s = await call('state');
   check('挑了第二张当主图', s.draft.main === s.draft.mains[1]);
   await shot('4-main');
 
-  // 5 表情
+  // 画风可以自定义（之后画的图用新画风）
+  await w.selectOption('#artPreset', 'custom'); await sleep(300);
+  await w.fill('#artCustom', 'thick oil painting, chibi'); await w.locator('#artCustom').blur(); await sleep(400);
+  s = await call('state');
+  check('画风可以自己写', s.draft.art.preset === 'custom' && s.artPrompt === 'thick oil painting, chibi');
+
+  // 5 差分提示词：确认主图后 AI 写，默认 8 张，数量可调，可以改
+  check('默认 8 张差分', s.draft.variantCount === 8 && (await w.inputValue('#count')) === '8');
+  await w.fill('#count', '6'); await w.click('#confirmMain');
+  s = await until(x => x.draft.step === 'prompts' && x.draft.variants.length > 0);
+  await shot('5-prompts');
+  check('确认主图后 AI 写了 6 条差分提示词（重名的去掉了）', s.draft.variantCount === 6 && s.draft.variants.length === 6 && new Set(s.draft.variants.map(v => v.name)).size === 6 && s.draft.variants[0].use === 'happy');
+  check('提示词先给你看，还没开始画', log().length === 4 && s.draft.variants.every(v => v.status === 'todo'));
+  await w.fill('#prompts [aria-label="第 1 张的提示词"]', 'jumping with joy, both arms up'); await w.locator('#prompts [aria-label="第 1 张的提示词"]').blur(); await sleep(300);
+  await w.click('#addVariant'); await sleep(300);
+  s = await call('state');
+  const added = s.draft.variants[6];
+  await call('setVariant', { key: added.key, field: 'prompt', value: 'waving goodbye' });
+  await call('setVariant', { key: added.key, field: 'name', value: '再见' });
+  await call('removeVariant', { key: s.draft.variants[5].key });
+  s = await call('state');
+  check('能改提示词、加一张、删一张', s.draft.variants[0].prompt === 'jumping with joy, both arms up' && s.draft.variants.length === 6 && s.draft.variants[5].name === '再见');
+
+  // 6 差分
   await w.click('#drawSet');
-  s = await until(x => x.draft.step === 'sprites' && Object.values(x.draft.moodUrls).filter(m => m.status === 'done').length === 11, 80);
+  s = await until(x => x.draft.step === 'sprites' && x.draft.variants.filter(v => v.status === 'done').length === 6, 80);
   const L2 = log().slice(4);
-  check('照主图画了 11 个表情', L2.length === 11 && L2.every(x => x.ref && x.ref.endsWith(s.draft.main)));
-  const before = s.draft.moodUrls.angry.file;
-  await w.click('[data-key=angry] .redraw');
-  s = await until(x => x.draft.moodUrls.angry.file !== before);
-  check('单张重画', s.draft.moodUrls.angry.status === 'done' && log().length === 16 && !fs.existsSync(path.join(DATA, 'plugin-data', 'character-maker', 'draft', before)));
-  await shot('5-sprites');
+  check('照主图画了 6 张差分，用的是改过的提示词和新画风', L2.length === 6 && L2.every(x => x.ref && x.ref.endsWith(s.draft.main) && x.prompt.startsWith('thick oil painting, chibi')) && L2[0].prompt.includes('jumping with joy') && L2[5].prompt.includes('waving goodbye'));
+  const v1 = s.draft.variants[1], before = v1.file;
+  await w.click(`[data-key="${v1.key}"] .redraw`);
+  s = await until(x => x.draft.variants[1].file !== before);
+  check('单张重画', s.draft.variants[1].status === 'done' && log().length === 11 && !fs.existsSync(path.join(DATA, 'plugin-data', 'character-maker', 'draft', before)));
+  await shot('6-sprites');
 
   // 6 存
   await w.click('#save');
   s = await until(x => x.draft.step === 'saved');
-  await shot('6-saved');
+  await shot('7-saved');
   const dir = path.join(DATA, 'characters', 'ali-cat');
   const meta = (() => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'character.json'), 'utf8')); } catch { return null; } })();
   check('存成了角色包 characters/ali-cat（文件夹名整理过）', !!meta && s.draft.saved.id === 'ali-cat');
-  check('12 个表情、状态和参考图都填好了', meta && Object.keys(meta.moods).length === 12 && meta.states.idle === '平静微笑' && meta.states.poke === '生气' && meta.reference === 'sprites/01_calm.png' && Object.values(meta.moods).every(f => fs.existsSync(path.join(dir, f))));
+  check('主图 + 6 张差分、状态和参考图都填好了', meta && Object.keys(meta.moods).length === 7 && meta.states.idle === '平静微笑' && meta.states.happy === '开心' && meta.states.pat === '害羞' && meta.states.poke === '平静微笑' && meta.states.talk === '平静微笑' && meta.reference === 'sprites/01_main.png' && Object.keys(meta.moods).includes('再见') && Object.values(meta.moods).every(f => fs.existsSync(path.join(dir, f))));
   check('人设、性格、记忆规则、台词写进去了', fs.readFileSync(path.join(dir, 'identity.md'), 'utf8').includes('我手改过') && JSON.parse(fs.readFileSync(path.join(dir, 'lines.json'), 'utf8')).click[0] === '重写过的点我' && fs.existsSync(path.join(dir, 'memory-rules.md')));
-  const transparent = await app.evaluate(({ nativeImage }, f) => { const b = nativeImage.createFromPath(f).toBitmap(); return b[3] === 0; }, path.join(dir, 'sprites', '01_calm.png'));
+  const transparent = await app.evaluate(({ nativeImage }, f) => { const b = nativeImage.createFromPath(f).toBitmap(); return b[3] === 0; }, path.join(dir, 'sprites', '01_main.png'));
   check('白底去掉了', transparent);
   // 工坊接口：填了投稿页才有按钮；点了打开预填好的投稿页
   await app.evaluate(({ shell }) => { global.__opened = []; shell.openExternal = async u => { global.__opened.push(u); }; shell.showItemInFolder = () => {}; });
@@ -129,8 +154,8 @@ execFileSync(process.execPath, [FAKE_IMG, '--prompt', 'reference', '--out', REF]
   s = await call('save');
   const meta2 = JSON.parse(fs.readFileSync(path.join(DATA, 'characters', 'ali-cat-2', 'character.json'), 'utf8'));
   check('同名的存成 ali-cat-2，没覆盖前一个', s.draft.saved.id === 'ali-cat-2' && fs.existsSync(path.join(dir, 'character.json')));
-  check('缺的表情用主图顶上', Object.keys(meta2.moods).length === 1 && meta2.states.poke === '平静微笑' && s.draft.saved.missing.length === 11);
-  check('自己的主图没调用绘图模型', log().length === 16);
+  check('没画差分：状态都用主图', Object.keys(meta2.moods).length === 1 && meta2.states.poke === '平静微笑' && s.draft.saved.missing.length === 0);
+  check('自己的主图没调用绘图模型', log().length === 11);
   await app.close();
   console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);
 })().catch(e => { console.error('出错', e); process.exit(1); });

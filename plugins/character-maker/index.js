@@ -1,6 +1,7 @@
 // 角色工坊：做新角色包（决策 #81）。
 // 流程：素材（文字初稿 / 人物小志 / 经历，或 .txt .md 文件；可选一张参考图）→ AI 一问一答问清模糊的地方 →
-// 生成人设、性格、记忆规则、台词（都能改、能让 AI 重写）→ 先画 3–4 张主图挑一张 → 照主图画整套表情（可单张重画或换图）→ 存成角色包。
+// 生成人设、性格、记忆规则、台词（都能改、能让 AI 重写）→ 选画风（默认 Q 版水彩、透明背景，可自定义）→ 先画 4 张主图挑一张 →
+// 确认主图后 AI 写差分（不同表情动作）的提示词，默认 8 条、数量可调，用户检查修改后再画 → 每张可单独重画或换图 → 存成角色包（决策 #88）。
 // 做完只存成角色包，不自动换主角色、不加进 AI大家族。草稿存在插件数据文件夹，关掉窗口下次接着做。
 const fs = require('fs');
 const path = require('path');
@@ -10,34 +11,38 @@ const { removeWhiteBackground, hasTransparency } = require('../../src/core/image
 const MAX_Q = 8, MAIN_COUNT = 4;
 const LINE_KEYS = { click: '被点了一下', idle: '待机时自言自语', drag: '被拎起来', drop: '被放下', wake: '睡醒', sleep: '要睡了', thinking: '正在想回答', error: '模型出错', sit: '提醒用户别坐太久', pat: '被摸头', poke: '被连戳好几下' };
 const GREET_KEYS = { morning: '早上', noon: '中午', evening: '傍晚', night: '深夜' };
-// 整套表情：第一个就是主图（平静微笑），其余照主图画
-const EXPR = [
-  { key: 'calm', name: '平静微笑', desc: 'gentle calm smile, standing relaxed, facing the viewer' },
-  { key: 'happy', name: '开心', desc: 'very happy, big bright smile, eyes curved with joy, one hand raised' },
-  { key: 'think', name: '思考', desc: 'thinking, finger on chin, eyes looking up' },
-  { key: 'sleepy', name: '犯困', desc: 'sleepy, half-closed eyes, yawning, rubbing one eye' },
-  { key: 'surprised', name: '惊讶', desc: 'surprised, wide eyes, small open mouth, both hands up' },
-  { key: 'angry', name: '生气', desc: 'angry pout, puffed cheeks, hands on hips' },
-  { key: 'proud', name: '得意', desc: 'proud smug grin, chest out, eyes half-closed' },
-  { key: 'shy', name: '害羞', desc: 'shy, blushing cheeks, looking aside, hands together' },
-  { key: 'teary', name: '委屈', desc: 'teary eyes, about to cry, trembling lips' },
-  { key: 'puzzled', name: '疑惑', desc: 'puzzled, head tilted, one eyebrow raised' },
-  { key: 'serious', name: '认真', desc: 'serious determined face, one fist clenched' },
-  { key: 'laugh', name: '大笑', desc: 'laughing hard, mouth wide open, eyes closed' },
-];
-const STATES = { idle: 'calm', happy: 'happy', talk: 'calm', think: 'think', drag: 'surprised', sleep: 'sleepy', pat: 'shy', poke: 'angry' };
-const IDLE_VARIANTS = ['think', 'puzzled', 'proud'];
-const BG = 'full body, standing, centered, plain pure white background';
-const STEPS = ['source', 'interview', 'text', 'main', 'sprites', 'saved'];
+// 画风预设（决策 #88）：默认 Q 版 + 一点水彩，背景透明（让模型画白底，再去掉白色）。也可以自己写
+const ART = {
+  watercolor: { name: 'Q 版水彩（默认）', prompt: 'cute chibi Q-version character, about 2.5 heads tall, with a light touch of watercolor: soft translucent color washes, gentle paper texture inside the figure, clean thin outlines' },
+  chibi: { name: 'Q 版动画', prompt: 'cute chibi Q-version character, about 2.5 heads tall, clean anime cel shading, crisp outlines' },
+  anime: { name: '日系立绘', prompt: 'anime character illustration, full body standing portrait, normal proportions, clean cel shading' },
+  pixel: { name: '像素', prompt: 'cute pixel art character, chibi proportions, clean crisp pixels, limited palette' },
+};
+const MAIN = { name: '平静微笑', desc: 'gentle calm smile, standing relaxed, facing the viewer' };
+const BG = 'full body, centered, isolated on a plain pure white background, no shadow, no scenery, no text (the white background will be removed to make it transparent)';
+const OLD_BG = /,?\s*full body, standing, centered, plain pure white background\.?\s*$/i;
+// 差分用在哪：桌宠的几种状态（存角色包时据此填 states）
+const USES = { '': '不指定', happy: '开心时', think: '思考时', talk: '说话时', sleep: '睡觉', drag: '被拎起来', pat: '被摸头', poke: '被戳', idle: '待机时偶尔换' };
+const STATES = ['idle', 'happy', 'talk', 'think', 'drag', 'sleep', 'pat', 'poke'];
+const DEFAULT_VARIANTS = 8, MAX_VARIANTS = 20;
+// 以前版本固定的 11 个表情（旧草稿转成差分用）
+const OLD_EXPR = [['happy', '开心', 'happy'], ['think', '思考', 'think'], ['sleepy', '犯困', 'sleep'], ['surprised', '惊讶', 'drag'], ['angry', '生气', 'poke'], ['proud', '得意', 'idle'], ['shy', '害羞', 'pat'], ['teary', '委屈', ''], ['puzzled', '疑惑', 'idle'], ['serious', '认真', ''], ['laugh', '大笑', '']];
+const STEPS = ['source', 'interview', 'text', 'main', 'prompts', 'sprites', 'saved'];
 
 const now = () => Date.now();
-const fresh = () => ({ step: 'source', source: { text: '', files: [], ref: null }, qa: [], question: null, text: null, mains: [], main: null, moods: {}, saved: null, created: now() });
+const fresh = () => ({ step: 'source', source: { text: '', files: [], ref: null }, qa: [], question: null, text: null, art: { preset: 'watercolor', custom: '' }, mains: [], main: null, variantCount: DEFAULT_VARIANTS, variants: [], saved: null, created: now() });
 const strArr = v => (Array.isArray(v) ? v.map(x => String(x).trim()).filter(Boolean) : String(v || '').split('\n').map(x => x.trim()).filter(Boolean));
 
 module.exports = function activate(api) {
   const dir = path.join(api.dataDir, 'draft'), file = path.join(api.dataDir, 'draft.json');
   fs.mkdirSync(dir, { recursive: true });
   let D = fresh(); try { D = { ...D, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch {}
+  // 旧草稿：固定表情 → 差分；表情那一步之后多了「差分提示词」
+  if (D.moods && !D.variants.length) {
+    D.variants = OLD_EXPR.filter(([k]) => D.moods[k] && D.moods[k].file).map(([k, name, use]) => ({ key: k, name, use, prompt: name, ...D.moods[k] }));
+    delete D.moods;
+  }
+  if (D.text && D.text.style) D.text.style = D.text.style.replace(OLD_BG, '');
   let busy = null, progress = null, abort = false, error = '';
   const save = () => { const t = file + '.tmp'; fs.writeFileSync(t, JSON.stringify(D, null, 1)); fs.renameSync(t, file); };
   const url = f => { if (!f) return null; const p = path.join(dir, f); return fs.existsSync(p) ? pathToFileURL(p).href + '?v=' + (fs.statSync(p).mtimeMs | 0) : null; };
@@ -46,8 +51,9 @@ module.exports = function activate(api) {
   function view() {
     return {
       draft: { ...D, refUrl: url(D.source.ref), mainUrls: D.mains.map(f => ({ file: f, url: url(f) })), mainUrl: url(D.main),
-        moodUrls: Object.fromEntries(EXPR.map(e => { const m = D.moods[e.key] || {}; return [e.key, { ...m, url: url(m.file) }]; })) },
-      busy, progress, error, expr: EXPR, lineKeys: LINE_KEYS, greetKeys: GREET_KEYS, maxQ: MAX_Q, mainCount: MAIN_COUNT,
+        variants: D.variants.map(v => ({ ...v, url: url(v.file) })) },
+      busy, progress, error, art: Object.fromEntries(Object.entries(ART).map(([k, a]) => [k, a.name])), artPrompt: artText(), uses: USES, mainName: MAIN.name, maxVariants: MAX_VARIANTS,
+      lineKeys: LINE_KEYS, greetKeys: GREET_KEYS, maxQ: MAX_Q, mainCount: MAIN_COUNT,
       ready: { chat: api.models.isSet('chat'), image: api.models.isSet('image') }, workshop: api.workshop.enabled(),
     };
   }
@@ -68,8 +74,8 @@ module.exports = function activate(api) {
     try { return { mime: ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png', data: fs.readFileSync(p).toString('base64') }; } catch { return null; }
   };
   // 调语言模型；有参考图时附上，连接不能看图就不带图再试一次
-  async function llm({ system, content, schema, label }) {
-    const img = refImage(), base = { system, messages: [{ role: 'user', content }], schema, label: label || '角色工坊' };
+  async function llm({ system, content, schema, label, maxTokens = 2000 }) {
+    const img = refImage(), base = { system, messages: [{ role: 'user', content }], schema, maxTokens, label: label || '角色工坊' };
     if (img) {
       try { return await api.models.llm('chat', { ...base, images: [img] }); }
       catch (e) { if (!/看图|vision|image/i.test(e.message || '')) throw e; }
@@ -104,7 +110,7 @@ module.exports = function activate(api) {
 - personality（初始性格，Markdown）：后天培养、以后可以随相处变化的部分：性格、说话方式（句子长短、语气词、口头禅、黑名单）、桌宠习惯、两三段"语气参考"对话。开头写"# <名字>的初始性格（后天培养，可以随相处慢慢变化）"。
 - memoryRules（记忆规则，Markdown）：照下面例子的结构写，"什么算重要"按这个角色调整。
 - lines（预设台词）：${Object.entries(LINE_KEYS).map(([k, v]) => `${k}=${v}`).join('，')}，每类 3–6 句；greet 分 ${Object.entries(GREET_KEYS).map(([k, v]) => `${k}=${v}`).join('、')}，每个 2 句；hourly 是整点报时，一句话，用 {h} 表示几点。台词都要是她的口吻，短，像聊天软件里发消息。
-- style（英文画风描述，给绘图模型用）：画风 + 她的完整外观（发型发色、眼睛、服装、配饰、身上的特征），一段英文。素材没说画风就用 soft anime chibi illustration (Q-version, about 2.5 heads tall)。结尾必须是 "${BG}"。
+- style（英文外观描述，给绘图模型用）：只写她的完整外观（发型发色、眼睛、服装、配饰、身上的特征），一段英文。不要写画风、背景和姿势，这些另外加。
 - id：英文小写字母、数字和连字符，像 my-char；name：她的名字；description：一句话介绍。
 
 格式参考（只参考结构和写法，不要照抄内容）：
@@ -120,8 +126,7 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
     for (const k of Object.keys(LINE_KEYS)) lines[k] = strArr(r.lines && r.lines[k]);
     lines.greet = Object.fromEntries(Object.keys(GREET_KEYS).map(k => [k, strArr(r.lines && r.lines.greet && r.lines.greet[k])]));
     lines.hourly = String((r.lines && r.lines.hourly) || '{h} 点了');
-    let style = String(r.style || '').trim();
-    if (!/white background/i.test(style)) style = (style ? style.replace(/[.\s]+$/, '') + ', ' : '') + BG;
+    const style = String(r.style || '').trim().replace(OLD_BG, '').replace(/[.\s]+$/, '');
     return { id: String(r.id || ''), name: String(r.name || '').trim() || '新角色', description: String(r.description || '').trim(), identity: String(r.identity || '').trim(), personality: String(r.personality || '').trim(), memoryRules: String(r.memoryRules || '').trim(), style, lines };
   }
 
@@ -136,8 +141,10 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
     return path.basename(out);
   }
   const stamp = () => now().toString(36);
-  const mainPrompt = () => `${D.text.style}. Expression and pose: ${EXPR[0].desc}.${D.source.ref ? ' Draw this exact character from the reference image, same design and colors.' : ''}`;
-  const moodPrompt = e => `${D.text.style}. Expression and pose: ${e.desc}. Keep the same character design as the reference image.`;
+  function artText() { const a = D.art || {}; return a.preset === 'custom' ? String(a.custom || '').trim() || ART.watercolor.prompt : (ART[a.preset] || ART.watercolor).prompt; }
+  const look = () => `${artText()}. Character: ${D.text.style}. ${BG}.`;
+  const mainPrompt = () => `${look()} Expression and pose: ${MAIN.desc}.${D.source.ref ? ' Draw this exact character from the reference image, same design and colors.' : ''}`;
+  const variantPrompt = v => `${look()} Expression and pose: ${v.prompt || v.name}. Keep exactly the same character design, outfit, colors and art style as the reference image.`;
   const rmFile = f => { if (f) fs.rmSync(path.join(dir, f), { force: true }); };
   // 用户自己的图：复制进草稿，白底的照样去背景
   function importImage(src, name) {
@@ -146,11 +153,34 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
     try { if (hasTransparency(tmp)) fs.copyFileSync(tmp, out); else removeWhiteBackground(tmp, out); } finally { fs.rmSync(tmp, { force: true }); }
     return path.basename(out);
   }
-  async function drawMood(e) {
-    const m = D.moods[e.key] = { ...(D.moods[e.key] || {}), status: 'doing', error: '' }; push();
-    try { const f = await draw(`${e.key}-${stamp()}`, moodPrompt(e), [path.join(dir, D.main)]); rmFile(m.file); m.file = f; m.status = 'done'; m.own = false; }
-    catch (err) { m.status = 'failed'; m.error = err.message; throw err; }
+  async function drawVariant(v) {
+    v.status = 'doing'; v.error = ''; push();
+    try { const f = await draw(`${v.key}-${stamp()}`, variantPrompt(v), [path.join(dir, D.main)]); rmFile(v.file); v.file = f; v.status = 'done'; v.own = false; }
+    catch (err) { v.status = 'failed'; v.error = err.message; throw err; }
     finally { save(); push(); }
+  }
+  const variant = key => { const v = D.variants.find(x => x.key === key); if (!v) throw new Error('没有这张差分'); return v; };
+
+  // 差分提示词：AI 按角色写 n 条，用户检查修改后再画
+  const V_SCHEMA = { type: 'object', properties: { variants: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, prompt: { type: 'string' }, use: { type: 'string', enum: Object.keys(USES) } }, required: ['name', 'prompt', 'use'] } } }, required: ['variants'] };
+  async function writeVariants(n) {
+    const r = await llm({ label: '角色工坊 · 差分提示词', schema: V_SCHEMA, maxTokens: 6000,
+      system: `你在角色工坊里给桌宠角色「${D.text.name}」写差分的提示词。主图是「${MAIN.name}」（${MAIN.desc}），差分就是照着主图画的同一个角色、不同表情和动作。
+要 ${n} 个差分，每个：
+- name：中文短名字（两三个字，比如 开心、犯困、害羞），不要和「${MAIN.name}」重复，彼此也不要重复
+- prompt：英文，只写表情、动作、手势和小道具（比如 big bright smile, one hand waving），一两句话。不要写画风、外观和背景
+- use：桌宠什么时候用这张：${Object.entries(USES).filter(([k]) => k).map(([k, v]) => `${k}=${v}`).join('，')}，都不合适就留空字符串
+先覆盖 happy、think、sleep、drag（吃惊）、pat（害羞）、poke（生气或委屈）这几种（数量不够就挑最常用的），剩下的按她的性格挑最有她特色的表情。`,
+      content: `【她的人设】\n${D.text.identity.slice(0, 3000)}\n\n【她的性格】\n${D.text.personality.slice(0, 3000)}` });
+    const seen = new Set([MAIN.name]), out = [];
+    for (const x of (r && r.variants) || []) {
+      const name = String(x.name || '').trim().slice(0, 12); if (!name || seen.has(name)) continue; seen.add(name);
+      out.push({ key: `v${stamp()}${out.length}`, name, prompt: String(x.prompt || '').trim(), use: USES[x.use] ? x.use : '', status: 'todo' });
+      if (out.length >= n) break;
+    }
+    if (!out.length) throw new Error('模型没写出差分提示词，再试一次');
+    for (const v of D.variants) rmFile(v.file);
+    D.variants = out;
   }
 
   // ---------- 存成角色包 ----------
@@ -164,20 +194,20 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
   function writePack() {
     const T = D.text, id = uniqueId(T.id), dest = path.join(api.charactersDir, id), sp = path.join(dest, 'sprites');
     fs.mkdirSync(sp, { recursive: true });
-    const moods = {}, got = new Set();
-    EXPR.forEach((e, i) => {
-      const f = e.key === 'calm' ? D.main : (D.moods[e.key] || {}).file;
-      if (!f || !fs.existsSync(path.join(dir, f))) return;
-      const to = `${String(i + 1).padStart(2, '0')}_${e.key}.png`;
-      fs.copyFileSync(path.join(dir, f), path.join(sp, to));
-      moods[e.name] = `sprites/${to}`; got.add(e.key);
-    });
-    const nameOf = k => EXPR.find(e => e.key === (got.has(k) ? k : 'calm')).name;
+    const moods = {}, done = [];
+    fs.copyFileSync(path.join(dir, D.main), path.join(sp, '01_main.png')); moods[MAIN.name] = 'sprites/01_main.png';
+    for (const v of D.variants) {
+      if (!v.file || !fs.existsSync(path.join(dir, v.file)) || moods[v.name]) continue;
+      const to = `${String(done.length + 2).padStart(2, '0')}_${v.key.replace(/[^\w-]/g, '')}.png`;
+      fs.copyFileSync(path.join(dir, v.file), path.join(sp, to));
+      moods[v.name] = `sprites/${to}`; done.push(v);
+    }
+    const pick = s => (done.find(v => v.use === s) || { name: MAIN.name }).name;
     const meta = {
       id, name: T.name, version: '1.0.0', author: '', description: T.description,
       identity: 'identity.md', personality: 'personality.md', memoryRules: 'memory-rules.md', lines: 'lines.json',
-      reference: moods[EXPR[0].name], style: T.style, moods,
-      states: { ...Object.fromEntries(Object.entries(STATES).map(([s, k]) => [s, nameOf(k)])), idleVariants: [...new Set(IDLE_VARIANTS.filter(k => got.has(k)).map(nameOf))] },
+      reference: moods[MAIN.name], style: `${artText()}. Character: ${T.style}. ${BG}`, moods,
+      states: { ...Object.fromEntries(STATES.map(s => [s, s === 'idle' ? MAIN.name : pick(s)])), idleVariants: done.filter(v => v.use === 'idle').map(v => v.name) },
       madeWith: '角色工坊',
     };
     fs.writeFileSync(path.join(dest, 'character.json'), JSON.stringify(meta, null, 2));
@@ -185,7 +215,7 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
     fs.writeFileSync(path.join(dest, 'personality.md'), T.personality.trim() + '\n');
     fs.writeFileSync(path.join(dest, 'memory-rules.md'), T.memoryRules.trim() + '\n');
     fs.writeFileSync(path.join(dest, 'lines.json'), JSON.stringify(T.lines, null, 2));
-    return { id, dir: dest, missing: EXPR.filter(e => !got.has(e.key)).map(e => e.name) };
+    return { id, dir: dest, missing: D.variants.filter(v => !done.includes(v)).map(v => v.name) };
   }
 
   // ---------- 给窗口用的方法 ----------
@@ -237,7 +267,7 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
   }));
   api.handle('generate', () => job('text', async () => {
     if (!api.models.isSet('chat')) throw new Error('还没设置语言模型');
-    const r = await llm({ label: '角色工坊 · 写角色', schema: TEXT_SCHEMA,
+    const r = await llm({ label: '角色工坊 · 写角色', schema: TEXT_SCHEMA, maxTokens: 16000,
       system: `你在角色工坊里根据用户的素材和问答，写一个桌宠角色包的文字部分。用户的原话优先，素材里没说、问答里也说"你来定"的，按角色气质合理补上，但不要编造和素材矛盾的东西。全部用中文写（style 用英文）。\n\n${FORMAT()}`,
       content: material() });
     D.text = cleanText(r || {}); D.question = null;
@@ -256,7 +286,7 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
     const names = { identity: '人设', personality: '初始性格', memoryRules: '记忆规则', lines: '预设台词', style: '画风描述（英文）', description: '一句话介绍' };
     if (!names[field]) throw new Error('这一部分不能重写');
     const cur = isLines ? JSON.stringify(D.text.lines, null, 1) : D.text[field];
-    const r = await llm({ label: '角色工坊 · 重写', schema,
+    const r = await llm({ label: '角色工坊 · 重写', schema, maxTokens: 12000,
       system: `你在角色工坊里改写桌宠角色「${D.text.name}」的「${names[field]}」。按用户的要求改，其他部分保持一致，不要和人设矛盾。\n\n${FORMAT()}`,
       content: `${material()}\n\n【这个角色的人设】\n${D.text.identity.slice(0, 4000)}\n\n【现在的${names[field]}】\n${cur}\n\n【用户的要求】\n${String(hint || '').trim() || '整体再写好一点'}` });
     if (isLines) D.text.lines = cleanText({ lines: r && r.lines, style: D.text.style }).lines;
@@ -283,32 +313,63 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
     const f = importImage(p, `main-${stamp()}`); D.mains.push(f); D.main = f;
     D.step = STEPS.indexOf(D.step) < 3 ? 'main' : D.step; D.view = 'main'; save(); return view();
   });
-  // 照主图画整套表情（只画还没画好的；all: true 时全部重画）
+  // 画风：预设或自己写
+  api.handle('setArt', ({ preset, custom } = {}) => {
+    D.art = { ...(D.art || {}) };
+    if (preset && (ART[preset] || preset === 'custom')) D.art.preset = preset;
+    if (custom != null) D.art.custom = String(custom).slice(0, 2000);
+    save(); return view();
+  });
+  // 确认主图 → AI 写差分提示词（n 条），进「差分提示词」那一步给用户检查
+  api.handle('writeVariants', ({ count } = {}) => job('prompts', async () => {
+    if (!D.main) throw new Error('先挑一张主图');
+    if (!api.models.isSet('chat')) throw new Error('还没设置语言模型');
+    const n = Math.max(1, Math.min(MAX_VARIANTS, Math.round(+count || D.variantCount || DEFAULT_VARIANTS)));
+    D.variantCount = n;
+    await writeVariants(n);
+    D.step = STEPS.indexOf(D.step) < 4 ? 'prompts' : D.step; D.view = 'prompts';
+  }));
+  api.handle('setCount', ({ count } = {}) => { D.variantCount = Math.max(1, Math.min(MAX_VARIANTS, Math.round(+count) || DEFAULT_VARIANTS)); save(); return view(); });
+  api.handle('setVariant', ({ key, field, value } = {}) => {
+    const v = variant(key);
+    if (field === 'name') { const n = String(value || '').trim().slice(0, 12); if (n && n !== MAIN.name) v.name = n; }
+    else if (field === 'prompt') v.prompt = String(value || '').slice(0, 1000);
+    else if (field === 'use') v.use = USES[value] != null ? value : '';
+    save(); return view();
+  });
+  api.handle('addVariant', () => {
+    if (D.variants.length >= MAX_VARIANTS) throw new Error(`最多 ${MAX_VARIANTS} 张`);
+    let i = D.variants.length + 1; while (D.variants.some(v => v.name === `差分${i}`)) i++;
+    D.variants.push({ key: `v${stamp()}`, name: `差分${i}`, prompt: '', use: '', status: 'todo' }); save(); return view();
+  });
+  api.handle('removeVariant', ({ key } = {}) => { const v = variant(key); rmFile(v.file); D.variants = D.variants.filter(x => x !== v); save(); return view(); });
+  // 照主图画差分（只画还没画好的；all: true 时全部重画）
   api.handle('drawSet', ({ all = false } = {}) => job('set', async () => {
     if (!D.main) throw new Error('先挑一张主图');
+    if (!D.variants.length) throw new Error('还没有差分提示词');
+    const empty = D.variants.find(v => !String(v.prompt || '').trim()); if (empty) throw new Error(`「${empty.name}」的提示词是空的`);
     needImage();
-    D.step = STEPS.indexOf(D.step) < 4 ? 'sprites' : D.step; D.view = 'sprites';
-    const todo = EXPR.slice(1).filter(e => all || (D.moods[e.key] || {}).status !== 'done');
+    D.step = STEPS.indexOf(D.step) < 5 ? 'sprites' : D.step; D.view = 'sprites';
+    const todo = D.variants.filter(v => all || v.status !== 'done');
     let failed = 0;
     for (let i = 0; i < todo.length; i++) {
       if (abort) break;
       progress = { done: i, total: todo.length, name: todo[i].name }; push();
-      try { await drawMood(todo[i]); } catch { failed++; }
+      try { await drawVariant(todo[i]); } catch { failed++; }
     }
-    for (const e of EXPR.slice(1)) if ((D.moods[e.key] || {}).status === 'doing') D.moods[e.key].status = 'todo';
+    for (const v of D.variants) if (v.status === 'doing') v.status = 'todo';
     if (failed) throw new Error(`有 ${failed} 张没画成，可以单独重画`);
   }));
   api.handle('redraw', ({ key } = {}) => job('mood:' + key, async () => {
-    const e = EXPR.find(x => x.key === key); if (!e || e.key === 'calm') throw new Error('没有这个表情');
+    const v = variant(key);
     if (!D.main) throw new Error('先挑一张主图');
-    needImage(); await drawMood(e);
+    needImage(); await drawVariant(v);
   }));
   api.handle('ownMood', async ({ key } = {}) => {
-    const e = EXPR.find(x => x.key === key); if (!e || e.key === 'calm') throw new Error('没有这个表情');
-    const p = await api.pickFile({ title: `选「${e.name}」用的图`, filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
+    const v = variant(key);
+    const p = await api.pickFile({ title: `选「${v.name}」用的图`, filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
     if (!p) return view();
-    const m = D.moods[key] = D.moods[key] || {}; rmFile(m.file);
-    m.file = importImage(p, `${key}-${stamp()}`); m.status = 'done'; m.own = true; m.error = '';
+    rmFile(v.file); v.file = importImage(p, `${key}-${stamp()}`); v.status = 'done'; v.own = true; v.error = '';
     save(); return view();
   });
   api.handle('stop', () => { abort = true; return true; });

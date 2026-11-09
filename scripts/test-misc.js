@@ -128,6 +128,18 @@ async function t4() {
 }
 
 (async () => {
+  { // Claude API：可以要更长的输出；被长度上限截断时说清楚（角色工坊写角色时 1024 不够）
+    const A = require('../src/core/adapters/claude-api'); process.env.TEST_CLAUDE_KEY = 'k';
+    const o = { apiKeyEnv: 'TEST_CLAUDE_KEY', baseUrl: 'http://x' }; let sent = null;
+    const realFetch = global.fetch;
+    global.fetch = async (u, r) => { sent = JSON.parse(r.body); return { ok: true, json: async () => ({ content: [{ type: 'text', text: '{"a":"半' }], stop_reason: 'max_tokens', usage: { input_tokens: 1, output_tokens: 16000 } }) }; };
+    let err = ''; try { await A.chat({ system: 's', messages: [{ role: 'user', content: 'x' }], schema: { type: 'object' }, maxTokens: 16000, options: o }); } catch (e) { err = e.message; }
+    check('角色工坊能要 16000 token 的输出', sent.max_tokens === 16000);
+    check('被截断时报「回答太长」，不是「不是有效的 JSON」', /太长.*截断/.test(err));
+    await A.chat({ system: 's', messages: [{ role: 'user', content: 'x' }], options: o }).catch(() => {});
+    check('不指定时还是 1024', sent.max_tokens === 1024);
+    global.fetch = realFetch;
+  }
   { // 调度者的模型和努力度：空的连同前面的开关一起去掉
     const H = require('../plugins/studio/harness');
     const c = H.HARNESSES.claude.args.plan, x = H.HARNESSES.codex.args.plan;
