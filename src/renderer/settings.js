@@ -304,10 +304,50 @@
     },
 
     plugins() {
+      const RISK = { low: '低风险', medium: '中风险', high: '高风险' }, perm = k => (D.permNames && D.permNames[k]) || k;
+      const toggle = async (p, on, box) => {
+        let r = await S.togglePlugin(p.id, on);
+        if (r && r.needConfirm) {
+          if (!confirm(`「${p.name || p.id}」被判为高风险：${(p.review.report && p.review.report.reason) || ''}\n\n它运行起来能动你的文件、key 和 AI 连接。真的要信任吗？`) || !confirm('再确认一次：信任这个高风险插件？')) { box.checked = false; return; }
+          r = await S.togglePlugin(p.id, on, true);
+        }
+        if (r && r.ok === false) { box.checked = false; alert(r.error); return; }
+        D = await S.get(); draw();
+      };
+      const report = p => {
+        const rv = p.review || {}, rep = rv.report;
+        if (p.builtin || !rep) return null;
+        const list = (title, items) => items && items.length ? h('div', { style: 'margin-top:6px' }, h('b', {}, title), h('ul', { style: 'margin:2px 0 0 18px;padding:0' }, items.map(x => h('li', {}, x)))) : null;
+        return h('div', { class: 'help', style: 'margin:8px 0 0 24px;padding:10px 12px;border:1px solid var(--line);border-radius:8px' },
+          h('div', {}, h('span', { class: 'badge' + (rep.risk === 'low' ? ' user' : ' warn') }, RISK[rep.risk] || rep.risk), ' ', rep.summary || '', rv.state === 'stale' ? h('span', { class: 'badge warn' }, '文件改过，报告已过期') : null),
+          rep.reason ? h('div', { style: 'margin-top:6px' }, rep.reason) : null,
+          list('没法审的原因', rep.problems),
+          list('它会做的事', rep.does),
+          list('声明的权限', (rep.declared || []).map(perm)),
+          list('没声明却用到的', (rep.undeclared || []).map(perm)),
+          list('可疑的地方', [...(rep.suspicious || []).map(x => `${x.file}：${x.why}`), ...(rep.staticNotes || []).map(x => `${x.file} 第 ${x.line} 行：${x.why}`)]),
+          h('div', { class: 'muted', style: 'margin-top:6px' }, `审查于 ${new Date(rep.at).toLocaleString()}` + (rep.judgeDanger != null ? ` · 判断模型给的危险概率 ${Math.round(rep.judgeDanger * 100)}%` : ' · 判断模型没能复核')));
+      };
+      const reviewBtn = p => {
+        if (p.builtin) return null;
+        const st = (p.review || {}).state;
+        return btn('secondary', st === 'none' ? '让 AI 审查' : '重新审查', async e => {
+          const el = e.currentTarget; el.disabled = true; el.textContent = '审查中…（会花一点 token）';
+          const r = await S.reviewPlugin(p.id);
+          if (!r.ok) { alert(r.error); el.disabled = false; el.textContent = '让 AI 审查'; return; }
+          D = r.data; draw();
+        }, 'search', { style: 'margin:8px 0 0 24px' });
+      };
+      const canCheck = p => p.builtin || ['reviewed', 'trusted'].includes((p.review || {}).state);
       return [h('h1', {}, '插件'), h('p', { class: 'lead' }, '插件能给她加菜单项、新的 AI 连接和各种小功能。改动重启后生效。'),
-        h('div', { class: 'list' }, D.plugins.length ? D.plugins.map(p => h('div', { class: 'item' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: p.enabled, onchange: async e => { if (e.target.checked && !p.builtin && !confirm(`「${p.name || p.id}」不是自带的插件。插件和程序本身权限一样大，能读写你的文件、联网、调用你的 AI 连接。确定信任它吗？`)) { e.target.checked = false; return; } await S.togglePlugin(p.id, e.target.checked); } }), h('b', {}, p.name || p.id), h('span', { class: 'muted' }, p.version || ''), p.builtin ? null : h('span', { class: 'badge' }, '外部')), h('div', { class: 'help', style: 'margin-left:24px' }, `${p.description || ''} · ${p.status}`)))
+        h('div', { class: 'list' }, D.plugins.length ? D.plugins.map(p => h('div', { class: 'item' },
+          h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: p.enabled, disabled: !p.enabled && !canCheck(p), onchange: e => toggle(p, e.target.checked, e.target) }),
+            h('b', {}, p.name || p.id), h('span', { class: 'muted' }, p.version || ''), p.builtin ? null : h('span', { class: 'badge' }, '外部')),
+          h('div', { class: 'help', style: 'margin-left:24px' }, `${p.description || ''} · ${p.status}`),
+          report(p), reviewBtn(p)))
           : h('div', { class: 'empty' }, '没有插件。')),
-        h('div', { class: 'controls', style: 'margin-top:14px' }, btn('secondary', '打开插件文件夹', () => window.pet.openFolder('plugins'), 'folder'), h('span', { class: 'help', style: 'margin:0' }, '插件和程序本身权限一样大，只装你信任的。'))];
+        h('div', { class: 'controls', style: 'margin-top:14px' }, btn('secondary', '打开插件文件夹', () => window.pet.openFolder('plugins'), 'folder'),
+          h('span', { class: 'help', style: 'margin:0' }, '别人写的插件要先让 AI 读一遍代码、写出报告，你看过点信任才会运行；插件文件一改就要重新审。AI 审查也可能看漏，只装你信得过的。'))];
     },
   };
 

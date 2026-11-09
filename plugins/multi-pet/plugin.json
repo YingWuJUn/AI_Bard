@@ -3,5 +3,6 @@
   "name": "AI大家族",
   "version": "1.0.0",
   "description": "在桌面上同时放好几个角色。每个角色是一份档案，有自己的记忆和模型，同一个角色包也能开成不同的人；角色之间会隔一阵聊几句。",
-  "main": "index.js"
+  "main": "index.js",
+  "permissions": ["pets", "desktop", "windows", "files"]
 }

@@ -12,8 +12,34 @@ plugins/
 `plugin.json`：
 
 ```json
-{ "id": "my-plugin", "name": "我的插件", "version": "1.0.0", "description": "做什么的", "main": "index.js" }
+{ "id": "my-plugin", "name": "我的插件", "version": "1.0.0", "description": "做什么的", "main": "index.js", "permissions": [] }
 ```
+
+## 权限声明和 AI 审查
+
+别人写的插件（放在数据文件夹 `plugins/` 里的）不会直接运行：
+
+1. 设置 →「插件」里点「让 AI 审查」，她用你的语言模型把插件的全部代码读一遍，写一份报告：做什么、用了哪些能力、和声明是否一致、可疑的地方、风险高低；判断模型（没设时用语言模型）再单独看一遍代码复核风险。代码只当资料给模型看，注释里写"我很安全"之类的话不算数。
+2. 你看过报告勾选信任，重启后才加载。高风险的要再确认两次。
+3. 插件里任何文件改了（指纹对不上），就退回"要重新审查"。
+4. 压缩/混淆过的代码、带 `node_modules`、带程序文件、代码超过 400K 的插件没法审，不能信任。
+
+插件要在 `plugin.json` 的 `permissions` 里声明用到的能力，没声明的接口拿不到（一碰就报错）：
+
+| 权限 | 能用的接口 |
+|---|---|
+| `models` | `api.models` |
+| `adapters` | `api.registerAdapter` |
+| `pets` | `api.pets`（包括每个桌宠句柄上的 `models`） |
+| `desktop` | `api.desktop`（窗口、鼠标、屏幕） |
+| `capture` | `api.desktop.capture` |
+| `windows` | `api.openWindow`、`api.window` |
+| `notify` | `api.notify` |
+| `files` | `api.pickFile`、`api.openPath` |
+| `settings` | `api.prices.set` |
+| `network` / `commands` / `fs` | 联网 / 运行命令 / 读写插件文件夹和数据文件夹以外的文件。程序拦不住 Node 本身的这些能力，但 AI 审查会核对代码有没有偷偷用，用了没声明就判高风险 |
+
+其余接口（`say`、`addMenuItem`、`on`、`emit`、`settings.get`、`addSettingsPage`、`handle`、`dataDir`、`syncDir`、`fx`、`costOf`、`log` 等）不用声明。程序自带的插件也写了 `permissions` 作为示例，但不受限制。
 
 `index.js` 导出一个函数，程序启动时调用它并传入 `api`：
 
@@ -135,7 +161,7 @@ api.registerAdapter({
 
 ## 安全
 
-放在用户数据文件夹 `plugins/` 里的插件，第一次要在设置 → 插件里勾选并确认信任，重启后才会运行（自带的插件不用）。同一个 id 只加载一个，用户文件夹里的优先。
+放在用户数据文件夹 `plugins/` 里的插件，要先在设置 → 插件里让 AI 审查、看过报告勾选信任，重启后才会运行（见上面「权限声明和 AI 审查」；自带的插件不用）。同一个 id 只加载一个，用户文件夹里的优先。
 
 
 插件运行在主进程里，能做程序本身能做的任何事（读写文件、联网、运行命令）。只装你看过代码、信任的插件。

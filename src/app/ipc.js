@@ -120,11 +120,18 @@ function registerMemoryIpc() {
 }
 
 function registerPluginIpc() {
-  ipcMain.handle('plugin:toggle', (_e, { id, enabled }) => {
+  // 勾选/取消插件。外部插件勾选 = 信任：必须审过、文件没改；高风险要带 confirmHigh
+  ipcMain.handle('plugin:toggle', (_e, { id, enabled, confirmHigh }) => {
     const settings = ctx.settings, d = new Set(settings.get('plugins').disabled), ok = new Set(settings.get('plugins').approved || []);
+    const p = ctx.plugins.loaded.find(x => x.id === id);
+    if (enabled && p && !p.builtin) { const r = ctx.plugins.trust(id, { confirmHigh }); if (!r.ok) return r; ok.add(id); }
     enabled ? d.delete(id) : d.add(id);
-    const p = ctx.plugins.loaded.find(x => x.id === id); if (enabled && p && !p.builtin) ok.add(id);
-    settings.apply({ 'plugins.disabled': [...d], 'plugins.approved': [...ok] }); return '重启后生效';
+    settings.apply({ 'plugins.disabled': [...d], 'plugins.approved': [...ok] }); return { ok: true, text: '重启后生效' };
+  });
+  // 让 AI 审查一个外部插件（用主角色的语言模型和判断模型）
+  ipcMain.handle('plugin:review', async (e, id) => {
+    try { await ctx.plugins.review(id, ctx.main().models); return { ok: true, data: settingsPayload(ctx.petOf(e)) }; }
+    catch (err) { return { ok: false, error: err.message }; }
   });
   // 插件设置页调用插件自己的方法
   ipcMain.handle('plugin:call', async (_e, { plugin, method, args }) => {

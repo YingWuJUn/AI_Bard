@@ -16,7 +16,7 @@ function setupSync() {
   const { settings, profiles, plugins } = ctx;
   const sync = ctx.sync = new Sync({ dir: ctx.UD(), virtual: {
     '@settings': {
-      read: () => { const d = JSON.parse(JSON.stringify(settings.data)); for (const k of LOCAL_KEYS) delete d[k]; if (d.plugins) { delete d.plugins.approved; delete d.plugins.reviews; } return d; },
+      read: () => { const d = JSON.parse(JSON.stringify(settings.data)); for (const k of LOCAL_KEYS) delete d[k]; if (d.plugins) delete d.plugins.approved; return d; },
       write: obj => {
         const patch = {};
         for (const [k, v] of Object.entries(obj || {})) if (!LOCAL_KEYS.includes(k) && k !== 'plugins') patch[k] = v;

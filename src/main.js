@@ -32,8 +32,7 @@ app.whenReady().then(() => {
   ctx.profiles = new Profiles(UD).load();
   ctx.settings.setMaxListeners(50);
   fs.mkdirSync(path.join(UD, 'plugins'), { recursive: true });
-  ctx.plugins = new Plugins({ dirs: [path.join(UD, 'plugins'), path.join(ctx.ROOT, 'plugins')], builtinDir: path.join(ctx.ROOT, 'plugins'), settings: ctx.settings, makeApi: makePluginApi });
-  ctx.plugins.pages = []; ctx.plugins.rpc = {};
+  ctx.plugins = new Plugins({ dirs: [path.join(UD, 'plugins'), path.join(ctx.ROOT, 'plugins')], builtinDir: path.join(ctx.ROOT, 'plugins'), settings: ctx.settings, makeApi: makePluginApi, reviewsFile: path.join(UD, 'plugin-reviews.json') });
   registerIpc();
 
   createPetInstance('main');

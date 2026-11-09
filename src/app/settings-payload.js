@@ -6,6 +6,7 @@ const ctx = require('./ctx');
 const adapters = require('../core/adapters');
 const { getEnv, clearEnvCache } = require('../core/env');
 const { est } = require('../core/memory');
+const { PERMS } = require('../core/plugin-review');
 
 const avail = (a, o) => { try { return !!a.available(o); } catch { return false; } };
 
@@ -29,7 +30,8 @@ function settingsPayload(pet) {
     scope: { petId: pet.id, isMain: pet.isMain, name: pet.name(), mainName: ctx.main().name(), mainModels: settings.get('models'), follows: pet.isMain ? {} : Object.fromEntries(Object.keys(settings.get('models')).map(r => [r, !st.overridden(r)])) },
     characters: characters.list().map(({ id, name }) => ({ id, name })),
     current: { name: pet.name(), avatar: characters.view().moods[c.states.idle] },
-    plugins: plugins.loaded.map(({ id, name, version, description, enabled, status, builtin }) => ({ id, name, version, description, enabled, status, builtin })),
+    plugins: plugins.loaded.map(({ id, name, version, description, enabled, status, builtin, permissions, review }) => ({ id, name, version, description, enabled, status, builtin, permissions, review: review && { state: review.state, report: review.report || null } })),
+    permNames: PERMS,
     pluginPages: pet.isMain ? plugins.pages.map(({ plugin, id, title, icon, url }) => ({ plugin, id, title, icon, url })) : [],
     learnedMoods: Object.entries(readJ('moods.json')).map(([name, f]) => ({ name, url: rel(f) })),
     pendingMoods: Object.entries(readJ('pending.json')).map(([name, f]) => ({ name, url: rel(f) })),
