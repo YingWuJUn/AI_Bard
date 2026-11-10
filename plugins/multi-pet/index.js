@@ -76,7 +76,7 @@ module.exports = function activate(api) {
   });
   // ---------- 聊天室（家庭组模式） ----------
   const room = makeRoom(api);
-  api.addMenuItem({ label: '打开聊天室', click: () => room.open() });
+  api.addMenuItem({ label: '打开聊天室', place: 'quick', order: 2, click: () => room.open() });
   api.handle('room.open', () => { room.open(); return true; });
   api.handle('room.state', () => room.view());
   api.handle('room.say', ({ text }) => room.userSay(text));
@@ -90,7 +90,7 @@ module.exports = function activate(api) {
   // 聊天室开着的时候，桌面上的随机闲聊先停
   const busyRoom = () => room.active;
 
-  api.addMenuItem({ label: '让大家聊几句', click: pet => converse().then(r => { if (!r.ok && pet) pet.say(r.text, undefined, 4000); }) });
+  api.addMenuItem({ label: '让大家聊几句', place: 'top', click: pet => converse().then(r => { if (!r.ok && pet) pet.say(r.text, undefined, 4000); }) });
   api.addSettingsPage({ id: 'pets', title: 'AI大家族', icon: 'users', script: 'page.js' });
 
   // ---------- 设置页调用的方法 ----------

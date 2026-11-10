@@ -464,5 +464,5 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
   // 投稿到工坊（决策 #82，设置里填了投稿页才有这个按钮）
   api.handle('submit', () => D.saved && D.text ? api.workshop.submit({ kind: 'character', id: D.saved.id, name: D.text.name, description: D.text.description, version: '1.0.0', file: D.saved.dir }) : false);
 
-  api.addMenuItem({ label: '做新角色（角色工坊）', mainOnly: true, click: open });
+  api.addMenuItem({ label: '做新角色（角色工坊）', mainOnly: true, place: 'quick', order: 1, click: open });
 };
