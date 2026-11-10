@@ -59,7 +59,7 @@ module.exports = function activate(api) {
 | 名字 | 说明 |
 |---|---|
 | `api.say(text, mood?, ms?)` | 让主角色说一句话，可指定表情名和显示毫秒数 |
-| `api.addMenuItem({ label, click, mainOnly? })` | 在右键菜单里加一项。`click(pet)` 会收到被右键的那个桌宠（见下面「桌宠句柄」）；`mainOnly: true` 时只在主角色的菜单里出现 |
+| `api.addMenuItem({ label, click, mainOnly?, place?, order? })` | 加一个菜单项。默认只出现在完整菜单（托盘 / Mac 菜单栏图标）里；`place: 'quick'` 时也出现在右键她的菜单里，`place: 'top'` 放在右键菜单最上面一组；`order` 数字小的排前面（不写算 100）。`click(pet)` 会收到点菜单的那个桌宠（见下面「桌宠句柄」）；`mainOnly: true` 时只在主角色的菜单里出现 |
 | `api.on(event, fn)` | 监听事件：`ready`、`chat`（用户发消息）、`reply`（角色回复）、`tick`（每分钟，带 `idle` 秒数）、`dragged`（用户拖了某个桌宠，带 `pet`）、`peer-talk`（AI大家族开始/结束聊天，带 `state`、`pets`）、`usage`（每次调用模型后，带 `pet`、`petName`、`role`、`provider`、`providerName`、`type`、`model`、`input`、`output`、`total`、`estimated`、`onlyTotal`、`failed`） |
 | `api.models.llm(role, { system, messages, schema?, images?, use?, label? })` | 调用主角色设置里的模型，`role` 是 `chat` / `idle` / `judge`；给了 `schema` 就返回解析好的 JSON。`images: [{ mime, data(base64) }]` 发图（连接要支持看图：Claude、OpenAI、Gemini、Ollama、Codex）；`use: { adapter: 连接id, model }` 临时换一个连接；`label` 是用量统计里显示的用途名 |
 | `api.models.judge(state, questions)` | 调用判断模型，返回概率 |

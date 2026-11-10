@@ -24,7 +24,7 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
   const petRows = S.pets.map(p => h('div', { class: 'item' }, h('div', { class: 'controls' },
     h('b', { style: 'min-width:90px' }, p.name),
     sel([['', `跟随默认（${cfg.level}）`], ...lv], cfg.levels[p.id] || '', e => set({ levels: { [p.id]: e.target.value || null } }), `${p.name}的活跃程度`),
-    check(cfg.paused[p.id], '先别乱跑', e => set({ paused: { [p.id]: e.target.checked } }), '右键她 →「别乱跑 / 可以走动了」也能切换'),
+    check(cfg.paused[p.id], '先别乱跑', e => set({ paused: { [p.id]: e.target.checked } }), '托盘 / 菜单栏图标的菜单里「别乱跑 / 可以走动了」也能切换主角色的'),
     p.perched ? h('span', { class: 'badge user' }, '正坐在窗口上') : null,
     p.why ? h('span', { class: 'muted' }, `现在不动：${p.why}`) : h('span', { class: 'muted' }, '会自己走动'))));
   const move = h('div', { class: 'list' },

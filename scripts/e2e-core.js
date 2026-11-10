@@ -33,6 +33,16 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
     check('手动加重点记忆', !!item);
     s = await P(id => window.pet.settings.memory.remove(id), item && item.id);
     check('删掉重点记忆', !s.memoryInfo.core.some(c => /橘子/.test(c.text)));
+    // 右键菜单只放常用的，完整菜单在托盘 / 菜单栏图标里（用户 2026-11-10）
+    await app.evaluate(({ Menu, Tray }) => {
+      const labels = m => m.items.filter(i => i.type !== 'separator').map(i => i.label);
+      Menu.prototype.popup = function () { global.__quick = labels(this); };
+      Tray.prototype.popUpContextMenu = function (m) { global.__full = labels(m); };
+    });
+    await P(() => window.pet.menu()); await sleep(400);
+    const menus = await app.evaluate(() => { const ctx = process.mainModule.require(Object.keys(process.mainModule.constructor._cache).find(k => /[\\/]src[\\/]app[\\/]ctx\.js$/.test(k))); ctx.tray.emit('right-click'); return { quick: global.__quick, full: global.__full }; });
+    check('右键菜单只有常用的几项', JSON.stringify(menus.quick) === JSON.stringify(['聊天…', '让大家聊几句', '做新角色（角色工坊）', '打开聊天室', '打开工作室', '今日运势', '大小', '总在最前', '设置…']) || (console.log(menus.quick), false));
+    check('完整菜单在托盘 / 菜单栏图标里', ['说句话', '过来', '开机自启', '退出', '打开聊天室'].every(l => (menus.full || []).includes(l)) || (console.log(menus.full), false));
     const h = await P(() => window.pet.chat.history());
     check('聊天记录接口', h && Array.isArray(h.history));
     await P(() => window.pet.openChat()); await sleep(1500);

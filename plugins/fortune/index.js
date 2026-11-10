@@ -10,7 +10,7 @@ module.exports = function activate(api) {
   const file = path.join(api.dataDir, 'fortune.json');
   const load = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
   api.addMenuItem({
-    label: '今日运势',
+    label: '今日运势', place: 'quick', order: 4,
     // pet 是被右键的那个桌宠（AI大家族时可能不是主角色）
     click: async pet => {
       pet = pet || api.pets.get('main');
