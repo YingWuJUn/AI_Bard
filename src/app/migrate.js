@@ -17,6 +17,12 @@ function migrateSettings(settings) {
     patch[`models.${role}.adapter`] = p.id;
   }
   if (Object.keys(patch).length) settings.apply({ providers: provs, ...patch }, { record: false });
+  // 0.1.2（用户 2026-11-10）：每天自动画图默认 5 → 15 张。还停在旧默认值的跟着调，自己改过的不动
+  if ((settings.get('defaultsRev') || 0) < 1) {
+    const p = { defaultsRev: 1 };
+    if (settings.get('autoGen.imagesPerDay') === 5) p['autoGen.imagesPerDay'] = 15;
+    settings.apply(p, { record: false });
+  }
 }
 
 module.exports = { migrateSettings };

@@ -3,7 +3,7 @@ const fs = require('fs');
 const { writeAtomic } = require('../../src/core/safe');
 const path = require('path');
 
-const DEFAULTS = { talkEvery: 30, turns: 4, pauseWhenAway: true };
+const DEFAULTS = { talkEvery: 10, turns: 12, pauseWhenAway: true };  // 0.1.2 起默认聊得更勤、更长（用户 2026-11-10：约 3 倍）
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const makeRoom = require('./room');
@@ -13,6 +13,8 @@ module.exports = function activate(api) {
   const file = path.join(api.dataDir, 'config.json');
   let cfg = { ...DEFAULTS };
   try { cfg = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch {}
+  // 旧版存下的还是旧默认值（30 分钟、4 句）就跟着调到新默认，自己改过的不动
+  if ((cfg.rev || 0) < 1) { if (cfg.talkEvery === 30) cfg.talkEvery = DEFAULTS.talkEvery; if (cfg.turns === 4) cfg.turns = DEFAULTS.turns; cfg.rev = 1; }
   const save = () => { try { writeAtomic(file, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
 
   let next = 0, talking = false, last = null;
@@ -38,7 +40,7 @@ module.exports = function activate(api) {
         let r = null;
         try { r = await me.peerTalk({ partner: other.name, history: hist[me.id] }); } catch (e) { api.log('闲聊失败', e.message); }
         if (!r) { api.log('闲聊：', me.name, '没说出话（待机模型不可用或被审核拦下）'); break; }
-        const ms = Math.min(10000, 2500 + r.say.length * 220);
+        const ms = Math.min(25000, 2500 + r.say.length * 220);
         me.say(r.say, r.mood, ms);
         hist[me.id].push({ mine: true, text: r.say }); hist[other.id].push({ mine: false, text: r.say });
         me.notePeer({ partner: other.name, content: r.say, mine: true });
@@ -103,7 +105,7 @@ module.exports = function activate(api) {
   api.handle('openSettings', ({ id, page }) => { const p = api.pets.get(id); if (p) p.openSettings(typeof page === 'string' ? page : undefined); return !!p; });
   api.handle('setConfig', patch => {
     for (const k of Object.keys(DEFAULTS)) if (k in patch) cfg[k] = typeof DEFAULTS[k] === 'number' ? Math.max(0, Number(patch[k]) || 0) : !!patch[k];
-    cfg.turns = Math.min(20, Math.max(2, cfg.turns || 2));
+    cfg.turns = Math.min(60, Math.max(2, cfg.turns || 2));
     save(); schedule(); return cfg;
   });
   api.handle('talkNow', () => converse());

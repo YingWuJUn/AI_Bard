@@ -3,7 +3,7 @@ const fs = require('fs');
 const { writeAtomic } = require('../../src/core/safe');
 const path = require('path');
 
-const ROOM_DEFAULTS = { perMinute: 4, maxTurns: 30, minTurns: 8, model: 'idle', moderator: 'main', scene: null, absent: [] };
+const ROOM_DEFAULTS = { perMinute: 4, maxTurns: 90, minTurns: 24, model: 'idle', moderator: 'main', scene: null, absent: [] };
 
 module.exports = function makeRoom(api) {
   const dir = api.syncDir('rooms');          // 话题记录（跟着同步）
@@ -11,6 +11,8 @@ module.exports = function makeRoom(api) {
   fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(api.dataDir, { recursive: true });
   let cfg = { ...ROOM_DEFAULTS };
   try { cfg = { ...ROOM_DEFAULTS, ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')) }; } catch {}
+  // 0.1.2：一个话题默认聊得更长（30 → 90 句，至少 8 → 24 句）。还停在旧默认值的跟着调
+  if ((cfg.rev || 0) < 1) { if (cfg.maxTurns === 30) cfg.maxTurns = ROOM_DEFAULTS.maxTurns; if (cfg.minTurns === 8) cfg.minTurns = ROOM_DEFAULTS.minTurns; cfg.rev = 1; }
   const saveCfg = () => { try { writeAtomic(cfgFile, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
 
   let drawing = false, topic = null, timer = null, busy = false, paused = false, endAsked = false, calling = null, lastError = null;

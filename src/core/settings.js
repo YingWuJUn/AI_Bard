@@ -17,7 +17,8 @@ const DEFAULTS = {
     judge: { adapter: '', model: '' },  // 判断模型：要不要说话、表情对不对得上（没设时用语言模型代替）
     image: { adapter: '', model: '' },  // 绘图模型
   },
-  autoGen: { lines: true, images: true, imagesPerDay: 5, reviewImages: false },
+  autoGen: { lines: true, images: true, imagesPerDay: 15, reviewImages: false },
+  defaultsRev: 0,  // 默认值调整过几次（旧用户还停在旧默认值的，升级时跟着调，见 app/migrate.js）
   moderation: { politics: false, r18: false },
   proactive: { enabled: true, minMinutes: 8, maxMinutes: 15, useModel: true },
   // 记忆：日记攒到 reviewAt token 审视自身；重点记忆上限 coreCap；压缩记忆约 compressedSize；归档 archiveDays 天后删除（0 不删）

@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
 
-const OWN = ['character', 'models', 'scale', 'x', 'y'];
+const OWN = ['character', 'models', 'scale', 'x', 'y', 'autoGen'];  // autoGen：自动生成（画表情、攒台词）每个 AI 自己设，没设的项跟随主角色
 const { getPath, setPath, patchOk, clean } = require('./settings');
 const { writeAtomic, readJSON, safeId } = require('./safe');
 const clone = v => (v == null ? v : JSON.parse(JSON.stringify(v)));
@@ -29,7 +29,7 @@ class ScopedSettings extends EventEmitter {
   constructor(global, profiles, id) {
     super(); Object.assign(this, { global, profiles, id }); this.history = [];
     this.onGlobal = (_s, changes) => {
-      const rel = changes.filter(c => { const top = c.path.split('.')[0]; return !OWN.includes(top) || (top === 'models' && !this.overridden(c.path.split('.')[1])); });
+      const rel = changes.filter(c => { const top = c.path.split('.')[0]; return !OWN.includes(top) || (top === 'models' && !this.overridden(c.path.split('.')[1])) || (top === 'autoGen' && !this.ownGen(c.path.split('.')[1])); });
       if (rel.length) this.emit('change', this.get(), rel);
     };
     global.on('change', this.onGlobal);
@@ -37,10 +37,11 @@ class ScopedSettings extends EventEmitter {
   dispose() { this.global.off('change', this.onGlobal); this.removeAllListeners(); }
   get prof() { return this.profiles.get(this.id) || {}; }
   overridden(role) { return !!(this.prof.models && this.prof.models[role]); }
+  ownGen(k) { const a = this.prof.autoGen; return !k ? !!a : !!(a && Object.prototype.hasOwnProperty.call(a, k)); }
   view() {
     const g = this.global.data, p = this.prof, models = {};
     for (const [r, c] of Object.entries(g.models)) models[r] = (p.models && p.models[r]) || c;
-    return { ...g, character: p.character || g.character, models, scale: p.scale ?? g.scale, x: p.x ?? null, y: p.y ?? null };
+    return { ...g, character: p.character || g.character, models, autoGen: { ...g.autoGen, ...(p.autoGen && typeof p.autoGen === 'object' ? p.autoGen : {}) }, scale: p.scale ?? g.scale, x: p.x ?? null, y: p.y ?? null };
   }
   get data() { return this.view(); }
   get(p) { const d = this.view(); return p ? getPath(d, p) : d; }

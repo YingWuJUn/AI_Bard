@@ -107,8 +107,8 @@ function registerSettingsIpc() {
   const moodName = n => { n = String(n || '').trim().slice(0, 20); if (!n) throw new Error('先写个名字'); return n; };
   H('settings:mood-replace', async (pet, { name }) => { if (!pet.characters.current.moods[name]) throw new Error('没有这张图'); const f = await pickImage(pet, `选「${name}」用的图`); if (f) useImage(pet, name, f); return settingsPayload(pet); });
   H('settings:mood-add', async (pet, { name }) => { name = moodName(name); if (pet.characters.current.moods[name]) throw new Error(`已经有「${name}」了，要换图就点那张的「换成我的图」`); const f = await pickImage(pet, `选「${name}」的图`); if (f) useImage(pet, name, f); return settingsPayload(pet); });
-  H('settings:mood-redraw', async (pet, { name, hint }) => {
-    const r = await pet.brain.generateMood(moodName(name), String(hint || '').trim() || name, { manual: true });
+  H('settings:mood-redraw', async (pet, { name, hint, pending }) => {
+    const r = await pet.brain.generateMood(moodName(name), String(hint || '').trim() || name, { manual: true, pending: !!pending });
     if (!r.ok) throw new Error(r.error || '没画成'); reloadPack(pet.characters.current.id); return settingsPayload(pet);
   });
   H('settings:mood-restore', (pet, { name }) => { const m = pet.characters.current.moods[name]; if (m && m.pack && !m.builtin) { pet.characters.removeMood(name); reloadPack(pet.characters.current.id); } return settingsPayload(pet); });
