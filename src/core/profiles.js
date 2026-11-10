@@ -6,14 +6,15 @@ const path = require('path');
 const { EventEmitter } = require('events');
 
 const OWN = ['character', 'models', 'scale', 'x', 'y'];
-const getPath = (obj, p) => p.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
-const setPath = (obj, p, v) => { const ks = p.split('.'); let o = obj; ks.slice(0, -1).forEach(k => { o[k] = o[k] || {}; o = o[k]; }); o[ks.at(-1)] = v; };
+const { getPath, setPath, patchOk, clean } = require('./settings');
+const { writeAtomic, readJSON, safeId } = require('./safe');
 const clone = v => (v == null ? v : JSON.parse(JSON.stringify(v)));
 
 class Profiles {
   constructor(dir) { this.file = path.join(dir, 'profiles.json'); this.items = []; }
-  load() { try { this.items = JSON.parse(fs.readFileSync(this.file, 'utf8')).filter(p => p && p.id); } catch { this.items = []; } return this; }
-  save() { try { fs.writeFileSync(this.file, JSON.stringify(this.items, null, 2)); } catch (e) { console.error(e); } }
+  // 档案 id 会拼进记忆文件夹的路径，只认安全的名字
+  load() { const d = readJSON(this.file, [], { what: 'AI大家族档案' }); this.items = (Array.isArray(d) ? d : []).filter(p => p && safeId(p.id)); return this; }
+  save() { try { writeAtomic(this.file, JSON.stringify(this.items, null, 2)); } catch (e) { console.error('[档案] 没存上：', e.message); } }
   list() { return this.items; }
   get(id) { return this.items.find(p => p.id === id); }
   add({ name, character }) {
@@ -46,9 +47,11 @@ class ScopedSettings extends EventEmitter {
   apply(patch, { record = true } = {}) {
     const prof = this.profiles.get(this.id); if (!prof) return [];
     const own = [], glob = {};
-    for (const [p, v] of Object.entries(patch)) {
-      const ks = p.split('.'), top = ks[0];
+    for (const [p, raw] of Object.entries(patch || {})) {
+      const ks = p.split('.'), top = ks[0], v = clean(raw);
       if (!OWN.includes(top)) { glob[p] = v; continue; }
+      // 档案自己的项也按全局设置的规矩检查（models.<角色> 可以是 null = 跟随主角色）
+      if (!(top === 'models' && ks.length === 2 && v == null) && !((top === 'scale' || top === 'character') && ks.length === 1 && v == null) && !patchOk(this.global.data, p, v)) continue;
       if (top === 'models') {
         const role = ks[1]; if (!role || !(role in this.global.data.models)) continue;
         prof.models = prof.models || {};

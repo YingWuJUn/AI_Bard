@@ -1,4 +1,5 @@
 // 本机 ollama：免费，适合当待机模型或判断模型。
+const { fetchT, jsonT } = require('../net');
 module.exports = {
   id: 'ollama',
   name: 'Ollama（本机模型）',
@@ -19,12 +20,12 @@ module.exports = {
   },
   async chat({ system, messages, schema, images, model, options = {}, onUsage }) {
     if (images && images.length) { messages = [...messages]; const i = messages.map(m => m.role).lastIndexOf('user'); if (i >= 0) messages[i] = { ...messages[i], images: images.map(x => x.data) }; }
-    const res = await fetch(`${options.host}/api/chat`, {
+    const res = await fetchT(`${options.host}/api/chat`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ model, stream: false, format: schema || undefined, messages: [{ role: 'system', content: system }, ...messages] }),
-    });
+    }, 300e3);   // 本机模型第一次要加载，慢一些
     if (!res.ok) throw new Error(`ollama ${res.status}`);
-    const d = await res.json();
+    const d = await jsonT(res);
     if (onUsage) onUsage({ input: d.prompt_eval_count || 0, output: d.eval_count || 0 });
     return d.message.content.trim();
   },

@@ -7,6 +7,7 @@ const adapters = require('./adapters');
 const { removeWhiteBackground, hasTransparency, TRANSPARENT_BG } = require('./imagetools');
 const { SECTIONS } = require('./memory');
 const { validate } = require('./settings');
+const { redact } = require('./safe');
 
 const today = () => new Date().toISOString().slice(0, 10);
 const pick = a => (a && a.length ? a[Math.floor(Math.random() * a.length)] : '');
@@ -133,7 +134,7 @@ class Brain extends EventEmitter {
       this.emit('reply', { text, ...out });
       return out;
     } catch (e) {
-      console.error(e);
+      console.error('聊天出错', redact(e.message));
       if (e.code === 'unset') return { say: ['我还没接上能说话的模型。右键我 → 设置 → 「连接」里点 ＋ 添加一个，再到「模型」页选上，就能聊天啦'], mood: this.char.states.think || this.char.states.idle, unset: true };
       return { say: [pick(this.char.lines.error) || '出错了'], mood: this.char.states.idle, error: e.message };
     } finally { this.busy = false; }
@@ -148,7 +149,10 @@ class Brain extends EventEmitter {
       schema: { type: 'object', additionalProperties: false, required: ['ids', 'keywords'], properties: { ids: { type: 'array', items: { type: 'string' } }, keywords: { type: 'array', items: { type: 'string' } } } },
     });
     if (this.memory.gen !== gen) return;   // 等模型时换了角色：不删别人的记忆
-    this.memory.forget(r.ids || [], r.keywords || []);
+    const kws = (Array.isArray(r.keywords) ? r.keywords : []).filter(k => typeof k === 'string');
+    const done = this.memory.forget(Array.isArray(r.ids) ? r.ids : [], kws);
+    // 别处也可能留着原话（比如聊天室的记录）：告诉插件一起清
+    this.emit('forgot', { what, keywords: kws.filter(k => k.length >= 2), done });
     const gen2 = this.memory.gen;
     // 压缩记忆每次聊天都会带上，里面提到这件事的句子也要删
     const comp = this.memory.data.compressed;
@@ -212,19 +216,23 @@ class Brain extends EventEmitter {
     if (!manual && (!ag.images || this.imagesToday().n >= ag.imagesPerDay)) return { ok: false, error: '自动画图关着，或今天的次数用完了' };
     this.generating.add(name);
     this.emit('generating', name);
+    // 画图要等很久，这期间可能换了角色：画的是开始时那个角色的图，换了就不要了（不能挂到新角色身上）
+    const char = this.char, same = () => this.char === char || this.char.id === char.id;
+    const slug = Date.now().toString(36);
+    const raw = path.join(char.learnedDir, 'sprites', `${slug}-raw.png`);
+    const final = path.join(char.learnedDir, 'sprites', `${slug}.png`);
     try {
-      const slug = Date.now().toString(36);
-      const raw = path.join(this.char.learnedDir, 'sprites', `${slug}-raw.png`);
-      const final = path.join(this.char.learnedDir, 'sprites', `${slug}.png`);
-      const style = /transparent background/i.test(this.char.style || '') ? this.char.style : `${String(this.char.style || '').replace(/,?\s*(full body, )?(standing, )?centered, plain pure white background\.?\s*$/i, '')}. ${TRANSPARENT_BG}`;
-      await this.models.image({ prompt: `${style}. Expression and pose: ${desc}. Keep exactly the same character design as the reference image.`, refImages: [this.char.referencePath], outPath: raw });
+      const style = /transparent background/i.test(char.style || '') ? char.style : `${String(char.style || '').replace(/,?\s*(full body, )?(standing, )?centered, plain pure white background\.?\s*$/i, '')}. ${TRANSPARENT_BG}`;
+      await this.models.image({ prompt: `${style}. Expression and pose: ${desc}. Keep exactly the same character design as the reference image.`, refImages: [char.referencePath], outPath: raw });
+      if (!same()) throw Object.assign(new Error('画的时候换了角色，这张不要了'), { stale: true });
       if (hasTransparency(raw)) fs.renameSync(raw, final); else { removeWhiteBackground(raw, final); fs.rmSync(raw, { force: true }); }
       this.characters.addMood(name, final, { pending: ag.reviewImages && !manual });
       if (!manual) { const { f, log, n } = this.imagesToday(); log[today()] = n + 1; fs.writeFileSync(f, JSON.stringify(log)); }
       this.emit('generated', { name, pending: ag.reviewImages && !manual });
       return { ok: true };
     } catch (e) {
-      console.error('画图失败', e.message); this.emit('generate-failed', { name, error: e.message }); return { ok: false, error: e.message };
+      for (const f of [raw, ...(e.stale ? [final] : [])]) { try { fs.rmSync(f, { force: true }); } catch {} }
+      console.error('画图失败', redact(e.message)); if (!e.stale) this.emit('generate-failed', { name, error: e.message }); return { ok: false, error: e.message };
     } finally { this.generating.delete(name); }
   }
 
@@ -332,7 +340,10 @@ Brain.prototype.observe = async function ({ app, title, image, use, allowDisk = 
     `你在用户桌面上，偷偷瞄了一眼用户正在用的窗口（用户允许你看这个程序）。附上的图片就是这个窗口的截图。` +
     `看懂用户在干什么，像朋友在旁边瞄了一眼那样反应：可以吐槽、好奇、夸一句，或者干脆不说话。用户在专心工作、看严肃内容时别打扰，say 留空。` +
     `不要念出屏幕上的隐私（账号、聊天记录、金额、别人的名字等），也别说"我看到了你的截图"这种话。现有表情：${this.characters.moodNames().join('、')}。`;
+  // 等模型看图的时候可能换了角色、清空或让她忘了事：这次看到的不能再写进现在的记忆
+  const gen = this.memory.gen;
   const r = await this.models.llm(role, { system, messages: [{ role: 'user', content: `程序：${app}\n窗口标题：${title}` }], images: [image], schema: OBSERVE_SCHEMA, use, label: 'vision', allowDisk });
+  if (this.memory.gen !== gen) return null;
   const obs = String(r.observation || '').trim();
   if (obs && r.worth_remembering !== false) this.memory.addObserve({ app, title, content: obs });
   let say = String(r.say || '').trim();

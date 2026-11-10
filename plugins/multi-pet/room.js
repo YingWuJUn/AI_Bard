@@ -1,5 +1,6 @@
 // 聊天室：几个角色围绕一个话题互相聊（家庭组模式）。规则见 DECISIONS #65-67。
 const fs = require('fs');
+const { writeAtomic } = require('../../src/core/safe');
 const path = require('path');
 
 const ROOM_DEFAULTS = { perMinute: 4, maxTurns: 30, minTurns: 8, model: 'idle', moderator: 'main', scene: null, absent: [] };
@@ -10,22 +11,44 @@ module.exports = function makeRoom(api) {
   fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(api.dataDir, { recursive: true });
   let cfg = { ...ROOM_DEFAULTS };
   try { cfg = { ...ROOM_DEFAULTS, ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')) }; } catch {}
-  const saveCfg = () => fs.writeFileSync(cfgFile, JSON.stringify(cfg, null, 2));
+  const saveCfg = () => { try { writeAtomic(cfgFile, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
 
   let drawing = false, topic = null, timer = null, busy = false, paused = false, endAsked = false, calling = null, lastError = null;
   const aiTimes = [];
   const win = () => api.window('room');
   const pets = () => api.pets.list().filter(p => p.alive);
   const petById = id => pets().find(p => p.id === id);
-  const save = () => { if (topic) fs.writeFileSync(path.join(dir, topic.id + '.json'), JSON.stringify(topic, null, 1)); };
+  const save0 = t => { try { writeAtomic(path.join(dir, t.id + '.json'), JSON.stringify(t, null, 1)); } catch (e) { api.log('话题没存上', e.message); } };
+  const save = () => { if (topic) save0(topic); };
   const aiCount = () => topic ? topic.messages.filter(m => m.who !== 'user' && !m.system).length : 0;
 
   // 用量：她在替聊天室说话时产生的 token 算进这个话题
+  // 算进发起这次调用的那个话题（等模型的时候可能已经换了新话题）
+  let callingTopic = null;
   api.on('usage', u => {
-    if (!topic || !calling || u.pet !== calling) return;
-    topic.usage.input += u.input || 0; topic.usage.output += u.output || 0;
+    const t = callingTopic;
+    if (!t || !calling || u.pet !== calling) return;
+    t.usage.input += u.input || 0; t.usage.output += u.output || 0;
     const c = api.costOf(u.model, u.input || 0, u.output || 0);
-    if (c == null) topic.usage.unknown = true; else topic.usage.cost += c;
+    if (c == null) t.usage.unknown = true; else t.usage.cost += c;
+  });
+  // 用户让某个角色忘掉一件事：聊天室的记录里带着这些词的发言也删掉（记录是大家共用的，还会同步到别的电脑）
+  api.on('forget', ({ keywords = [] } = {}) => {
+    const kws = keywords.filter(k => typeof k === 'string' && k.length >= 2); if (!kws.length) return;
+    const has = v => typeof v === 'string' && kws.some(k => v.includes(k));
+    const scrub = t => {
+      const n = t.messages.length; let hit = false;
+      t.messages = t.messages.filter(m => !has(m.text));
+      if (has(t.title)) { t.title = '（已忘掉）'; hit = true; }
+      if (has(t.summary)) { t.summary = ''; hit = true; }
+      return hit || t.messages.length !== n;
+    };
+    let files = []; try { files = fs.readdirSync(dir).filter(f => f.endsWith('.json')); } catch {}
+    for (const f of files) {
+      if (topic && f === topic.id + '.json') continue;
+      try { const t = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); if (t && Array.isArray(t.messages) && scrub(t)) fs.writeFileSync(path.join(dir, f), JSON.stringify(t, null, 1)); } catch {}
+    }
+    if (topic && scrub(topic)) { save(); push(); }
   });
 
   function view(t = topic) {
@@ -110,11 +133,14 @@ module.exports = function makeRoom(api) {
     const phase = n === 0 && isMod ? 'open' : !isMod ? 'talk' : (endAsked || n >= cfg.maxTurns - 1) ? 'mustEnd' : n >= cfg.minTurns ? 'canEnd' : 'talk';
     const names = topic.participants.map(x => (petById(x) || {}).name).filter(Boolean);
     const transcript = topic.messages.filter(m => !m.system).map(m => ({ name: m.who === 'user' ? '用户' : m.name, text: m.text, me: m.who === id }));
-    busy = true; calling = id; push();
+    // 等她说话的时候可能开了新话题：这句话只能记到发起时的那个话题里
+    const t0 = topic;
+    busy = true; calling = id; callingTopic = t0; push();
     let r = null;
     try { r = await pet.roomTalk({ topic: topic.title, participants: names, transcript, moderator: isMod, phase, useChat: cfg.model === 'chat' }); lastError = r ? null : `${pet.name}没说出话（模型没设好或者被审核拦下）`; }
     catch (e) { lastError = `${pet.name}：${e.message}`; }
-    finally { busy = false; calling = null; }
+    finally { busy = false; calling = null; callingTopic = null; }
+    if (topic !== t0) { if (r && t0) save0(t0); if (topic && !topic.ended && !paused) schedule(500); return; }
     if (!topic || topic.ended) return;
     if (!r) { push(); return schedule(15000); }
     if (phase === 'open' && !topic.title && r.topic) topic.title = r.topic;

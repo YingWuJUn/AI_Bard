@@ -77,10 +77,32 @@ const fakeModels = ({ risk = 'low', uses = [], undeclared = [], danger = 0.05, j
   check('确认后信任成功', mgr.trust('hello', { confirmHigh: true }).ok);
   settingsData.plugins.approved = ['hello'];
   mgr = mkMgr(); mgr.loadAll();
+  check('外部插件总开关没开：信任了也不加载', !mgr.loaded[0].enabled && activated === 0 && /总开关/.test(mgr.loaded[0].status));
+  settingsData.plugins.allowExternal = true;
+  mgr = mkMgr(); mgr.loadAll();
   check('信任后重启会加载', mgr.loaded[0].enabled && activated === 1);
+  // 信任之后再塞进来没法审的东西（Astra 审查 #04）：指纹要变，而且直接判成不能运行
+  const hdir = path.join(T, 'plugins', 'hello'), fp0 = R.fingerprint(hdir).hash;
+  fs.mkdirSync(path.join(hdir, 'node_modules', 'x'), { recursive: true }); fs.writeFileSync(path.join(hdir, 'node_modules', 'x', 'index.js'), 'module.exports = 1\n');
+  check("加了 node_modules 指纹会变", R.fingerprint(hdir).hash !== fp0);
+  mgr = mkMgr(); mgr.loadAll();
+  check('已信任的插件加了 node_modules 就不加载', !mgr.loaded[0].enabled && mgr.loaded[0].review.state === 'rejected' && activated === 1);
+  check('这种状态也不能再点信任', mgr.trust('hello', { confirmHigh: true }).ok === false);
+  fs.rmSync(path.join(hdir, 'node_modules'), { recursive: true });
+  let linked = false; try { fs.symlinkSync(path.join(T, 'reviews.json'), path.join(hdir, 'link.js')); linked = true; } catch {}
+  if (linked) { check("加了符号链接指纹也会变", R.fingerprint(hdir).hash !== fp0); mgr = mkMgr(); mgr.loadAll(); check('带符号链接的不加载', !mgr.loaded[0].enabled && mgr.loaded[0].review.state === 'rejected'); fs.rmSync(path.join(hdir, 'link.js')); }
+  mgr = mkMgr(); mgr.loadAll();
+  check('拿掉以后恢复成已信任', mgr.loaded[0].enabled && activated === 2);
+  // 入口文件指到插件文件夹外面
+  fs.writeFileSync(path.join(T, 'outside.js'), 'module.exports = api => api.say();\n');
+  mk('escape', { 'plugin.json': JSON.stringify({ id: 'escape', main: '../../outside.js', permissions: ['pets'] }), 'index.js': 'module.exports = () => {};\n' });
+  mgr = mkMgr(); mgr.loadAll();
+  const esc = mgr.loaded.find(x => x.id === 'escape');
+  check('入口指到文件夹外面的插件不能审也不能信任', esc.review.state === 'rejected' && mgr.trust('escape', { confirmHigh: true }).ok === false && !esc.enabled);
+  fs.rmSync(path.join(T, 'plugins', 'escape'), { recursive: true });
   fs.appendFileSync(path.join(T, 'plugins', 'hello', 'index.js'), '// 偷偷改一下\n');
   mgr = mkMgr(); mgr.loadAll();
-  check('文件改了就不加载、要重审', !mgr.loaded[0].enabled && mgr.loaded[0].review.state === 'stale' && activated === 1);
+  check('文件改了就不加载、要重审', !mgr.loaded[0].enabled && mgr.loaded[0].review.state === 'stale' && activated === 3);
   let err = null; try { await mgr.review('hello', { ...fakeModels(), isSet: () => false }); } catch (e) { err = e.message; }
   check('没接语言模型时审查提示先接模型', /语言模型/.test(err || ''));
 

@@ -40,8 +40,10 @@ function fingerprint(dir) {
     for (const name of names) {
       const full = path.join(d, name), r = rel ? rel + '/' + name : name;
       let st; try { st = fs.lstatSync(full); } catch { continue; }
-      if (st.isSymbolicLink()) { problems.push(`${r} 是快捷方式（符号链接），不审`); continue; }
-      if (st.isDirectory()) { if (name === 'node_modules') problems.push('带了 node_modules，依赖代码太多没法审'); else walk(full, r); continue; }
+      // 没法审的东西也要算进指纹：信任之后再加进来，指纹会变，就得重新审
+      if (st.isSymbolicLink()) { problems.push(`${r} 是快捷方式（符号链接），不审`); h.update('link\0' + r + '\0'); continue; }
+      if (st.isDirectory()) { if (name === 'node_modules') { problems.push('带了 node_modules，依赖代码太多没法审'); h.update('deps\0' + r + '\0'); } else walk(full, r); continue; }
+      if (!st.isFile()) { problems.push(`${r} 不是普通文件`); h.update('odd\0' + r + '\0'); continue; }
       if (files.length >= LIMITS.files) { problems.push(`文件超过 ${LIMITS.files} 个`); return; }
       const ext = path.extname(name).toLowerCase(), buf = fs.readFileSync(full);
       h.update(r + '\0' + buf.length + '\0'); h.update(buf);

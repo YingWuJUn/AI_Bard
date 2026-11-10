@@ -57,7 +57,16 @@
       const name = id => id === 'dispatcher' ? '调度者' : (S.pets.find(p => p.id === id) || { name: id }).name;
       $('tasks').innerHTML = R.tasks.map(t => `<tr><td>${esc(t.id)}</td><td>${esc(t.who || name(t.assignee))}</td><td><b>${esc(t.title)}</b><div class="muted">${esc(t.detail)}</div>${t.output ? `<details><summary>产出</summary><div style="white-space:pre-wrap">${esc(t.output)}</div></details>` : ''}</td><td class="st s-${t.status}">${ST[t.status] || t.status}</td><td>${esc(t.costText || '')}</td></tr>`).join('');
       $('confirm').hidden = !R.confirm;
-      if (R.confirm) $('confirm').innerHTML = `<b>${R.confirm.type === 'budget' ? '超过额度预警了' : '需要你同意'}</b><div>${R.confirm.denials.map(esc).join('<br>')}</div><div class="row"><button class="primary" type="button" id="allow">${R.confirm.type === 'budget' ? '继续' : '同意，这一次让它做'}</button><button class="secondary" type="button" id="deny">${R.confirm.type === 'budget' ? '停下' : '不同意，跳过'}</button></div>`;
+      if (R.confirm) {
+        const c = R.confirm, kind = c.type === 'budget' ? 'budget' : c.type === 'deliver' ? 'deliver' : c.whole ? 'whole' : 'fine';
+        const T = {
+          budget: ['超过额度预警了', '继续', '停下', ''],
+          deliver: ['做完了，要推送吗', '同意，提交并推送', '不推送，留在本地', ''],
+          fine: ['需要你同意', '同意，只放行这几项', '不同意，跳过', '同意后只放行上面列出的操作，其他要权限的事照样会停下来问你。'],
+          whole: ['需要你同意', '同意，这个任务改用全自动重做', '不同意，跳过', '这几项没法单独放行。同意的话，这个任务会用「全自动」权限从头重做一遍：不只是上面这几项，这个任务里它运行命令、改文件、联网都不会再问你。'],
+        }[kind];
+        $('confirm').innerHTML = `<b>${T[0]}</b><div>${c.denials.map(esc).join('<br>')}</div>${T[3] ? `<div class="muted" style="margin-top:6px">${T[3]}</div>` : ''}<div class="row"><button class="primary" type="button" id="allow">${T[1]}</button><button class="secondary" type="button" id="deny">${T[2]}</button></div>`;
+      }
       $('reportCard').hidden = !R.report; $('report').textContent = R.report || '';
       $('log').textContent = R.log.map(l => `${new Date(l.t).toLocaleTimeString('zh-CN', { hour12: false })}  ${l.text}`).join('\n');
       if (R.pr) $('report').textContent += `\n\nPR：${R.pr}`;

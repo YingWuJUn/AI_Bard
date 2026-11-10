@@ -1,6 +1,6 @@
 // 新手向导（决策 #80）：第一次打开、还没接任何 AI 时弹出来。三步：选角色 → 接 AI → 试聊一句。
 // 接 AI 那步先自动找本机已有的：装了的命令行工具、设了的 key 环境变量（只看在不在，不读值）、开着的 Ollama。
-const { BrowserWindow, ipcMain, screen } = require('electron');
+const { BrowserWindow, screen } = require('electron');
 const path = require('path');
 const http = require('http');
 const ctx = require('./ctx');
@@ -14,8 +14,9 @@ function openWelcome() {
   const wa = screen.getPrimaryDisplay().workArea, W = 640, H = 600;
   win = new BrowserWindow({ width: W, height: H, minWidth: 520, minHeight: 480, x: wa.x + Math.round((wa.width - W) / 2), y: wa.y + Math.round((wa.height - H) / 3),
     title: '欢迎', backgroundColor: '#fbf6ef', autoHideMenuBar: true, icon: ctx.icon(), webPreferences: ctx.preload() });
-  ctx.track(ctx.main(), win);
-  win.loadFile(path.join(ctx.SRC, 'renderer', 'welcome.html'));
+  const page = path.join(ctx.SRC, 'renderer', 'welcome.html');
+  ctx.track(ctx.main(), win, page);
+  win.loadFile(page);
 }
 
 // Ollama 有没有开着（本机默认地址，0.8 秒没回就算没有）
@@ -53,11 +54,11 @@ function characters() {
 }
 
 function registerWelcomeIpc() {
-  ipcMain.handle('welcome:state', () => ({ characters: characters(), current: ctx.settings.get('character'), providers: (ctx.settings.get('providers') || []).length, chatReady: ctx.main().models.isSet('chat') }));
-  ipcMain.handle('welcome:detect', () => detect());
-  ipcMain.handle('welcome:pick', (_e, id) => { ctx.settings.apply({ character: String(id) }); return ctx.settings.get('character'); });
-  ipcMain.handle('welcome:done', () => { ctx.settings.apply({ welcomeDone: true }, { record: false }); if (win && !win.isDestroyed()) win.close(); return true; });
-  ipcMain.on('welcome:open', () => openWelcome());
+  ctx.handle('welcome:state', () => ({ characters: characters(), current: ctx.settings.get('character'), providers: (ctx.settings.get('providers') || []).length, chatReady: ctx.main().models.isSet('chat') }));
+  ctx.handle('welcome:detect', () => detect());
+  ctx.handle('welcome:pick', (_e, id) => { ctx.settings.apply({ character: String(id) }); return ctx.settings.get('character'); });
+  ctx.handle('welcome:done', () => { ctx.settings.apply({ welcomeDone: true }, { record: false }); if (win && !win.isDestroyed()) win.close(); return true; });
+  ctx.on('welcome:open', () => openWelcome());
 }
 
 // 启动时：没做过向导、也没接任何 AI 才弹；已经有连接的老用户直接记成做过了

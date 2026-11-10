@@ -7,7 +7,7 @@ const { execFileSync } = require('child_process');
 const APP = path.join(__dirname, '..'), OUT = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'xiaoke-studio')), DATA = path.join(OUT, 'data'), PROJ = path.join(OUT, 'proj');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
-fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(DATA, { recursive: true }); fs.mkdirSync(PROJ, { recursive: true });
+require('./out-dir').prepare(OUT); fs.mkdirSync(DATA, { recursive: true }); fs.mkdirSync(PROJ, { recursive: true });
 fs.writeFileSync(path.join(PROJ, 'README.md'), '# 测试项目\n');
 const g = a => execFileSync('git', a, { cwd: PROJ, stdio: 'ignore' });
 g(['init', '-q']); g(['-c', 'user.email=t@t', '-c', 'user.name=t', 'add', '-A']); g(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init']);
@@ -37,6 +37,9 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSO
   await w.setViewportSize({ width: 1100, height: 820 }).catch(() => {});
   const state = () => w.evaluate(() => window.pet.plugin.call('studio', 'state'));
   const waitPhase = async (ph, n = 40) => { for (let i = 0; i < n; i++) { const s = await state(); if (s.run && ph.includes(s.run.phase)) return s; await sleep(1000); } return state(); };
+  // 插件窗口的权限（Astra 审查 #02）：只能调自己的插件，拿不到设置、聊天这些接口
+  check('插件窗口拿不到设置、聊天接口', await w.evaluate(() => !window.pet.settings && !window.pet.chat && !window.pet.init));
+  check('插件窗口不能调别的插件', await w.evaluate(() => window.pet.plugin.call('core-sync', 'state').then(() => false, e => /不能调用别的插件/.test(e.message))));
   // 调度者的模型和努力度：下拉选
   await w.selectOption('#dModel', 'claude-sonnet-5-5'); await sleep(300);
   await w.selectOption('#dEffort', 'high'); await sleep(300);
@@ -54,12 +57,18 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSO
   await w.click('#start');
   s = await waitPhase(['waiting', 'error', 'done']);
   check('需要权限时停下来等确认', s.run.phase === 'waiting' && s.run.confirm && s.run.confirm.denials[0].includes('npm test'));
-  check('开工前存了 git 快照（没提交的改动先提交了）', s.run.snapshot && s.run.snapshot.type === 'git' && execFileSync('git', ['status', '--porcelain'], { cwd: PROJ }).toString().trim() === '?? hello.txt');
+  const porcelain = () => execFileSync('git', ['status', '--porcelain'], { cwd: PROJ }).toString().trim().split('\n').sort().join(',');
+  check('开工前存了 git 快照，没动分支和没提交的改动', s.run.snapshot && s.run.snapshot.type === 'git' && porcelain() === '?? dirty.txt,?? hello.txt' && execFileSync('git', ['log', '--oneline'], { cwd: PROJ }).toString().trim().split('\n').length === 1);
+  check('确认框写明只放行这几项', (await w.textContent('#confirm')).includes('只放行'));
   await w.screenshot({ path: path.join(OUT, 'studio-confirm.png') });
   await w.click('#allow');
   s = await waitPhase(['done', 'error']);
   check('同意后做完，调度者写了报告', s.run.phase === 'done' && s.run.report.includes('总结'));
   check('文件真的改了', fs.existsSync(path.join(PROJ, 'hello.txt')));
+  check('同意后只放行了被拦下的那一项，没有改成全自动', s.run.tasks[1].output.includes('只放行了 npm test'));
+  // 还原：这一轮新建的文件删掉，开工前就有、还没提交的改动留着，分支上没有多出提交
+  const rs = await w.evaluate(() => window.pet.plugin.call('studio', 'restore'));
+  check('还原到开工前：新文件没了，你没提交的改动还在', rs && rs.ok && !fs.existsSync(path.join(PROJ, 'hello.txt')) && fs.readFileSync(path.join(PROJ, 'dirty.txt'), 'utf8') === '没提交的改动\n' && porcelain() === '?? dirty.txt');
   check('花费按人民币显示', /¥/.test(s.run.costText || ''));
   const g2 = (await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(x => ({ t: x.getTitle(), b: x.getBounds() }))));
   const sb = g2.find(x => x.t === '工作室').b, pb = g2.filter(x => x.t !== '工作室').map(x => x.b);

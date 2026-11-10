@@ -1,5 +1,6 @@
 // AI大家族插件：档案管理 + 角色之间闲聊。档案本身由程序保存（profiles.json），这里只存闲聊的设置。
 const fs = require('fs');
+const { writeAtomic } = require('../../src/core/safe');
 const path = require('path');
 
 const DEFAULTS = { talkEvery: 30, turns: 4, pauseWhenAway: true };
@@ -12,7 +13,7 @@ module.exports = function activate(api) {
   const file = path.join(api.dataDir, 'config.json');
   let cfg = { ...DEFAULTS };
   try { cfg = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch {}
-  const save = () => fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
+  const save = () => { try { writeAtomic(file, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
 
   let next = 0, talking = false, last = null;
   const schedule = () => { next = cfg.talkEvery > 0 ? Date.now() + cfg.talkEvery * 60e3 * (0.7 + Math.random() * 0.6) : 0; };

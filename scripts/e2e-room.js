@@ -7,7 +7,7 @@ const APP = path.join(__dirname, '..'), OUT = path.resolve(process.argv[2] || pa
 const FAKE = path.join(__dirname, 'fake-llm.js');
 let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(DATA, { recursive: true });
+require('./out-dir').prepare(OUT); fs.mkdirSync(DATA, { recursive: true });
 // Windows 上不能直接执行 .js：用 node 跑，提示词从标准输入传
 const prov = { id: 'fake', type: 'command', name: '假模型', options: { command: process.execPath, args: `"${FAKE}"`, promptVia: 'stdin' } };
 const plain = { id: 'plain', type: 'command', name: '不按 JSON 回的假模型', options: { command: process.execPath, args: `"${FAKE}" --plain`, promptVia: 'stdin' } };
@@ -21,7 +21,9 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ per
 (async () => {
   const app = await electron.launch({ executablePath: require('electron'), args: [APP, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, XIAOKE_PET_DATA: DATA }, cwd: APP });
   app.process().stderr.on('data', d => fs.appendFileSync(OUT + '/app.log', d)); app.process().stdout.on('data', d => fs.appendFileSync(OUT + '/app.log', d));
-  const pet = await app.firstWindow(); await sleep(4000);
+  let pet = await app.firstWindow(); await sleep(4000);
+  // 第一个出来的窗口不一定是主角色的（Mac 上有时是大肥鱼的）：按设置里的归属找主角色那个
+  for (const w of app.windows()) { if (!w.url().includes('index.html')) continue; const sc = await w.evaluate(() => window.pet.settings.get().then(d => d.scope)).catch(() => null); if (sc && sc.isMain) pet = w; }
   const wins = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(w => ({ title: w.getTitle(), b: w.getBounds() })));
   console.log('before', JSON.stringify(await wins()));
   await pet.evaluate(() => window.pet.plugin.call('multi-pet', 'room.open'));

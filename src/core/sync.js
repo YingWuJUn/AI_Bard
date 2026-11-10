@@ -1,6 +1,14 @@
 // 局域网同步：同一个网络里的两台（或几台）电脑互相同步她的记忆、角色包、学会的表情、AI大家族档案和设置。
 // 不经过任何服务器。第一次用 6 位配对码配对，之后所有通信都用配对时生成的密钥加密（AES-256-GCM）。
 //
+// 安全上的几件事（beta 0.1 按 Astra 审查改的）：
+//   · 配对码只有 6 位，不能直接拿它当密钥加密东西（同网段的人抓到一次配对的包，就能在自己电脑上把 100 万个码试一遍）。
+//     现在用「口令认证的密钥交换」（SPEKE，2048 位素数群）：抓包的人什么都验证不了，冒充的人每次连接只能猜一个码，猜错 5 次作废。
+//   · 每个回复都带着它回答的那个请求的编号，旧的回复不能拿来冒充新的。
+//   · 局域网广播没有认证，所以广播里的地址不能直接信：对方用密钥答上话了，才把已配对电脑的地址改过去。
+//   · 换主机后，其他电脑会和新主机重新协商一把密钥，旧主机手里那把就作废了。
+//   · 同步来的路径不许经过符号链接 / 目录联接；没通过认证的请求只收很小的包。
+//
 // 同步什么：<用户数据>/memory、characters、learned 三个目录，加上设置和档案（去掉位置这类只属于这台电脑的项）。
 // 不同步：连接里的 key（本来就不存，只存变量名）、插件数据、外部插件的信任列表、窗口位置。
 //
@@ -17,10 +25,15 @@ const http = require('http');
 const dgram = require('dgram');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
+const safe = require('./safe');
 
 const PORT = 47319, DISC_PORT = 47318, MAGIC = 'xiaoke-sync-1';
 const DIRS = ['memory', 'characters', 'learned'];
 const MAX_FILE = 20 * 1024 * 1024;
+const BATCH = 16 * 1024 * 1024;        // 一次请求里文件内容加起来不超过这么多（单个文件再大也自己占一批）
+const MAX_BODY = 64 * 1024 * 1024;     // 认证过的请求最大多大（一个 20 MiB 的文件两层 base64 之后约 36 MiB）
+const MAX_SMALL = 64 * 1024;           // 没认证的请求（配对、旧版之外）最大多大
+const MAX_INFLIGHT = 6;                // 同时处理几个请求
 // 这一版能做的事，放在 /manifest 的回复里（键名不是合法路径，旧版会自动忽略）。
 // big：清单里会列出超限文件（不列的旧版，缺项不能当成删除）；expect：/put 会核对接收端当前版本、逐个回报写成功的文件
 const CAPS_KEY = '@caps', CAPS = { big: true, expect: true };
@@ -39,7 +52,39 @@ function unseal(key, env) {
   return JSON.parse(Buffer.concat([d.update(Buffer.from(env.ct, 'base64')), d.final()]).toString('utf8'));
 }
 const keyOf = secret => Buffer.from(crypto.hkdfSync('sha256', Buffer.from(secret, 'base64'), 'xiaoke-sync', 'v1', 32));
-const codeKey = (code, salt) => crypto.scryptSync(String(code), Buffer.from(salt, 'base64'), 32, { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+// 请求头里的认证：让服务端在读请求内容之前就知道是不是配对过的电脑发的（不是的话只收很小的包）
+const headerAuth = (key, ts, route, len) => crypto.createHmac('sha256', key).update(`${ts}\n${route}\n${len}`).digest('hex');
+const safeEq = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+
+// ---- 配对用的口令认证密钥交换（SPEKE）----
+// 两边用配对码算出同一个底数 g，各自出一个随机数做指数交换，得到只有输对了码才一样的密钥。
+// 抓包的人拿不到任何能用来"试码"的东西；冒充一方的人每次连接只能赌一个码。
+const P = BigInt('0x' + crypto.getDiffieHellman('modp14').getPrime().toString('hex'));   // RFC 3526 的 2048 位安全素数
+const toBuf = n => Buffer.from(n.toString(16).padStart(512, '0'), 'hex');
+const toBig = b => BigInt('0x' + (Buffer.from(b).toString('hex') || '0'));
+function modpow(b, e, m) { let r = 1n; b %= m; while (e > 0n) { if (e & 1n) r = r * b % m; b = b * b % m; e >>= 1n; } return r; }
+const pake = {
+  // 底数：把配对码散列进群里再平方（落在大素数阶的子群里）
+  gen: code => modpow(toBig(Buffer.from(crypto.hkdfSync('sha512', Buffer.from(String(code)), Buffer.from('xiaoke-pair-v2'), 'generator', 256))) % P, 2n, P),
+  priv: () => toBig(crypto.randomBytes(48)) + 2n,
+  pub: (g, x) => toBuf(modpow(g, x, P)).toString('base64'),
+  // 对方发来的数必须是群里正常的元素（不能是 0、1、p-1 这种让密钥可预测的值）
+  parse: b64 => { if (typeof b64 !== 'string' || b64.length > 400) return null; const n = toBig(Buffer.from(b64, 'base64')); return n > 1n && n < P - 1n ? n : null; },
+  // 会话密钥：把两边的身份和交换的数都绑进去
+  key: (peerPub, x, hostId, joinId, X, Y) => { const k = modpow(peerPub, x, P); if (k <= 1n || k === P - 1n) return null; const salt = crypto.createHash('sha256').update(['xiaoke-pair-v2', hostId, joinId, X, Y].join('\n')).digest(); return Buffer.from(crypto.hkdfSync('sha256', toBuf(k), salt, 'session', 32)); },
+};
+
+// 换主机后的新密钥：临时密钥交换的结果 + 原来的密钥 + 两边的身份
+const rekeyed = (dh, oldSecret, hostId, memberId) => Buffer.from(crypto.hkdfSync('sha256', dh, keyOf(oldSecret), `xiaoke-rekey\n${hostId}\n${memberId}`, 32)).toString('base64');
+
+// 把一串路径分批：每批最多 40 个、内容加起来不超过 BATCH（单个就超的自己一批）
+function batches(list, sizeOf) {
+  const out = []; let cur = [], n = 0;
+  for (const p of list) { const sz = sizeOf(p) || 0; if (cur.length && (cur.length >= 40 || n + sz > BATCH)) { out.push(cur); cur = []; n = 0; } cur.push(p); n += sz; }
+  if (cur.length) out.push(cur);
+  return out;
+}
 
 // 日记行按时间排；解析不了的保持原来的相对顺序
 function sortLines(lines) {
@@ -67,16 +112,24 @@ class Sync extends EventEmitter {
     this.busy = new Set();      // 正在和谁同步
     this.ivs = new Map();       // 防重放：最近收到的 iv
     this.code = null;
+    this.pairing = new Map();   // 正在进行的配对：sid → { key, until }
+    this.verifying = new Set(); // 正在核实新地址的电脑
+    this.inflight = 0;          // 正在处理的请求数
     this.load();
   }
 
   load() {
-    let d = {}; try { d = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch {}
+    // 配对信息读坏了不悄悄当成"没配对过"：坏文件另存一份（safe.readJSON 会记下来提醒）
+    let d = safe.readJSON(this.file, {}, { what: '同步配对信息' }); if (!isObj(d)) d = {};
     this.cfg = { enabled: false, id: crypto.randomBytes(8).toString('hex'), name: os.hostname().replace(/\.local$/, ''), peers: [], base: {}, vt: {}, ...d };
+    if (!Array.isArray(this.cfg.peers)) this.cfg.peers = [];
+    this.cfg.peers = this.cfg.peers.filter(p => isObj(p) && typeof p.id === 'string' && typeof p.secret === 'string');
+    for (const k of ['base', 'vt']) if (!isObj(this.cfg[k])) this.cfg[k] = {};
+    if (!Array.isArray(this.cfg.moved)) delete this.cfg.moved;
     if (!d.id) this.save();
     return this;
   }
-  save() { try { fs.writeFileSync(this.file, JSON.stringify(this.cfg, null, 1)); } catch (e) { console.error('[sync]', e.message); } }
+  save() { try { safe.writeAtomic(this.file, JSON.stringify(this.cfg, null, 1)); } catch (e) { console.error('[sync] 配对信息没存上：', e.message); } }
   peer(id) { return this.cfg.peers.find(p => p.id === id); }
   // 这台在星形结构里的位置：host 主机 / member 跟着主机 / null 还没配对。
   // 旧版配对的（没记角色）：两两之间 id 小的那台当主机，和以前"id 小的发起"保持一致
@@ -94,6 +147,7 @@ class Sync extends EventEmitter {
   start() {
     if (!this.cfg.enabled || this.server) return;
     this.server = http.createServer((q, s) => this.onRequest(q, s));
+    this.server.requestTimeout = 120e3; this.server.headersTimeout = 20e3; this.server.maxConnections = 32;
     this.server.on('error', e => {
       if (e.code === 'EADDRINUSE' && this.port !== 0) { this.port = 0; this.server.listen(0); }
       else { this.lastError = '同步服务没开起来：' + e.message; this.emit('status'); }
@@ -136,12 +190,24 @@ class Sync extends EventEmitter {
     const fresh = !this.seen.has(m.id);
     this.seen.set(m.id, { id: m.id, name: String(m.name || '').slice(0, 40), host: rinfo.address, port: m.port, t: now() });
     const p = this.peer(m.id);
-    if (p && (p.host !== rinfo.address || p.port !== m.port)) { p.host = rinfo.address; p.port = m.port; this.save(); }
+    // 广播谁都能发，里面的地址不能直接信：让对方用密钥答一句话，答对了才把已配对电脑的地址改过去
+    if (p && (p.host !== rinfo.address || p.port !== m.port)) this.verifyAddress(p, rinfo.address, m.port);
     if (fresh) {
       // 新看到的电脑：直接回它一声，免得要等下一轮广播（15 秒）它才知道我们
       if (this.udp && this.port) this.udp.send(Buffer.from(JSON.stringify({ xk: MAGIC, id: this.cfg.id, name: this.cfg.name, port: this.port })), DISC_PORT, rinfo.address, () => {});
       this.emit('status'); if (p) this.tick();
     }
+  }
+
+  async verifyAddress(p, host, port) {
+    if (this.verifying.has(p.id) || !(port > 0 && port < 65536)) return;
+    this.verifying.add(p.id);
+    try {
+      const probe = { ...p, host, port };
+      await this.callInner(probe, '/ping', {});   // 解得开、对得上请求编号就说明那头确实拿着密钥（旧版不认识 /ping，但回复一样是用密钥封的）
+      const cur = this.peer(p.id);
+      if (cur) { cur.host = host; cur.port = port; if (probe.v2) cur.v2 = true; this.save(); this.emit('status'); this.tick(); }
+    } catch {} finally { this.verifying.delete(p.id); }
   }
 
   // ---------- 配对 ----------
@@ -158,12 +224,22 @@ class Sync extends EventEmitter {
     if (code.length !== 6) throw new Error('配对码是 6 位数字');
     if (this.role() === 'member') throw new Error(`这台已经跟着「${this.hostPeer().name}」同步了，要换主机先取消配对`);
     if (this.role() === 'host') throw new Error('这台是主机，已经连着别的电脑。要加入别的主机，先把这里的配对都取消（或者把主机交给别的电脑）');
-    const secret = crypto.randomBytes(32).toString('base64'), salt = crypto.randomBytes(16).toString('base64');
-    const key = codeKey(code, salt);
-    const res = await this.raw(host, port || PORT, '/pair', { from: this.cfg.id, salt, box: seal(key, { secret, id: this.cfg.id, name: this.cfg.name, port: this.port || PORT, prefer, ts: now() }) });
-    if (res.error) throw new Error(res.error);
-    let r; try { r = unseal(key, res.box); } catch { throw new Error('对方的回复解不开，配对码可能不对'); }
-    this.addPeer({ id: r.id, name: r.name, host, port: port || PORT, secret, winner: prefer === 'me' ? this.cfg.id : r.id });
+    port = port || PORT;
+    // 第一步：交换。两边用配对码算底数，各出一个随机数
+    const g = pake.gen(code), x = pake.priv(), X = pake.pub(g, x);
+    const r1 = await this.raw(host, port, '/pair2/start', { from: this.cfg.id, X });
+    if (r1.error) throw new Error(/请求格式不对/.test(r1.error) ? '对方的版本太旧，配对方式不一样。两台电脑都更新到最新版再配对' : r1.error);
+    const Yn = pake.parse(r1.Y);
+    if (!Yn || typeof r1.sid !== 'string' || typeof r1.id !== 'string') throw new Error('对方的回复不对，没配上');
+    const key = pake.key(Yn, x, r1.id, this.cfg.id, X, r1.Y);
+    if (!key) throw new Error('对方的回复不对，没配上');
+    // 第二步：用交换出来的密钥把以后通信用的长期密钥发过去。码不对的话两边密钥不一样，对方解不开
+    const secret = crypto.randomBytes(32).toString('base64');
+    const r2 = await this.raw(host, port, '/pair2/finish', { from: this.cfg.id, sid: r1.sid, box: seal(key, { secret, id: this.cfg.id, name: this.cfg.name, port: this.port || PORT, prefer, ts: now() }) });
+    if (r2.error) throw new Error(r2.error);
+    let r; try { r = unseal(key, r2.box); } catch { throw new Error('对方的回复解不开，配对码可能不对'); }
+    if (!isObj(r) || r.id !== r1.id) throw new Error('对方的回复不对，没配上');
+    this.addPeer({ id: r.id, name: String(r.name || '').slice(0, 40), host, port, secret, v2: true, winner: prefer === 'me' ? this.cfg.id : r.id });
     this.cfg.role = 'member'; this.save(); this.emit('status');
     this.tick();
     return { id: r.id, name: r.name };
@@ -173,103 +249,254 @@ class Sync extends EventEmitter {
     this.cfg.peers.push({ ...p, paired: now(), lastSync: null });
     delete this.cfg.base[p.id]; this.save(); this.emit('status');
   }
-  unpair(id) { this.cfg.peers = this.cfg.peers.filter(p => p.id !== id); delete this.cfg.base[id]; if (!this.cfg.peers.length) delete this.cfg.role; this.save(); this.emit('status'); }
+  unpair(id) { this.cfg.peers = this.cfg.peers.filter(p => p.id !== id); delete this.cfg.base[id]; if (this.cfg.moved) this.cfg.moved = this.cfg.moved.filter(m => m.id !== id); if (!this.cfg.peers.length) { delete this.cfg.role; delete this.cfg.handover; } this.save(); this.emit('status'); }
 
   // 把主机交给另一台（决策 #79）：所有电脑都要在线。先和每台同步一遍，再让新主机接手其他电脑的连接，
   // 告诉其他电脑换主机，最后这台变成跟着新主机的电脑。
+  // 中途断了也要能接上：开始前先记一笔（cfg.handover）。新主机到底接手了没有，问它一句（/role）就知道；
+  // 没通知到的电脑记在 cfg.moved 里，它们下次连过来、或者这台下次连上它们时，再告诉它们换主机了。
   async handover(toId) {
     if (this.role() !== 'host') throw new Error('只有主机能把主机交给别的电脑');
     const to = this.peer(toId); if (!to) throw new Error('找不到这台电脑');
+    if (this.cfg.handover) throw new Error('上一次换主机还没收尾，等一会儿再试');
     // 先和每台都同步一遍；有一台连不上就整个不换（什么都还没改）
     for (const p of this.cfg.peers) {
       while (this.busy.has(p.id)) await new Promise(r => setTimeout(r, 200));
       try { await this.syncWith(p); } catch (e) { throw new Error(`「${p.name}」连不上（${e.message}）。换主机时所有电脑都要开着同步`); }
     }
     const others = this.cfg.peers.filter(p => p.id !== toId);
-    await this.call(to, '/become-host', { members: others.map(({ id, name, host, port, secret }) => ({ id, name, host, port, secret })) });
-    const failed = [];
-    for (const p of others) {
-      try { await this.call(p, '/new-host', { id: to.id, name: to.name, host: to.host, port: to.port }); }
-      catch (e) { failed.push(p.name); }
+    this.cfg.handover = { to: toId, t: now() }; this.save();
+    try { await this.call(to, '/become-host', { members: others.map(({ id, name, host, port, secret }) => ({ id, name, host, port, secret })) }); }
+    catch (e) {
+      // 对方明确拒绝了：什么都没变。连接断了：不知道它接没接，问一句
+      const took = e.remote ? false : await this.askTook(to);
+      if (took === false) { delete this.cfg.handover; this.save(); throw e; }
+      if (took == null) throw new Error(`和「${to.name}」的连接断了，不确定它有没有接手。等它连上后会自动接着办，不用重新点`);
     }
+    return this.finishHandover(toId);
+  }
+  // 新主机接手了没有：true / false / null（问不到）
+  async askTook(to) {
+    for (let i = 0; i < 3; i++) {
+      try { const r = await this.call(to, '/role', {}); return r.role === 'host'; } catch (e) { if (e.remote) return false; }
+      await new Promise(r => setTimeout(r, 1500));
+    }
+    return null;
+  }
+  // 新主机已经接手：通知其他电脑，这台变成跟着新主机
+  async finishHandover(toId) {
+    const to = this.peer(toId), others = this.cfg.peers.filter(p => p.id !== toId), failed = [];
+    const info = { id: to.id, name: to.name, host: to.host, port: to.port };
+    for (const p of others) {
+      try { await this.call(p, '/new-host', info); }
+      catch (e) { failed.push(p); }
+    }
+    this.cfg.moved = [...(this.cfg.moved || []).filter(m => !others.some(p => p.id === m.id)), ...failed.map(({ id, name, host, port, secret }) => ({ id, name, host, port, secret, to: info, t: now() }))];
+    if (!this.cfg.moved.length) delete this.cfg.moved;
     this.cfg.peers = [to]; for (const p of others) delete this.cfg.base[p.id];
-    this.cfg.role = 'member'; this.save(); this.emit('status');
-    return { ok: true, failed };
+    this.cfg.role = 'member'; delete this.cfg.handover; this.save(); this.emit('status');
+    return { ok: true, failed: failed.map(p => p.name) };
+  }
+  // 上次换主机没办完的事接着办
+  async resume() {
+    if (this.resuming) return; this.resuming = true;
+    try {
+      const h = this.cfg.handover;
+      if (h && this.role() === 'host') {
+        const to = this.peer(h.to);
+        if (!to) { delete this.cfg.handover; this.save(); }
+        else { const took = await this.askTook(to); if (took) await this.finishHandover(h.to); else if (took === false) { delete this.cfg.handover; this.save(); this.emit('status'); } }
+      }
+      for (const m of [...(this.cfg.moved || [])]) {
+        // 30 天还没通知到的不再记着
+        if (now() - (m.t || 0) > 30 * 86400e3) { this.cfg.moved = this.cfg.moved.filter(x => x !== m); this.save(); continue; }
+        try { await this.call(m, '/new-host', m.to); this.cfg.moved = (this.cfg.moved || []).filter(x => x.id !== m.id); if (!this.cfg.moved.length) delete this.cfg.moved; this.save(); this.emit('status'); } catch {}
+      }
+    } finally { this.resuming = false; }
+  }
+  // 换了主机：以后跟着新主机。密钥先沿用和旧主机之间的那把（新主机已经从旧主机那里拿到了），连上后马上换一把新的（rekey）
+  applyNewHost(old, info) {
+    if (!isObj(info) || typeof info.id !== 'string' || info.id === this.cfg.id) throw new Error('新主机信息不对');
+    this.cfg.peers = [{ id: info.id, name: String(info.name || '').slice(0, 40), host: String(info.host || ''), port: Number(info.port) || PORT, secret: old.secret, rekey: true, v2: !!old.v2, paired: now(), lastSync: null }];
+    this.cfg.base = {}; this.cfg.role = 'member'; this.save(); this.emit('status'); this.emit('host-changed', { host: info.id });
+    setTimeout(() => this.tick(), 1000);
+  }
+  // 和新主机换一把只有两边知道的新密钥：各出一个临时密钥对交换（X25519），旧主机就算记着原来那把，也算不出新的
+  async rekey(peer) {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519');
+    const r = await this.call(peer, '/rekey', { pub: publicKey.export({ type: 'spki', format: 'der' }).toString('base64') });
+    const theirs = crypto.createPublicKey({ key: Buffer.from(String(r.pub || ''), 'base64'), type: 'spki', format: 'der' });
+    peer.secret = rekeyed(crypto.diffieHellman({ privateKey, publicKey: theirs }), peer.secret, peer.id, this.cfg.id);
+    delete peer.rekey; this.save();
+    await this.call(peer, '/ping', {});   // 用新密钥说一句话，新主机收到后旧密钥就作废了
   }
 
   // ---------- 网络 ----------
-  raw(host, port, route, body, timeout = 20000) {
+  raw(host, port, route, body, timeout = 20000, headers = {}) {
     return new Promise((resolve, reject) => {
       const data = Buffer.from(JSON.stringify(body));
-      const req = http.request({ host, port, path: route, method: 'POST', timeout, headers: { 'content-type': 'application/json', 'content-length': data.length } }, res => {
-        const chunks = []; res.on('data', c => chunks.push(c));
-        res.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new Error('对方回复看不懂')); } });
+      const h = typeof headers === 'function' ? headers(data.length) : headers;
+      const req = http.request({ host, port, path: route, method: 'POST', timeout, headers: { 'content-type': 'application/json', 'content-length': data.length, ...h } }, res => {
+        const chunks = []; let size = 0;
+        // 回复也有上限：对方（或者冒充它的人）发个没完没了的回复，不能把内存吃光
+        res.on('data', c => { size += c.length; if (size > MAX_BODY * 1.5) { req.destroy(new Error('对方的回复太大')); return; } chunks.push(c); });
+        res.on('end', () => { if (res.statusCode === 413) return reject(new Error('对方不收这么大的请求')); if (res.statusCode === 503) return reject(new Error('对方正忙，等一下再试')); try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new Error('对方回复看不懂')); } });
+        res.on('error', e => reject(e));
       });
       req.on('timeout', () => req.destroy(new Error('连不上（超时）')));
       req.on('error', e => reject(new Error(e.code === 'ECONNREFUSED' ? '对方没开同步' : e.message)));
       req.end(data);
     });
   }
-  async call(peer, route, body) {
-    const key = keyOf(peer.secret);
-    const res = await this.raw(peer.host, peer.port, route, { from: this.cfg.id, box: seal(key, { route, ts: now(), body }) }, 60000);
+  // 发一个加密请求，返回解开的回复（{ ts, body, re }）。回复必须对得上这次请求的编号（rid）：
+  // 抓到的旧回复、别的请求的回复都不能拿来冒充。旧版的回复不带编号，只对还没见过新版回复的电脑放行
+  async callInner(peer, route, body) {
+    const key = keyOf(peer.secret), rid = crypto.randomBytes(12).toString('base64');
+    const res = await this.raw(peer.host, peer.port, route, { from: this.cfg.id, box: seal(key, { route, ts: now(), body, rid, to: peer.id }) }, 60000,
+      len => { const ts = now(); return { 'x-xk-from': this.cfg.id, 'x-xk-auth': `${ts}:${headerAuth(key, ts, route, len)}` }; });
     if (res.error) throw new Error(res.error);
-    const r = unseal(key, res.box);
+    let r; try { r = unseal(key, res.box); } catch { throw new Error('对方的回复解不开'); }
+    if (!isObj(r)) throw new Error('对方的回复不对');
     if (Math.abs(r.ts - now()) > 120e3) throw new Error('两台电脑的时间差太多（超过 2 分钟），先校准系统时间');
-    return r.body;
+    if (r.re !== undefined || peer.v2) {
+      if (r.re !== rid || r.route !== undefined) throw new Error('对方的回复对不上这次请求');
+      if (!peer.v2) { peer.v2 = true; this.save(); }
+    }
+    return r;
+  }
+  // 对方在回复里报了错就抛出来（e.remote = 是对方明确说不行，不是网络问题）
+  async call(peer, route, body) {
+    const r = await this.callInner(peer, route, body), b = r.body;
+    // 旧主机告诉我们：主机已经换了（上次没通知到）。只听自己现在的主机说的
+    if (isObj(b) && b.moved && this.role() === 'member' && this.hostPeer() && this.hostPeer().id === peer.id) { this.applyNewHost(peer, b.moved); throw Object.assign(new Error('主机换了，正在连新主机'), { remote: true }); }
+    if (isObj(b) && b.error) throw Object.assign(new Error(String(b.error)), { remote: true });
+    return b;
+  }
+  // 没读内容之前先看请求头：是不是配对过的电脑发的。返回这次请求最多收多大
+  limitOf(q) {
+    if (String(q.url).startsWith('/pair')) return MAX_SMALL;
+    const from = q.headers['x-xk-from'], auth = String(q.headers['x-xk-auth'] || '');
+    const cands = [this.peer(from), ...(this.cfg.moved || []).filter(m => m.id === from)].filter(Boolean);
+    const [ts, mac] = auth.split(':'), len = Number(q.headers['content-length']);
+    if (cands.length && mac && Math.abs(Number(ts) - now()) < 120e3 && Number.isFinite(len)) {
+      for (const p of cands) for (const sec of [p.secret, p.next].filter(Boolean)) if (safeEq(mac, headerAuth(keyOf(sec), ts, q.url, len))) return MAX_BODY;
+    }
+    // 旧版不带这个请求头：只要还配着没升级的电脑，就得照旧收大包
+    return this.cfg.peers.some(p => !p.v2) ? MAX_BODY : MAX_SMALL;
   }
   onRequest(q, s) {
     const reply = obj => { const b = Buffer.from(JSON.stringify(obj)); s.writeHead(200, { 'content-type': 'application/json', 'content-length': b.length }); s.end(b); };
-    if (q.method !== 'POST') { s.writeHead(404); return s.end(); }
-    const chunks = []; let size = 0;
-    q.on('data', c => { size += c.length; if (size > 200 * 1024 * 1024) q.destroy(); else chunks.push(c); });
-    q.on('end', () => this.handle(q, chunks, reply).catch(() => { try { reply({ error: '处理请求出错' }); } catch {} }));
+    const refuse = code => { try { s.writeHead(code, { connection: 'close' }); s.end(); } catch {} q.resume(); };
+    if (q.method !== 'POST') return refuse(404);
+    if (this.inflight >= MAX_INFLIGHT) return refuse(503);
+    const max = this.limitOf(q);
+    if (Number(q.headers['content-length']) > max) return refuse(413);
+    this.inflight++; let done = false; const release = () => { if (!done) { done = true; this.inflight--; } };
+    s.on('close', release);
+    const chunks = []; let size = 0, over = false;
+    q.on('data', c => { if (over) return; size += c.length; if (size > max) { over = true; chunks.length = 0; refuse(413); } else chunks.push(c); });
+    q.on('error', release);
+    q.on('end', () => { if (over) return; this.handle(q, chunks, reply).catch(() => { try { reply({ error: '处理请求出错' }); } catch {} }); });
   }
   async handle(q, chunks, reply) {
     {
       let msg; try { msg = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return reply({ error: '请求格式不对' }); }
       // JSON 能解析不代表是我们要的样子（比如 null、数组）：先检查信封
-      const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
-      if (!isObj(msg) || !isObj(msg.box) || (q.url !== '/pair' && typeof msg.from !== 'string')) return reply({ error: '请求格式不对' });
       const host = String(q.socket.remoteAddress || '').replace(/^::ffff:/, '');
-      if (q.url === '/pair') return reply(this.onPair(msg, host));
-      const peer = this.peer(msg.from);
-      if (!peer) return reply({ error: '还没配对' });
-      const key = keyOf(peer.secret);
-      let inner; try { inner = unseal(key, msg.box); } catch { return reply({ error: '解不开，可能需要重新配对' }); }
+      if (q.url === '/pair2/start') return reply(isObj(msg) ? this.onPairStart(msg) : { error: '请求格式不对' });
+      if (q.url === '/pair2/finish') return reply(isObj(msg) && isObj(msg.box) ? this.onPairFinish(msg, host) : { error: '请求格式不对' });
+      if (!isObj(msg) || !isObj(msg.box) || (q.url !== '/pair' && typeof msg.from !== 'string')) return reply({ error: '请求格式不对' });
+      // 旧版的配对方式（配对码直接当密钥）能被离线猜码，不再接受
+      if (q.url === '/pair') return reply({ error: this.role() === 'member' ? '这台不是主机。请在主机上生成配对码' : '那台电脑的版本太旧，配对方式不安全。两台电脑都更新到最新版再配对' });
+      const peer = this.peer(msg.from), moved = peer ? null : (this.cfg.moved || []).find(m => m.id === msg.from);
+      if (!peer && !moved) return reply({ error: '还没配对' });
+      const who = peer || moved;
+      // 换主机后新密钥还没确认时（peer.next），两把都认；对方第一次用新密钥说话，旧的就作废
+      let key = keyOf(who.secret), inner, usedNext = false;
+      try { inner = unseal(key, msg.box); }
+      catch {
+        if (!who.next) return reply({ error: '解不开，可能需要重新配对' });
+        key = keyOf(who.next);
+        try { inner = unseal(key, msg.box); usedNext = true; } catch { return reply({ error: '解不开，可能需要重新配对' }); }
+      }
       if (!isObj(inner)) return reply({ error: '请求格式不对' });
       if (inner.route !== q.url || Math.abs(inner.ts - now()) > 120e3) return reply({ error: '请求过期了，检查两台电脑的系统时间' });
+      if (inner.to !== undefined && inner.to !== this.cfg.id) return reply({ error: '这个请求不是发给这台电脑的' });
       if (this.ivs.has(msg.box.iv)) return reply({ error: '重复的请求' });
       this.ivs.set(msg.box.iv, now()); for (const [k, t] of this.ivs) if (now() - t > 180e3) this.ivs.delete(k);
-      if (peer.host !== host) { peer.host = host; this.save(); }
-      try { reply({ box: seal(key, { ts: now(), body: await this.serve(peer, q.url, inner.body || {}) }) }); }
-      catch (e) { reply({ box: seal(key, { ts: now(), body: { error: e.message } }) }); }
+      // 回复带上请求的编号（re），发起方靠它确认这个回复是答这次请求的
+      const answer = body => reply({ box: seal(key, { ts: now(), body, ...(inner.rid !== undefined ? { re: inner.rid } : {}) }) });
+      if (moved) return answer({ moved: moved.to });
+      if (usedNext) { peer.secret = peer.next; delete peer.next; delete peer.rekey; }
+      if (inner.rid !== undefined && !peer.v2) peer.v2 = true;
+      if (peer.host !== host || usedNext) { peer.host = host; this.save(); }
+      try { answer(await this.serve(peer, q.url, isObj(inner.body) ? inner.body : {})); }
+      catch (e) { answer({ error: e.message }); }
     }
   }
-  onPair(msg, host) {
+  // 配对第一步（主机这边）：对方发来它的数 X，回我们的数 Y。每来一次算一次尝试，5 次作废
+  onPairStart(msg) {
     const c = this.code;
     if (this.role() === 'member') return { error: '这台不是主机。请在主机上生成配对码' };
     if (!c || now() > c.until) return { error: '对方现在没在等配对。在那台电脑的「同步」页点「让别的电脑来配对」' };
-    if (c.tries >= 5) { this.code = null; return { error: '配对码试错太多次，请重新生成' }; }
-    let r; const key = codeKey(c.code, msg.salt || '');
-    try { r = unseal(key, msg.box); } catch { c.tries++; return { error: '配对码不对' }; }
-    if (!r || typeof r !== 'object' || !r.secret || !r.id || r.id === this.cfg.id) return { error: '配对信息不完整' };
-    this.code = null;
-    this.addPeer({ id: r.id, name: String(r.name || '').slice(0, 40), host, port: r.port || PORT, secret: r.secret, winner: r.prefer === 'me' ? r.id : this.cfg.id });
+    if (c.tries >= 5) { this.code = null; this.pairing.clear(); return { error: '配对码试错太多次，请重新生成' }; }
+    const Xn = pake.parse(msg.X);
+    if (!Xn || typeof msg.from !== 'string' || !msg.from || msg.from.length > 64 || msg.from === this.cfg.id) return { error: '配对信息不完整' };
+    c.tries++;
+    const y = pake.priv(), Y = pake.pub(pake.gen(c.code), y), key = pake.key(Xn, y, this.cfg.id, msg.from, msg.X, Y);
+    if (!key) return { error: '配对信息不完整' };
+    for (const [k, v] of this.pairing) if (now() > v.until) this.pairing.delete(k);
+    const sid = crypto.randomBytes(12).toString('base64');
+    this.pairing.set(sid, { key, from: msg.from, until: now() + 60e3 });
+    return { Y, sid, id: this.cfg.id };
+  }
+  // 配对第二步：对方用交换出来的密钥封了长期密钥发过来。解得开 = 它知道配对码
+  onPairFinish(msg, host) {
+    const c = this.code, p = typeof msg.sid === 'string' ? this.pairing.get(msg.sid) : null;
+    if (this.role() === 'member') return { error: '这台不是主机。请在主机上生成配对码' };
+    if (!c || now() > c.until) return { error: '对方现在没在等配对。在那台电脑的「同步」页点「让别的电脑来配对」' };
+    if (!p || now() > p.until || p.from !== msg.from) return { error: '这次配对已经过期了，再点一次「配对」' };
+    this.pairing.delete(msg.sid);   // 一次交换只能用来试一次
+    let r; try { r = unseal(p.key, msg.box); } catch { return { error: c.tries >= 5 ? '配对码不对。试错太多次，请重新生成配对码' : '配对码不对' }; }
+    if (!isObj(r) || typeof r.secret !== 'string' || !r.secret || r.id !== p.from || Math.abs(r.ts - now()) > 120e3) return { error: '配对信息不完整' };
+    this.code = null; this.pairing.clear();
+    this.addPeer({ id: r.id, name: String(r.name || '').slice(0, 40), host, port: Number(r.port) || PORT, secret: r.secret, v2: true, winner: r.prefer === 'me' ? r.id : this.cfg.id });
     this.cfg.role = 'host'; this.save(); this.emit('status');
     this.emit('paired', { id: r.id, name: r.name });
-    return { box: seal(key, { id: this.cfg.id, name: this.cfg.name }) };
+    return { box: seal(p.key, { id: this.cfg.id, name: this.cfg.name }) };
   }
   async serve(peer, route, body) {
     if (route === '/manifest') return { ...this.manifest(), [CAPS_KEY]: { h: 'caps', ...CAPS } };
     // 超过上限的文件不给（旧版发起方看到清单里的 big 项会来要，给了就把大文件传过去了）
-    if (route === '/get') { const out = {}; for (const p of body.paths || []) { const b = this.readItem(p); out[p] = b && b.length <= MAX_FILE ? b.toString('base64') : null; } return out; }
+    // 一次回复里内容加起来有上限：超了的这次不给（发起方会留到下一轮再要）
+    if (route === '/get') {
+      const out = {}; let total = 0;
+      for (const p of (Array.isArray(body.paths) ? body.paths : []).slice(0, 200)) {
+        if (typeof p !== 'string') continue;
+        const b = this.readItem(p);
+        if (b && b.length <= MAX_FILE && (total === 0 || total + b.length <= BATCH * 2)) { out[p] = b.toString('base64'); total += b.length; } else out[p] = null;
+      }
+      return out;
+    }
+    if (route === '/ping') return { ok: true };
+    if (route === '/role') return { role: this.role(), host: this.hostPeer() ? this.hostPeer().id : null };
+    // 换主机后，跟着这台的电脑来换新密钥：各出一个临时密钥对。新密钥先记成"待确认"（peer.next），对方用它说了第一句话才正式换
+    if (route === '/rekey') {
+      if (this.role() !== 'host') throw new Error('只有主机能换密钥');
+      const theirs = crypto.createPublicKey({ key: Buffer.from(String(body.pub || ''), 'base64'), type: 'spki', format: 'der' });
+      if (theirs.asymmetricKeyType !== 'x25519') throw new Error('密钥类型不对');
+      const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519');
+      peer.next = rekeyed(crypto.diffieHellman({ privateKey, publicKey: theirs }), peer.secret, this.cfg.id, peer.id); this.save();
+      return { pub: publicKey.export({ type: 'spki', format: 'der' }).toString('base64') };
+    }
     if (route === '/put') {
       // expect：发起方以为这边现在是哪一版（null = 没有这个文件）。不一样说明这边在清单之后又改了，先不写，等下一轮合并（issue #9）
       const changed = [], done = [], expect = body.expect || null;
-      for (const [p, v] of Object.entries(body.files || {})) {
+      for (const [p, v] of Object.entries(isObj(body.files) ? body.files : {})) {
+        if (v != null && typeof v !== 'string') continue;
         if (expect && p in expect) { const cur = this.readItem(p); if ((cur ? sha(cur) : null) !== expect[p]) continue; }
         const data = v == null ? null : Buffer.from(v, 'base64');
+        if (data && data.length > MAX_FILE) continue;   // 超过单个文件上限的不收
         const r = this.writeItem(p, data, body.mtimes && body.mtimes[p]);
         if (r) changed.push(p);
         // 写成功、或者要删的本来就没有，才算这一项完成（issue #10）
@@ -289,20 +516,16 @@ class Sync extends EventEmitter {
       for (const m of Array.isArray(body.members) ? body.members : []) {
         if (!m || typeof m.id !== 'string' || typeof m.secret !== 'string' || m.id === this.cfg.id) continue;
         this.cfg.peers = this.cfg.peers.filter(x => x.id !== m.id);
-        this.cfg.peers.push({ id: m.id, name: String(m.name || '').slice(0, 40), host: m.host, port: m.port, secret: m.secret, paired: now(), lastSync: null });
+        this.cfg.peers.push({ id: m.id, name: String(m.name || '').slice(0, 40), host: String(m.host || ''), port: Number(m.port) || PORT, secret: m.secret, rekey: true, paired: now(), lastSync: null });   // rekey：等它来换新密钥
         delete this.cfg.base[m.id];
       }
       this.cfg.role = 'host'; this.save(); this.emit('status'); this.emit('host-changed', { host: this.cfg.id });
       return { ok: true };
     }
-    // 主机换了：以后跟着新主机（密钥沿用这台和旧主机之间的那把，新主机已经从旧主机那里拿到了）
+    // 主机换了：以后跟着新主机
     if (route === '/new-host') {
       if (this.role() !== 'member' || this.hostPeer().id !== peer.id) throw new Error('只有现在的主机能通知换主机');
-      if (typeof body.id !== 'string' || body.id === this.cfg.id) throw new Error('新主机信息不对');
-      const old = this.hostPeer();
-      this.cfg.peers = [{ id: body.id, name: String(body.name || '').slice(0, 40), host: body.host, port: body.port, secret: old.secret, paired: now(), lastSync: null }];
-      this.cfg.base = {}; this.cfg.role = 'member'; this.save(); this.emit('status'); this.emit('host-changed', { host: body.id });
-      setTimeout(() => this.tick(), 1000);
+      this.applyNewHost(this.hostPeer(), body);
       return { ok: true };
     }
     throw new Error('不认识的请求 ' + route);
@@ -315,14 +538,16 @@ class Sync extends EventEmitter {
     const top = rel.split('/')[0];
     if (!DIRS.includes(top) || rel.split('/').some(x => x === '..' || x === '' || x === '.')) return null;
     const full = path.resolve(this.dir, ...rel.split('/'));
-    return full.startsWith(path.resolve(this.dir, top) + path.sep) ? full : null;
+    if (!full.startsWith(path.resolve(this.dir, top) + path.sep)) return null;
+    // 路上有符号链接 / 目录联接的不碰：不然对方能通过它读写到同步文件夹外面
+    return safe.hasLink(this.dir, full) ? null : full;
   }
   walk() {
     const out = [];
     const rec = (abs, rel) => {
       let list; try { list = fs.readdirSync(abs, { withFileTypes: true }); } catch { return; }
       for (const e of list) {
-        if (e.name.startsWith('.') || e.name.endsWith('.tmp')) continue;
+        if (e.name.startsWith('.') || e.name.endsWith('.tmp') || e.name.includes('.corrupt-')) continue;
         const a = path.join(abs, e.name), r = rel + '/' + e.name;
         if (e.isDirectory()) rec(a, r); else if (e.isFile()) out.push([r, a]);
       }
@@ -339,7 +564,7 @@ class Sync extends EventEmitter {
       const c = this.hashCache.get(abs);
       let h = c && c.m === st.mtimeMs && c.size === st.size ? c.h : null;
       if (!h) { try { h = sha(fs.readFileSync(abs)); } catch { continue; } this.hashCache.set(abs, { m: st.mtimeMs, size: st.size, h }); }
-      files[rel] = { h, m: Math.round(st.mtimeMs) };
+      files[rel] = { h, m: Math.round(st.mtimeMs), s: st.size };
     }
     for (const [name, v] of Object.entries(this.virtual)) {
       const h = sha(this.readItem(name)), vt = this.cfg.vt[name];
@@ -367,7 +592,10 @@ class Sync extends EventEmitter {
       if (data == null) { if (!fs.existsSync(f)) return false; fs.rmSync(f, { force: true }); return true; }
       fs.mkdirSync(path.dirname(f), { recursive: true });
       const tmp = f + '.' + process.pid + '.tmp';
-      fs.writeFileSync(tmp, data); fs.renameSync(tmp, f);
+      fs.writeFileSync(tmp, data);
+      // 保留原来的修改时间：「谁后改听谁的」看的是这个，不能让"刚同步过来"冒充"刚改过"
+      if (Number.isFinite(mtime) && mtime > 0) { try { fs.utimesSync(tmp, new Date(mtime), new Date(mtime)); } catch {} }
+      fs.renameSync(tmp, f);
       return true;
     } catch (e) { console.error('[sync] 写入失败', p, e.message); return false; }
   }
@@ -376,6 +604,7 @@ class Sync extends EventEmitter {
   reachable(p) { const s = this.seen.get(p.id); return !!(p.host && (s ? now() - s.t < 90e3 : true)); }
   tick() {
     if (!this.cfg.enabled) return;
+    if (this.cfg.handover || (this.cfg.moved && this.cfg.moved.length)) this.resume().catch(() => {});
     for (const p of this.cfg.peers) {
       if (!this.reachable(p)) continue;
       if (this.initiates(p)) this.syncWith(p).catch(() => {});
@@ -403,8 +632,10 @@ class Sync extends EventEmitter {
     if (this.busy.has(peer.id)) return { skipped: true };
     this.busy.add(peer.id);
     try {
+      // 换过主机：先和新主机换一把新密钥（旧版主机不会，照旧用原来的）
+      if (peer.rekey && !peer.rekeyTried && this.role() === 'member') { peer.rekeyTried = true; try { await this.rekey(peer); } catch (e) { if (!e.remote) delete peer.rekeyTried; } }
       const local = this.manifest(), remote = await this.call(peer, '/manifest', {});
-      if (remote.error) throw new Error(remote.error);
+      if (!isObj(remote)) throw new Error('对方的清单不对');
       const caps = remote[CAPS_KEY] || {}; delete remote[CAPS_KEY];
       peer.old = !caps.big;   // 对方是旧版：它的清单不列超限文件，缺项不能当成删除（issue #6）
       const base = this.cfg.base[peer.id] || {};
@@ -427,11 +658,12 @@ class Sync extends EventEmitter {
       // 从对方拿内容（分批，免得一次太大）
       const got = {};
       const need = [...pull, ...merge];
-      for (let i = 0; i < need.length; i += 40) Object.assign(got, await this.call(peer, '/get', { paths: need.slice(i, i + 40) }));
+      for (const part of batches(need, p => (remote[p] && remote[p].s) || 256 * 1024)) Object.assign(got, await this.call(peer, '/get', { paths: part }));
       // ok：这一轮确认两边一样了的文件 → 那份内容（null = 两边都没有了）。只有这些推进基线，跳过的保留原来的基线
       const changed = [], toRemote = {}, mtimes = {}, ok = new Map(), failedPut = [];
       // 写之前再确认一次本地文件没在这期间被改过（她可能刚记了一句日记），改过就留到下一轮
       const same = p => { const cur = this.readItem(p); return (cur ? sha(cur) : undefined) === (local[p] && local[p].h); };
+      for (const p of need) if (got[p] != null && typeof got[p] !== 'string') delete got[p];
       for (const p of pull) if (got[p] != null && same(p) && this.writeItem(p, Buffer.from(got[p], 'base64'), remote[p] && remote[p].m)) { changed.push(p); ok.set(p, Buffer.from(got[p], 'base64')); }
       for (const p of delLocal) if (same(p) && this.writeItem(p, null)) { changed.push(p); ok.set(p, null); }
       for (const p of merge) {
@@ -443,8 +675,8 @@ class Sync extends EventEmitter {
       for (const p of push) { const b = this.readItem(p); if (b) { toRemote[p] = b.toString('base64'); mtimes[p] = local[p].m; ok.set(p, b); } }
       for (const p of delRemote) { toRemote[p] = null; ok.set(p, null); }
       const keys = Object.keys(toRemote);
-      for (let i = 0; i < keys.length; i += 40) {
-        const part = {}; for (const k of keys.slice(i, i + 40)) part[k] = toRemote[k];
+      for (const ks of batches(keys, k => (toRemote[k] ? toRemote[k].length * 0.75 : 0))) {
+        const part = {}; for (const k of ks) part[k] = toRemote[k];
         const expect = {}; for (const k of Object.keys(part)) expect[k] = remote[k] ? remote[k].h : null;
         const r = await this.call(peer, '/put', { files: part, mtimes, expect });
         if (r && r.error) throw new Error(r.error);
@@ -480,6 +712,7 @@ class Sync extends EventEmitter {
       role: this.role(), host: this.hostPeer() ? this.hostPeer().name : null,
       addresses: Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address),
       code: this.code && now() < this.code.until ? { code: this.code.code, until: this.code.until } : null,
+      moving: (this.cfg.moved || []).map(m => m.name), handover: !!this.cfg.handover,
       peers: this.cfg.peers.map(p => ({ id: p.id, name: p.name, host: p.host, lastSync: p.lastSync, lastError: p.lastError || null, tooBig: p.tooBig || [], old: !!p.old, online: this.seen.has(p.id) && now() - this.seen.get(p.id).t < 90e3, initiator: this.initiates(p) })),
       seen: [...this.seen.values()].filter(s => now() - s.t < 90e3 && !this.peer(s.id)).map(({ id, name, host, port }) => ({ id, name, host, port })),
       lastError: this.lastError || null,
@@ -487,4 +720,4 @@ class Sync extends EventEmitter {
   }
 }
 
-module.exports = { Sync, mergeLines, PORT };
+module.exports = { Sync, mergeLines, PORT, pake, seal, unseal, keyOf };

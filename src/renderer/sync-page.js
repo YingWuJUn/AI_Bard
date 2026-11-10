@@ -14,7 +14,7 @@ window.registerSettingsPage('core-sync:main', async ({ h, btn, field, info, call
     S.lastError ? h('div', { class: 'help', style: 'color:var(--err)' }, S.lastError) : null);
 
   if (!S.enabled) return [h('h1', {}, '同步'), intro, h('div', { class: 'list' }, onoff),
-    h('p', { class: 'help' }, '会同步：记忆（人设之外的所有层、日记、归档）、自己导入的角色包、她学会的表情和台词、AI大家族的档案、设置和连接（只有变量名，key 本身从来不存）。不会同步：桌宠在屏幕上的位置和大小、插件数据、你信任过的外部插件。')];
+    h('p', { class: 'help' }, '会同步：记忆（人设之外的所有层、日记、归档）、自己导入的角色包、她学会的表情和台词、AI大家族的档案、设置、连接列表（只有名字、类型和模型这些；接口地址、key 的变量名、要运行的命令只留在各自电脑上，新电脑上要自己填一次。key 本身从来不存）。不会同步：桌宠在屏幕上的位置和大小、插件数据、你信任过的外部插件、「允许外部插件」这个开关。')];
 
   // 已配对
   const peers = S.peers.length ? S.peers.map(p => h('div', { class: 'item' }, h('div', { class: 'controls' },
@@ -36,7 +36,7 @@ window.registerSettingsPage('core-sync:main', async ({ h, btn, field, info, call
       const b = e.currentTarget; b.disabled = true; say('换主机中…（先同步一遍）');
       const r = await call('handover', { id: p.id }); b.disabled = false;
       if (r.error) return say('没换成：' + r.error, true);
-      say(r.failed && r.failed.length ? `换好了，但「${r.failed.join('、')}」没收到通知，要在它上面取消配对、再到「${p.name}」上重新配对` : `换好了，现在「${p.name}」是主机`, r.failed && r.failed.length);
+      say(r.failed && r.failed.length ? `换好了。「${r.failed.join('、')}」这次没收到通知，等它下次连上这台电脑时会自动改过去，不用重新配对` : `换好了，现在「${p.name}」是主机`, false);
       setTimeout(redraw, 1500);
     }, 'sync')) : null,
     p.lastError ? h('div', { class: 'help', style: 'color:var(--err)' }, `上次出错：${p.lastError}`) : null,

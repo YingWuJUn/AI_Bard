@@ -1,6 +1,7 @@
 // 生活方式插件：桌宠自己走动 + （可选）瞄一眼白名单里的程序。
 // 走动全靠规则，不花额度；只有"看应用"会调用模型（先用判断模型看标题值不值得看，再用看图模型看截图）。
 const fs = require('fs');
+const { writeAtomic } = require('../../src/core/safe');
 const path = require('path');
 
 const LEVELS = { 好动: [25, 60], 一般: [60, 150], 安静: [180, 420], 不动: null };  // 两次行动之间隔几秒（随机）
@@ -27,7 +28,7 @@ module.exports = function activate(api) {
   const file = path.join(api.dataDir, 'config.json');
   let cfg = JSON.parse(JSON.stringify(DEFAULTS));
   try { const saved = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); cfg = { ...cfg, ...saved, watch: { ...cfg.watch, ...(saved.watch || {}), model: { ...cfg.watch.model, ...((saved.watch || {}).model || {}) } } }; } catch {}
-  const save = () => fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
+  const save = () => { try { writeAtomic(file, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
 
   const S = new Map();  // 桌宠 id → { timer, perch, holdUntil, lastDrag, dodgeAt, overlap }
   const st = id => { if (!S.has(id)) S.set(id, { perch: null, holdUntil: 0, lastDrag: 0, dodgeAt: 0, overlap: 0 }); return S.get(id); };
@@ -313,7 +314,8 @@ module.exports = function activate(api) {
     const pet = watcher({ free: true }); if (!pet) return;
     lastLook.set(pet.id, now);
     looked.add(key); if (looked.size > 300) looked.clear();
-    look(f, pet).then(r => api.log('看应用', r.text));
+    // 日志里只记结果，不记看到了什么（那是屏幕上的内容）
+    look(f, pet).then(r => api.log('看应用', r.ok === false ? '没看：' + r.text : r.text ? `看完了（${String(r.text).length} 个字）` : '看完了，没什么要说的'));
   }, 5000);
 
   // ---------- 设置页 ----------

@@ -4,6 +4,8 @@
 const fs = require('fs');
 const path = require('path');
 const review = require('./plugin-review');
+const { safeJoin, hasLink } = require('./safe');
+const OFF = '外部插件的总开关没开（在这一页最上面）';
 const STATUS = { none: '新插件：先让 AI 审查', stale: '插件文件改过了，要重新审查', rejected: 'AI 没法审这个插件，不能运行', reviewed: '审查完了，看过报告后勾选信任，重启生效', trusted: '已信任，重启后生效' };
 
 class Plugins {
@@ -34,25 +36,37 @@ class Plugins {
   // 外部插件现在的审查状态：none 没审过 / stale 审过但文件改了 / reviewed 审过等信任 / rejected 没法审 / trusted 已信任
   reviewState(p, all = this.reviews()) {
     if (p.builtin) return { state: 'builtin' };
-    const hash = review.fingerprint(p.dir).hash, rec = all[p.id], rep = rec && rec.report;
+    // 每次都重新查一遍「没法审」的情况，不只比指纹：信任之后再塞进来 node_modules、快捷方式、看不清的代码，一样不能运行
+    const fp = review.fingerprint(p.dir), hash = fp.hash, rec = all[p.id], rep = rec && rec.report;
+    const main = this.entry(p);
+    const problems = [...fp.problems, ...(main ? [] : ['入口文件不在插件自己的文件夹里（或者是快捷方式）'])];
+    if (problems.length) return { state: 'rejected', hash, report: { ...(rep || {}), hash, rejected: true, problems, risk: 'high', summary: '没法审：' + problems[0], does: [], uses: [], undeclared: [], suspicious: [], declared: p.permissions || [], staticNotes: (rep && rep.staticNotes) || [], reason: '代码看不清、带着没法审的东西，或者入口不对，不能信任。' } };
     if (!rep) return { state: 'none', hash };
     if (rep.hash !== hash) return { state: 'stale', hash, report: rep };
     if (rep.rejected) return { state: 'rejected', hash, report: rep };
     return { state: rec.trustedHash === hash ? 'trusted' : 'reviewed', hash, report: rep };
   }
+  // 入口文件：必须是插件文件夹里面的普通文件（不能用 ../ 指到外面，也不能是符号链接），而且在审查读过的文件里
+  entry(p) {
+    const rel = typeof p.main === 'string' && p.main ? p.main : 'index.js', full = safeJoin(p.dir, rel);
+    if (!full || hasLink(p.dir, full) || !/\.(c|m)?js$/i.test(full)) return null;
+    try { return fs.statSync(full).isFile() ? full : null; } catch { return null; }
+  }
   loadAll() {
-    const { disabled = [], approved = [] } = this.settings.get('plugins'), all = this.reviews();
+    const { disabled = [], approved = [], allowExternal = false } = this.settings.get('plugins'), all = this.reviews();
     for (const p of this.scan()) {
       const rs = this.reviewState(p, all);
       p.review = rs;
-      const trusted = p.builtin || (approved.includes(p.id) && rs.state === 'trusted');
+      const trusted = p.builtin || (allowExternal && approved.includes(p.id) && rs.state === 'trusted');
       p.enabled = !disabled.includes(p.id) && trusted;
-      if (!p.builtin && !trusted) p.status = STATUS[rs.state];
+      if (!p.builtin && !trusted) p.status = !allowExternal && rs.state === 'trusted' ? OFF : STATUS[rs.state];
       else if (p.enabled) {
         try {
           let api = this.makeApi(p, this);
           if (!p.builtin) api = review.restrict(api, p.permissions, p.id);
-          const mod = require(path.join(p.dir, p.main || 'index.js')); (mod.activate || mod)(api); p.status = '已加载';
+          const main = p.builtin ? path.join(p.dir, p.main || 'index.js') : this.entry(p);
+          if (!main) throw new Error('入口文件不对');
+          const mod = require(main); (mod.activate || mod)(api); p.status = '已加载';
         } catch (e) { p.status = '加载失败：' + e.message; console.error(e); }
       } else if (!p.status) p.status = '已停用';
       this.loaded.push(p);

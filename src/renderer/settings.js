@@ -64,7 +64,9 @@
     const input = h('input', { value: cfg.model || '', placeholder: '输入模型名，回车保存', 'aria-label': name + '的模型名（自己填）', hidden: true, onchange: e => setModel(e.target.value.trim()) });
     const sel = h('select', { 'aria-label': name + '的模型', disabled: !conn });
     const fill = live => {
-      const sug = conn ? conn.models : [], liveOnly = (live || []).filter(m => !sug.includes(m));
+      // 绘图模型：列这个连接的画图模型；服务商实时列表里只留名字像画图模型的
+      const isImg = role === 'image' && conn && conn.imageModels && conn.imageModels.length;
+      const sug = conn ? (isImg ? conn.imageModels : conn.models) : [], liveOnly = (live || []).filter(m => !sug.includes(m) && (!isImg || /image|dall-e|imagen/i.test(m)));
       const known = [...sug, ...liveOnly];
       sel.replaceChildren(
         !conn ? h('option', { value: '' }, '先选左边的连接') : null,
@@ -87,16 +89,20 @@
     const dlg = h('dialog', { class: 'modal' }); document.body.append(dlg);
     dlg.append(h('h2', { style: 'margin-top:0' }, '导出角色包'), h('p', { class: 'help' }, '正在检查她攒的台词和画的表情里有没有你的称呼或生活细节…'));
     dlg.showModal();
-    const items = await S.exportScan();
-    const boxes = items.map(x => ({ x, el: h('input', { type: 'checkbox', checked: x.personal !== true }) }));
-    const ver = h('select', { 'aria-label': '性格版本' }, h('option', { value: 'current' }, '成长后的性格（初始性格 + 已确认的变化）'), h('option', { value: 'initial' }, '初始性格'));
+    const { items, error } = await S.exportScan();
+    // 没检查成的（没接模型、模型出错）当成可能有个人信息：默认不勾，让用户自己看过再勾
+    const boxes = items.map(x => ({ x, el: h('input', { type: 'checkbox', checked: x.personal === false }) }));
+    const label = x => (x.kind === 'mood' ? `表情：${x.name}` : x.kind === 'patch' ? `性格变化：${x.text}` : x.text);
+    const tag = x => (x.personal ? h('small', { class: 'badge warn' }, '含个人信息') : x.personal == null ? h('small', { class: 'badge' }, '没检查') : null);
+    const ver = h('select', { 'aria-label': '性格版本' }, h('option', { value: 'current' }, '成长后的性格（初始性格 + 下面勾选的性格变化）'), h('option', { value: 'initial' }, '初始性格'));
     const out = h('div', { class: 'help', 'aria-live': 'polite' });
     dlg.replaceChildren(h('h2', { style: 'margin-top:0' }, '导出角色包'),
-      h('p', { class: 'help' }, '会带上：人设、性格、记忆规则、全部原版立绘和台词。不会带上任何记忆和聊天记录。下面是她自己攒的内容，标着"含个人信息"的默认不勾选。'),
+      h('p', { class: 'help' }, '会带上：人设、初始性格、记忆规则、原版立绘和台词（只带角色包自己用到的文件）。不会带上任何记忆和聊天记录。下面是她自己攒的内容和相处中的性格变化，标着"含个人信息"和"没检查"的默认不勾选。'),
+      error ? h('p', { class: 'help', style: 'color:var(--warn,#b45309)' }, `${error}，所以下面都没勾。请自己看一遍，确认没有你的称呼和生活细节再勾选。`) : null,
       field('性格', ver),
-      boxes.length ? h('div', { class: 'export-list' }, boxes.map(({ x, el }) => h('label', { class: 'check' }, el, x.kind === 'mood' ? `表情：${x.name}` : x.text, x.personal ? h('small', { class: 'badge warn' }, '含个人信息') : null))) : h('div', { class: 'help' }, '她还没有攒台词或画表情。'),
+      boxes.length ? h('div', { class: 'export-list' }, boxes.map(({ x, el }) => h('label', { class: 'check' }, el, label(x), tag(x)))) : h('div', { class: 'help' }, '她还没有攒台词、画表情，也没有性格变化。'),
       h('div', { class: 'controls', style: 'margin-top:14px;justify-content:flex-end' }, btn('secondary', '取消', () => dlg.close()),
-        btn('primary', '选择位置并导出', async e => { e.currentTarget.disabled = true; out.textContent = '导出中…'; const r = await S.exportRun(boxes.filter(b => b.el.checked).map(b => b.x.id), ver.value); out.textContent = r ? `已导出到 ${r.zip || r.dir}` : '取消了'; if (r && (D.settings.workshop || {}).submitUrl) out.append(' ', btn('secondary', '投稿到工坊', () => S.workshopSubmit({ kind: 'character', id: D.settings.character, name: (D.characters.find(c => c.id === D.settings.character) || {}).name || D.current.name, file: r.zip || r.dir }), 'export')); e.target.closest('button').disabled = false; }, 'export')), out);
+        btn('primary', '选择位置并导出', async e => { const b = e.currentTarget; b.disabled = true; out.textContent = '导出中…'; let r = null; try { r = await S.exportRun(boxes.filter(b => b.el.checked).map(b => b.x.id), ver.value); out.textContent = r ? `已导出到 ${r.zip || r.dir}` : '取消了'; } catch (err) { out.textContent = '没导出成：' + String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); } if (r && (D.settings.workshop || {}).submitUrl) out.append(' ', btn('secondary', '投稿到工坊', () => S.workshopSubmit({ kind: 'character', id: D.settings.character, name: (D.characters.find(c => c.id === D.settings.character) || {}).name || D.current.name, file: r.zip || r.dir }), 'export')); b.disabled = false; }, 'export')), out);
     dlg.addEventListener('close', () => dlg.remove());
   }
 
@@ -115,7 +121,7 @@
           ctl = h('div', { class: 'none' }, h('span', { class: 'muted' }, role === 'judge' ? '没有判断用的连接，现在用语言模型代替' : '还没有能做这件事的连接'),
             btn('secondary', '去添加', () => { page = 'conn'; drawNav(); draw(); }, 'plus'));
         } else {
-          const sel = h('select', { 'aria-label': name + '的连接', onchange: e => { const v = e.target.value; if (v === FOLLOW) return set({ [`models.${role}`]: null }); const o = conns.find(x => x.id === v); set({ [`models.${role}`]: o ? { adapter: o.id, model: o.models[0] || '' } : { adapter: '', model: '' } }); } },
+          const sel = h('select', { 'aria-label': name + '的连接', onchange: e => { const v = e.target.value; if (v === FOLLOW) return set({ [`models.${role}`]: null }); const o = conns.find(x => x.id === v); set({ [`models.${role}`]: o ? { adapter: o.id, model: (role === 'image' && o.imageModels && o.imageModels.length ? o.imageModels : o.models)[0] || '' } : { adapter: '', model: '' } }); } },
             extra ? h('option', { value: FOLLOW, selected: follows }, followLabel) : null,
             h('option', { value: '', selected: !follows && !conn }, role === 'judge' ? '未选择（用语言模型）' : '未选择'),
             conns.map(o => h('option', { value: o.id, selected: !follows && o.id === cfg.adapter }, `${o.name}${o.available ? '' : ' · 还不能用'}`)));
@@ -281,7 +287,7 @@
       const arc = h('div', { class: 'item' }, h('div', { class: 'controls' }, daySel, q, btn('secondary', '搜索', async () => showMsgs(await S.memory.archive(null, q.value.trim())), 'search')), arcOut);
       q.onkeydown = e => { if (e.key === 'Enter') e.target.nextSibling.click(); };
 
-      return [h('h1', {}, '角色与记忆'), h('p', { class: 'lead' }, (D.scope.isMain ? '' : `这是${D.scope.name}自己的记忆，和其他角色分开存放，所以就算用同一个角色包，她也是另一个人。`) + '换角色包、导出角色包，或者看看、改改她记住的事。记忆只存在这台电脑上，导出角色包时不会带上。'),
+      return [h('h1', {}, '角色与记忆'), h('p', { class: 'lead' }, (D.scope.isMain ? '' : `这是${D.scope.name}自己的记忆，和其他角色分开存放，所以就算用同一个角色包，她也是另一个人。`) + '换角色包、导出角色包，或者看看、改改她记住的事。记忆的文件存在这台电脑上（开了「同步」的话也在你配对的电脑上）；聊天和整理记忆时，相关内容会发给你接的 AI 服务。导出角色包时默认不带记忆。'),
         h('div', { class: 'list' }, h('div', { class: 'item' }, field('角色包', [h('select', { 'aria-label': '角色包', onchange: e => set({ character: e.target.value }) }, D.characters.map(c => h('option', { value: c.id, selected: c.id === D.settings.character }, `${c.name}（${c.id}）`))),
           btn('secondary', '做新角色', () => window.pet.plugin.call('character-maker', 'open').catch(() => alert('「角色工坊」插件没有加载，去「插件」页看看是不是停用了')), 'spark'), btn('secondary', '导出角色包', openExport, 'export'), btn('quiet', '打开角色包文件夹', () => window.pet.openFolder('characters'), 'folder')], null, '角色包里有人设、初始性格、立绘、台词和记忆规则。「做新角色」打开角色工坊：给一段性格初稿或人物小志（或一张参考图），AI 问几个问题、写好人设和台词、画好表情，存成新的角色包。自己做的包放进角色包文件夹也会出现在列表里。导出时不含任何记忆。'))),
         h('h2', {}, '重点记忆', info('最重要的事，每次聊天都会带上。她自己记的条目，审视时有 80% 以上把握才会改，改动在「成长」页能看到也能撤销；你写的条目她不会动。')), coreList,
@@ -371,15 +377,20 @@
         }, 'search', { style: 'margin:8px 0 0 24px' });
       };
       const canCheck = p => p.builtin || ['reviewed', 'trusted'].includes((p.review || {}).state);
+      const ext = !!(D.settings.plugins || {}).allowExternal;
+      const WARN = '外部插件和这个程序本身权限一样大：能读写你电脑上的文件、联网、运行命令、读到环境变量里的 API key。\n\n插件声明的权限只管它通过插件接口做的事，程序关不住它直接做别的；AI 审查是帮你读一遍代码，也可能看漏。\n\n只装你信得过的人写的插件。确定打开吗？';
+      const extSwitch = h('div', { class: 'item' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'allowExternal', checked: ext, onchange: e => { if (e.target.checked && !confirm(WARN)) { e.target.checked = false; return; } set({ 'plugins.allowExternal': e.target.checked }); } }), h('b', {}, '允许运行外部插件（别人写的）')),
+        h('div', { class: 'help', style: 'margin-left:24px' }, '默认关着。外部插件跑起来和程序本身权限一样大，没有沙箱能关住它，所以要你自己打开这个总开关；关着的时候，下面标着「外部」的插件一个都不会运行。自带的插件不受影响。重启后生效。'));
       return [h('h1', {}, '插件'), h('p', { class: 'lead' }, '插件能给她加菜单项、新的 AI 连接和各种小功能。改动重启后生效。'),
+        h('div', { class: 'list', style: 'margin-bottom:14px' }, extSwitch),
         h('div', { class: 'list' }, D.plugins.length ? D.plugins.map(p => h('div', { class: 'item' },
-          h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: p.enabled, disabled: !p.enabled && !canCheck(p), onchange: e => toggle(p, e.target.checked, e.target) }),
+          h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: p.enabled, disabled: !p.enabled && (!canCheck(p) || (!p.builtin && !ext)), onchange: e => toggle(p, e.target.checked, e.target) }),
             h('b', {}, p.name || p.id), h('span', { class: 'muted' }, p.version || ''), p.builtin ? null : h('span', { class: 'badge' }, '外部')),
           h('div', { class: 'help', style: 'margin-left:24px' }, `${p.description || ''} · ${p.status}`),
           report(p), reviewBtn(p)))
           : h('div', { class: 'empty' }, '没有插件。')),
         h('div', { class: 'controls', style: 'margin-top:14px' }, btn('secondary', '打开插件文件夹', () => window.pet.openFolder('plugins'), 'folder'),
-          h('span', { class: 'help', style: 'margin:0' }, '别人写的插件要先让 AI 读一遍代码、写出报告，你看过点信任才会运行；插件文件一改就要重新审。AI 审查也可能看漏，只装你信得过的。'))];
+          h('span', { class: 'help', style: 'margin:0' }, '别人写的插件要先打开上面的总开关，再让 AI 读一遍代码、写出报告，你看过点信任才会运行；插件文件一改就要重新审。审查只是帮你看代码，不是保证，只装你信得过的。'))];
     },
   };
 
