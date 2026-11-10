@@ -389,8 +389,8 @@ module.exports = function activate(api) {
     if (sn.type === 'git' && sn.keep) {
       // 新式快照：分支指回开工前的提交，文件换回快照里的样子，这一轮新建的文件删掉
       if (sn.head) await git(['reset', '-q', sn.head], p.path);
-      const cur = (await git(['ls-files', '-c', '-o', '--exclude-standard', '-z'], p.path)).out.split(' ').filter(Boolean);
-      const old = new Set((await git(['ls-tree', '-r', '--name-only', '-z', sn.sha], p.path)).out.split(' ').filter(Boolean));
+      const cur = (await git(['ls-files', '-c', '-o', '--exclude-standard', '-z'], p.path)).out.split('\0').filter(Boolean);
+      const old = new Set((await git(['ls-tree', '-r', '--name-only', '-z', sn.sha], p.path)).out.split('\0').filter(Boolean));
       await git(['checkout', sn.sha, '--', '.'], p.path).catch(e => { if (old.size) throw e; });
       if (sn.head) await git(['reset', '-q', sn.head], p.path); else await git(['rm', '-r', '-q', '--cached', '.'], p.path).catch(() => {});
       for (const f of cur) if (!old.has(f)) { const full = path.resolve(p.path, f); if (full.startsWith(path.resolve(p.path) + path.sep)) fs.rmSync(full, { force: true }); }

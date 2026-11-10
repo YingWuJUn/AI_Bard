@@ -6,7 +6,7 @@ const fs = require('fs'), path = require('path'), os = require('os');
 const APP = path.join(__dirname, '..'), OUT = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'xiaoke-welcome')), DATA = path.join(OUT, 'data');
 let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(DATA, { recursive: true });
+require('./out-dir').prepare(OUT); fs.mkdirSync(DATA, { recursive: true });
 // 假的 codex 命令放进 PATH：向导只看"装没装"
 const BIN = path.join(OUT, 'bin'); fs.mkdirSync(BIN);
 if (process.platform === 'win32') fs.writeFileSync(path.join(BIN, 'codex.cmd'), '@echo off\r\n');

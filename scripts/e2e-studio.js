@@ -7,7 +7,7 @@ const { execFileSync } = require('child_process');
 const APP = path.join(__dirname, '..'), OUT = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'xiaoke-studio')), DATA = path.join(OUT, 'data'), PROJ = path.join(OUT, 'proj');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
-fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(DATA, { recursive: true }); fs.mkdirSync(PROJ, { recursive: true });
+require('./out-dir').prepare(OUT); fs.mkdirSync(DATA, { recursive: true }); fs.mkdirSync(PROJ, { recursive: true });
 fs.writeFileSync(path.join(PROJ, 'README.md'), '# 测试项目\n');
 const g = a => execFileSync('git', a, { cwd: PROJ, stdio: 'ignore' });
 g(['init', '-q']); g(['-c', 'user.email=t@t', '-c', 'user.name=t', 'add', '-A']); g(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init']);

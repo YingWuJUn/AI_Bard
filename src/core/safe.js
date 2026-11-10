@@ -64,7 +64,7 @@ const problems = [];
 function readJSON(file, fallback, { what = '' } = {}) {
   let txt;
   try { txt = fs.readFileSync(file, 'utf8'); } catch { return fallback; }
-  try { return JSON.parse(txt.replace(/^﻿/, '')); }
+  try { return JSON.parse(txt.replace(/^\uFEFF/, '')); }
   catch (e) {
     const keep = `${file}.corrupt-${Date.now().toString(36)}`;
     try { fs.copyFileSync(file, keep); } catch {}

@@ -4,12 +4,14 @@ const { pathToFileURL } = require('url');
 const ctx = require('./ctx');
 const { Sync } = require('../core/sync');
 const { closePet } = require('./windows');
+const { safeId } = require('../core/safe');
+const { patchOk, clean } = require('../core/settings');
+const { portableProviders, mergeProviders, isObj, safeKey } = require('../core/sync-view');
 const { send } = ctx;
 
 // 这几项只属于这台电脑（屏幕不一样、信任哪个外部插件是这台电脑自己的事），不同步
-const LOCAL_KEYS = ['x', 'y', 'scale', 'alwaysOnTop'];
+const LOCAL_KEYS = ['x', 'y', 'scale', 'alwaysOnTop', 'providers'];
 const PROFILE_LOCAL = ['x', 'y', 'scale'];
-
 function reloadPet(pet) { pet.characters.load(pet.characters.current.id); pet.memory.load(pet.characters.current.id); send(pet.win, 'character', pet.characters.view()); }
 
 function setupSync() {
@@ -19,17 +21,28 @@ function setupSync() {
       read: () => { const d = JSON.parse(JSON.stringify(settings.data)); for (const k of LOCAL_KEYS) delete d[k]; if (d.plugins) { delete d.plugins.approved; delete d.plugins.allowExternal; } return d; },
       write: obj => {
         const patch = {};
-        for (const [k, v] of Object.entries(obj || {})) if (!LOCAL_KEYS.includes(k) && k !== 'plugins') patch[k] = v;
-        if (obj && obj.plugins && Array.isArray(obj.plugins.disabled)) patch['plugins.disabled'] = obj.plugins.disabled;
+        for (const [k, v] of Object.entries(isObj(obj) ? obj : {})) if (!LOCAL_KEYS.includes(k) && k !== 'plugins') patch[k] = v;
+        if (obj && obj.plugins && Array.isArray(obj.plugins.disabled)) patch['plugins.disabled'] = obj.plugins.disabled.filter(x => typeof x === 'string');
         settings.apply(patch, { record: false });
       },
+    },
+    '@providers': {
+      read: () => portableProviders(settings.data.providers),
+      write: arr => { const next = mergeProviders(settings.data.providers, arr); if (next) settings.apply({ providers: next }, { record: false }); },
     },
     '@profiles': {
       read: () => profiles.list().map(p => { const c = { ...p }; for (const k of PROFILE_LOCAL) delete c[k]; return c; }),
       write: arr => {
         if (!Array.isArray(arr)) return;
         const mine = new Map(profiles.list().map(p => [p.id, p]));
-        profiles.items = arr.filter(p => p && p.id).map(p => { const old = mine.get(p.id) || {}; const c = { ...p }; for (const k of PROFILE_LOCAL) c[k] = old[k] ?? null; return c; });
+        // 只收认识的几项，id 要是安全的名字（会拼进记忆文件夹的路径），模型设置按全局设置的规矩检查
+        profiles.items = arr.filter(p => isObj(p) && safeId(p.id)).map(p => {
+          const old = mine.get(p.id) || {}, models = {};
+          for (const [r, m] of Object.entries(isObj(p.models) ? p.models : {})) if (safeKey(r) && r in settings.data.models && patchOk(settings.data, 'models.' + r, m)) models[r] = clean(m);
+          const c = { id: p.id, name: String(p.name || '').slice(0, 80) || '新角色', character: safeId(p.character) ? p.character : old.character, models, created: Number(p.created) || old.created || Date.now() };
+          for (const k of PROFILE_LOCAL) c[k] = old[k] ?? null;
+          return c;
+        });
         profiles.save();
         // 对方删掉的档案，这边也关掉；还在的刷新一下
         for (const pet of [...ctx.pets.values()]) {

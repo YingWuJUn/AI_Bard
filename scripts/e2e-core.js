@@ -4,7 +4,7 @@ const { _electron: electron } = require('playwright-core');
 const fs = require('fs'), path = require('path'), os = require('os');
 const APP = path.join(__dirname, '..'), OUT = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'xiaoke-e2e-core'));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
+require('./out-dir').prepare(OUT); fs.mkdirSync(OUT, { recursive: true });
 let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
 
 (async () => {

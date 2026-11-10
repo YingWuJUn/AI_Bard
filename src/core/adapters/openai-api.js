@@ -1,6 +1,7 @@
 // OpenAI 格式的 API。一个通用类型（带服务商预设），外加 Command Code API、OpenCode Zen 两个单独的类型。
 const fs = require('fs');
 const { getEnv, keyFields } = require('../env');
+const { fetchT, jsonT, IMAGE_MS } = require('../net');
 
 const PRESETS = {
   openai:     { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY', models: ['gpt-5.5', 'gpt-5.5-mini'], imageModel: 'gpt-image-2', imageModels: ['gpt-image-2', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-1-mini'], site: 'platform.openai.com' },   // 画图模型 2026-11-09 按 OpenAI 文档核对（gpt-image-1 已于 10-23 下线）
@@ -45,8 +46,8 @@ function make({ id, name, description, setup, preset, fixed }) {
       if (!body.model) throw new Error('模型名没填');
       if (images && images.length) { const i = body.messages.map(m => m.role).lastIndexOf('user'); if (i > 0) body.messages[i] = { role: 'user', content: [...images.map(x => ({ type: 'image_url', image_url: { url: `data:${x.mime};base64,${x.data}` } })), { type: 'text', text: body.messages[i].content }] }; }
       if (schema) body.messages[0].content += `\n\n只输出一个符合这个 JSON Schema 的 JSON 对象，不要其他文字：${JSON.stringify(schema)}`;
-      const res = await fetch(`${o.baseUrl.replace(/\/$/, '')}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify(body) });
-      const data = await res.json().catch(() => ({}));
+      const res = await fetchT(`${o.baseUrl.replace(/\/$/, '')}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify(body) });
+      const data = await jsonT(res, {});
       if (!res.ok) throw new Error(res.status === 401 ? `${o.label || name} 拒绝了这个 key（401）：环境变量 ${o.apiKeyEnv} 里的 key 不对或已经作废` : `${o.label || name} ${res.status}: ${data.error?.message || data.message || ''}`);
       if (onUsage && data.usage) onUsage({ input: data.usage.prompt_tokens || 0, output: data.usage.completion_tokens || 0 });
       return data.choices[0].message.content.trim();
@@ -64,16 +65,16 @@ function make({ id, name, description, setup, preset, fixed }) {
           const fd = new FormData();
           fd.append('model', im); fd.append('prompt', prompt); fd.append('size', '1024x1536'); if (transparent) fd.append('background', 'transparent');
           for (const r of refImages) fd.append('image[]', new Blob([fs.readFileSync(r)], { type: 'image/png' }), 'ref.png');
-          return fetch(`${base}/images/edits`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: fd });
+          return fetchT(`${base}/images/edits`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: fd }, IMAGE_MS);
         }
-        return fetch(`${base}/images/generations`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify({ model: im, prompt, size: '1024x1536', ...(transparent ? { background: 'transparent' } : {}) }) });
+        return fetchT(`${base}/images/generations`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify({ model: im, prompt, size: '1024x1536', ...(transparent ? { background: 'transparent' } : {}) }) }, IMAGE_MS);
       };
-      let res = await send(true), data = await res.json();
+      let res = await send(true), data = await jsonT(res);
       // 有的画图模型不支持透明背景：去掉这项再画一次（白底之后会自动抠掉）
-      if (!res.ok && /background|transparen/i.test(data.error?.message || '')) { res = await send(false); data = await res.json(); }
+      if (!res.ok && /background|transparen/i.test(data.error?.message || '')) { res = await send(false); data = await jsonT(res); }
       if (!res.ok) throw new Error(`画图失败 ${res.status}: ${data.error?.message || ''}`);
       const item = data.data[0];
-      fs.writeFileSync(outPath, item.b64_json ? Buffer.from(item.b64_json, 'base64') : Buffer.from(await (await fetch(item.url)).arrayBuffer()));
+      fs.writeFileSync(outPath, item.b64_json ? Buffer.from(item.b64_json, 'base64') : Buffer.from(await (await fetchT(item.url, {}, IMAGE_MS)).arrayBuffer()));
       return outPath;
     },
   };

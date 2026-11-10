@@ -4,7 +4,7 @@ const { _electron: electron } = require('playwright-core');
 const fs = require('fs'), path = require('path'), os = require('os');
 const APP = path.join(__dirname, '..'), OUT = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'xiaoke-e2e'));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
+require('./out-dir').prepare(OUT); fs.mkdirSync(OUT, { recursive: true });
 let failed = 0; const check = (name, ok) => { console.log((ok === true ? '通过 ' : ok === 'soft' ? '未通过（不计） ' : ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
 
 async function launch(name) {
@@ -37,6 +37,9 @@ async function launch(name) {
   const seenA = (await A.call('state')).seen, seenB = (await B.call('state')).seen;
   console.log('A 在局域网里看到：', JSON.stringify(seenA), ' B 看到：', JSON.stringify(seenB));
   check('局域网里互相发现（同一台电脑上不一定成功，仅供参考）', seenA.length > 0 && seenB.length > 0 || 'soft');
+  // 先用错的码试一次（这时 B 还没配对，被拒绝的原因只能是码不对），再用对的
+  const wrong = await B.call('pair', { host: '127.0.0.1', port: sa.port, code: code.code === '000000' ? '111111' : '000000' });
+  check('错的配对码被拒绝，并且说的是配对码不对 ' + JSON.stringify(wrong), /配对码/.test(wrong.error || ''));
   const r = await B.call('pair', { host: '127.0.0.1', port: sa.port, code: code.code, prefer: 'them' });
   check('配对 ' + JSON.stringify(r), !r.error);
   await sleep(7000);
@@ -45,8 +48,6 @@ async function launch(name) {
   console.log('B 立即同步：', JSON.stringify(await B.call('syncNow', {})));
   await sleep(6000);
   check('B 的日记同步回 A', fs.readFileSync(fa, 'utf8').includes('来自B'));
-  const wrong = await B.call('pair', { host: '127.0.0.1', port: sa.port, code: '000000' });
-  check('错的配对码被拒绝', !!wrong.error);
   await B.win.evaluate(() => window.pet.openSettings('core-sync:main'));
   await sleep(3000);
   const sw = B.app.windows().find(w => w.url().includes('settings'));

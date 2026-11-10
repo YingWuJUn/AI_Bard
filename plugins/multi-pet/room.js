@@ -1,5 +1,6 @@
 // 聊天室：几个角色围绕一个话题互相聊（家庭组模式）。规则见 DECISIONS #65-67。
 const fs = require('fs');
+const { writeAtomic } = require('../../src/core/safe');
 const path = require('path');
 
 const ROOM_DEFAULTS = { perMinute: 4, maxTurns: 30, minTurns: 8, model: 'idle', moderator: 'main', scene: null, absent: [] };
@@ -10,14 +11,14 @@ module.exports = function makeRoom(api) {
   fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(api.dataDir, { recursive: true });
   let cfg = { ...ROOM_DEFAULTS };
   try { cfg = { ...ROOM_DEFAULTS, ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')) }; } catch {}
-  const saveCfg = () => fs.writeFileSync(cfgFile, JSON.stringify(cfg, null, 2));
+  const saveCfg = () => { try { writeAtomic(cfgFile, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
 
   let drawing = false, topic = null, timer = null, busy = false, paused = false, endAsked = false, calling = null, lastError = null;
   const aiTimes = [];
   const win = () => api.window('room');
   const pets = () => api.pets.list().filter(p => p.alive);
   const petById = id => pets().find(p => p.id === id);
-  const save0 = t => { try { fs.writeFileSync(path.join(dir, t.id + '.json'), JSON.stringify(t, null, 1)); } catch (e) { api.log('话题没存上', e.message); } };
+  const save0 = t => { try { writeAtomic(path.join(dir, t.id + '.json'), JSON.stringify(t, null, 1)); } catch (e) { api.log('话题没存上', e.message); } };
   const save = () => { if (topic) save0(topic); };
   const aiCount = () => topic ? topic.messages.filter(m => m.who !== 'user' && !m.system).length : 0;
 

@@ -1,11 +1,12 @@
 // Google Gemini API（AI Studio 的 key）。能聊天，图像模型能参考立绘画差分。
 const fs = require('fs');
 const { getEnv, keyFields } = require('../env');
+const { fetchT, jsonT, IMAGE_MS } = require('../net');
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
-async function call(model, key, body, onUsage) {
-  const res = await fetch(`${BASE}/models/${model}:generateContent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body) });
-  const data = await res.json();
+async function call(model, key, body, onUsage, ms) {
+  const res = await fetchT(`${BASE}/models/${model}:generateContent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body) }, ms);
+  const data = await jsonT(res);
   if (!res.ok) throw new Error(`Gemini ${res.status}: ${data.error?.message || ''}`);
   const u = data.usageMetadata; if (onUsage && u) onUsage({ input: u.promptTokenCount || 0, output: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) });
   return data.candidates?.[0]?.content?.parts || [];
@@ -46,7 +47,7 @@ module.exports = {
   async generateImage({ prompt, refImages = [], outPath, model, options: o }) {
     const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`没有找到环境变量 ${o.apiKeyEnv}`);
     const parts = [...refImages.map(r => ({ inlineData: { mimeType: 'image/png', data: fs.readFileSync(r).toString('base64') } })), { text: prompt }];
-    const out = (await call(model && /image/i.test(model) ? model : o.imageModel, key, { contents: [{ role: 'user', parts }], generationConfig: { responseModalities: ['IMAGE'] } })).find(p => p.inlineData);
+    const out = (await call(model && /image/i.test(model) ? model : o.imageModel, key, { contents: [{ role: 'user', parts }], generationConfig: { responseModalities: ['IMAGE'] } }, null, IMAGE_MS)).find(p => p.inlineData);
     if (!out) throw new Error('Gemini 没有返回图片');
     fs.writeFileSync(outPath, Buffer.from(out.inlineData.data, 'base64'));
     return outPath;

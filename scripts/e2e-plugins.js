@@ -6,7 +6,7 @@ const APP = path.join(__dirname, '..'), OUT = path.resolve(process.argv[2] || pa
 const FAKE = path.join(__dirname, 'fake-llm.js');
 let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(DATA, { recursive: true });
+require('./out-dir').prepare(OUT); fs.mkdirSync(DATA, { recursive: true });
 const prov = { id: 'fake', type: 'command', name: '假模型', options: { command: process.execPath, args: `"${FAKE}"`, promptVia: 'stdin' } };
 fs.writeFileSync(DATA + '/settings.json', JSON.stringify({ providers: [prov], models: { idle: { adapter: 'fake', model: '' }, chat: { adapter: 'fake', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: '', model: '' } }, moderation: { politics: false, r18: false } }));
 const PLUG = path.join(DATA, 'plugins', 'hello'); fs.mkdirSync(PLUG, { recursive: true });

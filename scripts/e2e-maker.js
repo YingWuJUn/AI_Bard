@@ -7,7 +7,7 @@ const { execFileSync } = require('child_process');
 const APP = path.join(__dirname, '..'), OUT = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'xiaoke-maker')), DATA = path.join(OUT, 'data'), LOG = path.join(OUT, 'images.log');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
-fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(DATA, { recursive: true });
+require('./out-dir').prepare(OUT); fs.mkdirSync(DATA, { recursive: true });
 
 const FAKE_LLM = path.join(__dirname, 'fake-llm.js'), FAKE_IMG = path.join(__dirname, 'fake-image.js');
 fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({

@@ -15,7 +15,7 @@ check('计划中的调价按调用时间选', P.costOf('gemini-4-argon', 1e6, 0,
 check('用户填的价优先', P.costOf('deepseek-flash', 1e6, 0, { 'deepseek-flash': [9, 9] }) === 9);
 check('不认识的模型返回 null', P.costOf('mystery-1', 1000, 1000) === null);
 
-fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(path.join(DATA, 'plugin-data', 'usage-stats'), { recursive: true });
+require('./out-dir').prepare(OUT); fs.mkdirSync(path.join(DATA, 'plugin-data', 'usage-stats'), { recursive: true });
 fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ providers: [], models: { idle: { adapter: '', model: '' }, chat: { adapter: '', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: '', model: '' } } }));
 const t = Date.now(), d = new Date(t), m = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 const row = (model, input, output, extra = {}) => JSON.stringify({ t, pet: 'main', petName: '小克', role: 'chat', provider: 'c1', providerName: '连接', type: 'anthropic', model, input, output, total: input + output, ...extra });

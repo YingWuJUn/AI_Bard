@@ -7,7 +7,7 @@ const APP = path.join(__dirname, '..'), OUT = path.resolve(process.argv[2] || pa
 const FAKE = path.join(__dirname, 'fake-llm.js');
 let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(DATA, { recursive: true });
+require('./out-dir').prepare(OUT); fs.mkdirSync(DATA, { recursive: true });
 // Windows 上不能直接执行 .js：用 node 跑，提示词从标准输入传
 const prov = { id: 'fake', type: 'command', name: '假模型', options: { command: process.execPath, args: `"${FAKE}"`, promptVia: 'stdin' } };
 const plain = { id: 'plain', type: 'command', name: '不按 JSON 回的假模型', options: { command: process.execPath, args: `"${FAKE}" --plain`, promptVia: 'stdin' } };

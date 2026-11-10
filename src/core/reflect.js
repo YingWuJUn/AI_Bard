@@ -2,6 +2,7 @@
 // 语言模型负责筛选和对照，待机模型负责压缩，判断模型负责给每条改动打"把握"分。
 const { EventEmitter } = require('events');
 const { est, SECTIONS } = require('./memory');
+const { redact } = require('./safe');
 
 const CHUNK = 60000;          // 每段最多读多少 token 的日记
 const CORE_P = 0.8;           // 改重点记忆需要的把握
@@ -135,7 +136,7 @@ class Reflector extends EventEmitter {
       this.emit('done', brief);
       return brief;
     } catch (e) {
-      brief.error = e.message;
+      brief.error = redact(e.message, 200);   // 简报会存进记忆文件（还可能同步到别的电脑）：盖掉像密钥的东西，截短
       // 记忆已经换了（模型成功或出错都一样）：不往现在这份记忆里写任何东西
       if (e.cancelled || m.gen !== gen) { e.cancelled = true; this.emit('failed', brief); throw e; }
       m.data.reviews.unshift(brief); m.data.reviews = m.data.reviews.slice(0, 100); m.save();
