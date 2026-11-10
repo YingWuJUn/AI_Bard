@@ -2,7 +2,6 @@
 // 导出前用判断模型挑出可能带着用户称呼或生活细节的台词和表情名，默认不勾选。
 const fs = require('fs');
 const path = require('path');
-const { execFile } = require('child_process');
 const { safeId, safeJoin, redact } = require('./safe');
 
 const readJSON = (p, d) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return d; } };
@@ -47,7 +46,7 @@ function packFiles(dir, meta) {
   return out;
 }
 
-// 导出到 outDir/<id>-<日期>/（已经有同名的就加 -2、-3，不覆盖以前导出的），Windows 上再打成 zip
+// 导出到 outDir/<id>-<日期>/（已经有同名的就加 -2、-3，不覆盖以前导出的），再打成同名的 zip
 async function run({ characters, patches, outDir, selected = [], version = 'current' }) {
   const c = characters.current, meta = readJSON(path.join(c.dir, 'character.json'), {});
   if (!safeId(c.id)) throw new Error('角色包 id 不对，不能导出');
@@ -90,11 +89,13 @@ async function run({ characters, patches, outDir, selected = [], version = 'curr
   meta.version = `${a || 1}.${b || 0}.${(p || 0) + 1}`;
   fs.writeFileSync(path.join(dest, 'character.json'), JSON.stringify(meta, null, 2));
 
-  let zip = null;
-  if (process.platform === 'win32') {
-    zip = dest + '.zip';
-    await new Promise(res => execFile('powershell', ['-NoProfile', '-Command', `Compress-Archive -Path '${dest.replace(/'/g, "''")}\\*' -DestinationPath '${zip.replace(/'/g, "''")}'`], { windowsHide: true }, err => { if (err) zip = null; res(); }));
-  }
-  return { dir: dest, zip };
+  // 再打一个 zip（Windows / Mac 都打，AI大家族的角色包管理里可以直接拖进去导入）
+  let zipFile = dest + '.zip';
+  try {
+    const files = [];
+    (function walk(d, rel) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const r = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) walk(path.join(d, e.name), r); else if (e.isFile()) files.push({ name: r, data: fs.readFileSync(path.join(d, e.name)) }); } })(dest, '');
+    fs.writeFileSync(zipFile, require('./zip').write(files));
+  } catch (e) { console.error('打 zip 失败', redact(e.message)); zipFile = null; }
+  return { dir: dest, zip: zipFile };
 }
 module.exports = { scan, run, packFiles };

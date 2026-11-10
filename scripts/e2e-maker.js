@@ -163,6 +163,65 @@ execFileSync(process.execPath, [FAKE_IMG, '--prompt', 'reference', '--out', REF]
   check('同名的存成 ali-cat-2，没覆盖前一个', s.draft.saved.id === 'ali-cat-2' && fs.existsSync(path.join(dir, 'character.json')));
   check('没画差分：状态都用主图', Object.keys(meta2.moods).length === 1 && meta2.states.poke === '平静微笑' && s.draft.saved.missing.length === 0);
   check('自己的主图没调用绘图模型', log().length === 11);
+  check('默认协议 CC BY-NC-SA 4.0，写了 LICENSE.md', meta.license === 'CC-BY-NC-SA-4.0' && /CC BY-NC-SA 4\.0/.test(fs.readFileSync(path.join(dir, 'LICENSE.md'), 'utf8')));
+
+  // ---------- 从现有角色包改（决策 #94） ----------
+  await call('reset');
+  s = await call('remix', { id: 'xiaoke' });
+  const xk = JSON.parse(fs.readFileSync(path.join(APP, 'characters', 'xiaoke', 'character.json'), 'utf8'));
+  check('拿小克做底子：文字和全部表情都拷过来了', s.draft.base && s.draft.base.id === 'xiaoke' && s.draft.variants.length === Object.keys(xk.moods).length - 1 && s.draft.variants.every(v => v.status === 'done' && v.url) && /小克/.test(s.draft.text.identity) && !!s.draft.mainUrl);
+  check('画风沿用原包，状态沿用原包', s.draft.art.preset === 'pack' && s.draft.variants.some(v => v.use === 'happy'));
+  check('改编 CC BY-NC-SA 的包：只能选同一个协议', JSON.stringify(s.license.options.map(o => o.id)) === '["CC-BY-NC-SA-4.0"]' && /相同方式共享/.test(s.license.note));
+  await sleep(500); await shot('8-remix-text');
+  await call('setText', { field: 'name', value: '夏装小克' }); await call('setText', { field: 'id', value: 'xiaoke-summer' });
+  await call('setLicense', { author: '测试者' });
+  await call('goto', 'prompts'); await sleep(500);
+  check('有空着的提示词时有「补上」按钮', await w.isVisible('#fillPrompts'));
+  await call('fillPrompts'); s = await until(x => x.draft.variants.every(v => v.prompt));
+  check('AI 按名字补上了提示词', s.draft.variants.every(v => /^filled pose/.test(v.prompt)));
+  const before2 = log().length, key = s.draft.variants[0].key;
+  await call('redraw', { key }); s = await until(x => x.draft.variants[0].status === 'done' && !x.draft.variants[0].own);
+  const last = log().slice(-1)[0];
+  check("重画一张表情差分：照主图画、用原包的画风和外观", log().length === before2 + 1 && /orange hair/.test(last.prompt) && /filled pose 1/.test(last.prompt) && !!last.ref);
+  await call('goto', 'sprites'); await sleep(500); await shot('9-remix-sprites');
+  check('存包前能看到协议和作者', await w.isVisible('#license') && (await w.inputValue('#author')) === '测试者');
+  s = await call('save');
+  const rdir = path.join(DATA, 'characters', 'xiaoke-summer'), rmeta = JSON.parse(fs.readFileSync(path.join(rdir, 'character.json'), 'utf8'));
+  check('存成新的角色包，原包不动', s.draft.saved.id === 'xiaoke-summer' && rmeta.name === '夏装小克' && Object.keys(rmeta.moods).length === Object.keys(xk.moods).length && JSON.stringify(JSON.parse(fs.readFileSync(path.join(APP, 'characters', 'xiaoke', 'character.json'), 'utf8'))) === JSON.stringify(xk));
+  check('新包写着协议、作者和改编来源', rmeta.license === 'CC-BY-NC-SA-4.0' && rmeta.author === '测试者' && rmeta.basedOn.id === 'xiaoke' && /改编自「小克」/.test(fs.readFileSync(path.join(rdir, 'LICENSE.md'), 'utf8')));
+  const X = JSON.parse(fs.readFileSync(path.join(APP, 'characters', 'xiaoke', 'lines.json'), 'utf8')), RL = JSON.parse(fs.readFileSync(path.join(rdir, 'lines.json'), 'utf8'));
+  check('原包的台词分类和状态都留着', Object.keys(X).every(k => k in RL) && rmeta.states.idle === xk.states.idle && rmeta.states.sleep === xk.states.sleep);
+  s = await call('remix', { id: 'dafeiyu' });
+  check('改编「仅个人使用」的包：只能个人使用', JSON.stringify(s.license.options.map(o => o.id)) === '["personal"]');
+
+  // ---------- AI大家族的角色包管理（决策 #94） ----------
+  const P = (m, a) => pet.evaluate(([m, a]) => window.pet.plugin.call('multi-pet', m, a), [m, a]);
+  // 小一点的 zip（整包小克有好几 MB，传进页面太慢）：和刚存的包同名
+  const zipB64 = require('../src/core/zip').write([{ name: 'summer/character.json', data: Buffer.from(JSON.stringify({ id: 'xiaoke-summer', name: '夏装小克', license: 'CC-BY-NC-SA-4.0', basedOn: { id: 'xiaoke', name: '小克' }, moods: { 平静: 'a.png' }, states: { idle: '平静' } })) }, { name: 'summer/a.png', data: fs.readFileSync(REF) }]).toString('base64');
+  const pv = await P('packs.preview', { name: 'summer.zip', data: zipB64 });
+  check('拖进来的 zip 先预览：认出重名', pv.id === 'xiaoke-summer' && pv.conflict && !pv.conflict.builtin && /BY-NC-SA/.test(pv.licenseName));
+  const imp = await P('packs.import', { token: pv.token, mode: 'new' });
+  check('另存一份导入', imp.id === 'xiaoke-summer-2' && fs.existsSync(path.join(DATA, 'characters', 'xiaoke-summer-2', 'a.png')));
+  const plist = await P('packs.list');
+  check('列表里有内置包和自己的包，标着协议和谁在用', plist.some(p => p.id === 'xiaoke' && p.builtin && p.usedBy.length) && plist.some(p => p.id === 'xiaoke-summer-2' && !p.builtin && p.basedOn && p.basedOn.id === 'xiaoke'));
+  check('正在用的包删不了', await P('packs.remove', { id: 'xiaoke' }).then(() => false, () => true));
+  await P('packs.remove', { id: 'xiaoke-summer-2' });
+  check('删除自己的包', !fs.existsSync(path.join(DATA, 'characters', 'xiaoke-summer-2')));
+  await pet.evaluate(() => window.pet.openSettings('multi-pet:pets')); await sleep(2500);
+  const sw = app.windows().find(x => x.url().includes('settings.html'));
+  if (sw) {
+    await sw.setViewportSize({ width: 1000, height: 1400 }).catch(() => {});
+    await sw.locator('#packDrop').scrollIntoViewIfNeeded().catch(() => {}); await sleep(300);
+    await sw.screenshot({ path: path.join(OUT, 'packs.png') });
+    check('设置里有角色包管理（列表 + 拖放区）', (await sw.$$('.item.pack')).length === plist.length - 1 && await sw.isVisible('#packDrop'));
+    // 在页面里模拟把 zip 拖进来
+    await sw.evaluate(b64 => { const dt = new DataTransfer(); dt.items.add(new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], 'summer.zip', { type: 'application/zip' })); document.getElementById('packDrop').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); }, zipB64);
+    await sleep(1500);
+    check('拖 zip 进来会弹出确认', await sw.isVisible('dialog.modal'));
+    await sw.screenshot({ path: path.join(OUT, 'packs-drop.png') });
+    await sw.click('dialog.modal button.primary'); await sleep(1500);
+    check('重名时点「替换旧的」：换成了 zip 里的', Object.keys(JSON.parse(fs.readFileSync(path.join(DATA, 'characters', 'xiaoke-summer', 'character.json'), 'utf8')).moods).join() === '平静' && (await P('packs.list')).length === plist.length - 1);
+  } else check('设置窗口打开了', false);
   await app.close();
   console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);
 })().catch(e => { console.error('出错', e); process.exit(1); });

@@ -401,7 +401,28 @@
   }
   document.getElementById('foot').append(
     btn('quiet', '撤销上一次修改', async () => { await S.undo(); }, 'undo'),
-    btn('quiet', '打开数据文件夹', () => window.pet.openFolder('data'), 'folder'));
+    btn('quiet', '打开数据文件夹', () => window.pet.openFolder('data'), 'folder'),
+    btn('quiet', '换位置…', () => dataPlaceDialog(), 'desk', { id: 'dataPlace', 'data-tip': '把数据文件夹（记忆、设置、角色包、缓存）换到别的盘' }));
+
+  // 数据文件夹换位置：选文件夹 → 说清楚会怎么做（搬过去 / 改用那里已有的）→ 确定后重启
+  async function dataPlaceDialog() {
+    const loc = await window.pet.dataDir.state(), dlg = h('dialog', { class: 'modal' }), body = h('div');
+    const clean = e => String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    let plan = null, err = '';
+    const pick = async which => { err = ''; try { plan = await window.pet.dataDir.pick(which) || plan; } catch (e) { err = clean(e); } paint(); };
+    const paint = () => body.replaceChildren(
+      h('p', { class: 'help' }, '现在放在：', h('br'), h('b', { style: 'overflow-wrap:anywhere' }, loc.dir)),
+      loc.env ? h('p', { class: 'help' }, '启动时用 XIAOKE_PET_DATA 指定了数据文件夹，这里不能改。') : null,
+      plan ? h('p', { class: 'help' }, h('b', {}, plan.mode === 'use' ? '改用：' : '搬到：'), h('span', { style: 'overflow-wrap:anywhere' }, plan.dir), h('br'), plan.note, h('br'), '确定后程序会重新启动一次。搬的时候先完整复制、核对，都对了才删掉原来的。') : null,
+      err ? h('p', { class: 'help', style: 'color:var(--err)' }, err) : null,
+      h('div', { class: 'controls', style: 'margin-top:14px;justify-content:flex-end' },
+        loc.env ? null : btn('secondary', '选文件夹…', () => pick(), 'folder'),
+        loc.env || !loc.custom ? null : btn('quiet', '改回默认位置', () => pick('default')),
+        btn('secondary', '取消', () => dlg.close()),
+        plan ? btn('primary', '确定，重新启动', async e => { e.currentTarget.disabled = true; try { await window.pet.dataDir.apply(plan); } catch (x) { err = clean(x); plan = null; paint(); } }) : null));
+    dlg.append(h('h2', { style: 'margin-top:0' }, '数据放在哪'), h('p', { class: 'help' }, '聊天记录、记忆、设置、角色包、插件数据和程序缓存都在这一个文件夹里。'), body);
+    paint(); document.body.append(dlg); dlg.addEventListener('close', () => dlg.remove()); dlg.showModal();
+  }
 
   async function draw(refetch) {
     if (refetch || !D) { D = await S.get(); syncPages(); if (D.page && !draw.paged) { page = D.page; draw.paged = true; } drawNav(); }

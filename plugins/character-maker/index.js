@@ -1,4 +1,4 @@
-// 角色工坊：做新角色包（决策 #81）。
+// 角色工坊：做新角色包（决策 #81）。也能拿现有的角色包做底子，改成一个新的角色包（决策 #94）；存包时直接选公开协议。
 // 流程：素材（文字初稿 / 人物小志 / 经历，或 .txt .md 文件；可选一张参考图）→ AI 一问一答问清模糊的地方 →
 // 生成人设、性格、记忆规则、台词（都能改、能让 AI 重写）→ 选画风（默认 Q 版水彩、透明背景，可自定义）→ 先画 4 张主图挑一张 →
 // 确认主图后 AI 写差分（不同表情动作）的提示词，默认 8 条、数量可调，用户检查修改后再画 → 每张可单独重画或换图 → 存成角色包（决策 #88）。
@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const { removeWhiteBackground, hasTransparency, TRANSPARENT_BG } = require('../../src/core/imagetools');
+const licenses = require('../../src/core/licenses');
 
 const MAX_Q = 8, MAIN_COUNT = 4;
 const LINE_KEYS = { click: '被点了一下', idle: '待机时自言自语', drag: '被拎起来', drop: '被放下', wake: '睡醒', sleep: '要睡了', thinking: '正在想回答', error: '模型出错', sit: '提醒用户别坐太久', pat: '被摸头', poke: '被连戳好几下' };
@@ -31,7 +32,7 @@ const OLD_EXPR = [['happy', '开心', 'happy'], ['think', '思考', 'think'], ['
 const STEPS = ['source', 'interview', 'text', 'main', 'prompts', 'sprites', 'saved'];
 
 const now = () => Date.now();
-const fresh = () => ({ step: 'source', source: { text: '', files: [], ref: null }, qa: [], question: null, text: null, art: { preset: 'watercolor', custom: '' }, mains: [], main: null, variantCount: DEFAULT_VARIANTS, variants: [], saved: null, created: now() });
+const fresh = () => ({ base: null, license: null, step: 'source', source: { text: '', files: [], ref: null }, qa: [], question: null, text: null, art: { preset: 'watercolor', custom: '' }, mains: [], main: null, variantCount: DEFAULT_VARIANTS, variants: [], saved: null, created: now() });
 const strArr = v => (Array.isArray(v) ? v.map(x => String(x).trim()).filter(Boolean) : String(v || '').split('\n').map(x => x.trim()).filter(Boolean));
 
 module.exports = function activate(api) {
@@ -45,6 +46,10 @@ module.exports = function activate(api) {
   }
   if (D.text && D.text.style) D.text.style = D.text.style.replace(OLD_BG, '');
   let busy = null, progress = null, abort = false, error = '';
+  // 记住上次填的作者名，下次做新角色时自动填上
+  const prefsFile = path.join(api.dataDir, 'prefs.json');
+  let prefs = {}; try { prefs = JSON.parse(fs.readFileSync(prefsFile, 'utf8')) || {}; } catch {}
+  const savePrefs = () => { try { fs.writeFileSync(prefsFile, JSON.stringify(prefs, null, 1)); } catch {} };
   const save = () => { const t = file + '.tmp'; fs.writeFileSync(t, JSON.stringify(D, null, 1)); fs.renameSync(t, file); };
   const url = f => { if (!f) return null; const p = path.join(dir, f); return fs.existsSync(p) ? pathToFileURL(p).href + '?v=' + (fs.statSync(p).mtimeMs | 0) : null; };
   const reached = s => STEPS.indexOf(D.step) >= STEPS.indexOf(s);
@@ -56,6 +61,8 @@ module.exports = function activate(api) {
       busy, progress, error, art: Object.fromEntries(Object.entries(ART).map(([k, a]) => [k, a.name])), artPrompt: artText(), uses: USES, mainName: MAIN.name, maxVariants: MAX_VARIANTS,
       lineKeys: LINE_KEYS, greetKeys: GREET_KEYS, maxQ: MAX_Q, mainCount: MAIN_COUNT,
       ready: { chat: api.models.isSet('chat'), image: api.models.isSet('image') }, workshop: api.workshop.enabled(),
+      packs: (() => { try { return api.pets.packs.list().map(p => ({ id: p.id, name: p.name, licenseName: p.licenseName, builtin: p.builtin })); } catch { return []; } })(),
+      license: licenseView(),
     };
   }
   const push = () => { const w = api.window('maker'); if (w.isOpen) w.send('maker', view()); };
@@ -142,8 +149,9 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
     return path.basename(out);
   }
   const stamp = () => now().toString(36);
-  function artText() { const a = D.art || {}; return a.preset === 'custom' ? String(a.custom || '').trim() || ART.watercolor.prompt : (ART[a.preset] || ART.watercolor).prompt; }
-  const look = () => `${artText()}. Character: ${D.text.style}. ${BG}.`;
+  // preset 'pack'：从现有角色包改来的，沿用原包写好的画风（原包的 style 里已经带着画风）
+  function artText() { const a = D.art || {}; if (a.preset === 'pack' && D.base) return ''; return a.preset === 'custom' ? String(a.custom || '').trim() || ART.watercolor.prompt : (ART[a.preset] || ART.watercolor).prompt; }
+  const look = () => [artText(), `Character: ${D.text.style}`, BG].filter(Boolean).join('. ') + '.';
   const mainPrompt = () => `${look()} Expression and pose: ${MAIN.desc}.${D.source.ref ? ' Draw this exact character from the reference image, same design and colors.' : ''}`;
   const variantPrompt = v => `${look()} Expression and pose: ${v.prompt || v.name}. Keep exactly the same character design, outfit, colors and art style as the reference image.`;
   const rmFile = f => { if (f) fs.rmSync(path.join(dir, f), { force: true }); };
@@ -196,26 +204,33 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
     const T = D.text, id = uniqueId(T.id), dest = path.join(api.charactersDir, id), sp = path.join(dest, 'sprites');
     fs.mkdirSync(sp, { recursive: true });
     const moods = {}, done = [];
-    fs.copyFileSync(path.join(dir, D.main), path.join(sp, '01_main.png')); moods[MAIN.name] = 'sprites/01_main.png';
+    const mainName0 = D.base ? D.base.mainName || MAIN.name : MAIN.name;
+    fs.copyFileSync(path.join(dir, D.main), path.join(sp, '01_main.png')); moods[mainName0] = 'sprites/01_main.png';
     for (const v of D.variants) {
       if (!v.file || !fs.existsSync(path.join(dir, v.file)) || moods[v.name]) continue;
       const to = `${String(done.length + 2).padStart(2, '0')}_${v.key.replace(/[^\w-]/g, '')}.png`;
       fs.copyFileSync(path.join(dir, v.file), path.join(sp, to));
       moods[v.name] = `sprites/${to}`; done.push(v);
     }
-    const pick = s => (done.find(v => v.use === s) || { name: MAIN.name }).name;
+    // 状态用哪张：差分上选的「用在」优先；从现有包改来的，没选的状态沿用原包的设定（那张图还在的话）
+    const B = D.base, mainName = B ? B.mainName || MAIN.name : MAIN.name;
+    const pick = s => (done.find(v => v.use === s) || (B && B.states && moods[B.states[s]] ? { name: B.states[s] } : { name: mainName })).name;
+    const idleV = done.filter(v => v.use === 'idle').map(v => v.name);
+    const L = licenseView(), lic = L.chosen;
     const meta = {
-      id, name: T.name, version: '1.0.0', author: '', description: T.description,
+      id, name: T.name, version: '1.0.0', author: L.author, description: T.description, license: lic,
       identity: 'identity.md', personality: 'personality.md', memoryRules: 'memory-rules.md', lines: 'lines.json',
-      reference: moods[MAIN.name], style: `${artText()}. Character: ${T.style}. ${BG}`, moods,
-      states: { ...Object.fromEntries(STATES.map(s => [s, s === 'idle' ? MAIN.name : pick(s)])), idleVariants: done.filter(v => v.use === 'idle').map(v => v.name) },
+      reference: moods[mainName], style: look().replace(/\.$/, ''), moods,
+      states: { ...Object.fromEntries(STATES.map(s => [s, s === 'idle' ? mainName : pick(s)])), idleVariants: idleV.length ? idleV : (B && B.idleVariants || []).filter(n => moods[n]) },
       madeWith: '角色工坊',
+      ...(B ? { basedOn: { id: B.id, name: B.name, author: B.author, license: B.license || '' } } : {}),
     };
     fs.writeFileSync(path.join(dest, 'character.json'), JSON.stringify(meta, null, 2));
     fs.writeFileSync(path.join(dest, 'identity.md'), T.identity.trim() + '\n');
     fs.writeFileSync(path.join(dest, 'personality.md'), T.personality.trim() + '\n');
     fs.writeFileSync(path.join(dest, 'memory-rules.md'), T.memoryRules.trim() + '\n');
-    fs.writeFileSync(path.join(dest, 'lines.json'), JSON.stringify(T.lines, null, 2));
+    fs.writeFileSync(path.join(dest, 'lines.json'), JSON.stringify({ ...((D.base && D.base.extraLines) || {}), ...T.lines }, null, 2));
+    fs.writeFileSync(path.join(dest, 'LICENSE.md'), licenses.licenseText({ id: lic, name: T.name, author: L.author, custom: L.custom, basedOn: B ? meta.basedOn : null }));
     return { id, dir: dest, missing: D.variants.filter(v => !done.includes(v)).map(v => v.name) };
   }
 
@@ -224,7 +239,7 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
   api.handle('open', () => { open(); return true; });
   api.handle('state', () => view());
   api.handle('reset', () => { if (busy) throw new Error('正在忙，先停下'); fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true }); D = fresh(); error = ''; save(); push(); return view(); });
-  api.handle('goto', step => { if (STEPS.includes(step) && reached(step)) { D.view = step; save(); } return view(); });
+  api.handle('goto', step => { if (STEPS.includes(step) && reached(step)) { D.view = step; save(); push(); } return view(); });
   api.handle('setSource', ({ text } = {}) => { D.source.text = String(text ?? D.source.text).slice(0, 60000); save(); return view(); });
   // 加一个文字文件：窗口里拖进来的直接给内容，点按钮选的在这里读
   api.handle('addFile', async ({ name, content } = {}) => {
@@ -317,7 +332,7 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
   // 画风：预设或自己写
   api.handle('setArt', ({ preset, custom } = {}) => {
     D.art = { ...(D.art || {}) };
-    if (preset && (ART[preset] || preset === 'custom')) D.art.preset = preset;
+    if (preset && (ART[preset] || preset === 'custom' || (preset === 'pack' && D.base))) D.art.preset = preset;
     if (custom != null) D.art.custom = String(custom).slice(0, 2000);
     save(); return view();
   });
@@ -371,6 +386,68 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
     const p = await api.pickFile({ title: `选「${v.name}」用的图`, filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
     if (!p) return view();
     rmFile(v.file); v.file = importImage(p, `${key}-${stamp()}`); v.status = 'done'; v.own = true; v.error = '';
+    save(); return view();
+  });
+  // ---------- 从现有角色包改（决策 #94） ----------
+  // 把包里的文字和立绘拷进草稿：主图 = 包的参考图（没有就用待机那张），其余表情都变成「已画好」的差分，可以单张重画
+  function remix(id) {
+    if (busy) throw new Error('正在忙，先停下');
+    const P = api.pets.packs.read(String(id || ''));
+    fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+    D = fresh(); error = '';
+    const names = Object.keys(P.moods);
+    const mainName = P.moods[P.reference] ? P.reference : P.moods[P.states.idle] ? P.states.idle : names[0];
+    if (!mainName) throw new Error('这个角色包没有立绘');
+    const copyIn = (src, name) => { const to = `${name}.png`; if (/\.png$/i.test(src)) fs.copyFileSync(src, path.join(dir, to)); else return importImage(src, name); return to; };
+    D.main = copyIn(P.moods[mainName], `main-${stamp()}`); D.mains = [D.main];
+    // 参考图也用这张：「再画一批主图」时照着原来的样子画
+    D.source.ref = `ref-${stamp()}.png`; fs.copyFileSync(path.join(dir, D.main), path.join(dir, D.source.ref));
+    const useOf = n => STATES.find(s => s !== 'idle' && P.states[s] === n) || ((P.states.idleVariants || []).includes(n) ? 'idle' : '');
+    D.variants = names.filter(n => n !== mainName).slice(0, MAX_VARIANTS).map((n, i) => {
+      const key = `p${stamp()}${i}`;
+      return { key, name: n.slice(0, 12), prompt: '', use: useOf(n), status: 'done', own: true, fromPack: true, file: copyIn(P.moods[n], `${key}-${stamp()}`) };
+    });
+    D.variantCount = Math.max(1, D.variants.length);
+    const known = new Set([...Object.keys(LINE_KEYS), 'greet', 'hourly']);
+    D.base = { id: P.id, name: P.name, author: P.author, license: P.license, mainName: mainName.slice(0, 12), states: P.states, idleVariants: P.states.idleVariants || [],
+      extraLines: Object.fromEntries(Object.entries(P.lines || {}).filter(([k]) => !known.has(k) && k !== '__proto__')) };
+    D.text = { ...cleanText({ ...P, lines: P.lines }), id: P.id, name: P.name };
+    D.text.style = String(P.style || '').replace(/,?\s*full body, standing, centered, plain pure white background\.?/i, '').replace(/[.\s]+$/, '');
+    D.art = { preset: 'pack', custom: '' };
+    D.source.text = `（从角色包「${P.name}」改来的）`;
+    const allowed = licenses.allowedFor(P.license).allowed;
+    D.license = { id: allowed.includes(P.license) ? P.license : allowed[0], author: prefs.author || '', custom: '' };
+    D.step = 'sprites'; D.view = 'text';
+    save(); push(); return view();
+  }
+  api.handle('remix', ({ id } = {}) => remix(id));
+  // 从 AI大家族的角色包管理里点「微调成新角色」：先打开窗口再载入
+  api.handle('remixOpen', ({ id } = {}) => { const r = remix(id); open(); return r; });
+  // 差分提示词是空的（从现有包改来的那些）：让 AI 按表情名字补上，方便重画
+  const FILL_SCHEMA = { type: 'object', properties: { prompts: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, prompt: { type: 'string' } }, required: ['name', 'prompt'] } } }, required: ['prompts'] };
+  api.handle('fillPrompts', () => job('prompts', async () => {
+    if (!D.text) throw new Error('先生成文字部分');
+    if (!api.models.isSet('chat')) throw new Error('还没设置语言模型');
+    const empty = D.variants.filter(v => !String(v.prompt || '').trim()); if (!empty.length) return;
+    const r = await llm({ label: '角色工坊 · 补提示词', schema: FILL_SCHEMA, maxTokens: 4000,
+      system: `你在角色工坊里给桌宠角色「${D.text.name}」的表情差分写英文提示词。每个差分已经有中文名字，照名字写：只写表情、动作、手势和小道具，一两句英文，不写画风、外观和背景。每个名字都要写，name 原样返回。`,
+      content: `【她的性格】\n${String(D.text.personality || '').slice(0, 2000)}\n\n【要写的差分】\n${empty.map(v => v.name).join('\n')}` });
+    const got = new Map(((r && r.prompts) || []).map(x => [String(x.name || '').trim(), String(x.prompt || '').trim()]));
+    for (const v of empty) if (got.get(v.name)) v.prompt = got.get(v.name).slice(0, 1000);
+  }));
+  // ---------- 公开协议 ----------
+  function licenseView() {
+    const B = D.base, rule = licenses.allowedFor(B ? B.license : null);
+    const cur = D.license || {}, chosen = rule.allowed.includes(cur.id) || (cur.id === 'custom' && !B) ? cur.id : (rule.allowed.includes(licenses.DEFAULT) ? licenses.DEFAULT : rule.allowed[0]);
+    const options = [...rule.allowed.map(id => ({ id, label: licenses.label(id), points: licenses.LICENSES[id].points, url: licenses.LICENSES[id].url || '' })), ...(B ? [] : [{ id: 'custom', label: '自己写', points: [], url: '' }])];
+    return { chosen, author: String(cur.author ?? prefs.author ?? ''), custom: String(cur.custom || ''), options, note: rule.note, base: B ? { name: B.name, license: licenses.label(B.license) } : null };
+  }
+  api.handle('setLicense', ({ id, author, custom } = {}) => {
+    D.license = { ...licenseView(), ...(D.license || {}) };
+    if (id != null) D.license.id = String(id);
+    if (author != null) { D.license.author = String(author).slice(0, 80); prefs.author = D.license.author; savePrefs(); }
+    if (custom != null) D.license.custom = String(custom).slice(0, 4000);
+    D.license = { id: D.license.id, author: D.license.author, custom: D.license.custom };
     save(); return view();
   });
   api.handle('stop', () => { abort = true; return true; });

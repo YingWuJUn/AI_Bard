@@ -37,6 +37,7 @@ else contextBridge.exposeInMainWorld('pet', {
     growth: { decide: (id, status, to) => inv('growth:decide', { id, status, to }), restore: () => inv('growth:restore') },
     exportScan: () => inv('export:scan'), exportRun: (selected, version) => inv('export:run', { selected, version }), workshopSubmit: info => inv('workshop:submit', info),
   },
+  dataDir: { state: () => inv('datadir:state'), pick: which => inv('datadir:pick', which), apply: p => inv('datadir:apply', p) },
   welcome: { state: () => inv('welcome:state'), detect: () => inv('welcome:detect'), pick: id => inv('welcome:pick', id), done: () => inv('welcome:done'), open: () => ipcRenderer.send('welcome:open') },
   ...shared,
 });
