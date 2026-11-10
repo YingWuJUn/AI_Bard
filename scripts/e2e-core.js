@@ -68,6 +68,10 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
       check('同名的不能再加', /已经有/.test(err));
       err = ''; try { await SS(n => window.pet.settings.mood.redraw(n), idle); } catch (e) { err = e.message; }
       check('没设绘图模型时重画会说清楚', /绘图模型/.test(err));
+      // 「自动生成」页里她画的表情也能重画
+      await P(() => window.pet.openSettings('gen')); await sleep(1200);
+      check('「她画的表情」每张都有重画', await sw.evaluate(() => [...document.querySelectorAll('figure.shot')].some(f => /吃西瓜/.test(f.textContent) && [...f.querySelectorAll('button')].some(b => b.textContent.trim() === '重画') && f.querySelector('input'))));
+      await sw.screenshot({ path: path.join(OUT, 'settings-gen.png') });
       g = await SS(() => window.pet.settings.removeMood('吃西瓜', false));
       check('删掉加的图', !g.moodGallery.some(m => m.name === '吃西瓜'));
     }

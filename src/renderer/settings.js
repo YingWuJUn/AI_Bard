@@ -176,8 +176,17 @@
 
     gen() {
       const s = D.settings, name = h('input', { placeholder: '比如：吃西瓜', 'aria-label': '表情名' }), desc = h('input', { placeholder: '英文描述神态动作，可以不填', 'aria-label': '描述', style: 'flex:1' }), msg = h('span', { class: 'help', 'aria-live': 'polite', style: 'margin:0' });
-      const gallery = (items, pending) => h('div', { class: 'gallery' }, items.map(m => h('figure', { class: 'shot', style: 'margin:0' }, h('img', { src: m.url, alt: m.name }), h('figcaption', {}, m.name),
-        h('div', { class: 'acts' }, pending ? btn('primary', '通过', async () => { D = await S.approve(m.name); draw(); }) : null, btn('quiet danger', '删除', async () => { D = await S.removeMood(m.name, pending); draw(); })))));
+      // 已经用上的表情可以重画：照参考图再画一张，替换掉这张
+      const redrawMood = async (e, m, hint) => {
+        const b = e.currentTarget; b.disabled = true; msg.style.color = ''; msg.textContent = `在重画「${m.name}」，大约一分钟…`;
+        try { D = await S.mood.redraw(m.name, hint.value); draw(); } catch (err) { msg.style.color = 'var(--err)'; msg.textContent = '没画成：' + String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); b.disabled = false; }
+      };
+      const gallery = (items, pending) => h('div', { class: 'gallery' }, items.map(m => {
+        const hint = pending ? null : h('input', { placeholder: '想怎么改（可不填）', 'aria-label': `重画「${m.name}」的要求`, style: 'width:100%;height:28px;font-size:12px' });
+        return h('figure', { class: 'shot', style: 'margin:0' }, h('img', { src: m.url, alt: m.name }), h('figcaption', {}, m.name), hint,
+          h('div', { class: 'acts' }, pending ? btn('primary', '通过', async () => { D = await S.approve(m.name); draw(); }) : btn('quiet', '重画', e => redrawMood(e, m, hint), null, { 'data-tip': '用绘图模型照她的参考图重画这一张（透明背景）' }),
+            btn('quiet danger', '删除', async () => { D = await S.removeMood(m.name, pending); draw(); })));
+      }));
       const lines = Object.entries(D.learnedLines || {}).flatMap(([c, arr]) => (arr || []).map(t => [c, t]));
       return [h('h1', {}, '自动生成'), h('p', { class: 'lead' }, '她觉得现有的表情或台词对不上情绪时，会自己画新差分、攒新台词。'),
         h('div', { class: 'list' },
