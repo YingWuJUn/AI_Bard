@@ -21,7 +21,9 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ per
 (async () => {
   const app = await electron.launch({ executablePath: require('electron'), args: [APP, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, XIAOKE_PET_DATA: DATA }, cwd: APP });
   app.process().stderr.on('data', d => fs.appendFileSync(OUT + '/app.log', d)); app.process().stdout.on('data', d => fs.appendFileSync(OUT + '/app.log', d));
-  const pet = await app.firstWindow(); await sleep(4000);
+  let pet = await app.firstWindow(); await sleep(4000);
+  // 第一个出来的窗口不一定是主角色的（Mac 上有时是大肥鱼的）：按设置里的归属找主角色那个
+  for (const w of app.windows()) { if (!w.url().includes('index.html')) continue; const sc = await w.evaluate(() => window.pet.settings.get().then(d => d.scope)).catch(() => null); if (sc && sc.isMain) pet = w; }
   const wins = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(w => ({ title: w.getTitle(), b: w.getBounds() })));
   console.log('before', JSON.stringify(await wins()));
   await pet.evaluate(() => window.pet.plugin.call('multi-pet', 'room.open'));
