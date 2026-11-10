@@ -17,7 +17,7 @@ const DEFAULTS = {
     judge: { adapter: '', model: '' },  // 判断模型：要不要说话、表情对不对得上（没设时用语言模型代替）
     image: { adapter: '', model: '' },  // 绘图模型
   },
-  autoGen: { lines: true, images: true, imagesPerDay: 15, reviewImages: false },
+  autoGen: { lines: true, images: true, imagesPerDay: 10, reviewImages: false },
   defaultsRev: 0,  // 默认值调整过几次（旧用户还停在旧默认值的，升级时跟着调，见 app/migrate.js）
   moderation: { politics: false, r18: false },
   proactive: { enabled: true, minMinutes: 8, maxMinutes: 15, useModel: true },

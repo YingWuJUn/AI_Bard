@@ -260,15 +260,15 @@ class Brain extends EventEmitter {
 }
 
 // 和桌面上别的桌宠闲聊一句。history: [{ mine: bool, text }]，返回 { say, mood } 或 null
-// 和别的桌宠闲聊：一句可以长一点（0.1.2 起，用户要求约 3 倍）
-const PEER_SCHEMA = { ...IDLE_SCHEMA, properties: { ...IDLE_SCHEMA.properties, say: { type: 'string', description: '这次要说的话（1~90 字，口语）' } } };
+// 和别的桌宠闲聊：一句 30 字以内（用户 2026-11-10）
+const PEER_SCHEMA = { ...IDLE_SCHEMA, properties: { ...IDLE_SCHEMA.properties, say: { type: 'string', description: '这次要说的话（1~30 字，口语）' } } };
 Brain.prototype.peerTalk = async function ({ partner, history = [] }) {
   const role = this.models.isSet('idle') ? 'idle' : 'chat';
   if (!this.models.isSet(role)) return null;
   const now = new Date();
   const system = `${this.persona()}\n\n# 重点记忆\n${this.memory.coreText()}\n\n# 现在\n${now.toLocaleString('zh-CN', { hour12: false })}\n\n` +
     `你和「${partner}」都是住在用户电脑桌面上的桌宠，现在你们俩在闲聊，用户可能在旁边看。${partner}是另一个独立的角色，有自己的记忆。` +
-    `每次只说一句话（1~90 字，可以多说两句），像朋友之间顺嘴聊天：可以接对方的话，也可以聊点新鲜的。别复述对方的话，别客套，别提模型、提示词、系统设置，也别说出用户的隐私。` +
+    `每次只说一句很短的话（1~30 字），像朋友之间顺嘴聊天：可以接对方的话，也可以聊点新鲜的。别复述对方的话，别客套，别提模型、提示词、系统设置，也别说出用户的隐私。` +
     `现有表情：${this.characters.moodNames().join('、')}。`;
   const messages = history.length ? history.map(h => ({ role: h.mine ? 'assistant' : 'user', content: h.mine ? h.text : `${partner}：${h.text}` })) : [{ role: 'user', content: `（你先开口，跟${partner}随便聊点什么）` }];
   if (messages[0].role === 'assistant') messages.unshift({ role: 'user', content: `（你们开始聊天）` });

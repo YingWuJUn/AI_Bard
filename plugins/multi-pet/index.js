@@ -3,7 +3,7 @@ const fs = require('fs');
 const { writeAtomic } = require('../../src/core/safe');
 const path = require('path');
 
-const DEFAULTS = { talkEvery: 10, turns: 12, pauseWhenAway: true };  // 0.1.2 起默认聊得更勤、更长（用户 2026-11-10：约 3 倍）
+const DEFAULTS = { talkEvery: 10, turns: 10, pauseWhenAway: true };  // 0.1.2 起默认聊得更勤、更长（用户 2026-11-10：10 分钟一次、每次 10 句）
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const makeRoom = require('./room');

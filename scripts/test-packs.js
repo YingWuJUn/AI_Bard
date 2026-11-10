@@ -116,7 +116,7 @@ const packZip = (id, extra = [], prefix = '') => zip.write([
   const d = path.join(T, 'gen'); fs.mkdirSync(d);
   fs.writeFileSync(path.join(d, 'settings.json'), JSON.stringify({ autoGen: { lines: true, images: true, imagesPerDay: 5, reviewImages: false } }));
   const s = new Settings(d).load(); migrateSettings(s);
-  check('旧的默认 5 张升级成 15 张', s.get('autoGen.imagesPerDay') === 15 && s.get('defaultsRev') === 1);
+  check('旧的默认 5 张升级成 10 张', s.get('autoGen.imagesPerDay') === 10 && s.get('defaultsRev') === 1);
   s.apply({ 'autoGen.imagesPerDay': 7 }); migrateSettings(s);
   check('自己改过的不再动', s.get('autoGen.imagesPerDay') === 7);
   const P = new Profiles(d).load(), p = P.add({ name: '甲', character: 'xiaoke' }), sc = new ScopedSettings(s, P, p.id);
