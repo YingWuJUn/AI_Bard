@@ -1,6 +1,6 @@
-// 新手向导（决策 #80）：第一次打开、还没接任何 AI 时弹出来。三步：选角色 → 接 AI → 试聊一句。
+// 新手向导（决策 #80）：第一次打开、还没接任何 AI 时弹出来。四步：数据放哪（决策 #94）→ 选角色 → 接 AI → 试聊一句。
 // 接 AI 那步先自动找本机已有的：装了的命令行工具、设了的 key 环境变量（只看在不在，不读值）、开着的 Ollama。
-const { BrowserWindow, screen } = require('electron');
+const { BrowserWindow, screen, dialog, app } = require('electron');
 const path = require('path');
 const http = require('http');
 const ctx = require('./ctx');
@@ -59,6 +59,26 @@ function registerWelcomeIpc() {
   ctx.handle('welcome:pick', (_e, id) => { ctx.settings.apply({ character: String(id) }); return ctx.settings.get('character'); });
   ctx.handle('welcome:done', () => { ctx.settings.apply({ welcomeDone: true }, { record: false }); if (win && !win.isDestroyed()) win.close(); return true; });
   ctx.on('welcome:open', () => openWelcome());
+  // 数据文件夹位置：看现在在哪、挑一个新位置（先说清会怎么做）、确定后重启生效
+  const L = () => ctx.dataLoc || { dir: ctx.UD(), default: ctx.UD(), env: false };
+  ctx.handle('datadir:state', () => ({ dir: ctx.UD(), default: L().default, custom: !!L().custom, env: !!L().env }));
+  ctx.handle('datadir:pick', async (e, which) => {
+    if (L().env) throw new Error('启动时用 XIAOKE_PET_DATA 指定了数据文件夹，这里不能改');
+    let target = L().default;
+    if (which !== 'default') {
+      const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), { title: '选一个文件夹放小克的数据', properties: ['openDirectory', 'createDirectory'] });
+      if (r.canceled || !r.filePaths[0]) return null;
+      target = r.filePaths[0];
+    }
+    return require('../core/datadir').plan(target, ctx.UD());
+  });
+  ctx.handle('datadir:apply', (_e, p) => {
+    if (L().env) throw new Error('启动时用 XIAOKE_PET_DATA 指定了数据文件夹，这里不能改');
+    const DD = require('../core/datadir'), checked = DD.plan(p && p.dir, ctx.UD());   // 重新算一遍，不信窗口传来的
+    DD.choose(L().default, ctx.UD(), checked);
+    setTimeout(() => { app.relaunch(); app.quit(); }, 300);
+    return true;
+  });
 }
 
 // 启动时：没做过向导、也没接任何 AI 才弹；已经有连接的老用户直接记成做过了

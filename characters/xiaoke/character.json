@@ -4,6 +4,7 @@
   "fullName": "吟游诗人小克",
   "version": "1.1.0",
   "author": "YingWuJUn",
+  "license": "CC-BY-NC-SA-4.0",
   "description": "收集故事和脑洞的 AI 吟游诗人，水彩 Q 版形象。",
   "identity": "identity.md",
   "personality": "personality.md",

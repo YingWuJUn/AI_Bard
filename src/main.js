@@ -10,10 +10,18 @@ const { problems, redact } = require('./core/safe');
 fixPath();
 
 // 测试或同一台电脑开多份时：XIAOKE_PET_DATA 指定另一个用户数据文件夹
-if (process.env.XIAOKE_PET_DATA) app.setPath('userData', path.resolve(process.env.XIAOKE_PET_DATA));
+// 没指定的话：用户可以在向导或设置里把数据文件夹换到别的地方（默认位置里的 location.json 记着），要搬的话这时先搬好
+const DEFAULT_UD = app.getPath('userData');
+let dataLoc = { dir: DEFAULT_UD, custom: false, missing: false, notes: [], env: false };
+if (process.env.XIAOKE_PET_DATA) { app.setPath('userData', path.resolve(process.env.XIAOKE_PET_DATA)); dataLoc = { ...dataLoc, dir: path.resolve(process.env.XIAOKE_PET_DATA), env: true }; }
+else {
+  try { dataLoc = { ...dataLoc, ...require('./core/datadir').startup(DEFAULT_UD) }; } catch (e) { console.error('[数据位置]', e.message); }
+  if (dataLoc.custom && !dataLoc.missing) app.setPath('userData', dataLoc.dir);
+}
 if (!app.requestSingleInstanceLock()) { app.quit(); }
 
 const ctx = require('./app/ctx');
+ctx.dataLoc = { ...dataLoc, default: DEFAULT_UD };
 const { Settings } = require('./core/settings');
 const { Profiles } = require('./core/profiles');
 const { Plugins } = require('./core/plugins');
@@ -53,6 +61,14 @@ app.whenReady().then(() => { try {
   // 页面要摄像头、麦克风、定位这些权限一律不给（程序用不到）；复制到剪贴板可以
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));
   if (process.platform === 'darwin' && app.dock) app.dock.hide();  // 桌宠不占程序坞，从菜单栏图标操作
+  // 换过的数据文件夹找不到（比如在移动硬盘上、硬盘没插）：问一下，不悄悄当成新用户
+  if (dataLoc.missing) {
+    const r = dialog.showMessageBoxSync({ type: 'warning', buttons: ['退出', '这次先用默认位置'], defaultId: 0, cancelId: 0, title: '找不到数据文件夹',
+      message: `找不到小克的数据文件夹：\n${dataLoc.dir}`, detail: '如果它在移动硬盘或网络盘上，接好以后重新打开就行。\n选「这次先用默认位置」的话，会用默认位置里的数据（第一次用就是空的），以后接好盘再打开就会回到原来的数据。' });
+    if (r === 0) { app.exit(0); return; }
+  }
+  for (const n of dataLoc.notes || []) ctx.warnings.push({ t: Date.now(), text: n.text });
+  if (dataLoc.notes && dataLoc.notes.length) setTimeout(() => { const pet = ctx.main(); try { pet && pet.say(dataLoc.notes.map(n => n.text).join('\n'), undefined, 15000); } catch {} }, 4500);
   const UD = ctx.UD();
   ctx.settings = new Settings(UD).load();
   migrateSettings(ctx.settings);

@@ -27,6 +27,58 @@ window.registerSettingsPage('multi-pet:pets', async ({ h, btn, field, info, call
   const add = h('div', { class: 'item' }, h('div', { class: 'controls' }, name, pack,
     btn('primary', '添加到桌面', async () => { if (!name.value.trim()) return name.focus(); await call('create', { name: name.value.trim(), character: pack.value }); redraw(); }, 'plus')));
 
+  // ---------- 角色包管理 ----------
+  const packs = await call('packs.list');
+  const msg = h('div', { class: 'help', id: 'packMsg', 'aria-live': 'polite', style: 'margin:8px 0 0' });
+  const errText = e => String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  // 看过 zip 之后：确认导入；重名时问替换还是另存一份
+  const confirmImport = p => {
+    const dlg = h('dialog', { class: 'modal' });
+    const go = async mode => { dlg.close(); try { const r = await call('packs.import', { token: p.token, mode }); msg.textContent = `导入好了：「${r.name}」（${r.id}）。在上面添加角色时就能选她。`; } catch (e) { msg.textContent = '没导入成：' + errText(e); } redraw(); };
+    dlg.append(h('h2', { style: 'margin-top:0' }, `导入「${p.name}」？`),
+      h('p', { class: 'help' }, [`${p.id}${p.version ? ' · ' + p.version : ''}${p.author ? ' · 作者 ' + p.author : ''} · ${p.licenseName}`, h('br'), `${p.files} 个文件${p.skipped ? `，另有 ${p.skipped} 个角色包用不到的文件会跳过` : ''}。`]),
+      p.conflict ? h('p', { class: 'help', style: 'color:var(--warn)' }, p.conflict.builtin ? `已经有一个同名的内置角色包「${p.conflict.name}」，会另存一份（换个文件夹名），不影响内置的。` : `已经有同名的角色包「${p.conflict.name}」。替换的话，旧的文件会被删掉（她的图片里改过的不受影响）。`) : null,
+      h('p', { class: 'help' }, '角色包里只有文字和图片，不会运行任何程序。别人做的角色包，授权以包里的 LICENSE.md 为准。'),
+      h('div', { class: 'controls', style: 'margin-top:14px;justify-content:flex-end' }, btn('secondary', '取消', () => dlg.close()),
+        p.conflict && !p.conflict.builtin ? btn('secondary', '另存一份', () => go('new')) : null,
+        btn('primary', p.conflict && !p.conflict.builtin ? '替换旧的' : '导入', () => go(p.conflict && !p.conflict.builtin ? 'replace' : 'new'), 'plus')));
+    document.body.append(dlg); dlg.addEventListener('close', () => dlg.remove()); dlg.showModal();
+  };
+  const fromFile = async f => {
+    if (!/\.zip$/i.test(f.name)) { msg.textContent = `「${f.name}」不是 zip。角色包要打成 zip 再拖进来。`; return; }
+    if (f.size > 200 * 1024 * 1024) { msg.textContent = '文件太大了（超过 200MB）'; return; }
+    msg.textContent = '在读…';
+    try { confirmImport(await call('packs.preview', { name: f.name, data: new Uint8Array(await f.arrayBuffer()) })); msg.textContent = ''; } catch (e) { msg.textContent = '这个 zip 用不了：' + errText(e); }
+  };
+  const drop = h('div', { class: 'item packdrop', id: 'packDrop' }, h('div', { class: 'controls' },
+    h('span', { style: 'flex:1;min-width:0' }, '把角色包的 zip 拖到这里导入'),
+    btn('secondary', '选文件导入…', async () => { try { const p = await call('packs.pick'); if (p) confirmImport(p); } catch (e) { msg.textContent = '这个 zip 用不了：' + errText(e); } }, 'plus', { id: 'packPick' })), msg);
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) fromFile(f); });
+  // 微调成新角色：交给角色工坊（草稿里有东西时先问一下）
+  const remix = async p => {
+    try {
+      const st = await window.pet.plugin.call('character-maker', 'state'), d = st && st.draft;
+      if (d && d.step !== 'saved' && (d.source.text || d.text) && !confirm('角色工坊里有没做完的草稿，会被清掉。继续？')) return;
+      await window.pet.plugin.call('character-maker', 'remixOpen', { id: p.id });
+    } catch (e) { msg.textContent = '打不开角色工坊：' + errText(e) + '（看看插件页里「角色工坊」是不是关了）'; }
+  };
+  const askRemovePack = p => {
+    if (!confirm(`删除角色包「${p.name}」（${p.id}）？包里的文件会被删掉，不能恢复。想留着的话先「导出 zip」。`)) return;
+    call('packs.remove', { id: p.id }).then(() => { msg.textContent = `删掉了「${p.name}」`; redraw(); }, e => { msg.textContent = '没删成：' + errText(e); });
+  };
+  const packRows = packs.map(p => h('div', { class: 'item pack', 'data-id': p.id }, h('div', { class: 'controls', style: 'flex-wrap:nowrap;align-items:flex-start' },
+    p.avatar ? h('img', { src: p.avatar, alt: '', style: 'width:48px;height:60px;object-fit:contain;flex:none' }) : h('div', { style: 'width:48px;flex:none' }),
+    h('div', { style: 'flex:1;min-width:0' },
+      h('div', {}, h('b', {}, p.name), ' ', h('span', { class: 'muted' }, `${p.id}${p.version ? ' · ' + p.version : ''}`), ' ', h('span', { class: p.builtin ? 'badge' : 'badge user' }, p.builtin ? '内置' : '我的')),
+      h('div', { class: 'help', style: 'margin:2px 0 0' }, [p.author ? `作者 ${p.author}` : '', p.licenseName, `${p.moods} 张表情`, p.basedOn && p.basedOn.name ? `改编自「${p.basedOn.name}」` : '', p.usedBy.length ? `正在用：${p.usedBy.join('、')}` : ''].filter(Boolean).join(' · ')),
+      h('div', { class: 'controls', style: 'margin-top:6px' },
+        btn('secondary', '微调成新角色', () => remix(p), 'brush', { 'data-tip': '在角色工坊里拿她做底子：改人设台词、重画表情差分，存成新的角色包（原包不动）' }),
+        btn('quiet', '导出 zip', async () => { try { const f = await call('packs.export', { id: p.id }); if (f) msg.textContent = `导出到了 ${f}`; } catch (e) { msg.textContent = '没导出成：' + errText(e); } }, 'export'),
+        btn('quiet', '打开文件夹', () => call('packs.open', { id: p.id }), 'folder'),
+        p.builtin ? null : btn('quiet danger', '', () => askRemovePack(p), 'trash', { 'aria-label': `删除角色包${p.name}`, 'data-tip': p.usedBy.length ? '有角色正在用，先给她们换一个包才能删' : '删除这个角色包', disabled: !!p.usedBy.length }))))));
+
   const cfg = S.cfg, set = async patch => { await call('setConfig', patch); redraw(); };
   const n = (key, attrs) => h('input', { type: 'number', class: 'num', value: cfg[key], ...attrs, onchange: e => set({ [key]: Number(e.target.value) }) });
   const out = h('span', { class: 'help', style: 'margin:0', 'aria-live': 'polite' }, S.talking ? '正在聊…' : '');
@@ -44,6 +96,8 @@ window.registerSettingsPage('multi-pet:pets', async ({ h, btn, field, info, call
     h('h2', {}, '桌面上的角色'),
     h('div', { class: 'list' }, main ? h('div', { class: 'item' }, h('div', { class: 'controls' }, h('b', {}, main.name), h('span', { class: 'muted' }, '主角色，设置就是这个窗口'))) : null,
       rows.length ? rows : h('div', { class: 'empty' }, '还没有别的角色。在下面起个名字、选个角色包就能添加。'), add),
+    h('h2', {}, '角色包', info('角色包是角色的「底子」：人设、性格、台词和表情图。上面每个角色都选一个角色包。这里可以导入别人分享的 zip、把包导出成 zip，或者拿一个包微调成新角色。')),
+    h('div', { class: 'list' }, packRows, drop),
     h('h2', {}, '聊天室', info('家庭组模式：几个角色围绕一个话题在聊天室窗口里讨论，你可以抛话题、插话；主持者聊够了会收尾。聊的内容记进参加者各自的日记，完整记录可以在窗口里翻。')),
     h('div', { class: 'list' }, h('div', { class: 'item' }, h('div', { class: 'help', style: 'margin:0 0 8px' }, '右键她 →「打开聊天室」也能打开。默认每分钟最多 4 句、每个话题最多 30 句，用各自的待机模型。'),
       btn('primary', '打开聊天室', () => call('room.open'), 'users'))),

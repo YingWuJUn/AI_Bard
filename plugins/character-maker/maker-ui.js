@@ -72,11 +72,25 @@
       h('section', { class: 'card' }, h('h2', {}, '参考图（可选）'),
         h('div', { class: 'ref' }, D.refUrl ? h('img', { src: D.refUrl, alt: '参考图' }) : h('div', { class: 'muted' }, '没有参考图。有的话 AI 会照着它画，外观也以它为准。'),
           h('div', { class: 'row' }, btn('secondary', D.refUrl ? '换一张' : '选一张图', async () => { await keep(); act('setRef', {}); }), D.refUrl ? btn('quiet', '去掉', async () => { await keep(); act('clearRef'); }) : null))),
+      remixCard(),
       r.chat ? null : h('div', { class: 'warn' }, '还没设置语言模型：右键她 → 设置 →「模型」先选一个。'),
       h('div', { class: 'row' },
         btn('primary', '下一步：AI 问几个问题', async () => { await keep(); act('startInterview'); }, { id: 'startInterview', disabled: !!S.busy || !r.chat }),
         btn('quiet', '不用问了，直接生成', async () => { await keep(); act('generate'); }, { id: 'skipInterview', disabled: !!S.busy || !r.chat })),
     ];
+  }
+
+  // 从已有的角色包改：选一个包当底子，文字和立绘都拷过来，改完存成新的角色包（原包不动）
+  function remixCard() {
+    if (!S.packs || !S.packs.length) return null;
+    const sel = h('select', { id: 'remixPack', 'aria-label': '拿哪个角色包做底子' }, S.packs.map(p => h('option', { value: p.id }, `${p.name}（${p.id}）· ${p.licenseName}`)));
+    return h('section', { class: 'card' }, h('h2', {}, '或者：从已有的角色改'),
+      h('div', { class: 'help' }, '拿一个现有的角色包做底子：人设、性格、台词和全部表情都拷过来，你可以改文字、让 AI 重写、单张重画表情差分，最后存成一个新的角色包。原来的包不会被改动。'),
+      h('div', { class: 'row' }, sel, btn('secondary', '用她做底子', async () => {
+        const D = S.draft;
+        if (D.step !== 'saved' && (D.source.text || D.text) && !confirm('会清掉现在的草稿，用这个角色包重新开始。继续？')) return;
+        tab = 'identity'; act('remix', { id: sel.value });
+      }, { id: 'remix', disabled: !!S.busy })));
   }
 
   // ---------- 2 问答 ----------
@@ -109,6 +123,7 @@
     } else editor = h('textarea', { class: 'edit', id: 'editText', 'aria-label': TEXT_TABS.find(t => t[0] === tab)[1], value: T[tab], onchange: e => set(tab, e.target.value) });
     const hint = h('input', { class: 'grow', id: 'hint', placeholder: '想怎么改？比如：说话再毒舌一点 / 加一个怕打雷的设定', 'aria-label': '改写要求' });
     return [
+      D.base ? h('div', { class: 'note', id: 'remixNote' }, `这是从角色包「${D.base.name}」改来的。改好的会存成一个新的角色包，原包不动。记得改个名字，不然列表里会有两个「${D.base.name}」。`) : null,
       h('section', { class: 'card' },
         h('div', { class: 'row' }, h('label', { class: 'muted' }, '名字'), h('input', { id: 'name', value: T.name, 'aria-label': '名字', onchange: e => set('name', e.target.value) }),
           h('label', { class: 'muted' }, '文件夹名（英文）'), h('input', { value: T.id, 'aria-label': '文件夹名', onchange: e => set('id', e.target.value) })),
@@ -145,11 +160,11 @@
   // 画风：预设或自己写（主图和差分都用它）
   function artCard(D) {
     const a = D.art || {}, sel = h('select', { id: 'artPreset', 'aria-label': '画风', onchange: e => act('setArt', { preset: e.target.value }) },
-      Object.entries(S.art).map(([k, n]) => h('option', { value: k, selected: a.preset === k ? true : null }, n)), h('option', { value: 'custom', selected: a.preset === 'custom' ? true : null }, '自己写…'));
+      D.base ? h('option', { value: 'pack', selected: a.preset === 'pack' ? true : null }, '沿用原角色包的画风') : null, Object.entries(S.art).map(([k, n]) => h('option', { value: k, selected: a.preset === k ? true : null }, n)), h('option', { value: 'custom', selected: a.preset === 'custom' ? true : null }, '自己写…'));
     return h('section', { class: 'card' }, h('h2', {}, '画风'),
       h('div', { class: 'row' }, sel, h('span', { class: 'muted' }, '背景都会做成透明的')),
       a.preset === 'custom' ? h('textarea', { id: 'artCustom', rows: 3, 'aria-label': '自己写画风', placeholder: '用英文写效果更好，比如：thick oil painting, chibi, warm colors', value: a.custom || '', onchange: e => act('setArt', { custom: e.target.value }) })
-        : h('div', { class: 'help' }, S.artPrompt));
+        : h('div', { class: 'help' }, a.preset === 'pack' && D.base ? '画风已经写在「外观（英文）」里了，重画时照原包的样子画。' : S.artPrompt));
   }
 
   // ---------- 5 差分提示词 ----------
@@ -163,6 +178,8 @@
     return [
       h('p', { class: 'muted', style: 'margin:0' }, `这是 AI 写的 ${D.variants.length} 张差分的提示词，都照主图「${S.mainName}」画。名字就是表情名（她聊天时会用），提示词用英文写表情和动作；「用在」决定桌宠什么时候换成这张。改好了再画。`),
       h('div', { id: 'prompts', style: 'display:grid;gap:10px' }, cards),
+      D.variants.some(v => !String(v.prompt || '').trim()) ? h('div', { class: 'row' }, h('span', { class: 'muted grow' }, '有几张还没有提示词（重画时只按名字画）。'),
+        btn('secondary', '让 AI 补上空着的提示词', () => act('fillPrompts'), { id: 'fillPrompts', disabled: !!S.busy || !S.ready.chat })) : null,
       h('div', { class: 'row' }, btn('secondary', '加一张', () => act('addVariant'), { id: 'addVariant', disabled: !!S.busy || D.variants.length >= S.maxVariants }), btn('quiet', '回主图，重新写提示词', () => act('goto', 'main'), { disabled: !!S.busy })),
       S.ready.image ? null : h('div', { class: 'warn' }, '还没设置绘图模型：右键她 → 设置 →「模型」里选一个能画图的连接。'),
       h('div', { class: 'row' }, btn('primary', todo ? `确认，开始画（调用绘图模型 ${todo} 次）` : '都画好了，去看差分', () => todo ? act('drawSet', {}) : act('goto', 'sprites'), { id: 'drawSet', disabled: !!S.busy || !D.variants.length || (todo && !S.ready.image) })),
@@ -182,8 +199,22 @@
       h('div', { class: 'row' }, todo ? btn('secondary', `画还没画好的（${todo} 次）`, () => act('drawSet', {}), { disabled: !!S.busy || !S.ready.image }) : null,
         btn('quiet', `全部重画（${D.variants.length} 次）`, () => act('drawSet', { all: true }), { disabled: !!S.busy || !S.ready.image || !D.variants.length }), btn('quiet', '改提示词', () => act('goto', 'prompts'), { disabled: !!S.busy })),
       todo ? h('div', { class: 'warn' }, `还有 ${todo} 张没画好。现在存的话，没画的就先不放进角色包。`) : null,
+      licenseCard(),
       h('div', { class: 'row' }, btn('primary', '存成角色包', () => act('save'), { id: 'save', disabled: !!S.busy || !D.main })),
     ];
+  }
+
+  // 公开协议：存包时写进 character.json 和 LICENSE.md。改编别人的包时只列能选的
+  function licenseCard() {
+    const L = S.license, cur = L.options.find(o => o.id === L.chosen) || L.options[0];
+    const sel = h('select', { id: 'license', 'aria-label': '协议', onchange: e => act('setLicense', { id: e.target.value }) }, L.options.map(o => h('option', { value: o.id, selected: o.id === L.chosen ? true : null }, o.label)));
+    return h('section', { class: 'card' }, h('h2', {}, '公开协议'),
+      h('div', { class: 'help' }, '别人拿到这个角色包能怎么用。会写进角色包的 LICENSE.md，分享、投稿时一起带走。'),
+      h('div', { class: 'row' }, h('label', { class: 'muted', for: 'author' }, '作者'), h('input', { id: 'author', value: L.author, placeholder: '署名，比如你的网名', onchange: e => act('setLicense', { author: e.target.value }) }),
+        h('label', { class: 'muted', for: 'license' }, '协议'), sel),
+      L.note ? h('div', { class: 'warn' }, L.note) : null,
+      cur && cur.points.length ? h('ul', { class: 'help', style: 'margin:0;padding-left:1.2em' }, cur.points.map(p => h('li', {}, p))) : null,
+      cur && cur.id === 'custom' ? h('textarea', { id: 'licenseCustom', rows: 3, 'aria-label': '自己写授权说明', placeholder: '比如：可以自己用、可以截图分享，不要改了再发布', value: L.custom, onchange: e => act('setLicense', { custom: e.target.value }) }) : null);
   }
 
   // ---------- 7 完成 ----------
@@ -191,6 +222,7 @@
     const s = D.saved || {};
     return [h('section', { class: 'card' }, h('h2', { id: 'savedTitle' }, `「${D.text.name}」做好了`),
       h('p', { style: 'margin:0' }, `已经存成角色包「${s.id}」。想用她：右键桌宠 → 设置 →「角色与记忆」里换角色包；或者在「AI大家族」里新建一个桌宠，角色包选她。`),
+      h('div', { class: 'muted' }, `协议：${(S.license.options.find(o => o.id === S.license.chosen) || {}).label || ''}（写在角色包的 LICENSE.md 里）`),
       s.missing && s.missing.length ? h('div', { class: 'muted' }, `这几张没画，没放进角色包：${s.missing.join('、')}。用到的地方先用主图代替。`) : null,
       h('div', { class: 'row' }, btn('secondary', '打开角色包文件夹', () => call('openSaved')), S.workshop ? btn('secondary', '投稿到工坊', () => call('submit'), { id: 'submit' }) : null, btn('quiet', '再做一个新角色', resetAll)),
       S.workshop ? h('div', { class: 'muted' }, '投稿会打开工坊的投稿页（标题和介绍已经填好）和角色包文件夹。把角色包打成 zip 拖进投稿页提交，审核通过后别人就能下载。') : null)];

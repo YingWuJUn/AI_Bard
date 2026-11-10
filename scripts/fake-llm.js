@@ -29,6 +29,9 @@ process.stdin.on('end', () => {
     if (s.includes('一次只问一个问题')) {
       const asked = (s.match(/\n\d+\. 问：/g) || []).length;
       console.log(JSON.stringify(asked < 2 ? { done: false, question: asked ? '她平时说话是什么样的？' : '她叫什么名字？', options: asked ? ['慢吞吞', '很毒舌'] : ['阿梨', '小雨'] } : { done: true, question: '', options: [] }));
+    } else if (s.includes('【要写的差分】')) {
+      const names = s.split('【要写的差分】')[1].split('\n').map(x => x.trim()).filter(x => x && !x.startsWith('{') && !/JSON|Schema|schema/.test(x)).slice(0, 40);
+      console.log(JSON.stringify({ prompts: names.map((name, i) => ({ name, prompt: `filled pose ${i + 1}` })) }));
     } else if (s.includes('写差分的提示词')) {
       const n = +((s.match(/要 (\d+) 个差分/) || [])[1] || 8), uses = ['happy', 'think', 'sleep', 'drag', 'pat', 'poke', 'idle', ''];
       const names = ['开心', '思考', '犯困', '吃惊', '害羞', '生气', '得意', '发呆', '大笑', '委屈'];

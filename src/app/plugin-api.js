@@ -10,6 +10,12 @@ const { movePet, cancelMove } = require('./move');
 const { closePet, openChat, openSettings } = require('./windows');
 const { send } = ctx;
 const { safeId, safeJoin } = require('../core/safe');
+const packs = require('../core/packs');
+const { Characters } = require('../core/character');
+const { app } = require('electron');
+const packDirs = () => ({ builtinDir: path.join(ctx.ROOT, 'characters'), userDir: path.join(ctx.UD(), 'characters') });
+// 设置页传来的文件内容可能是 Buffer、Uint8Array 或 base64 字符串
+const toBuf = b => (Buffer.isBuffer(b) ? b : b instanceof Uint8Array ? Buffer.from(b) : typeof b === 'string' ? Buffer.from(b, 'base64') : (() => { throw new Error('没收到文件内容'); })());
 
 // 插件拿到的桌宠句柄：只暴露安全、稳定的东西
 function handleOf(pet) {
@@ -69,6 +75,51 @@ const petsApi = {
     ctx.refreshAllSettings(); return true;
   },
   setCharacter: (id, character) => { const pet = ctx.pets.get(id); if (pet && !pet.isMain) pet.settings.apply({ character }); ctx.refreshAllSettings(); },
+  // 角色包管理：列表、导入导出 zip、删除，以及读一个包的全部内容（角色工坊微调用）
+  packs: {
+    list: () => {
+      const used = new Map(), add = (id, who) => used.set(id, [...(used.get(id) || []), who]);
+      add(ctx.settings.get('character'), ctx.main() ? ctx.main().name() : '主角色');
+      for (const p of ctx.profiles.list()) add(p.character, p.name);
+      return packs.list(packDirs()).map(x => ({ ...x, usedBy: used.get(x.id) || [] }));
+    },
+    preview: buf => packs.preview(toBuf(buf), packDirs()),
+    import: (buf, mode) => { const r = packs.importZip(toBuf(buf), { ...packDirs(), mode }); ctx.refreshAllSettings(); return r; },
+    // 让用户挑一个 zip 文件（返回内容，没选返回 null）
+    pickZip: async () => {
+      const r = await dialog.showOpenDialog({ title: '选一个角色包（zip）', filters: [{ name: '角色包', extensions: ['zip'] }], properties: ['openFile'] });
+      if (r.canceled || !r.filePaths[0]) return null;
+      if (fs.statSync(r.filePaths[0]).size > 200 * 1024 * 1024) throw new Error('文件太大了（超过 200MB）');
+      return { name: path.basename(r.filePaths[0]), data: fs.readFileSync(r.filePaths[0]) };
+    },
+    // 导出成 zip：弹窗选保存位置，返回保存的路径（取消返回 null）
+    exportZip: async id => {
+      const x = packs.list(packDirs()).find(p => p.id === id); if (!x) throw new Error('没有这个角色包');
+      const r = await dialog.showSaveDialog({ title: `导出「${x.name}」`, defaultPath: path.join(app.getPath('downloads'), `${x.id}${x.version ? '-' + x.version : ''}.zip`), filters: [{ name: '角色包', extensions: ['zip'] }] });
+      if (r.canceled || !r.filePath) return null;
+      fs.writeFileSync(r.filePath, packs.exportZip(x.dir)); shell.showItemInFolder(r.filePath); return r.filePath;
+    },
+    remove: id => {
+      const x = petsApi.packs.list().find(p => p.id === id); if (!x) throw new Error('没有这个角色包');
+      if (x.builtin) throw new Error('内置角色包不能删除');
+      if (x.usedBy.length) throw new Error(`${x.usedBy.join('、')}正在用这个角色包，先给她们换一个`);
+      packs.remove(packDirs().userDir, id); ctx.refreshAllSettings(); return true;
+    },
+    openFolder: id => { const x = packs.list(packDirs()).find(p => p.id === id); if (x) shell.openPath(x.dir); return !!x; },
+    // 一个包的全部内容（立绘含「她的图片」里换过的），给角色工坊拿来改成新角色包
+    read: id => {
+      const { builtinDir, userDir } = packDirs(), c = new Characters(builtinDir, userDir, path.join(ctx.UD(), 'learned'));
+      const cur = c.load(id); if (cur.id !== id && path.basename(cur.dir) !== id) throw new Error('没有这个角色包');
+      const meta = (() => { try { return JSON.parse(fs.readFileSync(path.join(cur.dir, 'character.json'), 'utf8')); } catch { return {}; } })();
+      let lines = {}; try { const f = safeJoin(cur.dir, typeof meta.lines === 'string' ? meta.lines : 'lines.json'); if (f) lines = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {}
+      return {
+        id: cur.id, name: cur.name, description: cur.description || '', author: cur.author || '', version: cur.version || '', style: typeof meta.style === 'string' ? meta.style : '',
+        license: packs.licenseOf(cur.dir, meta), reference: Object.keys(cur.moods).find(k => cur.moods[k].file === cur.referencePath) || cur.states.idle,
+        identity: cur.identityText, personality: cur.personalityText, memoryRules: cur.memoryRulesText, lines, states: { ...cur.states },
+        moods: Object.fromEntries(Object.entries(cur.moods).map(([k, v]) => [k, v.file])),
+      };
+    },
+  },
   // 删除档案；deleteMemory 为 true 时连记忆一起删
   remove: (id, { deleteMemory = false } = {}) => {
     // 只删真实存在的档案；id 要拼进路径，不像样的（比如带 ..）直接拒绝，删之前再确认目标确实在档案记忆文件夹里面

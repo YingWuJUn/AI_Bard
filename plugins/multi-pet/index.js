@@ -107,4 +107,22 @@ module.exports = function activate(api) {
     save(); schedule(); return cfg;
   });
   api.handle('talkNow', () => converse());
+
+  // ---------- 角色包管理（决策 #94）：导入 zip 先看一眼（重名的话问替换还是另存），再真正导入 ----------
+  const staged = new Map();   // 看过还没导入的 zip：token → 内容（只留最近几个）
+  const stage = (name, data) => {
+    const preview = api.pets.packs.preview(data), token = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    staged.set(token, data); while (staged.size > 3) staged.delete(staged.keys().next().value);
+    return { token, file: String(name || ''), ...preview };
+  };
+  api.handle('packs.list', () => api.pets.packs.list().map(({ dir, ...x }) => x));
+  api.handle('packs.preview', ({ name, data } = {}) => stage(name, data));
+  api.handle('packs.pick', async () => { const f = await api.pets.packs.pickZip(); return f ? stage(f.name, f.data) : null; });
+  api.handle('packs.import', ({ token, mode } = {}) => {
+    const data = staged.get(token); if (!data) throw new Error('找不到刚才选的文件了，再拖一次');
+    const r = api.pets.packs.import(data, mode === 'replace' ? 'replace' : 'new'); staged.delete(token); return r;
+  });
+  api.handle('packs.export', ({ id } = {}) => api.pets.packs.exportZip(id));
+  api.handle('packs.remove', ({ id } = {}) => api.pets.packs.remove(id));
+  api.handle('packs.open', ({ id } = {}) => api.pets.packs.openFolder(id));
 };

@@ -28,12 +28,18 @@ const welcomeWin = app => app.windows().find(w => /welcome\.html/.test(w.url()))
     check('全新数据第一次打开会弹向导', !!w);
     if (w) {
       await w.waitForLoadState(); await sleep(500);
+      // 第 0 步：数据放哪（决策 #94）。测试用 XIAOKE_PET_DATA 指定了文件夹，只能看、不能改
+      await w.screenshot({ path: path.join(OUT, '0-data.png') });
+      check('第一步显示数据文件夹位置', (await w.evaluate(() => document.getElementById('dataDir').textContent)) === DATA);
+      check('指定了数据文件夹时不能改', /XIAOKE_PET_DATA/.test(await w.evaluate(() => document.body.innerText)) && !(await w.isVisible('#pickDir')));
+      check('换位置的接口也拒绝', await w.evaluate(() => window.pet.dataDir.pick().then(() => false, () => true)));
+      check('第一步没有「上一步」', !(await w.isVisible('#back')));
+      await w.click('#next'); await sleep(500);
       await w.screenshot({ path: path.join(OUT, '1-pick.png') });
       check('第一步列出角色包（带头像）', await w.evaluate(() => document.querySelectorAll('.card img').length >= 2));
       await w.click('.card[aria-pressed=false]'); await sleep(400);
       const st = await w.evaluate(() => window.pet.welcome.state());
       check('点角色就换上', st.current !== 'xiaoke');
-      check('第一步没有「上一步」', !(await w.isVisible('#back')));
       await w.click('.card[aria-pressed=false]'); await sleep(300);
       await w.click('#next'); await sleep(2500);
       await w.screenshot({ path: path.join(OUT, '2-connect.png') });

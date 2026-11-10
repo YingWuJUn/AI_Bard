@@ -31,7 +31,9 @@ class Characters {
     if (!isObj(meta)) throw new Error(`角色包 ${entry.id} 的 character.json 读不出来`);
     // id 要拼进「学会的东西」和记忆的路径：包里写的 id 不像样就用文件夹名
     meta.id = safeId(meta.id) ? meta.id : entry.id;
+    const idleVariants = isObj(meta.states) && Array.isArray(meta.states.idleVariants) ? meta.states.idleVariants.filter(x => typeof x === 'string') : null;
     meta.moods = strMap(meta.moods); meta.states = strMap(meta.states);
+    if (idleVariants) meta.states.idleVariants = idleVariants;   // 待机时偶尔换的几张（数组，上面那步会把它筛掉）
     const inPack = f => (typeof f === 'string' ? safeJoin(dir, f) : null);
     const read = f => { const p = inPack(f); try { return p ? fs.readFileSync(p, 'utf8') : ''; } catch { return ''; } };
     const learned = path.join(this.learnedRoot, meta.id);

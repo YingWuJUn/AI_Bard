@@ -1,4 +1,4 @@
-// 新手向导：选角色 → 接 AI（先自动找本机已有的） → 试聊一句。随时可以「先不设了」，以后从设置 →「连接」重新打开。
+// 新手向导：数据放哪 → 选角色 → 接 AI（先自动找本机已有的） → 试聊一句。随时可以「先不设了」，以后从设置 →「连接」重新打开。
 (async () => {
   const W = window.pet.welcome, S = window.pet.settings;
   const $ = id => document.getElementById(id);
@@ -8,22 +8,37 @@
     for (const c of kids.flat()) if (c != null && c !== false) el.append(c.nodeType ? c : String(c));
     return el;
   };
-  let step = 0, st = await W.state(), found = null, detecting = false, chatted = false;
+  let step = 0, st = await W.state(), found = null, detecting = false, chatted = false, loc = await window.pet.dataDir.state(), plan = null, locErr = '';
   const charName = () => (st.characters.find(c => c.id === st.current) || st.characters[0] || {}).name || '她';
   const LEADS = [
+    () => '先定一下她的数据放在哪：聊天记录、记忆、设置、角色包和程序缓存都在这一个文件夹里，会慢慢变大。C 盘紧张的话可以放到别的盘。以后在设置里也能改。',
     () => '先选一个角色。以后在设置 →「角色与记忆」里随时能换；想要自己的角色，接好 AI 后在那里点「做新角色」。',
     () => `${charName()}要接上一个 AI 才能聊天。我先看看你电脑上已经有什么，点一下就能用；这一步不花钱。`,
     () => `跟${charName()}打个招呼试试。这一句会调用你刚接的 AI。`,
   ];
 
   async function draw() {
-    $('title').textContent = step === 0 ? '你好，欢迎' : step === 1 ? '接上 AI' : '试聊一句';
+    $('title').textContent = step === 0 ? '你好，欢迎' : step === 1 ? '选一个角色' : step === 2 ? '接上 AI' : '试聊一句';
     $('lead').textContent = LEADS[step]();
     [...$('steps').children].forEach((li, i) => { li.className = i === step ? 'on' : i < step ? 'done' : ''; if (i === step) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current'); });
     $('back').hidden = step === 0;
-    $('next').textContent = step === 2 ? '完成' : '下一步';
-    $('next').disabled = step === 1 && !st.chatReady;
-    $('main').replaceChildren(...(await [pickChar, connect, tryChat][step]()));
+    $('next').textContent = step === 3 ? '完成' : step === 0 && plan ? '用这个位置，重新启动' : '下一步';
+    $('next').disabled = step === 2 && !st.chatReady;
+    $('main').replaceChildren(...(await [dataPlace, pickChar, connect, tryChat][step]()));
+  }
+
+  // 第 0 步：数据放哪。选了新位置就要重启（下次启动时搬过去），重启后向导接着出来
+  function dataPlace() {
+    const out = [h('div', { class: 'row' }, h('div', { class: 't' }, h('b', {}, '现在放在'), h('small', { id: 'dataDir', style: 'overflow-wrap:anywhere' }, loc.dir)))];
+    if (loc.env) { out.push(h('p', { class: 'help' }, '启动时用 XIAOKE_PET_DATA 指定了数据文件夹，这里不能改。')); return out; }
+    if (plan) out.push(h('div', { class: 'row', style: 'border-color:var(--accent)' }, h('div', { class: 't' }, h('b', {}, plan.mode === 'use' ? '改用这里已有的数据' : '搬到这里'), h('small', { id: 'dataPlan', style: 'overflow-wrap:anywhere' }, plan.dir), h('small', {}, plan.note))));
+    if (locErr) out.push(h('p', { class: 'help err' }, locErr));
+    out.push(h('div', { style: 'margin-top:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap' },
+      h('button', { class: 'secondary', type: 'button', id: 'pickDir', onclick: async () => { locErr = ''; try { plan = await window.pet.dataDir.pick() || plan; } catch (e) { locErr = String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); } draw(); } }, plan ? '换一个文件夹…' : '放到别的文件夹…'),
+      plan ? h('button', { class: 'quiet', type: 'button', onclick: () => { plan = null; locErr = ''; draw(); } }, '算了，就放现在这里') : null,
+      loc.custom ? h('button', { class: 'quiet', type: 'button', onclick: async () => { locErr = ''; try { plan = await window.pet.dataDir.pick('default'); } catch (e) { locErr = String(e.message || e); } draw(); } }, '改回默认位置') : null));
+    out.push(h('p', { class: 'help' }, plan ? '点「用这个位置，重新启动」后程序会重开一次，向导接着出来。' : '不用改的话直接点「下一步」。'));
+    return out;
   }
 
   function pickChar() {
@@ -66,10 +81,13 @@
     return [log, h('div', { class: 'say' }, input, btn), msg, h('p', { class: 'help' }, '桌面上的她：单击会说句话，双击聊天，右键是菜单，拖动换位置。')];
   }
 
-  $('next').onclick = async () => { if (step < 2) { step++; draw(); } else W.done(); };
+  $('next').onclick = async () => {
+    if (step === 0 && plan) { $('next').disabled = true; try { await window.pet.dataDir.apply(plan); $('main').replaceChildren(h('div', { class: 'empty' }, '正在重新启动…')); } catch (e) { locErr = String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); plan = null; draw(); } return; }
+    if (step < 3) { step++; draw(); } else W.done();
+  };
   $('back').onclick = () => { step = Math.max(0, step - 1); draw(); };
-  $('skip').onclick = () => { if (step === 2 || confirm('先不设了？以后在设置 →「连接」里能重新打开这个向导。')) W.done(); };
+  $('skip').onclick = () => { if (step === 3 || confirm('先不设了？以后在设置 →「连接」里能重新打开这个向导。')) W.done(); };
   // 去设置里手动加完连接再回来：刷新一下
-  window.addEventListener('focus', async () => { if (step !== 1) return; st = await W.state(); draw(); });
+  window.addEventListener('focus', async () => { if (step !== 2) return; st = await W.state(); draw(); });
   draw();
 })();
