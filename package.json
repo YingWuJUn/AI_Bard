@@ -1,6 +1,6 @@
 {
   "name": "xiaoke-pet",
-  "version": "0.14.6",
+  "version": "0.1.0-beta",
   "description": "吟游诗人小克 桌宠",
   "main": "src/main.js",
   "private": true,
@@ -39,5 +39,10 @@
   },
   "dependencies": {
     "koffi": "^2.16.3"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/YingWuJUn/Fantastic_Journey.git"
   }
 }

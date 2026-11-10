@@ -2,6 +2,8 @@
 
 一个可以换角色、接各种 AI 的桌面宠物。默认角色是吟游诗人小克（水彩 Q 版）。Windows 和 macOS 都能用，Electron 写的。
 
+> 当前版本：**beta 0.1**（`0.1.0-beta`）。还在测试阶段，可能有 bug，欢迎提 issue。更新记录见 [CHANGELOG.md](CHANGELOG.md)。
+
 ## 运行
 
 Windows 双击 `start.bat`，Mac 双击 `start.command`（第一次会自动 `npm install`；Mac 第一次如果提示无法打开，右键 → 打开），或者：
@@ -47,12 +49,12 @@ Mac 上的不同：她不占程序坞，从屏幕顶部菜单栏的图标操作�
 | 语言模型 | 认真聊天 | 聊天会提示你去添加连接 |
 | 待机模型 | 打招呼、自言自语 | 只说预设台词 |
 | 判断模型 | 要不要主动说话、表情对不对得上、台词审核 | 用语言模型代替 |
-| 绘图模型 | 生成新差分 | 不画新图 |
+| 绘图模型 | 生成新差分（Codex CLI、反重力、Gemini CLI + nanobanana 扩展、OpenAI API、Gemini API、能画图的自定义命令） | 不画新图 |
 
 「连接」是她能用的 AI 服务，全部要自己添加，默认为空。每种连接里都有「怎么用」的步骤，填写项旁边的 ⓘ 有说明。
 
 - **API**（key 放在环境变量里，设置里只填变量名，可以选只读用户变量或系统变量）：Claude API、DeepSeek API、OpenAI 兼容 API（OpenAI、OpenRouter、硅基流动、通义千问、Kimi、智谱、xAI 或自填地址）、Command Code API、OpenCode Zen API、Gemini API。
-- **命令行工具**（用账号登录，不要 key）：Codex CLI（ChatGPT 订阅，能聊天能画图）、Claude Code、Gemini CLI（Google 已停止个人账号登录，需要 `GEMINI_API_KEY`）。
+- **命令行工具**（用账号登录，不要 key）：Codex CLI（ChatGPT 订阅，能聊天能画图）、Claude Code、反重力 Antigravity（`agy`，Google 账号登录，能用 Gemini 4 Argon）、Gemini CLI（免费个人账号已停用，需要 `GEMINI_API_KEY`；还不支持 Gemini 4）。
 - **本机**：Ollama。
 - **JEV 判断模型**：TypeSafe 官方 API（`TYPESAFE_API_KEY`），或者通过 Command Code（API 或 commandcode 命令行）。
 - **其他**：自定义命令（填了「画图参数」也能当绘图模型用）。插件也能加新的连接类型。
@@ -73,6 +75,25 @@ Mac 上的不同：她不占程序坞，从屏幕顶部菜单栏的图标操作�
 - AI大家族（自带插件 `plugins/multi-pet`）：设置 → AI大家族，添加更多角色。每个角色有自己的记忆和模型，同一个角色包也是不同的人；角色之间会隔一阵聊几句（频率可调）。右键某个角色 → 设置，可以单独给她选模型
 - 生活方式（自带插件 `plugins/lifestyle`）：她会自己走动。沿着任务栏溜达、跳上当前窗口的顶上坐着（窗口挪了跟着走，关了就掉下来）、你在用她挡住的窗口时让开、你不在或夜里就歇着。活跃程度分好动 / 一般 / 安静 / 不动，右键「过来」「别乱跑」。另有「看应用」（默认关闭）：只看你加进白名单的程序，标题里有密码、银行、支付、登录等词就不看；先用判断模型看标题值不值得看，再截那个窗口给看图模型（默认待机模型，可单独选），日记里只留一句话，截图不存
 - 用量统计（自带插件 `plugins/usage-stats`）：设置 → 用量统计，按连接、模型、用途、角色看 token 用量（今天 / 近 7 天 / 近 30 天 / 全部），每项都有按公开 API 价算的预估花费（人民币 / 美元 / 欧元 / 日元），单价可以自己改
-- 设置、记忆、AI 生成的新表情和台词都存在 `%APPDATA%\xiaoke-pet\`，不进仓库
+- 设置、记忆、AI 生成的新表情和台词都存在 `%APPDATA%\xiaoke-pet\`（Mac 是 `~/Library/Application Support/xiaoke-pet/`），不进仓库
+
+## 隐私
+
+- API key 只从你自己的环境变量读，设置里只存变量名，不写进日志、不上传
+- 聊天、记忆、日记都存在你自己的电脑上；只有你接的 AI 服务会收到对话内容
+- 「看应用」默认关闭；打开后截图只发给你选的看图模型，看完就删，不存
+- 几台电脑同步是局域网直连加密，不经过任何服务器
+
+## 已知问题（beta 0.1）
+
+- 还没做走路动画帧，走动时是整张立绘平移
+- 多显示器下生活方式的走动偶尔会走到屏幕缝里
+- 工作室里真实的 harness（Claude Code / Codex / 反重力 / DeepSeek Harness）调用只在作者电脑上试过一部分
+- Mac 版透明窗口和菜单栏外观还没在真机上完整测过
+
+## 许可
+
+- 程序代码：[MIT](LICENSE)
+- 角色包：按每个角色包文件夹里的 `LICENSE.md`。默认的小克包是 [CC BY-NC-SA 4.0](characters/xiaoke/LICENSE.md)（署名、非商用、相同方式共享）；大肥鱼包是同人二创，见 [它的 LICENSE.md](characters/dafeiyu/LICENSE.md)
 
 设计决策记录在 [DECISIONS.md](DECISIONS.md)。

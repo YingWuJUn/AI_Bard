@@ -3,9 +3,12 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
+// 有些 CLI 装在不进 PATH 的固定位置（比如 Windows 上的反重力 agy），这里一并找
+const EXTRA_DIRS = { agy: () => process.platform === 'win32' && process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, 'agy', 'bin')] : [] };
+
 function which(cmd) {
   const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
-  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+  for (const dir of [...(process.env.PATH || '').split(path.delimiter), ...(EXTRA_DIRS[cmd] ? EXTRA_DIRS[cmd]() : [])]) {
     for (const ext of exts) {
       const p = path.join(dir, cmd + ext);
       try { if (fs.statSync(p).isFile()) return p; } catch {}

@@ -60,7 +60,8 @@ function registerSettingsIpc() {
     const first = a.modelsFor ? a.modelsFor(options) : (a.models || []), mdl = { adapter: id, model: first[0] || '' };
     const cur = settings.get('models'), has = r => cur[r].adapter && list.some(p => p.id === cur[r].adapter);
     if (a.kinds.includes('llm')) for (const r of ['chat', 'idle']) if (!has(r)) patch[`models.${r}`] = mdl;
-    if (a.kinds.includes('image') && !has('image')) patch['models.image'] = mdl;
+    const imgs = a.imageModelsFor ? a.imageModelsFor(options) : a.imageModels || [];
+    if (a.kinds.includes('image') && !has('image')) patch['models.image'] = { adapter: id, model: imgs[0] || '' };
     if (a.kinds.includes('judge') && !has('judge')) patch['models.judge'] = mdl;
     settings.apply(patch);
     return settingsPayload(pet);

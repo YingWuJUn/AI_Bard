@@ -64,7 +64,9 @@
     const input = h('input', { value: cfg.model || '', placeholder: '输入模型名，回车保存', 'aria-label': name + '的模型名（自己填）', hidden: true, onchange: e => setModel(e.target.value.trim()) });
     const sel = h('select', { 'aria-label': name + '的模型', disabled: !conn });
     const fill = live => {
-      const sug = conn ? conn.models : [], liveOnly = (live || []).filter(m => !sug.includes(m));
+      // 绘图模型：列这个连接的画图模型；服务商实时列表里只留名字像画图模型的
+      const isImg = role === 'image' && conn && conn.imageModels && conn.imageModels.length;
+      const sug = conn ? (isImg ? conn.imageModels : conn.models) : [], liveOnly = (live || []).filter(m => !sug.includes(m) && (!isImg || /image|dall-e|imagen/i.test(m)));
       const known = [...sug, ...liveOnly];
       sel.replaceChildren(
         !conn ? h('option', { value: '' }, '先选左边的连接') : null,
@@ -115,7 +117,7 @@
           ctl = h('div', { class: 'none' }, h('span', { class: 'muted' }, role === 'judge' ? '没有判断用的连接，现在用语言模型代替' : '还没有能做这件事的连接'),
             btn('secondary', '去添加', () => { page = 'conn'; drawNav(); draw(); }, 'plus'));
         } else {
-          const sel = h('select', { 'aria-label': name + '的连接', onchange: e => { const v = e.target.value; if (v === FOLLOW) return set({ [`models.${role}`]: null }); const o = conns.find(x => x.id === v); set({ [`models.${role}`]: o ? { adapter: o.id, model: o.models[0] || '' } : { adapter: '', model: '' } }); } },
+          const sel = h('select', { 'aria-label': name + '的连接', onchange: e => { const v = e.target.value; if (v === FOLLOW) return set({ [`models.${role}`]: null }); const o = conns.find(x => x.id === v); set({ [`models.${role}`]: o ? { adapter: o.id, model: (role === 'image' && o.imageModels && o.imageModels.length ? o.imageModels : o.models)[0] || '' } : { adapter: '', model: '' } }); } },
             extra ? h('option', { value: FOLLOW, selected: follows }, followLabel) : null,
             h('option', { value: '', selected: !follows && !conn }, role === 'judge' ? '未选择（用语言模型）' : '未选择'),
             conns.map(o => h('option', { value: o.id, selected: !follows && o.id === cfg.adapter }, `${o.name}${o.available ? '' : ' · 还不能用'}`)));

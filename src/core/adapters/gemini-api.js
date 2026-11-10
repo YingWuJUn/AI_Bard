@@ -18,10 +18,11 @@ module.exports = {
   description: 'Google AI Studio 的 Gemini 接口。聊天和画图都能用，有免费额度。',
   setup: ['打开 aistudio.google.com，点 Get API key 创建 key', '把 key 存成环境变量 GEMINI_API_KEY', '回到这里点"测试连接"'],
   kinds: ['llm', 'image'], vision: true,
-  models: ['gemini-3-pro', 'gemini-3-flash'],
+  imageModels: ['gemini-3.1-flash-image-preview', 'gemini-3-pro-image-preview'],   // Nano Banana 2 / Nano Banana Pro
+  models: ['gemini-4-argon', 'gemini-3.1-pro-preview', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'],   // 常用；能联网时会列出 key 能用的全部模型
   fields: [
     ...keyFields('GEMINI_API_KEY'),
-    { key: 'imageModel', label: '画图模型', default: 'gemini-3-pro-image', tip: '当绘图模型时用的模型名。不画图可以不管。' },
+    { key: 'imageModel', label: '画图模型', default: 'gemini-3.1-flash-image-preview', tip: '当绘图模型时用的模型名。不画图可以不管。' },
   ],
   available: o => !!getEnv(o.apiKeyEnv, o.keyScope),
 
@@ -42,10 +43,10 @@ module.exports = {
     return (await call(model || this.models[0], key, body, onUsage)).map(p => p.text || '').join('').trim();
   },
 
-  async generateImage({ prompt, refImages = [], outPath, options: o }) {
+  async generateImage({ prompt, refImages = [], outPath, model, options: o }) {
     const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`没有找到环境变量 ${o.apiKeyEnv}`);
     const parts = [...refImages.map(r => ({ inlineData: { mimeType: 'image/png', data: fs.readFileSync(r).toString('base64') } })), { text: prompt }];
-    const out = (await call(o.imageModel, key, { contents: [{ role: 'user', parts }], generationConfig: { responseModalities: ['IMAGE'] } })).find(p => p.inlineData);
+    const out = (await call(model && /image/i.test(model) ? model : o.imageModel, key, { contents: [{ role: 'user', parts }], generationConfig: { responseModalities: ['IMAGE'] } })).find(p => p.inlineData);
     if (!out) throw new Error('Gemini 没有返回图片');
     fs.writeFileSync(outPath, Buffer.from(out.inlineData.data, 'base64'));
     return outPath;

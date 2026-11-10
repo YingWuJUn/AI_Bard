@@ -3,7 +3,7 @@ const fs = require('fs');
 const { getEnv, keyFields } = require('../env');
 
 const PRESETS = {
-  openai:     { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY', models: ['gpt-5.5', 'gpt-5.5-mini'], imageModel: 'gpt-image-1', site: 'platform.openai.com' },
+  openai:     { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY', models: ['gpt-5.5', 'gpt-5.5-mini'], imageModel: 'gpt-image-2', imageModels: ['gpt-image-2', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-1-mini'], site: 'platform.openai.com' },   // 画图模型 2026-11-09 按 OpenAI 文档核对（gpt-image-1 已于 10-23 下线）
   openrouter: { label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', apiKeyEnv: 'OPENROUTER_API_KEY', models: [], site: 'openrouter.ai' },
   siliconflow:{ label: '硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', apiKeyEnv: 'SILICONFLOW_API_KEY', models: ['deepseek-ai/DeepSeek-V3'], site: 'cloud.siliconflow.cn' },
   dashscope:  { label: '通义千问（百炼）', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiKeyEnv: 'DASHSCOPE_API_KEY', models: ['qwen-plus', 'qwen-turbo', 'qwen-max'], site: 'bailian.console.aliyun.com' },
@@ -20,11 +20,12 @@ function make({ id, name, description, setup, preset, fixed }) {
     : [{ key: 'preset', label: '服务商', type: 'select', options: Object.entries(PRESETS).map(([v, p]) => [v, p.label]), default: 'openai', tip: '选一个服务商，地址和变量名会自动填好，下面两项可以留空。列表里没有的选"其他"，自己填地址。' },
        { key: 'baseUrl', label: '接口地址', placeholder: '选了服务商可以留空', tip: '服务商文档里写的 OpenAI 兼容地址，一般以 /v1 结尾。' },
        ...keyFields('').map(f => f.key === 'apiKeyEnv' ? { ...f, default: undefined, placeholder: '选了服务商可以留空' } : f),
-       { key: 'imageModel', label: '画图模型', placeholder: '不画图就留空', tip: '只有支持画图的服务商要填，比如 OpenAI 填 gpt-image-1。填了以后这个连接也能当绘图模型。' }];
+       { key: 'imageModel', label: '画图模型', placeholder: '不画图就留空', tip: '只有支持画图的服务商要填，比如 OpenAI 填 gpt-image-2。填了以后这个连接也能当绘图模型。' }];
   return {
     id, name, description, setup, group: 'API（key 放在环境变量里）',
     kinds: fixed ? ['llm'] : ['llm', 'image'], vision: id !== 'deepseek-api', models: fixed ? fixed.models : [], fields, PRESETS: fixed ? null : PRESETS,
     modelsFor: o => resolve(o).models || [],
+    imageModelsFor: o => { const r = resolve(o); return r.imageModels || (r.imageModel ? [r.imageModel] : []); },
     available: o => !!getEnv(resolve(o).apiKeyEnv, o.keyScope),
     // 从服务商的 GET /models 拉模型列表（拉不到就用内置列表）
     async listModels(options) {
@@ -51,21 +52,25 @@ function make({ id, name, description, setup, preset, fixed }) {
       return data.choices[0].message.content.trim();
     },
 
-    async generateImage({ prompt, refImages = [], outPath, options }) {
+    async generateImage({ prompt, refImages = [], outPath, model, options }) {
       const o = resolve(options), key = getEnv(o.apiKeyEnv, o.keyScope);
       if (!key) throw new Error(`没有找到环境变量 ${o.apiKeyEnv}`);
-      if (!o.imageModel) throw new Error('这个连接没有填画图模型');
+      // 「模型」页给绘图模型选的模型优先；以前存的是聊天模型名（比如 gpt-5.5）时不算，用连接里的「画图模型」
+      const im = model && /image|dall-e/i.test(model) ? model : o.imageModel;
+      if (!im) throw new Error('这个连接没有填画图模型');
       const base = o.baseUrl.replace(/\/$/, '');
-      let res;
-      if (refImages.length) {
-        const fd = new FormData();
-        fd.append('model', o.imageModel); fd.append('prompt', prompt); fd.append('size', '1024x1536'); fd.append('background', 'transparent');
-        for (const r of refImages) fd.append('image[]', new Blob([fs.readFileSync(r)], { type: 'image/png' }), 'ref.png');
-        res = await fetch(`${base}/images/edits`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: fd });
-      } else {
-        res = await fetch(`${base}/images/generations`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify({ model: o.imageModel, prompt, size: '1024x1536', background: 'transparent' }) });
-      }
-      const data = await res.json();
+      const send = transparent => {
+        if (refImages.length) {
+          const fd = new FormData();
+          fd.append('model', im); fd.append('prompt', prompt); fd.append('size', '1024x1536'); if (transparent) fd.append('background', 'transparent');
+          for (const r of refImages) fd.append('image[]', new Blob([fs.readFileSync(r)], { type: 'image/png' }), 'ref.png');
+          return fetch(`${base}/images/edits`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: fd });
+        }
+        return fetch(`${base}/images/generations`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify({ model: im, prompt, size: '1024x1536', ...(transparent ? { background: 'transparent' } : {}) }) });
+      };
+      let res = await send(true), data = await res.json();
+      // 有的画图模型不支持透明背景：去掉这项再画一次（白底之后会自动抠掉）
+      if (!res.ok && /background|transparen/i.test(data.error?.message || '')) { res = await send(false); data = await res.json(); }
       if (!res.ok) throw new Error(`画图失败 ${res.status}: ${data.error?.message || ''}`);
       const item = data.data[0];
       fs.writeFileSync(outPath, item.b64_json ? Buffer.from(item.b64_json, 'base64') : Buffer.from(await (await fetch(item.url)).arrayBuffer()));
