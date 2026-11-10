@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
+const { launchSpec, killTree } = require('../../src/core/proc');
 
 // 权限三档 → 各家的参数。priceModel：没填模型时按它的默认模型、用公开 API 价折算花费（订阅制也算个等值）
 const HARNESSES = {
@@ -30,7 +31,9 @@ const HARNESSES = {
     name: 'DeepSeek Harness', command: 'dsh', site: 'github.com/deepseek-ai/deepseek-harness',
     args: { plan: '--profile headless {prompt}', edit: '--profile headless {prompt}', auto: '--profile headless {prompt}' },
     models: [], efforts: [],   // 模型和努力度都按 dsh 自己的设置
-    memory: 'AGENTS.md', verified: false, priceModel: 'deepseek-flash',   // 没有命令行开关选权限，按它自己的设置（默认 workspace-write）
+    // 没有命令行开关选权限：三档跑起来一样，实际权限按 dsh 自己的设置（默认 workspace-write，能改文件）。
+    // 所以这里做不到「只出方案」；noReadOnly 让工作室在只读档位用到它时明说
+    memory: 'AGENTS.md', verified: false, priceModel: 'deepseek-flash', noReadOnly: true,
   },
 };
 
@@ -66,6 +69,7 @@ function parseOutput(id, out) {
       r.usage = { input: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), output: u.output_tokens || 0 };
       if (typeof j.total_cost_usd === 'number') r.costUsd = j.total_cost_usd;
       r.denials = (j.permission_denials || []).map(d => d.tool_name + (d.tool_input && d.tool_input.command ? `：${d.tool_input.command}` : ''));
+      r.denialsRaw = (j.permission_denials || []).map(d => ({ tool: String(d.tool_name || ''), command: d.tool_input && typeof d.tool_input.command === 'string' ? d.tool_input.command : '' }));
       if (j.is_error) r.error = r.text || j.subtype || '出错了';
     } catch {}
   } else if (id === 'codex') {
@@ -85,28 +89,52 @@ function parseOutput(id, out) {
   return r;
 }
 
+const MAX_MS = 2 * 3600e3;            // 一次调用最长两小时，再长多半是卡住了
+const MAX_OUT = 64 * 1024 * 1024;     // 输出上限
+
+// Claude Code 被拦下的操作 → --allowedTools 的写法（同意哪几个就只放行哪几个）
+function allowedTools(denials) {
+  const out = new Set();
+  for (const d of denials || []) {
+    if (!d || !d.tool || !/^[\w.:-]+$/.test(d.tool)) continue;
+    // 命令里有括号的写不进 Bash(...) 的规则里，这种就不单独放行（会再被拦下、再问一次）
+    if (d.tool === 'Bash') { if (d.command && !/[()\n\r]/.test(d.command)) out.add(`Bash(${d.command})`); }
+    else out.add(d.tool);
+  }
+  return [...out];
+}
+
 // 在 cwd 里跑一次。返回 { ok, text, usage, costUsd, denials, error, ms }；可以用 signal 中途停
-function run(id, { prompt, model, effort, permission = 'edit', cwd, overrides = {}, signal, onLine }) {
+// allow：用户刚同意的那几个被拦下的操作（[{ tool, command }]）。只有 Claude Code 能做到只放行这几个
+function run(id, { prompt, model, effort, permission = 'edit', cwd, overrides = {}, signal, onLine, allow, maxMs = MAX_MS }) {
   const h = HARNESSES[id]; if (!h) return Promise.reject(new Error('不认识的 harness：' + id));
   const o = overrides[id] || {};
   const cmd = o.command || h.command, file = which(cmd);
   if (!file) return Promise.reject(new Error(`没找到 ${h.name}（命令 ${cmd}）。先装好、登录好，或者在工作室设置里填完整路径`));
   const args = buildArgs((o.args && o.args[permission]) || h.args[permission], prompt, model || o.model || '', effort || '');
+  if (id === 'claude' && allow && allow.length) { const tools = allowedTools(allow); if (tools.length) args.push('--allowedTools', ...tools); }
   return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) return reject(new Error('已停止'));
     const t0 = Date.now();
-    let bin = file, argv = args, shell = false;
-    if (/\.(cmd|bat)$/i.test(file)) { shell = true; argv = args.map(a => `"${String(a).replace(/"/g, '""')}"`); bin = `"${file}"`; }
-    const child = spawn(bin, argv, { cwd, shell, windowsHide: true, env: { ...process.env, ...(o.env || {}) } });
-    let out = '', err = '';
-    const kill = () => { try { if (process.platform === 'win32') spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }); else child.kill('SIGTERM'); } catch {} };
-    if (signal) { if (signal.aborted) kill(); signal.addEventListener('abort', kill, { once: true }); }
-    child.stdout.on('data', d => { out += d; if (onLine) for (const l of String(d).split('\n')) if (l.trim()) onLine(l); });
-    child.stderr.on('data', d => { err += d; });
-    child.on('error', e => reject(e));
+    // .cmd / .bat 不再用 shell: true（cmd.exe 会把提示词里的 %变量% 换成真实的值）：统一走 proc.launchSpec
+    const spec = launchSpec(file, args);
+    const child = spawn(spec.file, spec.args, { cwd, windowsHide: true, detached: process.platform !== 'win32', env: { ...process.env, ...(o.env || {}), ...(spec.env || {}) }, ...spec.options });
+    let out = '', err = '', stopped = null;
+    const kill = why => { if (!stopped) stopped = why; killTree(child); };
+    const onAbort = () => kill('已停止');
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => kill(`${h.name} 跑了超过 ${Math.round(maxMs / 60000)} 分钟还没结束，已经停掉`), maxMs);
+    const grow = () => { if (out.length + err.length > MAX_OUT) kill(`${h.name} 的输出太多，已经停掉`); };
+    child.stdout.on('data', d => { out += d; grow(); if (onLine) for (const l of String(d).split('\n')) if (l.trim()) onLine(l); });
+    child.stderr.on('data', d => { err += d; grow(); });
+    const end = () => { clearTimeout(timer); if (signal) signal.removeEventListener('abort', onAbort); };
+    child.on('error', e => { end(); reject(e); });
+    child.stdin.on('error', () => {});
     child.stdin.end();
     child.on('close', code => {
+      end();
       const r = parseOutput(id, out); r.ms = Date.now() - t0;
-      if (signal && signal.aborted) return reject(new Error('已停止'));
+      if (stopped || (signal && signal.aborted)) return reject(new Error(stopped || '已停止'));
       if (code !== 0 && !r.text) return reject(new Error(`${h.name} 退出码 ${code}：${(err || out).slice(-400)}`));
       // 有输出但退出码不是 0：也算失败（输出留着给人看，用量照样记）
       if (code !== 0 && !r.error) r.error = `${h.name} 退出码 ${code}：${(err.trim() || r.text).slice(-400)}`;
@@ -115,6 +143,6 @@ function run(id, { prompt, model, effort, permission = 'edit', cwd, overrides = 
   });
 }
 
-const detect = overrides => Object.fromEntries(Object.entries(HARNESSES).map(([id, h]) => [id, { name: h.name, found: !!which((overrides[id] || {}).command || h.command), verified: h.verified, memory: h.memory, models: h.models || [], efforts: h.efforts || [] }]));
+const detect = overrides => Object.fromEntries(Object.entries(HARNESSES).map(([id, h]) => [id, { name: h.name, found: !!which((overrides[id] || {}).command || h.command), verified: h.verified, noReadOnly: !!h.noReadOnly, memory: h.memory, models: h.models || [], efforts: h.efforts || [] }]));
 
-module.exports = { HARNESSES, run, detect, which, parseOutput, buildArgs, home: os.homedir };
+module.exports = { HARNESSES, run, detect, which, parseOutput, buildArgs, allowedTools, home: os.homedir };

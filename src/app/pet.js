@@ -40,6 +40,7 @@ function createPetInstance(id) {
   });
   brain.on('generate-failed', ({ name }) => pet.say(`「${name}」没画成，下次再试`, undefined, 4000));
   brain.on('reply', d => ctx.plugins.emit('reply', { ...d, pet: id }));
+  brain.on('forgot', d => ctx.plugins.emit('forget', { ...d, pet: id }));
   st.on('change', (s, changes) => {
     const paths = changes.map(c => c.path);
     if (!pet.win || pet.win.isDestroyed()) return;

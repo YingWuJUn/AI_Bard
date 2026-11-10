@@ -22,7 +22,9 @@ const DEFAULTS = {
   proactive: { enabled: true, minMinutes: 8, maxMinutes: 15, useModel: true },
   // 记忆：日记攒到 reviewAt token 审视自身；重点记忆上限 coreCap；压缩记忆约 compressedSize；归档 archiveDays 天后删除（0 不删）
   memory: { reviewAt: 100000, autoReview: true, coreCap: 20000, compressedSize: 10000, archiveDays: 0 },
-  plugins: { disabled: [], approved: [] },  // approved：用户确认过信任的外部插件
+  // approved：用户确认过信任的外部插件。allowExternal：总开关，默认关。外部插件和程序本身权限一样大（能读写文件、联网、
+  // 运行命令、读到环境变量里的 key），程序没有沙箱能关住它，所以要用户自己明确打开（只属于这台电脑，不同步）
+  plugins: { disabled: [], approved: [], allowExternal: false },
   // 用户自己添加的连接：[{ id, type, name, options }]，默认为空
   providers: [],
 };
@@ -30,29 +32,81 @@ const DEFAULTS = {
 // 会多花钱的设置，聊天里修改前要先确认
 const COSTLY = ['models.chat', 'models.idle', 'models.judge', 'models.image', 'autoGen.images', 'autoGen.imagesPerDay', 'memory.reviewAt', 'memory.autoReview', 'memory.coreCap', 'memory.compressedSize'];
 
+const { badKey, writeAtomic, readJSON } = require('./safe');
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const kind = v => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
+
 function deepMerge(base, over) {
   if (Array.isArray(base) || typeof base !== 'object' || base === null) return over === undefined ? base : over;
   const out = { ...base };
-  for (const k of Object.keys(over || {})) out[k] = (k in base) ? deepMerge(base[k], over[k]) : over[k];
+  for (const k of Object.keys(isObj(over) ? over : {})) { if (badKey(k)) continue; out[k] = own(base, k) ? deepMerge(base[k], over[k]) : over[k]; }
   return out;
 }
-function getPath(obj, p) { return p.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj); }
-function setPath(obj, p, v) { const ks = p.split('.'); let o = obj; ks.slice(0, -1).forEach(k => { o[k] = o[k] || {}; o = o[k]; }); o[ks.at(-1)] = v; }
+// 只沿着对象自己的键往下走：路径里有 __proto__ 这类键、或者中途不是普通对象，一律当不存在
+function getPath(obj, p) { return p.split('.').reduce((o, k) => (o == null || badKey(k) || (typeof o === 'object' && !own(o, k)) ? undefined : o[k]), obj); }
+function setPath(obj, p, v) {
+  const ks = p.split('.'); let o = obj;
+  for (const k of ks.slice(0, -1)) { if (!own(o, k) || !isObj(o[k])) o[k] = {}; o = o[k]; }
+  o[ks.at(-1)] = v;
+}
+function delPath(obj, p) { const ks = p.split('.'); if (ks.length < 2) return; const o = getPath(obj, ks.slice(0, -1).join('.')); if (isObj(o) && own(o, ks.at(-1))) delete o[ks.at(-1)]; }
+// 去掉值里面藏着的 __proto__ 之类的键（JSON 里可以带这种键）
+function clean(v) {
+  if (Array.isArray(v)) return v.map(clean);
+  if (!isObj(v)) return v;
+  const out = {}; for (const k of Object.keys(v)) if (!badKey(k)) out[k] = clean(v[k]);
+  return out;
+}
+// 值的形状要和默认设置对得上：开关是布尔、数字是有限的数、对象还是对象。默认值里没有的更深的键（比如某个模型的单价）只要求是普通数据
+function shapeOk(def, v) {
+  if (def === undefined) return v === null || ['boolean', 'number', 'string', 'array', 'object'].includes(kind(v));
+  if (def === null) return v === null || (typeof v === 'number' && Number.isFinite(v));   // x、y：没放过位置时是 null
+  if (kind(def) !== kind(v)) return false;
+  if (typeof v === 'number') return Number.isFinite(v);
+  if (isObj(def)) return Object.keys(def).every(k => !own(v, k) || shapeOk(def[k], v[k]));
+  return true;
+}
+const providerOk = p => isObj(p) && typeof p.id === 'string' && !!p.id && typeof p.type === 'string' && (p.name == null || typeof p.name === 'string') && (p.options == null || isObj(p.options));
+// 一项设置能不能写：顶层必须是认识的设置项，路径上不能有危险的键，不能把值写到数组或字符串"里面"，形状要对
+function patchOk(data, p, v) {
+  if (typeof p !== 'string' || !p) return false;
+  const ks = p.split('.');
+  if (ks.some(k => !k || badKey(k)) || !own(DEFAULTS, ks[0])) return false;
+  let o = data, d = DEFAULTS;
+  for (const k of ks.slice(0, -1)) {
+    d = isObj(d) && own(d, k) ? d[k] : undefined;
+    if (own(o, k) && o[k] != null) { if (!isObj(o[k])) return false; o = o[k]; } else o = {};
+  }
+  d = isObj(d) && own(d, ks.at(-1)) ? d[ks.at(-1)] : undefined;
+  if (p === 'providers') return Array.isArray(v) && v.every(providerOk);
+  if (ks[0] === 'models' && ks.length === 2) return isObj(v) && typeof v.adapter === 'string' && typeof (v.model ?? '') === 'string';
+  if (ks[0] === 'models' && ks.length === 1) return isObj(v) && Object.values(v).every(m => isObj(m) && typeof m.adapter === 'string' && typeof (m.model ?? '') === 'string');
+  return shapeOk(d, v);
+}
 
 class Settings extends EventEmitter {
   constructor(dir) { super(); this.file = path.join(dir, 'settings.json'); this.data = deepMerge(DEFAULTS, {}); this.history = []; }
   load() {
-    try { const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')); delete raw.adapterOptions; this.data = deepMerge(DEFAULTS, raw); } catch {}
+    const raw = readJSON(this.file, null, { what: '设置' });
+    if (isObj(raw)) {
+      delete raw.adapterOptions;
+      // 存下来的值形状不对的（手改坏了、旧版留下的）用默认值，别让后面读设置的地方出错
+      for (const k of Object.keys(raw)) if (!own(DEFAULTS, k) || badKey(k) || !patchOk(this.data, k, raw[k])) delete raw[k];
+      this.data = deepMerge(DEFAULTS, clean(raw));
+    }
     return this;
   }
-  save() { try { fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2)); } catch (e) { console.error(e); } }
+  save() { try { writeAtomic(this.file, JSON.stringify(this.data, null, 2)); } catch (e) { console.error('[设置] 没存上：', e.message); this.emit('save-failed', e); } }
   get(p) { return p ? getPath(this.data, p) : this.data; }
-  // patch: { 'models.chat.model': 'xxx', ... }，返回变更列表，可撤销
+  // patch: { 'models.chat.model': 'xxx', ... }，返回变更列表，可撤销。不认识的项、形状不对的值直接忽略
   apply(patch, { record = true } = {}) {
     const changes = [];
-    for (const [p, v] of Object.entries(patch)) {
-      if (!(p.split('.')[0] in DEFAULTS)) continue; // 未知设置项忽略
-      const old = getPath(this.data, p);
+    for (const [p, raw] of Object.entries(isObj(patch) ? patch : {})) {
+      const v = clean(raw), old = getPath(this.data, p);
+      // undefined = 这一项原来没有（撤销新加的项时会这样）：删掉它
+      if (v === undefined) { if (old === undefined || !patchOk(this.data, p, null) && !patchOk(this.data, p, old)) continue; delPath(this.data, p); changes.push({ path: p, from: old, to: undefined }); continue; }
+      if (!patchOk(this.data, p, v)) continue;
       if (JSON.stringify(old) === JSON.stringify(v)) continue;
       setPath(this.data, p, v); changes.push({ path: p, from: old, to: v });
     }
@@ -86,4 +140,4 @@ function validate(patch, providers = []) {
   return { patch: out, rejected };
 }
 
-module.exports = { Settings, DEFAULTS, validate };
+module.exports = { Settings, DEFAULTS, validate, patchOk, getPath, setPath, clean };

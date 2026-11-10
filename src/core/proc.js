@@ -28,32 +28,65 @@ function resolveNodeShim(cmdPath) {
   return null;
 }
 
-function run(cmd, args, { input, cwd, timeout = 180000, env } = {}) {
+// ---- Windows 批处理（.cmd / .bat）----
+// 批处理只能经 cmd.exe 启动，而 cmd.exe 会把参数里的 %变量% 换成真实的值、把 & | > 当成命令符号。
+// 提示词是别人写的（用户、项目文件、模型），不能让它被这样解释：自己拼命令行，把每个特殊字符都用 ^ 转义
+// （和 cross-spawn 的做法一样）。批处理把参数转给真正的程序时 cmd 会再解析一次，所以转义两层。
+const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
+function escapeCmdArg(arg) {
+  // cmd 的命令行里换行就是命令结束，转义不了：换成空格（提示词变成一行，意思不变）
+  let a = String(arg).replace(/\r?\n|\r/g, ' ');
+  a = a.replace(/(?=(\\+?)?)\1"/g, '$1$1\\"').replace(/(?=(\\+?)?)\1$/, '$1$1');   // 给最终程序看的引号规则
+  a = `"${a}"`;
+  return a.replace(CMD_META, '^$1').replace(CMD_META, '^$1');
+}
+// 怎么启动 file：返回 { file, args, options }。普通程序原样；npm 的 .cmd 外壳直接用 Node 跑里面的 JS；别的批处理走上面的转义
+function launchSpec(file, args) {
+  const shim = resolveNodeShim(file);
+  if (shim) {
+    // 优先用系统装的 Node（有些 CLI 要求较新的 Node），没有再用 Electron 自带的
+    const sysNode = which('node');
+    return sysNode ? { file: sysNode, args: [shim, ...args], options: {} } : { file: process.execPath, args: [shim, ...args], options: {}, env: { ELECTRON_RUN_AS_NODE: '1' } };
+  }
+  if (/\.(cmd|bat)$/i.test(file)) {
+    const line = [String(file).replace(CMD_META, '^$1'), ...args.map(escapeCmdArg)].join(' ');
+    return { file: process.env.comspec || 'cmd.exe', args: ['/d', '/s', '/c', `"${line}"`], options: { windowsVerbatimArguments: true } };
+  }
+  return { file, args, options: {} };
+}
+
+// 结束一个子进程连同它启动的进程：Windows 用 taskkill /T；Mac / Linux 子进程自己一个进程组，整组一起杀
+function killTree(child) {
+  if (!child || !child.pid) return;
+  try {
+    if (process.platform === 'win32') spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {});
+    else { try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); } }
+  } catch {}
+}
+
+const MAX_OUT = 32 * 1024 * 1024;   // 输出最多留这么多，再多说明它在刷屏，直接停掉
+
+// 跑一个命令，等它结束。timeout：最长跑多久；signal：中途喊停；maxOut：输出上限
+function run(cmd, args, { input, cwd, timeout = 180000, env, signal, maxOut = MAX_OUT } = {}) {
   return new Promise((resolve, reject) => {
-    let file = which(cmd) || cmd, argv = args;
-    const shim = resolveNodeShim(file);
-    const opts = { cwd, env: { ...process.env, ...env }, windowsHide: true };
-    if (shim) {
-      // 优先用系统装的 Node（有些 CLI 要求较新的 Node），没有再用 Electron 自带的
-      const sysNode = which('node');
-      argv = [shim, ...args];
-      if (sysNode) file = sysNode; else { file = process.execPath; opts.env.ELECTRON_RUN_AS_NODE = '1'; }
-    }
-    else if (/\.(cmd|bat)$/i.test(file)) { opts.shell = true; argv = args.map(a => /[\s"&|<>^]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a); file = `"${file}"`; }
-    const child = spawn(file, argv, opts);
-    let out = '', err = '';
-    // 超时：Windows 上 kill 只杀外壳，用 taskkill /T 把整棵进程树一起结束
-    const timer = setTimeout(() => {
-      if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {});
-      else child.kill('SIGKILL');
-      reject(new Error(`${cmd} 超时`));
-    }, timeout);
-    child.stdout.on('data', d => (out += d));
-    child.stderr.on('data', d => (err += d));
-    child.on('error', e => { clearTimeout(timer); reject(e); });
-    child.on('close', code => { clearTimeout(timer); code === 0 ? resolve({ out, err }) : reject(new Error(`${cmd} 退出码 ${code}: ${(err || out).slice(-400)}`)); });
+    if (signal && signal.aborted) return reject(new Error('已停止'));
+    const spec = launchSpec(which(cmd) || cmd, args);
+    const opts = { cwd, env: { ...process.env, ...env, ...(spec.env || {}) }, windowsHide: true, detached: process.platform !== 'win32', ...spec.options };
+    const child = spawn(spec.file, spec.args, opts);
+    let out = '', err = '', done = false;
+    const finish = (fn, v) => { if (done) return; done = true; clearTimeout(timer); if (signal) signal.removeEventListener('abort', onAbort); fn(v); };
+    const stop = why => { killTree(child); finish(reject, new Error(why)); };
+    const timer = setTimeout(() => stop(`${cmd} 超时`), timeout);
+    const onAbort = () => stop('已停止');
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    const grow = (which, d) => { if (which === 'out') out += d; else err += d; if (out.length + err.length > maxOut) stop(`${cmd} 的输出太多（超过 ${Math.round(maxOut / 1048576)}MB），已经停掉`); };
+    child.stdout.on('data', d => grow('out', d));
+    child.stderr.on('data', d => grow('err', d));
+    child.on('error', e => finish(reject, e));
+    child.on('close', code => (code === 0 ? finish(resolve, { out, err }) : finish(reject, new Error(`${cmd} 退出码 ${code}: ${(err || out).slice(-400)}`))));
+    child.stdin.on('error', () => {});
     if (input != null) child.stdin.end(input, 'utf8'); else child.stdin.end();
   });
 }
 
-module.exports = { which, run };
+module.exports = { which, run, launchSpec, killTree, escapeCmdArg };

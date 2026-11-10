@@ -1,6 +1,14 @@
 const { contextBridge, ipcRenderer } = require('electron');
 const inv = (ch, ...a) => ipcRenderer.invoke(ch, ...a);
-contextBridge.exposeInMainWorld('pet', {
+// 窗口是哪一种（主进程开窗口时写在启动参数里）。插件开的窗口只拿到「调用自己插件」和「收消息」两样，
+// 设置、连接、记忆这些接口不给。真正的把关在主进程（src/app/ctx.js 的 senderInfo），这里只是少给一层
+const kind = (process.argv.find(a => a.startsWith('--xk-window=')) || '').slice('--xk-window='.length) || 'core';
+const shared = {
+  plugin: { call: (plugin, method, args) => inv('plugin:call', { plugin, method, args }) },
+  on: (ch, fn) => ipcRenderer.on(ch, (_e, d) => fn(d)),
+};
+if (kind !== 'core') contextBridge.exposeInMainWorld('pet', shared);
+else contextBridge.exposeInMainWorld('pet', {
   init: () => inv('init'),
   setIgnore: v => ipcRenderer.send('set-ignore', v),
   drag: (dx, dy) => ipcRenderer.send('drag', { dx, dy }),
@@ -30,6 +38,5 @@ contextBridge.exposeInMainWorld('pet', {
     exportScan: () => inv('export:scan'), exportRun: (selected, version) => inv('export:run', { selected, version }), workshopSubmit: info => inv('workshop:submit', info),
   },
   welcome: { state: () => inv('welcome:state'), detect: () => inv('welcome:detect'), pick: id => inv('welcome:pick', id), done: () => inv('welcome:done'), open: () => ipcRenderer.send('welcome:open') },
-  plugin: { call: (plugin, method, args) => inv('plugin:call', { plugin, method, args }) },
-  on: (ch, fn) => ipcRenderer.on(ch, (_e, d) => fn(d)),
+  ...shared,
 });

@@ -9,6 +9,7 @@ const desktop = require('../core/desktop');
 const { movePet, cancelMove } = require('./move');
 const { closePet, openChat, openSettings } = require('./windows');
 const { send } = ctx;
+const { safeId, safeJoin } = require('../core/safe');
 
 // 插件拿到的桌宠句柄：只暴露安全、稳定的东西
 function handleOf(pet) {
@@ -70,10 +71,12 @@ const petsApi = {
   setCharacter: (id, character) => { const pet = ctx.pets.get(id); if (pet && !pet.isMain) pet.settings.apply({ character }); ctx.refreshAllSettings(); },
   // 删除档案；deleteMemory 为 true 时连记忆一起删
   remove: (id, { deleteMemory = false } = {}) => {
-    if (id === 'main') return false;
+    // 只删真实存在的档案；id 要拼进路径，不像样的（比如带 ..）直接拒绝，删之前再确认目标确实在档案记忆文件夹里面
+    if (id === 'main' || !safeId(id) || !ctx.profiles.get(id)) return false;
     const pet = ctx.pets.get(id); if (pet) closePet(pet);
     ctx.profiles.remove(id);
-    if (deleteMemory) fs.rmSync(path.join(ctx.UD(), 'memory', 'profiles', id), { recursive: true, force: true });
+    const dir = deleteMemory ? safeJoin(path.join(ctx.UD(), 'memory', 'profiles'), id) : null;
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
     ctx.refreshAllSettings(); return true;
   },
 };
@@ -94,7 +97,7 @@ function winHandle(key) {
 let fxInst = null;
 const fxShared = () => { if (!fxInst) { fxInst = require('../core/fx')(ctx.UD()); fxInst.refresh(); } return fxInst; };
 const prices = () => require('../core/prices');
-const inside = (dir, f) => path.resolve(dir, String(f)).startsWith(path.resolve(dir) + path.sep);
+const inside = (dir, f) => !!safeJoin(dir, String(f));
 const toDip = rect => { if (process.platform === 'win32') try { return screen.screenToDipRect(null, rect); } catch {} return rect; };
 
 function makePluginApi(p, mgr) {
@@ -160,9 +163,12 @@ function makePluginApi(p, mgr) {
         const wa = screen.getPrimaryDisplay().workArea;
         width = Math.min(width, wa.width); height = Math.min(height, wa.height); minWidth = Math.min(minWidth, width); minHeight = Math.min(minHeight, height);
         w = new BrowserWindow({ width, height, minWidth, minHeight, x: wa.x + Math.round((wa.width - width) / 2), y: wa.y + Math.round((wa.height - height) / 3), title: title || p.name, backgroundColor: '#fbf6ef', autoHideMenuBar: true, icon: ctx.icon(),
-          webPreferences: ctx.preload() });
+          webPreferences: ctx.preload('plugin') });
         pluginWins.set(key, w);
-        w.loadFile(path.resolve(p.dir, String(page)));
+        // 登记成插件窗口：它只能调自己这个插件的接口，碰不到设置、连接、记忆和别的插件
+        const file = path.resolve(p.dir, String(page));
+        ctx.register(w, { kind: 'plugin', plugin: p.id, file });
+        w.loadFile(file);
         const fire = ev => () => mgr.emit('window', { plugin: p.id, id, event: ev, bounds: w.isDestroyed() ? null : w.getBounds() });
         w.on('show', fire('open')); w.webContents.once('did-finish-load', fire('open'));
         w.on('moved', fire('moved')); w.on('resized', fire('moved'));

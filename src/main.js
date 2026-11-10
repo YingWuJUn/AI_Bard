@@ -2,7 +2,7 @@
 //   ctx.js 共用状态 · pet.js 一个桌宠 · windows.js 窗口 · move.js 走动 · menu.js 菜单和托盘
 //   ipc.js 窗口消息 · settings-payload.js 设置页数据 · plugin-api.js 给插件的接口
 //   sync-setup.js 局域网同步接线 · migrate.js 旧设置升级 · welcome.js 新手向导
-const { app, screen, powerMonitor } = require('electron');
+const { app, screen, powerMonitor, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { fixPath } = require('./core/env');
@@ -25,7 +25,16 @@ const { makePluginApi } = require('./app/plugin-api');
 const { setupSync } = require('./app/sync-setup');
 const { maybeWelcome, registerWelcomeIpc } = require('./app/welcome');
 
+// 所有窗口：不许跳到别的页面、不许自己开新窗口、不许嵌 webview。窗口只显示程序开它时指定的那个本地页面
+app.on('web-contents-created', (_e, wc) => {
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('will-navigate', e => e.preventDefault());
+  wc.on('will-attach-webview', e => e.preventDefault());
+});
+
 app.whenReady().then(() => {
+  // 页面要摄像头、麦克风、定位这些权限一律不给（程序用不到）；复制到剪贴板可以
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));
   if (process.platform === 'darwin' && app.dock) app.dock.hide();  // 桌宠不占程序坞，从菜单栏图标操作
   const UD = ctx.UD();
   ctx.settings = new Settings(UD).load();

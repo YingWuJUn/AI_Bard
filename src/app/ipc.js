@@ -1,5 +1,5 @@
 // 窗口发来的消息。每个窗口都属于某个桌宠，按发消息的窗口找到是谁。
-const { ipcMain, powerMonitor, shell, dialog } = require('electron');
+const { powerMonitor, shell, dialog } = require('electron');
 const workshop = require('../core/workshop');
 const path = require('path');
 const fs = require('fs');
@@ -16,8 +16,9 @@ const { send } = ctx;
 const { toTransparentPng } = require('../core/imagetools');
 
 const P = fn => (e, ...a) => fn(ctx.petOf(e), ...a);
-const H = (ch, fn) => ipcMain.handle(ch, P(fn));
-const O = (ch, fn) => ipcMain.on(ch, P(fn));
+// 都经过 ctx.handle / ctx.on：先检查发消息的窗口（见 ctx.senderInfo），再找到它属于哪个桌宠
+const H = (ch, fn) => ctx.handle(ch, P(fn));
+const O = (ch, fn) => ctx.on(ch, P(fn));
 
 function registerPetIpc() {
   H('init', pet => ({ character: pet.characters.view(), settings: pet.settings.get(), isMain: pet.isMain, name: pet.name() }));
@@ -28,7 +29,7 @@ function registerPetIpc() {
   O('open-chat', pet => openChat(pet));
   O('open-settings', (pet, page) => openSettings(pet, page));
   O('bubble-action', (pet, a) => { if (a === 'growth') openSettings(pet, 'growth'); if (a === 'conn') openSettings(pet, ctx.settings.get('providers').length ? 'models' : 'conn'); });
-  ipcMain.handle('idle-time', () => powerMonitor.getSystemIdleTime());
+  ctx.handle('idle-time', () => powerMonitor.getSystemIdleTime());
   H('idle-talk', (pet, c) => pet.brain.idleTalk(c));
 }
 
@@ -112,7 +113,7 @@ function registerSettingsIpc() {
   });
   H('settings:mood-restore', (pet, { name }) => { const m = pet.characters.current.moods[name]; if (m && m.pack && !m.builtin) { pet.characters.removeMood(name); reloadPack(pet.characters.current.id); } return settingsPayload(pet); });
   H('settings:mood-state', (pet, { state, name }) => { pet.characters.setState(String(state), name || null); reloadPack(pet.characters.current.id); return settingsPayload(pet); });
-  H('export:scan', pet => exporter.scan({ characters: pet.characters, models: pet.models }));
+  H('export:scan', pet => exporter.scan({ characters: pet.characters, models: pet.models, patches: pet.memory.approvedPatches() }));
   H('export:run', async (pet, { selected, version }) => {
     const r = await dialog.showOpenDialog(pet.settingsWin, { title: '选择导出到哪个文件夹', properties: ['openDirectory', 'createDirectory'] });
     if (r.canceled || !r.filePaths[0]) return null;
@@ -148,21 +149,29 @@ function registerMemoryIpc() {
 
 function registerPluginIpc() {
   // 勾选/取消插件。外部插件勾选 = 信任：必须审过、文件没改；高风险要带 confirmHigh
-  ipcMain.handle('plugin:toggle', (_e, { id, enabled, confirmHigh }) => {
+  ctx.handle('plugin:toggle', (_e, { id, enabled, confirmHigh } = {}) => {
     const settings = ctx.settings, d = new Set(settings.get('plugins').disabled), ok = new Set(settings.get('plugins').approved || []);
     const p = ctx.plugins.loaded.find(x => x.id === id);
-    if (enabled && p && !p.builtin) { const r = ctx.plugins.trust(id, { confirmHigh }); if (!r.ok) return r; ok.add(id); }
+    if (enabled && p && !p.builtin) {
+      if (!settings.get('plugins').allowExternal) return { ok: false, error: '要先打开上面的「允许运行外部插件」' };
+      const r = ctx.plugins.trust(id, { confirmHigh }); if (!r.ok) return r; ok.add(id);
+    }
     enabled ? d.delete(id) : d.add(id);
     settings.apply({ 'plugins.disabled': [...d], 'plugins.approved': [...ok] }); return { ok: true, text: '重启后生效' };
   });
   // 让 AI 审查一个外部插件（用主角色的语言模型和判断模型）
-  ipcMain.handle('plugin:review', async (e, id) => {
+  ctx.handle('plugin:review', async (e, id) => {
     try { await ctx.plugins.review(id, ctx.main().models); return { ok: true, data: settingsPayload(ctx.petOf(e)) }; }
     catch (err) { return { ok: false, error: err.message }; }
   });
   // 插件设置页调用插件自己的方法
-  ipcMain.handle('plugin:call', async (_e, { plugin, method, args }) => {
-    const fn = ctx.plugins.rpc[plugin] && ctx.plugins.rpc[plugin][method];
+  // 插件自己开的窗口只能调它自己那个插件（e.winInfo 是 ctx.senderInfo 查到的窗口登记）
+  ctx.handle('plugin:call', async (e, { plugin, method, args } = {}) => {
+    const info = e.winInfo;
+    if (typeof plugin !== 'string' || typeof method !== 'string') throw new Error('调用格式不对');
+    if (info.kind === 'plugin' && info.plugin !== plugin) throw new Error(`插件 ${info.plugin} 的窗口不能调用别的插件`);
+    const own = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
+    const fn = own(ctx.plugins.rpc, plugin) && own(ctx.plugins.rpc[plugin], method) ? ctx.plugins.rpc[plugin][method] : null;
     if (!fn) throw new Error(`插件 ${plugin} 没有 ${method}`);
     return await fn(args);
   });

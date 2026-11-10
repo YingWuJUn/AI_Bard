@@ -18,6 +18,7 @@ const NOTIFY = { pet: '她在桌面上说一声', system: '系统通知', pause:
 const PERIOD = { month: '每个月', total: '累计' };
 const month = (t = Date.now()) => new Date(t).toISOString().slice(0, 7);
 const PERM = { plan: '只出方案（只读）', edit: '可以改文件（运行命令要先问你）', auto: '全自动（什么都不问）' };
+const SECRET_FILE = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|.*\.p12|.*\.pfx|id_(rsa|dsa|ecdsa|ed25519)|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$/i;
 const now = () => Date.now();
 const firstJson = s => { const a = s.indexOf('{'), b = s.lastIndexOf('}'); if (a < 0 || b <= a) return null; try { return JSON.parse(s.slice(a, b + 1)); } catch { return null; } };
 const short = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n) + '…' : s; };
@@ -101,11 +102,19 @@ module.exports = function activate(api) {
 
   // ---------- 调度者 ----------
   const teamText = () => pets().map(p => { const m = member(p.id); return `- ${p.name}：工作角色「${m.role}」，${m.worker === 'text' ? '只能输出文字（方案、文案、评审意见），不能改文件' : `可以在项目里改文件、写代码（用 ${H.HARNESSES[m.worker].name}）`}`; }).join('\n');
-  async function dispatcher(prompt, permission = 'plan') {
+  // 有的 harness（DeepSeek Harness）没法从这里限制权限：用到只读或要确认的档位时明说，别让人以为它一定不会改文件
+  const warned = new Set();
+  function warnPerm(id, perm) {
+    const h = H.HARNESSES[id]; if (!h || !h.noReadOnly || perm === 'auto' || ((cfg.overrides[id] || {}).args || {})[perm]) return;
+    const key = `${R && R.id}:${id}`; if (warned.has(key)) return; warned.add(key);
+    log(`注意：${h.name} 没有命令行开关能限制权限，「${PERM[perm] || perm}」对它不保证生效，实际能做什么按它自己的设置（默认可以改文件）`);
+  }
+  async function dispatcher(prompt, permission = 'plan', allow) {
     const p = project(), d = cfg.dispatcher;
     const perm = p.cloud && (cfg.overrides[d.harness] || {}).args && cfg.overrides[d.harness].args.cloud ? 'cloud' : permission;
     const me = R;
-    const r = await H.run(d.harness, { prompt, model: d.model, effort: d.effort, permission: perm, cwd: p.path, overrides: cfg.overrides, signal: abort.signal });
+    warnPerm(d.harness, perm);
+    const r = await H.run(d.harness, { prompt, model: d.model, effort: d.effort, permission: perm, cwd: p.path, overrides: cfg.overrides, signal: abort.signal, allow });
     live(me);
     addCost(null, r.usage, r.costUsd, priceModel(d.harness, d.model));
     if (r.error) throw new Error(r.error);
@@ -146,47 +155,78 @@ module.exports = function activate(api) {
   }
 
   // ---------- 开工前：分支 / 快照 ----------
-  const git = (args, cwd) => exec('git', args, { cwd, timeout: 600000 });
+  // git 命令也跟着「停止」一起停（克隆、推送可能要很久）
+  const git = (args, cwd, env) => exec('git', args, { cwd, timeout: 600000, env, signal: abort ? abort.signal : undefined });
+  const repoOf = url => { const m = String(url || '').trim().match(/github\.com[:/]+([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i); return m ? m[1].toLowerCase() : ''; };
+  // 文件夹里的仓库必须就是选的那个 GitHub 仓库：不然提交、推送会发到别的地方
+  async function checkOrigin(p) {
+    let url = ''; try { url = (await git(['remote', 'get-url', 'origin'], p.path)).out.trim(); } catch {}
+    if (repoOf(url) !== String(p.repo).toLowerCase()) throw new Error(`这个文件夹里的仓库连的是 ${url || '（没有 origin）'}，不是你选的 ${p.repo}。换一个文件夹，或者把项目里的仓库改对`);
+    return url;
+  }
   async function ensureClone(p) {
     if (!p.path) throw new Error('GitHub 项目要选一个本地文件夹放代码');
-    if (fs.existsSync(path.join(p.path, '.git'))) return;
+    if (fs.existsSync(path.join(p.path, '.git'))) { await checkOrigin(p); return; }
+    if (fs.existsSync(p.path) && fs.readdirSync(p.path).length) throw new Error('选的文件夹里已经有别的东西，又不是这个仓库。换一个空文件夹来放代码');
     fs.mkdirSync(path.dirname(p.path), { recursive: true });
     log(`第一次用这个仓库，正在克隆 ${p.repo} …`);
     await git(['clone', `https://github.com/${p.repo}.git`, p.path]);
+  }
+  // 本地 git 项目的快照：把现在的样子（包括没提交、没跟踪的文件）存成一个提交，只挂在 refs/studio/ 下面。
+  // 不动你的分支、暂存区和工作区，也不会被推送出去
+  async function gitSnapshot(p, id) {
+    const idx = path.join(api.dataDir, `snap-${id}.index`), env = { GIT_INDEX_FILE: idx };
+    try {
+      let head = ''; try { head = (await git(['rev-parse', '--verify', '-q', 'HEAD'], p.path)).out.trim(); } catch {}
+      if (head) await git(['read-tree', head], p.path, env);
+      await git(['add', '-A'], p.path, env);
+      const tree = (await git(['write-tree'], p.path, env)).out.trim();
+      const ident = { GIT_AUTHOR_NAME: 'studio', GIT_AUTHOR_EMAIL: 'studio@localhost', GIT_COMMITTER_NAME: 'studio', GIT_COMMITTER_EMAIL: 'studio@localhost' };
+      const sha = (await git(['commit-tree', tree, ...(head ? ['-p', head] : []), '-m', '工作室开工前的快照'], p.path, ident)).out.trim();
+      await git(['update-ref', `refs/studio/${id}`, sha], p.path);
+      return { type: 'git', sha, head, keep: true };
+    } finally { fs.rmSync(idx, { force: true }); }
   }
   async function prepare(p) {
     if (p.permission === 'plan') return;
     const me = R;
     const isGit = fs.existsSync(path.join(p.path, '.git'));
     if (p.type === 'github') {
-      R.branch = `studio/${R.id}`;
-      await git(['checkout', '-b', R.branch], p.path); live(me);
-      log(`在新分支 ${R.branch} 上干活，不动主分支`);
+      await checkOrigin(p); live(me);
+      // 干完会把这个文件夹里的改动提交、推送出去：开工前必须是干净的，不然你自己没提交的东西会被一起带上
+      const st = (await git(['status', '--porcelain'], p.path)).out.trim(); live(me);
+      if (st) throw new Error(`项目文件夹里有 ${st.split('\n').length} 处还没提交的改动。工作室不会替你提交它们：先自己提交或收起来（git stash），再开工`);
+      const branch = `studio/${me.id}`;
+      await git(['checkout', '-b', branch], p.path); live(me);
+      me.branch = branch;
+      log(`在新分支 ${branch} 上干活，不动主分支`);
       return;
     }
     if (isGit) {
-      const st = (await git(['status', '--porcelain'], p.path)).out.trim();
-      if (st) { await git(['add', '-A'], p.path); await git(['commit', '-m', '工作室开工前的快照', '--no-verify'], p.path); }
-      const sha = (await git(['rev-parse', 'HEAD'], p.path)).out.trim(); live(me);
-      R.snapshot = { type: 'git', sha };
-      log(`开工前存了快照（git ${R.snapshot.sha.slice(0, 7)}），做坏了可以还原`);
+      const snap = await gitSnapshot(p, me.id); live(me);
+      me.snapshot = snap;
+      log(`开工前存了快照（${snap.sha.slice(0, 7)}，没动你的分支和没提交的改动），做坏了可以还原`);
     } else {
-      const dst = path.join(api.dataDir, 'snapshots', R.id);
-      await fs.promises.cp(p.path, dst, { recursive: true, filter: s => !/[\\/](node_modules|\.git)([\\/]|$)/.test(s) });
-      R.snapshot = { type: 'copy', dir: dst };
+      const dst = path.join(api.dataDir, 'snapshots', me.id);
+      try { await fs.promises.cp(p.path, dst, { recursive: true, filter: s => !/[\\/](node_modules|\.git)([\\/]|$)/.test(s) }); }
+      catch (e) { fs.rmSync(dst, { recursive: true, force: true }); throw e; }
+      // 复制要一阵子：这期间点了停止、又开了新一轮的话，这份快照不能记到新一轮头上
+      if (R !== me || abort.signal.aborted) { fs.rmSync(dst, { recursive: true, force: true }); throw abort.signal.aborted && R === me ? new Error('已停止') : STALE(); }
+      me.snapshot = { type: 'copy', dir: dst };
       log('开工前把项目文件夹复制了一份，做坏了可以还原');
     }
   }
 
   // ---------- 干活 ----------
-  async function doTask(t, permOverride) {
+  // allow：用户刚同意放行的那几个操作（只对 Claude Code 有效，见 harness.js）
+  async function doTask(t, permOverride, allow) {
     const me = R;
     const p = project(), done = R.tasks.filter(x => x.status === 'done');
     const ctx = done.length ? `\n\n前面已经完成的任务：\n${done.map(x => `- ${x.id}（${x.who}）${x.title}：${short(x.output, 1200)}`).join('\n')}` : '';
     t.status = 'doing'; t.started = now(); push();
     if (t.assignee === 'dispatcher') {
       t.who = '调度者'; log(`调度者在做：${t.title}`);
-      const r = await dispatcher(`你是这个团队的调度者，现在亲自做一个任务。\n\n用户的需求：${R.request}\n\n你的任务：${t.title}\n${t.detail}${ctx}\n\n做完后用几句话说明做了什么、改了哪些文件。`, permOverride || p.permission);
+      const r = await dispatcher(`你是这个团队的调度者，现在亲自做一个任务。\n\n用户的需求：${R.request}\n\n你的任务：${t.title}\n${t.detail}${ctx}\n\n做完后用几句话说明做了什么、改了哪些文件。`, permOverride || p.permission, allow);
       return finishTask(t, r);
     }
     const m = member(t.assignee); if (!m) throw new Error('这个角色不在桌面上了');
@@ -203,7 +243,8 @@ module.exports = function activate(api) {
         calling = null; live(me);
         return finishTask(t, { text: String(text), usage: { input: 0, output: 0 }, costUsd: 0, denials: [], skipCost: true });
       }
-      const r = await H.run(m.worker, { prompt, model: m.model, permission: permOverride || p.permission, cwd: p.path, overrides: cfg.overrides, signal: abort.signal });
+      warnPerm(m.worker, permOverride || p.permission);
+      const r = await H.run(m.worker, { prompt, model: m.model, permission: permOverride || p.permission, cwd: p.path, overrides: cfg.overrides, signal: abort.signal, allow });
       live(me);
       addCost(t, r.usage, r.costUsd, priceModel(m.worker, m.model));
       if (r.error) { t.output = [r.text, r.stderr].filter(Boolean).join('\n\n'); throw new Error(r.error); }
@@ -213,7 +254,9 @@ module.exports = function activate(api) {
   function finishTask(t, r) {
     t.output = r.text; t.ms = now() - t.started;
     if (r.denials && r.denials.length && project().permission !== 'auto') {
-      t.status = 'waiting'; R.phase = 'waiting'; R.confirm = { task: t.id, denials: r.denials.slice(0, 8) };
+      // 能只放行这几项就只放行这几项；写不成规则的（命令里有括号等）只能整个任务改用全自动重做，界面上要说清楚
+      const raw = (r.denialsRaw || []).slice(0, 8), fine = raw.length === r.denials.slice(0, 8).length && H.allowedTools(raw).length === raw.length;
+      t.status = 'waiting'; R.phase = 'waiting'; R.confirm = { task: t.id, denials: r.denials.slice(0, 8), raw, whole: !fine };
       log(`${t.who} 想做的事需要你同意：${r.denials.slice(0, 3).join('；')}`);
       return false;
     }
@@ -234,8 +277,8 @@ module.exports = function activate(api) {
         if (t.status === 'done' || t.status === 'skipped') continue;
         if (abort.signal.aborted) throw new Error('已停止');
         if (budgetStop()) return;
-        const ok = await doTask(t, t.allowOnce ? 'auto' : null); live(me);
-        t.allowOnce = false; saveRun(); push();
+        const ok = await doTask(t, t.allowOnce ? 'auto' : null, t.allow || null); live(me);
+        t.allowOnce = false; t.allow = null; saveRun(); push();
         if (!ok) return;   // 等用户确认
       }
       // 都做完了：调度者检查，决定再加任务还是收尾
@@ -251,27 +294,56 @@ module.exports = function activate(api) {
       R.report = (j && j.report) || r.text;
       break;
     }
-    await deliver(p); live(me);
+    // GitHub 项目：推送之前先给你看要提交哪些文件、推到哪里（全自动的项目不问）
+    if (p.type === 'github' && p.permission !== 'plan' && R.branch) {
+      const d = await stage(p); live(me);
+      if (d.files.length && p.permission !== 'auto') {
+        R.phase = 'waiting';
+        R.confirm = { type: 'deliver', denials: [`要把 ${d.files.length} 个文件的改动提交到分支 ${R.branch}，推送到 ${d.remote}：`, ...d.files.slice(0, 40), ...(d.files.length > 40 ? [`…还有 ${d.files.length - 40} 个`] : []), ...(d.held.length ? [`这些文件看起来像密钥或私人配置，没有放进提交：${d.held.join('、')}`] : [])] };
+        log('做完了，推送之前等你看一眼要提交的文件'); saveRun(); push(); win().focus(); return;
+      }
+      await deliver(p); live(me);
+    }
+    wrapUp();
+  }
+  function wrapUp() {
     R.phase = 'done'; R.finished = now(); saveRun(); push();
     const m = api.pets.get('main'); if (m) m.say('工作室那边做完啦，报告在工作室窗口里', undefined, 8000);
     win().focus();
   }
 
-  // GitHub 项目：提交、推送、开 PR（推送和开 PR 用你电脑上 git / gh 的登录）
+  // GitHub 项目：把这一轮的改动放进暂存区（开工时文件夹是干净的，所以这些都是这一轮改的），返回文件清单和要推送到的地址。
+  // 看起来像密钥、私人配置的文件不放进去
+  async function stage(p) {
+    const me = R, remote = await checkOrigin(p); live(me);
+    await git(['add', '-A'], p.path); live(me);
+    const files = (await git(['diff', '--cached', '--name-only'], p.path)).out.split('\n').map(x => x.trim()).filter(Boolean); live(me);
+    const held = files.filter(f => SECRET_FILE.test(f));
+    if (held.length) { await git(['reset', '-q', '--', ...held], p.path); live(me); log(`这些文件看起来像密钥或私人配置，没有放进提交：${held.join('、')}`); }
+    return { remote, files: files.filter(f => !held.includes(f)), held };
+  }
+  // 提交、推送、开 PR（推送和开 PR 用你电脑上 git / gh 的登录）。提交钩子照常运行；每一步之前都看一眼是不是已经喊停
   async function deliver(p) {
     if (p.type !== 'github' || p.permission === 'plan' || !R.branch) return;
     const me = R, { branch, id, request, report } = R, say = t => { if (R === me) log(t); };
+    const go = () => { if (R !== me) throw STALE(); if (abort.signal.aborted) throw new Error('已停止'); };
     try {
-      const st = (await git(['status', '--porcelain'], p.path)).out.trim();
-      if (st) { await git(['add', '-A'], p.path); await git(['commit', '-m', `工作室：${short(request, 60)}`, '--no-verify'], p.path); }
-      await git(['push', '-u', 'origin', branch], p.path);
+      go(); await checkOrigin(p);
+      go(); const staged = (await git(['diff', '--cached', '--name-only'], p.path)).out.trim();
+      if (staged) { go(); await git(['commit', '-m', `工作室：${short(request, 60)}`], p.path); }
+      go(); await git(['push', '-u', 'origin', branch], p.path);
       say(`已推送分支 ${branch}`);
       if (H.which('gh')) {
+        go();
         const body = path.join(api.dataDir, 'runs', id + '-pr.md'); fs.writeFileSync(body, report || request);
-        const r = await exec('gh', ['pr', 'create', '--head', branch, '--title', `工作室：${short(request, 60)}`, '--body-file', body], { cwd: p.path, timeout: 120000 });
+        const r = await exec('gh', ['pr', 'create', '--head', branch, '--title', `工作室：${short(request, 60)}`, '--body-file', body], { cwd: p.path, timeout: 120000, signal: abort.signal });
         me.pr = r.out.trim().split('\n').pop(); say(`开好了 PR：${me.pr}`);
       } else say('没找到 gh 命令，PR 要你自己在 GitHub 上开');
-    } catch (e) { say('推送或开 PR 失败：' + e.message); }
+    } catch (e) {
+      if (e.stale || R !== me) throw STALE();
+      if (e.message === '已停止') throw e;
+      say('推送或开 PR 失败：' + e.message);
+    }
   }
 
   async function start() {
@@ -293,8 +365,17 @@ module.exports = function activate(api) {
       runAll().catch(e => { if (e.stale || R !== me) return; R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; failDoing(R.phase); log('出错：' + e.message); saveRun(); push(); });
       return view();
     }
-    const t = R.tasks.find(x => x.id === R.confirm.task); R.confirm = null;
-    if (allow) { t.status = 'todo'; t.allowOnce = true; log(`你同意了，${t.who} 重新做这个任务（这一次不再问）`); }
+    const fail = e => { if (e.stale || R !== me) return; R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; failDoing(R.phase); log(R.phase === 'stopped' ? '停下了' : '出错：' + e.message); saveRun(); push(); };
+    if (R.confirm.type === 'deliver') {
+      R.confirm = null;
+      if (!allow) { log(`你没同意推送。改动留在本地分支 ${R.branch} 上，没有提交也没有推送`); wrapUp(); return view(); }
+      R.phase = 'reporting'; abort = new AbortController(); push();
+      deliver(project()).then(() => { if (R === me) wrapUp(); }).catch(fail);
+      return view();
+    }
+    const c = R.confirm, t = R.tasks.find(x => x.id === c.task); R.confirm = null;
+    if (allow && !c.whole && c.raw && c.raw.length) { t.status = 'todo'; t.allow = c.raw; log(`你同意了这 ${c.raw.length} 项，${t.who} 重新做这个任务（只放行这几项，别的照样要问）`); }
+    else if (allow) { t.status = 'todo'; t.allowOnce = true; log(`你同意了，${t.who} 用「全自动」重新做这个任务（这个任务里它做什么都不再问）`); }
     else { t.status = 'done'; t.output += '\n（用户没同意运行需要确认的操作，这部分没做）'; log('你没同意，跳过这一步'); }
     R.phase = 'running'; abort = new AbortController(); push();
     runAll().catch(e => { if (e.stale || R !== me) return; R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; failDoing(R.phase); log('出错：' + e.message); saveRun(); push(); });
@@ -303,8 +384,19 @@ module.exports = function activate(api) {
   async function restore() {
     if (!R || !R.snapshot) return { ok: false, text: '这一轮没有快照' };
     const p = project();
-    if (R.snapshot.type === 'git') await git(['reset', '--hard', R.snapshot.sha], p.path);
-    else await fs.promises.cp(R.snapshot.dir, p.path, { recursive: true, force: true });
+    if (['planning', 'running', 'reporting'].includes(R.phase)) return { ok: false, text: '还在干活，先停下来再还原' };
+    const sn = R.snapshot;
+    if (sn.type === 'git' && sn.keep) {
+      // 新式快照：分支指回开工前的提交，文件换回快照里的样子，这一轮新建的文件删掉
+      if (sn.head) await git(['reset', '-q', sn.head], p.path);
+      const cur = (await git(['ls-files', '-c', '-o', '--exclude-standard', '-z'], p.path)).out.split(' ').filter(Boolean);
+      const old = new Set((await git(['ls-tree', '-r', '--name-only', '-z', sn.sha], p.path)).out.split(' ').filter(Boolean));
+      await git(['checkout', sn.sha, '--', '.'], p.path).catch(e => { if (old.size) throw e; });
+      if (sn.head) await git(['reset', '-q', sn.head], p.path); else await git(['rm', '-r', '-q', '--cached', '.'], p.path).catch(() => {});
+      for (const f of cur) if (!old.has(f)) { const full = path.resolve(p.path, f); if (full.startsWith(path.resolve(p.path) + path.sep)) fs.rmSync(full, { force: true }); }
+    }
+    else if (sn.type === 'git') await git(['reset', '--hard', sn.sha], p.path);   // 旧版存的快照（那时是提交在你的分支上）
+    else await fs.promises.cp(sn.dir, p.path, { recursive: true, force: true });
     log('已经还原到开工前'); saveRun(); push(); return { ok: true };
   }
 
@@ -318,7 +410,7 @@ module.exports = function activate(api) {
   api.handle('start', () => { start(); return view(); });
   api.handle('stop', () => { if (abort) abort.abort(); if (R && ['planning', 'running', 'reporting', 'waiting'].includes(R.phase)) { R.phase = 'stopped'; failDoing('stopped'); log('你让大家停下'); saveRun(); } push(); return view(); });
   api.handle('answer', a => answer(a || {}));
-  api.handle('restore', () => restore());
+  api.handle('restore', () => restore().catch(e => ({ ok: false, text: '没还原成：' + e.message })));
   api.handle('load', ({ id }) => { if (R && ['planning', 'running', 'reporting', 'waiting'].includes(R.phase)) return view(); try { R = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', String(id).replace(/\W/g, '') + '.json'), 'utf8')); } catch {} push(); return view(); });
   api.handle('pickFolder', () => api.pickFile({ title: '选项目文件夹', directory: true }));
   api.handle('setConfig', patch => {

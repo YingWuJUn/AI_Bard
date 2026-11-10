@@ -14,6 +14,8 @@ if (prompt.includes('拆成几个任务')) {
 } else if (prompt.includes('hello.txt')) {
   if (mode === 'plan') return out('只读模式，没改文件');
   fs.writeFileSync('hello.txt', '你好，来自工作室\n');
+  // 用户同意后，工作室会加上 --allowedTools Bash(npm test) 只放行这一项
+  if (mode === 'edit' && process.argv.includes('--allowedTools') && process.argv.includes('Bash(npm test)')) return out('新建了 hello.txt，测试通过（只放行了 npm test）。');
   if (mode === 'edit') return out('新建了 hello.txt。想运行测试，但需要权限。', { permission_denials: [{ tool_name: 'Bash', tool_input: { command: 'npm test' } }] });
   out('新建了 hello.txt，测试通过。');
 } else out('做完了');

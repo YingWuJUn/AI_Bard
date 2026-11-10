@@ -14,12 +14,13 @@ function createPetWindow(pet) {
     transparent: true, frame: false, resizable: false, hasShadow: false, skipTaskbar: true, alwaysOnTop: s.alwaysOnTop,
     webPreferences: ctx.preload(),
   });
-  ctx.track(pet, win);
+  const page = path.join(ctx.SRC, 'renderer', 'index.html');
+  ctx.track(pet, win, page);
   win.setAlwaysOnTop(s.alwaysOnTop, 'screen-saver');
   win.setIgnoreMouseEvents(true, { forward: true });
   // Mac：切换桌面（Space）和全屏程序时也留在屏幕上
   if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
-  win.loadFile(path.join(ctx.SRC, 'renderer', 'index.html'));
+  win.loadFile(page);
   // 拖动时 moved 一秒触发几十次，停下 400 毫秒后再存位置
   win.on('moved', () => {
     if (pet.moving) return;
@@ -59,8 +60,9 @@ function openChat(pet) {
     title: `和${pet.name()}聊天`, autoHideMenuBar: true, alwaysOnTop: true, icon: ctx.icon(),
     webPreferences: ctx.preload(),
   });
-  ctx.track(pet, pet.chatWin);
-  pet.chatWin.loadFile(path.join(ctx.SRC, 'renderer', 'chat.html'));
+  const page = path.join(ctx.SRC, 'renderer', 'chat.html');
+  ctx.track(pet, pet.chatWin, page);
+  pet.chatWin.loadFile(page);
 }
 
 function openSettings(pet, page) {
@@ -71,8 +73,9 @@ function openSettings(pet, page) {
     width: 900, height: 700, minWidth: 760, minHeight: 480, title: pet.isMain ? '设置' : `设置 · ${pet.name()}`, backgroundColor: '#fbf6ef', autoHideMenuBar: true, icon: ctx.icon(),
     webPreferences: ctx.preload(),
   });
-  ctx.track(pet, pet.settingsWin);
-  pet.settingsWin.loadFile(path.join(ctx.SRC, 'renderer', 'settings.html'));
+  const file = path.join(ctx.SRC, 'renderer', 'settings.html');
+  ctx.track(pet, pet.settingsWin, file);
+  pet.settingsWin.loadFile(file);
 }
 
 function setScale(pet, s) {
