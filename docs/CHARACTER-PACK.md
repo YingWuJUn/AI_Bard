@@ -32,6 +32,7 @@ characters/my-char/
 | `reference` | 生成新差分时当参考的立绘 |
 | `style` | 生成新差分时的画风描述（英文效果更好） |
 | `author` `license`（可选） | 作者和协议。`license` 用 SPDX 写法：`CC-BY-NC-SA-4.0` `CC-BY-NC-4.0` `CC-BY-SA-4.0` `CC-BY-4.0` `CC0-1.0`，只给自己用写 `personal`。详细的写在包里的 `LICENSE.md` |
+| `credits`（可选） | 署名的完整写法，比如「形象参考 @某某，二次创作 @某某」。改编这个包时会写进新包的 `LICENSE.md` |
 | `basedOn`（可选） | 改编自哪个包：`{ "id", "name", "author", "license" }`，角色工坊改编时自动填 |
 
 ## lines.json

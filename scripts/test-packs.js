@@ -65,7 +65,7 @@ const packZip = (id, extra = [], prefix = '') => zip.write([
 {
   check('认出 SPDX 写法', licenses.detect({ license: 'CC-BY-SA-4.0' }) === 'CC-BY-SA-4.0');
   check('从 LICENSE.md 文字认出协议', licenses.detect({}, '按 [CC BY-NC 4.0](...) 授权') === 'CC-BY-NC-4.0');
-  check('大肥鱼包认作仅个人使用', licenses.detect({}, fs.readFileSync(path.join(builtinDir, 'dafeiyu', 'LICENSE.md'), 'utf8')) === 'personal');
+  check('大肥鱼包是 CC BY-NC-SA（用户 2026-11-10）', licenses.detect({}, fs.readFileSync(path.join(builtinDir, 'dafeiyu', 'LICENSE.md'), 'utf8')) === 'CC-BY-NC-SA-4.0');
   check('改编相同方式共享的包只能用同一个协议', JSON.stringify(licenses.allowedFor('CC-BY-NC-SA-4.0').allowed) === '["CC-BY-NC-SA-4.0"]');
   check('改编非商用的包不能选可商用的', licenses.allowedFor('CC-BY-NC-4.0').allowed.every(k => licenses.LICENSES[k].nc || licenses.LICENSES[k].personal));
   check('改编仅个人使用的包只能个人使用', JSON.stringify(licenses.allowedFor('personal').allowed) === '["personal"]');

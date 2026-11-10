@@ -188,11 +188,11 @@ execFileSync(process.execPath, [FAKE_IMG, '--prompt', 'reference', '--out', REF]
   s = await call('save');
   const rdir = path.join(DATA, 'characters', 'xiaoke-summer'), rmeta = JSON.parse(fs.readFileSync(path.join(rdir, 'character.json'), 'utf8'));
   check('存成新的角色包，原包不动', s.draft.saved.id === 'xiaoke-summer' && rmeta.name === '夏装小克' && Object.keys(rmeta.moods).length === Object.keys(xk.moods).length && JSON.stringify(JSON.parse(fs.readFileSync(path.join(APP, 'characters', 'xiaoke', 'character.json'), 'utf8'))) === JSON.stringify(xk));
-  check('新包写着协议、作者和改编来源', rmeta.license === 'CC-BY-NC-SA-4.0' && rmeta.author === '测试者' && rmeta.basedOn.id === 'xiaoke' && /改编自「小克」/.test(fs.readFileSync(path.join(rdir, 'LICENSE.md'), 'utf8')));
+  check('新包写着协议、作者和改编来源', rmeta.license === 'CC-BY-NC-SA-4.0' && rmeta.author === '测试者' && rmeta.basedOn.id === 'xiaoke' && /改编自「小克」.*原作署名：形象参考 @ZipZipPipe，二次创作 @影舞君/.test(fs.readFileSync(path.join(rdir, 'LICENSE.md'), 'utf8')));
   const X = JSON.parse(fs.readFileSync(path.join(APP, 'characters', 'xiaoke', 'lines.json'), 'utf8')), RL = JSON.parse(fs.readFileSync(path.join(rdir, 'lines.json'), 'utf8'));
   check('原包的台词分类和状态都留着', Object.keys(X).every(k => k in RL) && rmeta.states.idle === xk.states.idle && rmeta.states.sleep === xk.states.sleep);
   s = await call('remix', { id: 'dafeiyu' });
-  check('改编「仅个人使用」的包：只能个人使用', JSON.stringify(s.license.options.map(o => o.id)) === '["personal"]');
+  check('改编「相同方式共享」的包（大肥鱼）：只能用同一个协议', JSON.stringify(s.license.options.map(o => o.id)) === '["CC-BY-NC-SA-4.0"]');
 
   // ---------- AI大家族的角色包管理（决策 #94） ----------
   const P = (m, a) => pet.evaluate(([m, a]) => window.pet.plugin.call('multi-pet', m, a), [m, a]);
@@ -207,6 +207,10 @@ execFileSync(process.execPath, [FAKE_IMG, '--prompt', 'reference', '--out', REF]
   check('正在用的包删不了', await P('packs.remove', { id: 'xiaoke' }).then(() => false, () => true));
   await P('packs.remove', { id: 'xiaoke-summer-2' });
   check('删除自己的包', !fs.existsSync(path.join(DATA, 'characters', 'xiaoke-summer-2')));
+  // 闲聊气泡显示时间：默认 2 倍，能改，超出范围会收回来（用户 2026-11-10）
+  check('闲聊气泡默认显示 2 倍时间', (await P('state')).cfg.showTime === 2);
+  check('显示时间能改、有上限', (await P('setConfig', { showTime: 3.5 })).showTime === 3.5 && (await P('setConfig', { showTime: 99 })).showTime === 5);
+  await P('setConfig', { showTime: 2 });
   await pet.evaluate(() => window.pet.openSettings('multi-pet:pets')); await sleep(2500);
   const sw = app.windows().find(x => x.url().includes('settings.html'));
   if (sw) {

@@ -170,9 +170,9 @@ module.exports = function activate(api) {
       const b = pet.bounds(); if (!b) continue;
       const s = st(pet.id); s.perch = null; markPerch(pet.id, false); s.gathered = label;
       const floorY = wa.y + wa.height - b.height, minX = wa.x, maxX = wa.x + wa.width - b.width;
-      if (sides) {  // 聊天室：站进窗口里面，左右大约 20% / 80% 的地方，脚踩在窗口底边上（决策 87）
+      if (sides) {  // 聊天室：站进窗口里面，左右大约 10% / 90% 的地方，脚踩在窗口底边上（决策 87；0.1.4 起从 20%/80% 往外挪，用户 2026-11-10）
         const left = i % 2 === 0, k = Math.floor(i / 2);
-        const cx = bounds.x + bounds.width * (left ? 0.2 : 0.8) + (left ? 1 : -1) * k * b.width * 0.7;  // 同一边多个人往中间排
+        const cx = bounds.x + bounds.width * (left ? 0.1 : 0.9) + (left ? 1 : -1) * k * b.width * 0.7;  // 同一边多个人往中间排
         const x = clamp(Math.round(cx - b.width / 2), Math.max(minX, bounds.x), Math.min(maxX, bounds.x + bounds.width - b.width));
         const y = Math.min(floorY, bounds.y + bounds.height - b.height);
         const onFloor = Math.abs(b.y - floorY) <= 4;
