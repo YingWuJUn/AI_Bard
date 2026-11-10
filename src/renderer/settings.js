@@ -10,7 +10,7 @@
     ['judge', '判断模型', '只做是非题和选择题：现在适不适合主动说话、现有表情对不对得上情绪、台词审核。JEV 只返回概率，最省。不选的话用语言模型代替。', ['judge', 'llm']],
     ['image', '绘图模型', '现有表情都对不上时，参考角色立绘画一张新差分；手动生成也用它。', ['image']],
   ];
-  const EXTRA_PAGES = ['models', 'char', 'look', 'growth', 'desk'];  // AI大家族的其他角色只有这几页，其余和主角色共用
+  const EXTRA_PAGES = ['models', 'gen', 'char', 'look', 'growth', 'desk'];  // AI大家族的其他角色只有这几页，其余和主角色共用
   let PAGES = ALL_PAGES, page = 'models', D = null;
   const FOLLOW = '__follow__';
   // 插件加的设置页：插件脚本里调用 window.registerSettingsPage(id, render)
@@ -176,10 +176,19 @@
 
     gen() {
       const s = D.settings, name = h('input', { placeholder: '比如：吃西瓜', 'aria-label': '表情名' }), desc = h('input', { placeholder: '英文描述神态动作，可以不填', 'aria-label': '描述', style: 'flex:1' }), msg = h('span', { class: 'help', 'aria-live': 'polite', style: 'margin:0' });
-      const gallery = (items, pending) => h('div', { class: 'gallery' }, items.map(m => h('figure', { class: 'shot', style: 'margin:0' }, h('img', { src: m.url, alt: m.name }), h('figcaption', {}, m.name),
-        h('div', { class: 'acts' }, pending ? btn('primary', '通过', async () => { D = await S.approve(m.name); draw(); }) : null, btn('quiet danger', '删除', async () => { D = await S.removeMood(m.name, pending); draw(); })))));
+      // 她画的表情（和待审核的）也能重画：可以写要求，透明背景，照参考图画；画好的盖掉这一张
+      const errText = e => String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      const gallery = (items, pending) => { const gmsg = h('div', { class: 'help', role: 'status', 'aria-live': 'polite' });
+      const redo = async (label, fn, b) => { if (b) b.disabled = true; gmsg.style.color = ''; gmsg.textContent = label; try { D = await fn(); gmsg.textContent = ''; draw(); } catch (e) { gmsg.style.color = 'var(--err)'; gmsg.textContent = errText(e); if (b) b.disabled = false; } };
+      return [gmsg, h('div', { class: 'gallery' }, items.map(m => {
+        const hint = h('input', { placeholder: '想怎么改（可不填）', 'aria-label': `重画「${m.name}」的要求`, style: 'width:100%;height:28px;font-size:12px' });
+        return h('figure', { class: 'shot', style: 'margin:0', 'data-name': m.name }, h('img', { src: m.url, alt: m.name }), h('figcaption', {}, m.name), hint,
+          h('div', { class: 'acts' }, btn('secondary redraw', '重画', e => redo(`在重画「${m.name}」，大约一分钟…`, () => S.mood.redraw(m.name, hint.value, pending), e.currentTarget), null, { 'data-tip': '用绘图模型照她的参考图重画这一张（透明背景），写了要求就按要求改' }),
+            pending ? null : btn('quiet', '换成我的图', () => redo('', () => S.mood.replace(m.name)))),
+          h('div', { class: 'acts' }, pending ? btn('primary', '通过', async () => { D = await S.approve(m.name); draw(); }) : null, btn('quiet danger', '删除', async () => { D = await S.removeMood(m.name, pending); draw(); })));
+      }))]; };
       const lines = Object.entries(D.learnedLines || {}).flatMap(([c, arr]) => (arr || []).map(t => [c, t]));
-      return [h('h1', {}, '自动生成'), h('p', { class: 'lead' }, '她觉得现有的表情或台词对不上情绪时，会自己画新差分、攒新台词。'),
+      return [h('h1', {}, '自动生成'), h('p', { class: 'lead' }, '她觉得现有的表情或台词对不上情绪时，会自己画新差分、攒新台词。' + (D.scope.isMain ? '' : `这里的开关和次数只管${D.scope.name}自己；台词审核和主角色共用。`)),
         h('div', { class: 'list' },
           h('div', { class: 'item' }, check('autoGen.images', s.autoGen.images, '表情对不上时自己画新差分'),
             h('div', { class: 'field', style: 'margin-top:10px' }, h('label', { class: 'k' }, '每天最多'), h('div', { class: 'controls' }, num('autoGen.imagesPerDay', s.autoGen.imagesPerDay, { min: 0, max: 50 }), h('span', { class: 'muted' }, `张，今天已画 ${D.imagesToday} 张`))),

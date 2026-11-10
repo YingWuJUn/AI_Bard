@@ -110,6 +110,23 @@ const packZip = (id, extra = [], prefix = '') => zip.write([
   check('换过的位置找不到时会报出来', DD.startup(def).missing === true);
 }
 
+// ---------- 0.1.2：自动生成按 AI 分开设、旧默认值升级 ----------
+{
+  const { Settings } = require('../src/core/settings'), { Profiles, ScopedSettings } = require('../src/core/profiles'), { migrateSettings } = require('../src/app/migrate');
+  const d = path.join(T, 'gen'); fs.mkdirSync(d);
+  fs.writeFileSync(path.join(d, 'settings.json'), JSON.stringify({ autoGen: { lines: true, images: true, imagesPerDay: 5, reviewImages: false } }));
+  const s = new Settings(d).load(); migrateSettings(s);
+  check('旧的默认 5 张升级成 10 张', s.get('autoGen.imagesPerDay') === 10 && s.get('defaultsRev') === 1);
+  s.apply({ 'autoGen.imagesPerDay': 7 }); migrateSettings(s);
+  check('自己改过的不再动', s.get('autoGen.imagesPerDay') === 7);
+  const P = new Profiles(d).load(), p = P.add({ name: '甲', character: 'xiaoke' }), sc = new ScopedSettings(s, P, p.id);
+  sc.apply({ 'autoGen.images': false, 'autoGen.imagesPerDay': 3 });
+  check('其他 AI 能单独设自动生成，不影响主角色', sc.get('autoGen.images') === false && sc.get('autoGen.imagesPerDay') === 3 && s.get('autoGen.images') === true && s.get('autoGen.imagesPerDay') === 7);
+  s.apply({ 'autoGen.lines': false, 'autoGen.images': true });
+  check('没单独设的项跟随主角色，单独设过的不跟', sc.get('autoGen.lines') === false && sc.get('autoGen.images') === false);
+  sc.dispose();
+}
+
 fs.rmSync(T, { recursive: true, force: true });
 console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
 process.exit(failed ? 1 : 0);

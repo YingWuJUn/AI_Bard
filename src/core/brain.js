@@ -209,8 +209,10 @@ class Brain extends EventEmitter {
   }
 
   // manual：设置页里手动点的，不受"自动画"开关和每日次数限制。画成功才计数
-  async generateMood(name, desc, { manual = false } = {}) {
+  async generateMood(name, desc, { manual = false, pending } = {}) {
     const ag = this.settings.get('autoGen');
+    // pending：画好放进待审核还是直接用。没指定就按设置（手动画的直接用）。待审核里的图重画后还放在待审核
+    const toPending = pending != null ? !!pending : ag.reviewImages && !manual;
     if (this.generating.has(name)) return { ok: false, error: '正在画这一张' };
     if (!this.models.isSet('image')) return { ok: false, error: '还没设置绘图模型' };
     if (!manual && (!ag.images || this.imagesToday().n >= ag.imagesPerDay)) return { ok: false, error: '自动画图关着，或今天的次数用完了' };
@@ -226,9 +228,9 @@ class Brain extends EventEmitter {
       await this.models.image({ prompt: `${style}. Expression and pose: ${desc}. Keep exactly the same character design as the reference image.`, refImages: [char.referencePath], outPath: raw });
       if (!same()) throw Object.assign(new Error('画的时候换了角色，这张不要了'), { stale: true });
       if (hasTransparency(raw)) fs.renameSync(raw, final); else { removeWhiteBackground(raw, final); fs.rmSync(raw, { force: true }); }
-      this.characters.addMood(name, final, { pending: ag.reviewImages && !manual });
+      this.characters.addMood(name, final, { pending: toPending });
       if (!manual) { const { f, log, n } = this.imagesToday(); log[today()] = n + 1; fs.writeFileSync(f, JSON.stringify(log)); }
-      this.emit('generated', { name, pending: ag.reviewImages && !manual });
+      this.emit('generated', { name, pending: toPending });
       return { ok: true };
     } catch (e) {
       for (const f of [raw, ...(e.stale ? [final] : [])]) { try { fs.rmSync(f, { force: true }); } catch {} }
@@ -258,6 +260,8 @@ class Brain extends EventEmitter {
 }
 
 // 和桌面上别的桌宠闲聊一句。history: [{ mine: bool, text }]，返回 { say, mood } 或 null
+// 和别的桌宠闲聊：一句 30 字以内（用户 2026-11-10）
+const PEER_SCHEMA = { ...IDLE_SCHEMA, properties: { ...IDLE_SCHEMA.properties, say: { type: 'string', description: '这次要说的话（1~30 字，口语）' } } };
 Brain.prototype.peerTalk = async function ({ partner, history = [] }) {
   const role = this.models.isSet('idle') ? 'idle' : 'chat';
   if (!this.models.isSet(role)) return null;
@@ -269,7 +273,7 @@ Brain.prototype.peerTalk = async function ({ partner, history = [] }) {
   const messages = history.length ? history.map(h => ({ role: h.mine ? 'assistant' : 'user', content: h.mine ? h.text : `${partner}：${h.text}` })) : [{ role: 'user', content: `（你先开口，跟${partner}随便聊点什么）` }];
   if (messages[0].role === 'assistant') messages.unshift({ role: 'user', content: `（你们开始聊天）` });
   if (messages.at(-1).role === 'assistant') messages.push({ role: 'user', content: `（${partner}在等你接话）` });
-  const r = await this.models.llm(role, { system, messages, schema: IDLE_SCHEMA });
+  const r = await this.models.llm(role, { system, messages, schema: PEER_SCHEMA });
   const say = String(r.say || '').trim();
   if (!say || !(await this.moderate([say]))) return null;
   return { say, mood: this.characters.moodNames().includes(r.mood) ? r.mood : this.char.states.talk };

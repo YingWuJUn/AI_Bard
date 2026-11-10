@@ -87,7 +87,7 @@ window.registerSettingsPage('multi-pet:pets', async ({ h, btn, field, info, call
     S.last.lines.map(l => h('div', { class: 'msg' }, h('span', {}, `${l.who}：${l.text}`)))) : null;
   const talk = h('div', { class: 'list' }, h('div', { class: 'item' },
     field('多久聊一次', [n('talkEvery', { min: 0, 'aria-label': '多久聊一次（分钟）' }), h('span', { class: 'muted' }, '分钟左右（0 = 不主动聊）')], null, '时间会随机前后浮动三成。每句话调用一次说话那个角色的待机模型。'),
-    field('每次说几句', [n('turns', { min: 2, max: 20, 'aria-label': '每次说几句' }), h('span', { class: 'muted' }, '句，两个人轮流说')]),
+    field('每次说几句', [n('turns', { min: 2, max: 60, 'aria-label': '每次说几句' }), h('span', { class: 'muted' }, '句，两个人轮流说')]),
     h('label', { class: 'check', style: 'margin-top:8px' }, h('input', { type: 'checkbox', checked: cfg.pauseWhenAway, onchange: e => set({ pauseWhenAway: e.target.checked }) }), '我离开电脑 10 分钟以上时不聊', info('没人看的时候就不聊，省点额度。')),
     h('div', { class: 'controls', style: 'margin-top:10px' }, btn('secondary', '现在聊一次', async e => { const b = e.currentTarget; b.disabled = true; out.textContent = '正在聊…'; const r = await call('talkNow'); out.textContent = r.text; b.disabled = false; setTimeout(redraw, 1500); }, 'play'), out),
     last));
@@ -99,7 +99,7 @@ window.registerSettingsPage('multi-pet:pets', async ({ h, btn, field, info, call
     h('h2', {}, '角色包', info('角色包是角色的「底子」：人设、性格、台词和表情图。上面每个角色都选一个角色包。这里可以导入别人分享的 zip、把包导出成 zip，或者拿一个包微调成新角色。')),
     h('div', { class: 'list' }, packRows, drop),
     h('h2', {}, '聊天室', info('家庭组模式：几个角色围绕一个话题在聊天室窗口里讨论，你可以抛话题、插话；主持者聊够了会收尾。聊的内容记进参加者各自的日记，完整记录可以在窗口里翻。')),
-    h('div', { class: 'list' }, h('div', { class: 'item' }, h('div', { class: 'help', style: 'margin:0 0 8px' }, '右键她 →「打开聊天室」也能打开。默认每分钟最多 4 句、每个话题最多 30 句，用各自的待机模型。'),
+    h('div', { class: 'list' }, h('div', { class: 'item' }, h('div', { class: 'help', style: 'margin:0 0 8px' }, '右键她 →「打开聊天室」也能打开。默认每分钟最多 10 句、每个话题最多 90 句，用各自的待机模型。'),
       btn('primary', '打开聊天室', () => call('room.open'), 'users'))),
     h('h2', {}, '角色之间聊天', info('两个角色在桌面上轮流冒气泡聊几句。聊的内容会记进双方各自的日记，审视时一起整理，但不会混进和你的聊天里。聊天室有话题在聊时，这个先停。')), talk];
 });
