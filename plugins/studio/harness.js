@@ -27,6 +27,18 @@ const HARNESSES = {
     models: ['gemini-4-argon-high', 'gemini-4-argon-medium', 'gemini-4-argon-low', 'gemini-3.8-flash', 'claude-opus-5-5'], efforts: [],   // 努力度写在模型名里（-high / -medium / -low）
     memory: 'GEMINI.md', verified: false, priceModel: 'gemini-4-argon',   // 只确认过 --mode plan -p；改文件那一档的参数没在真机上试过
   },
+  cmdcode: {
+    // 2026-11-11 在用户的 Windows 上查过 commandcode 1.88.5 --help（帮助里叫 cmd，Windows 上会撞到 cmd.exe，所以用 commandcode）；
+    // plan 档实测通过（-p … --output-format json，最后一行 {"type":"result","finalText",usage}）。改文件两档没在真机上跑过
+    name: 'Command Code', command: 'commandcode', site: 'commandcode.ai',
+    args: {
+      plan: '-p {prompt} --output-format json --permission-mode plan --no-session --skip-onboarding -t --model {model} --effort {effort}',
+      edit: '-p {prompt} --output-format json --permission-mode accept-edits --no-session --skip-onboarding -t --model {model} --effort {effort}',
+      auto: '-p {prompt} --output-format json --permission-mode yolo --no-session --skip-onboarding -t --model {model} --effort {effort}',
+    },
+    models: ['deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4-pro'], efforts: ['low', 'medium', 'high', 'xhigh'],
+    memory: 'AGENTS.md', verified: false, priceModel: 'deepseek-v4.1-flash',
+  },
   dsh: {
     name: 'DeepSeek Harness', command: 'dsh', site: 'github.com/deepseek-ai/deepseek-harness',
     args: { plan: '--profile headless {prompt}', edit: '--profile headless {prompt}', auto: '--profile headless {prompt}' },
@@ -83,6 +95,17 @@ function parseOutput(id, out) {
       if (j.type === 'error' || j.type === 'turn.failed') r.error = (j.message || (j.error && j.error.message) || '出错了');
     }
     if (last) r.text = last;
+  } else if (id === 'cmdcode') {
+    // 逐行的事件流，最后一行 {"type":"result","subtype":"success","finalText","usage":{inputTokens,outputTokens,cacheReadTokens,cacheWriteTokens}}
+    for (const line of out.split('\n')) {
+      let j; try { j = JSON.parse(line); } catch { continue; }
+      if (j.type === 'result') {
+        if (typeof j.finalText === 'string') r.text = j.finalText;
+        const u = j.usage || {};
+        r.usage = { input: (u.inputTokens || 0) + (u.cacheReadTokens || 0) + (u.cacheWriteTokens || 0), output: u.outputTokens || 0 };
+        if (j.subtype && j.subtype !== 'success') r.error = j.finalText || j.error || j.subtype;
+      } else if (j.type === 'error') r.error = j.message || (j.error && j.error.message) || '出错了';
+    }
   }
   // 拿不到用量的（agy、dsh），按字数粗估
   if (!r.usage.input && !r.usage.output) r.usage = { input: 0, output: Math.ceil(r.text.length / 1.5), estimated: true };

@@ -51,7 +51,7 @@ module.exports = function activate(api) {
   const detect = () => { if (!detCache || now() - detAt > 60000) { detCache = H.detect(cfg.overrides); detAt = now(); } return detCache; };
   const history = () => histCache || (histCache = fs.readdirSync(path.join(api.dataDir, 'runs')).filter(f => /^\w+\.json$/.test(f)).sort().reverse().slice(0, 30).map(f => { try { const r = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', f), 'utf8')); return { id: r.id, request: short(r.request, 40), phase: r.phase, started: r.started, projectId: r.projectId }; } catch { return null; } }).filter(Boolean));
   const log = text => { if (!R) return; R.log.push({ t: now(), text }); if (R.log.length > 400) R.log.shift(); push(); };
-  const member = id => { const p = pets().find(x => x.id === id); const t = cfg.team[id] || {}; return p && { pet: p, role: t.role || (p.isMain ? '产品经理' : '程序员'), worker: t.worker || 'text', model: t.model || '', verifier: !!t.verifier && !t.lead, lead: !!t.lead }; };
+  const member = id => { const p = pets().find(x => x.id === id); const t = cfg.team[id] || {}; return p && { pet: p, role: t.role || (p.isMain ? '产品经理' : '程序员'), worker: t.worker || 'text', model: t.model || '', effort: t.effort || '', verifier: !!t.verifier && !t.lead, lead: !!t.lead }; };
   // 指挥者：团队里勾了「当指挥者」的那个角色就是调度者本人（用上面选的调度者工具干活），不另外接任务（用户 2026-11-11）
   const lead = () => pets().find(p => (cfg.team[p.id] || {}).lead);
 
@@ -271,7 +271,7 @@ module.exports = function activate(api) {
         return finishTask(t, { text: String(text), usage: { input: 0, output: 0 }, costUsd: 0, denials: [], skipCost: true });
       }
       warnPerm(m.worker, permOverride || p.permission);
-      const r = await H.run(m.worker, { prompt, model: m.model, permission: permOverride || p.permission, cwd: p.path, overrides: cfg.overrides, signal: abort.signal, allow });
+      const r = await H.run(m.worker, { prompt, model: m.model, effort: m.effort, permission: permOverride || p.permission, cwd: p.path, overrides: cfg.overrides, signal: abort.signal, allow });
       live(me);
       addCost(t, r.usage, r.costUsd, priceModel(m.worker, m.model));
       if (r.error) { t.output = [r.text, r.stderr].filter(Boolean).join('\n\n'); throw new Error(r.error); }

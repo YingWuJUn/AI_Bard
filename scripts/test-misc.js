@@ -207,6 +207,15 @@ async function tEffort() {
     check('有别的连接时不选本机 Ollama，只有它时才用', plans([...P, O]).every(p => p.models.chat.adapter !== 'o' && p.models.idle.adapter !== 'o') && plans([O])[0].models.chat.adapter === 'o');
     check('没有能聊天的连接时不出方案', !plans([{ id: 'j', type: 'jev', kinds: ['judge'], models: [] }]).some(p => p.models.chat));
   }
+  {
+    // 工作室：Command Code 命令行的输出（2026-11-11 在用户 Windows 上实测的格式）
+    const H = require('../plugins/studio/harness');
+    const out = ['{"type":"run_start"}', '{"type":"text_delta","text":"O"}', '{"type":"result","subtype":"success","sessionId":"x","stopReason":"end_turn","usage":{"inputTokens":14615,"outputTokens":2,"cacheReadTokens":4096,"cacheWriteTokens":0},"durationMs":4126,"finalText":"OK"}'].join('\n');
+    const r = H.parseOutput('cmdcode', out);
+    check('工作室：读得懂 Command Code 的输出和用量', r.text === 'OK' && r.usage.input === 18711 && r.usage.output === 2 && !r.error && !r.usage.estimated);
+    const a = H.buildArgs(H.HARNESSES.cmdcode.args.edit, '写个文件', 'deepseek/deepseek-v4.1-flash', '');
+    check('工作室：Command Code 改文件档用 accept-edits，没填努力度就不带 --effort', a[0] === '-p' && a[1] === '写个文件' && a.includes('accept-edits') && !a.includes('--effort') && a.includes('deepseek/deepseek-v4.1-flash'));
+  }
   await t8(); await t3(); await tWho(); await t13(); await t15(); await tEffort();
   if (process.platform !== 'win32') await t4(); else console.log('跳过 #4（Windows 上假 codex 要另写）');
   fs.rmSync(ROOT, { recursive: true, force: true });
