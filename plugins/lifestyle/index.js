@@ -229,6 +229,7 @@ module.exports = function activate(api) {
     const mode = Object.keys(PLACES).find(k => PLACES[k].plugin === plugin && PLACES[k].id === id); if (!mode) return;
     const w = winOf(mode), place = PLACES[mode];
     if (event === 'close') { w.bounds = null; release(place.label); return; }
+    if (event === 'minimize') return;   // 最小化：聊天室插件把她们藏起来了，还原时再凑过去（还原发 restore）
     w.bounds = bounds;
     if (mode === 'studio' && !cfg.studioGather) return;  // 聊天室开着就走到两边（决策 87）；工作室要打开「干活时走到工位旁」
     clearTimeout(w.t); w.t = setTimeout(() => gatherAt(w.bounds, place.label, { sides: mode === 'family' }).catch(e => api.log('凑过去失败', e.message)), event === 'moved' ? 800 : 300);
