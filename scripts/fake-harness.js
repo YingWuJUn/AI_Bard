@@ -17,11 +17,16 @@ if (prompt.includes('拆成几个任务') && !prompt.includes('同时做两件�
     { id: 't2', assignee: names[1], title: '慢任务：写 a.txt', detail: '新建 a.txt', deps: [], files: ['a.txt'] },
   ], notes: '两件事同时做' }));
 } else if (prompt.includes('公屏上新的帖子')) {
-  // 调度者看公屏：看到任务 t1 的产出就转给第二个人；没人在做了就收尾
-  const names = [...prompt.matchAll(/^- ([^：]+)：工作角色/gm)].map(m => m[1]);
-  if (prompt.includes('现在没有正在做或等着做的任务')) out(JSON.stringify({ done: true, report: '## 总结（公屏）\n- 大家把产出发到公屏，调度者转给了需要的人\n\n没有遗留问题。' }));
-  else if (/\[\d+\] [^\n]*（任务 t1 的产出）/.test(prompt)) out(JSON.stringify({ posts: [{ to: [names[1]], text: '转给你：说明写好了' }], tasks: [] }));
+  // 蜂群模式的调度者：大家都没动静了就收尾，不然什么都不用做
+  if (prompt.includes('现在没有人在做事')) out(JSON.stringify({ done: true, report: '## 总结（公屏）\n- 大家在公屏上 @ 着协作，验证员检查过改动\n\n没有遗留问题。' }));
   else out(JSON.stringify({ posts: [], tasks: [] }));
+} else if (prompt.includes('你是验证员')) {
+  // 验证员：第一次挑个毛病 @ 写的人，返工之后通过
+  out(prompt.includes('修好了 a.txt') ? '看过改动、跑过测试，验证通过。' : '看了 a.txt 的改动。\n@大肥鱼 a.txt 少了一行说明，补上');
+} else if (prompt.includes('少了一行说明')) {
+  if (mode === 'plan') return out('只读模式，没改文件');
+  fs.writeFileSync('a.txt', 'a\n说明\n');
+  out('修好了 a.txt，补上了说明');
 } else if (prompt.includes('慢任务')) {
   if (mode === 'plan') return out('只读模式，没改文件');
   fs.writeFileSync('a.txt', 'a\n');

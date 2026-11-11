@@ -7,10 +7,10 @@ const { run: exec } = require('../../src/core/proc');
 
 const DEFAULTS = {
   dispatcher: { harness: 'claude', model: '', effort: '' },
-  team: {},                 // 桌宠 id → { role: '程序员', worker: 'text' | 'claude' | 'codex' | 'agy' | 'dsh', model: '' }
+  team: {},                 // 桌宠 id → { role: '程序员', worker: 'text' | 'claude' | 'codex' | 'agy' | 'dsh', model: '', verifier: false（蜂群模式的验证员） }
   currency: 'CNY', persona: false,
-  collab: 'board',          // 'board' 公屏：做完发公屏、调度者转给需要的人，互不依赖的任务同时做；'sequential' 原来的排队方式（DECISIONS #101）
-  parallel: 3,              // 公屏方式下最多几个任务同时做
+  swarm: false,             // 蜂群模式（照 Antigravity /swarm，DECISIONS #101）：不开就是原来的排队方式
+  parallel: 3,              // 蜂群模式下最多几个任务同时做
   overrides: {},            // harness id → { command, model, args: { plan, edit, auto, cloud } }
   projects: [],             // { id, name, type: 'local' | 'github', path, repo, permission: 'plan' | 'edit' | 'auto', cloud, budget }
                             // budget: { amount, currency, period: 'month' | 'total', notify: ['pet', 'system', 'pause'] }，amount 为 0 表示不预警
@@ -51,7 +51,7 @@ module.exports = function activate(api) {
   const detect = () => { if (!detCache || now() - detAt > 60000) { detCache = H.detect(cfg.overrides); detAt = now(); } return detCache; };
   const history = () => histCache || (histCache = fs.readdirSync(path.join(api.dataDir, 'runs')).filter(f => /^\w+\.json$/.test(f)).sort().reverse().slice(0, 30).map(f => { try { const r = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', f), 'utf8')); return { id: r.id, request: short(r.request, 40), phase: r.phase, started: r.started, projectId: r.projectId }; } catch { return null; } }).filter(Boolean));
   const log = text => { if (!R) return; R.log.push({ t: now(), text }); if (R.log.length > 400) R.log.shift(); push(); };
-  const member = id => { const p = pets().find(x => x.id === id); const t = cfg.team[id] || {}; return p && { pet: p, role: t.role || (p.isMain ? '产品经理' : '程序员'), worker: t.worker || 'text', model: t.model || '' }; };
+  const member = id => { const p = pets().find(x => x.id === id); const t = cfg.team[id] || {}; return p && { pet: p, role: t.role || (p.isMain ? '产品经理' : '程序员'), worker: t.worker || 'text', model: t.model || '', verifier: !!t.verifier }; };
 
   // 没填模型就按这个 harness 的默认模型算价
   const priceModel = (id, model) => model || (cfg.overrides[id] || {}).model || (H.HARNESSES[id] || {}).priceModel || id;
@@ -96,6 +96,7 @@ module.exports = function activate(api) {
     return {
       cfg, perms: PERM, notifyKinds: NOTIFY, periods: PERIOD, budget: project() ? budgetInfo(project()) : null, harnesses: detect(), currencies: fx.CURRENCIES, fxInfo: fx.info(),
       pets: pets().map(p => ({ id: p.id, name: p.name, avatar: p.avatar(), isMain: p.isMain })),
+      members: swarmMembers(),
       run: R && { ...R, costText: R.cost.usd != null ? `≈ ${fx.format(R.cost.usd, cfg.currency)}${R.cost.partial ? '+' : ''}` : '', tasks: R.tasks.map(t => ({ ...t, costText: t.usd != null ? fx.format(t.usd, cfg.currency) : '' })) },
       history: history().map(h => ({ ...h, project: (project(h.projectId) || {}).name })),
     };
@@ -105,7 +106,7 @@ module.exports = function activate(api) {
   const push = () => { if (pushT) return; pushT = setTimeout(() => { pushT = null; win().send('studio', view()); }, 50); };
 
   // ---------- 调度者 ----------
-  const teamText = () => pets().map(p => { const m = member(p.id); return `- ${p.name}：工作角色「${m.role}」，${m.worker === 'text' ? '只能输出文字（方案、文案、评审意见），不能改文件' : `可以在项目里改文件、写代码（用 ${H.HARNESSES[m.worker].name}）`}`; }).join('\n');
+  const teamText = () => pets().map(p => { const m = member(p.id); return `- ${p.name}：工作角色「${m.role}」${R && R.collab === 'swarm' && m.verifier ? '（验证员：不接任务，自动检查别人的改动）' : ''}，${m.worker === 'text' ? '只能输出文字（方案、文案、评审意见），不能改文件' : `可以在项目里改文件、写代码（用 ${H.HARNESSES[m.worker].name}）`}`; }).join('\n');
   // 有的 harness（DeepSeek Harness）没法从这里限制权限：用到只读或要确认的档位时明说，别让人以为它一定不会改文件
   const warned = new Set();
   function warnPerm(id, perm) {
@@ -125,17 +126,20 @@ module.exports = function activate(api) {
     return r;
   }
   const PLAN_FORMAT = '最后只输出一个 JSON，不要别的文字：{"tasks":[{"id":"t1","assignee":"名字","title":"十几个字的标题","detail":"具体要做什么、做完的标准","deps":[],"files":["会改的文件或文件夹，只出文字的任务留空"]}],"notes":"给用户的一句话说明"}';
-  const BOARD_RULES = '\n\n大家在一块「公屏」上协作：每个任务做完，产出发到公屏；你（调度者）看公屏，把需要的内容转给相关的人。每个人只看得到转给自己的消息，看不到整个公屏。没有依赖关系（deps）的任务会同时开工，所以：后面的任务要用前面的结果，就写进 deps；会改同一个文件的任务也要用 deps 排先后；每个改文件的任务都在 files 里写清它负责哪些文件，别的文件它不该碰。';
+  const SWARM_RULES = '\n\n这一轮用「蜂群模式」：大家在一块公屏上用 @名字 说话，被 @ 到的人会接着干；每个任务开工时，它的任务书会贴在公屏上。你只负责拆活、看结果、汇报，不亲自做任务（assignee 不能写「调度者」，也不要分给验证员）。没有依赖关系（deps）的任务会同时开工，所以：后面的任务要用前面的结果，就写进 deps；会改同一个文件的任务也要用 deps 排先后；每个改文件的任务都在 files 里写清它负责哪些文件，别的文件它不该碰；detail 里写清做到什么算完。';
   // 调度者后来加的任务 id 可能和已有的重复：重名的换个新 id，deps 跟着换
   function toTasks(list, offset = 0) {
     const byName = new Map(pets().map(p => [p.name, p.id]));
+    // 蜂群模式：调度者不亲自干活、验证员不接任务。分错了就交给手上任务最少的工人
+    const swarm = R && R.collab === 'swarm', workers = pets().filter(p => !member(p.id).verifier).map(p => p.id);
+    const fix = id => { if (!swarm || !workers.length || (id !== 'dispatcher' && workers.includes(id))) return id; const load = w => (R.tasks || []).filter(t => t.assignee === w && t.status !== 'done').length; return workers.slice().sort((a, b) => load(a) - load(b))[0]; };
     const used = new Set((R && R.tasks || []).map(t => t.id)), rename = new Map();
     const items = (list || []).slice(0, 30).map((t, i) => {
       let id = String(t.id || `t${offset + i + 1}`);
       if (used.has(id)) { let n = offset + i + 1; while (used.has(`t${n}`)) n++; rename.set(id, `t${n}`); id = `t${n}`; }
       used.add(id);
       return {
-        id, assignee: byName.get(String(t.assignee || '').trim()) || 'dispatcher',
+        id, assignee: fix(byName.get(String(t.assignee || '').trim()) || 'dispatcher'), kind: 'task',
         title: short(t.title || '未命名任务', 40), detail: String(t.detail || ''), deps: Array.isArray(t.deps) ? t.deps.map(String) : [],
         files: Array.isArray(t.files) ? t.files.map(String).filter(Boolean).slice(0, 40) : [],
         status: 'todo', output: '', input: 0, output_tokens: 0,
@@ -151,14 +155,14 @@ module.exports = function activate(api) {
     if (!p.path || !fs.existsSync(p.path)) { if (p.type !== 'github') return { ok: false, text: '项目文件夹不存在' }; }
     detCache = null;   // 真要开工时重新找一遍，刚装好的也能认出来
     if (!detect()[cfg.dispatcher.harness].found) return { ok: false, text: `没找到调度者 ${H.HARNESSES[cfg.dispatcher.harness].name}，先装好再来` };
-    const me = R = { id: new Date().toISOString().replace(/[-:T.]/g, '').slice(0, 17) + Math.random().toString(36).slice(2, 4), projectId: p.id, request: String(request || '').trim(), started: now(), phase: 'planning', tasks: [], log: [], cost: { input: 0, output: 0 }, report: '', notes: '', round: 1, collab: cfg.collab === 'sequential' ? 'sequential' : 'board', board: [], seen: 0 };
+    const me = R = { id: new Date().toISOString().replace(/[-:T.]/g, '').slice(0, 17) + Math.random().toString(36).slice(2, 4), projectId: p.id, request: String(request || '').trim(), started: now(), phase: 'planning', tasks: [], log: [], cost: { input: 0, output: 0 }, report: '', notes: '', round: 1, collab: cfg.swarm ? 'swarm' : 'sequential', board: [], seen: 0 };
     abort = new AbortController();
     api.emit('studio-work', { state: 'start', pets: pets().map(x => x.id) });
     push();
     try {
       if (p.type === 'github') { await ensureClone(p); live(me); }
       log(`${H.HARNESSES[cfg.dispatcher.harness].name} 在看项目、拆任务…`);
-      const r = await dispatcher(`你是一个小团队的调度者，现在在项目文件夹里（这一步只读文件了解项目，不要改任何东西）。\n\n用户的需求：\n${R.request}\n\n团队成员（任务只能分给这些人；你自己也可以接，名字写「调度者」）：\n${teamText()}\n\n把需求拆成几个任务，按执行顺序列出，每个任务交给最合适的人。${R.collab === 'board' ? BOARD_RULES : ''}${PLAN_FORMAT}`);
+      const r = await dispatcher(`你是一个小团队的调度者，现在在项目文件夹里（这一步只读文件了解项目，不要改任何东西）。\n\n用户的需求：\n${R.request}\n\n团队成员（任务只能分给这些人；你自己也可以接，名字写「调度者」）：\n${teamText()}\n\n把需求拆成几个任务，按执行顺序列出，每个任务交给最合适的人。${R.collab === 'swarm' ? SWARM_RULES : ''}${PLAN_FORMAT}`);
       const j = firstJson(r.text);
       if (!j || !Array.isArray(j.tasks) || !j.tasks.length) throw new Error('调度者没给出任务表：' + short(r.text, 300));
       R.tasks = toTasks(j.tasks); R.notes = String(j.notes || ''); R.phase = 'review';
@@ -237,15 +241,9 @@ module.exports = function activate(api) {
   async function doTask(t, permOverride, allow) {
     const me = R;
     const p = project(), done = R.tasks.filter(x => x.status === 'done');
-    const board = R.collab === 'board';
+    const swarm = R.collab === 'swarm';
     let ctx = done.length ? `\n\n前面已经完成的任务：\n${done.map(x => `- ${x.id}（${x.who}）${x.title}：${short(x.output, 1200)}`).join('\n')}` : '';
-    if (board) {
-      // 公屏方式：只给转给这个人的消息（调度者自己做任务时看整个公屏）
-      const mine = t.assignee === 'dispatcher' ? R.board.slice(-20) : inboxOf(t.assignee);
-      ctx = mine.length ? `\n\n${t.assignee === 'dispatcher' ? '公屏上最近的帖子' : '调度者转给你的消息'}：\n${mine.map(x => `- ${x.name}${x.to.length ? ` → ${x.to.join('、')}` : ''}：${short(x.text, 3000)}`).join('\n')}` : '';
-      if (t.files && t.files.length) ctx += `\n\n这个任务负责的文件：${t.files.join('、')}。别的人可能正在同时改别的文件，不要动不归你管的文件。`;
-      ctx += '\n\n你的产出会发到公屏上，调度者会转给需要的人。';
-    }
+    if (swarm) ctx = swarmContext(t);
     t.status = 'doing'; t.started = now(); push();
     if (t.assignee === 'dispatcher') {
       t.who = '调度者'; log(`调度者在做：${t.title}`);
@@ -255,7 +253,9 @@ module.exports = function activate(api) {
     const m = member(t.assignee); if (!m) throw new Error('这个角色不在桌面上了');
     t.who = m.pet.name;
     const persona = cfg.persona ? `（你是${m.pet.name}，说话可以带一点自己的性格，但活要干好。）` : '';
-    const prompt = `你是团队里的「${m.role}」${persona}。\n\n用户的需求：${R.request}\n\n你的任务：${t.title}\n${t.detail}${ctx}\n\n做完后用几句话说明你做了什么${m.worker === 'text' ? '，然后给出完整的产出' : '、改了哪些文件'}。`;
+    const prompt = swarm && t.kind === 'reply'
+      ? `你是团队里的「${m.role}」${persona}。${m.verifier ? VERIFIER : ''}\n\n用户的需求：${R.request}${ctx}\n\n${t.detail}${SWARM_TALK}`
+      : `你是团队里的「${m.role}」${persona}。\n\n用户的需求：${R.request}\n\n你的任务：${t.title}\n${t.detail}${ctx}\n\n做完后用几句话说明你做了什么${m.worker === 'text' ? '，然后给出完整的产出' : '、改了哪些文件'}。${swarm ? SWARM_TALK : ''}`;
     api.emit('studio-work', { state: 'start', pets: [m.pet.id], title: t.title });
     m.pet.say(`在做：${short(t.title, 14)}`, undefined, 4000);
     log(`${m.pet.name}（${m.role}）在做：${t.title}`);
@@ -285,7 +285,7 @@ module.exports = function activate(api) {
       return false;
     }
     t.status = 'done'; log(`${t.who} 做完了：${t.title}`);
-    if (R.collab === 'board') { post(t.assignee, ['调度者'], r.text || '（没有产出）', t.id); const m = t.assignee !== 'dispatcher' && member(t.assignee); if (m) m.pet.say('做完了，发到公屏上了', undefined, 3000); }
+    if (R.collab === 'swarm') swarmDone(t, r.text);
     return true;
   }
 
@@ -297,7 +297,7 @@ module.exports = function activate(api) {
     log('超过预警额度，先停下等你决定'); saveRun(); push(); return true;
   }
   async function runAll() {
-    if (R.collab === 'board') return runBoard();
+    if (R.collab === 'swarm') return runSwarm();
     const p = project(), me = R;
     while (true) {
       for (const t of R.tasks) {
@@ -323,69 +323,125 @@ module.exports = function activate(api) {
     }
     return finishRun();
   }
-  // ---------- 公屏（DECISIONS #101）----------
-  // 帖子：{ n, t, from: 桌宠 id | 'dispatcher' | 'user', name, to: ['名字' | '全体' | '调度者'], text, task }
+  // ---------- 蜂群模式（照 Antigravity /swarm 的做法，DECISIONS #101）----------
+  // 公屏帖子：{ n, t, from: 桌宠 id | 'dispatcher' | 'user', name, to: ['名字' | '全体' | '调度者'], text, task }
+  // 大家在公屏上用 @名字 说话，被 @ 到的人醒来接着干（没被 @ 的不调用、不花钱）；调度者只拆活、看结果、汇报。
+  // 验证员（团队分工里勾上的）不接任务：工人改完文件，产出自动交给验证员看改动、跑测试，有问题 @ 写的人返工。
+  const VERIFIER = '你是验证员：只检查，不改任何文件。看这次的改动（git diff）、运行项目的测试；发现问题就单独一行写「@写代码的人 问题是什么、怎么复现」；全部没问题就写「验证通过」，不要 @ 任何人。';
+  const SWARM_TALK = '\n\n你的回复会贴到公屏上。要找别人（问问题、请人返工、交代后续），就单独一行写「@名字 要说的话」，对方会被叫醒；找调度者写 @调度者。没有要找的人就不用 @。';
+  const MAX_WAKES = 8;   // 每个人每轮最多被 @ 醒几次，防止两个 AI 互相 @ 停不下来
   const nameOf = id => id === 'dispatcher' ? '调度者' : id === 'user' ? '你' : ((pets().find(p => p.id === id) || {}).name || id);
+  const idOf = nm => (pets().find(p => p.name === nm) || {}).id;
+  // 一段话里 @ 到的名字（只认团队里的人、调度者和「全体」）
+  const mentions = text => { const ok = new Set([...pets().map(p => p.name), '调度者', '全体']); return [...new Set([...String(text || '').matchAll(/@([^\s@，,：:。！!？?]+)/g)].map(m => m[1]).filter(n => ok.has(n)))]; };
   function post(from, to, text, task) {
-    if (!R) return;
+    if (!R) return null;
     R.board = R.board || [];
     R.postN = (R.postN || R.board.length) + 1;
-    R.board.push({ n: R.postN, t: now(), from, name: nameOf(from), to: (to || []).map(String).filter(Boolean).slice(0, 12), text: String(text || '').slice(0, 20000), task: task || null });
+    const b = { n: R.postN, t: now(), from, name: nameOf(from), to: (to || []).map(String).filter(Boolean).slice(0, 12), text: String(text || '').slice(0, 20000), task: task || null };
+    R.board.push(b);
     if (R.board.length > 300) R.board.splice(0, R.board.length - 300);
+    for (const nm of b.to) { const id = idOf(nm); if (id && id !== from) wakeMember(id, b); }
     wake(); push();
+    return b;
   }
-  // 转给某个人的消息：调度者或你发的、写了 @他 或 @全体 的帖子
-  const relay = x => x.from === 'dispatcher' && !x.task;   // 调度者转的消息（它自己做任务的产出不算）
-  const inboxOf = id => { const nm = nameOf(id); return (R.board || []).filter(x => (x.from === 'dispatcher' || x.from === 'user') && (x.to.includes(nm) || x.to.includes('全体'))).slice(-8); };
+  // 被 @ 到：手上还有没开工的任务，开工时就会看到这条（不另外叫醒）；不然排一个「回应」任务
+  function wakeMember(id, b) {
+    if (R.collab !== 'swarm' || !['review', 'running', 'waiting', 'reporting'].includes(R.phase)) return;
+    const pending = R.tasks.find(t => t.assignee === id && t.status === 'todo');
+    if (pending) { if (pending.kind === 'reply') { pending.detail += `\n\n${b.name}（#${b.n}）：${b.text}`; pending.from = b.from; } return; }
+    R.wakes = R.wakes || {};
+    if ((R.wakes[id] = (R.wakes[id] || 0) + 1) > MAX_WAKES) { log(`${nameOf(id)} 这一轮已经被 @ 了 ${MAX_WAKES} 次，不再叫醒（调度者会看到这条）`); return; }
+    const owned = [...new Set(R.tasks.filter(t => t.assignee === id).flatMap(t => t.files || []))];
+    R.tasks.push({ id: `r${b.n}`, kind: 'reply', assignee: id, from: b.from, title: `回应 ${b.name} 的帖子 #${b.n}`, detail: `公屏上 ${b.name}（#${b.n}）@ 了你：\n${b.text}`, deps: [], files: owned, status: 'todo', output: '', input: 0, output_tokens: 0 });
+  }
+  // 开工时给这个人看的：它的任务书、@ 它的帖子、它自己之前说过的
+  function swarmContext(t) {
+    const nm = nameOf(t.assignee), board = R.board || [];
+    const inbox = board.filter(x => x.from !== t.assignee && (x.to.includes(nm) || x.to.includes('全体'))).slice(-8);
+    const mine = board.filter(x => x.from === t.assignee).slice(-3);
+    let c = '';
+    if (inbox.length) c += `\n\n公屏上 @ 你的帖子：\n${inbox.map(x => `- [#${x.n}] ${x.name}：${short(x.text, 3000)}`).join('\n')}`;
+    if (mine.length) c += `\n\n你之前在公屏上说过：\n${mine.map(x => `- [#${x.n}] ${short(x.text, 1200)}`).join('\n')}`;
+    if (t.files && t.files.length) c += `\n\n你负责的文件：${t.files.join('、')}。别人可能正在同时改别的文件，不要动不归你管的文件。`;
+    return c;
+  }
+  // 验证员：选手上活最少的那个
+  const verifierFor = () => { const vs = pets().filter(p => member(p.id).verifier).map(p => p.id); if (!vs.length) return null; const load = v => R.tasks.filter(t => t.assignee === v && t.status !== 'done').length; return vs.sort((a, b) => load(a) - load(b))[0]; };
+  // 做完一个任务：贴到公屏。写了 @ 的发给那些人；没写的：改了文件的交给验证员，验证员的结论和其他的交给调度者
+  function swarmDone(t, text) {
+    const m = t.assignee !== 'dispatcher' && member(t.assignee);
+    let to = mentions(text);
+    if (!to.length) {
+      const editing = m && m.worker !== 'text' && !m.verifier && project().permission !== 'plan';
+      const v = editing && verifierFor();
+      // 返工完（是验证员叫醒的）交回给那个验证员；其他改了文件的交给手上活最少的验证员
+      const back = t.kind === 'reply' && t.from && t.from !== 'user' && t.from !== 'dispatcher' && member(t.from) && member(t.from).verifier ? t.from : null;
+      to = editing && (back || v) ? [nameOf(back || v)] : ['调度者'];
+    }
+    post(t.assignee, to, text || '（没有产出）', t.id);
+    if (m) m.pet.say('做完了，贴到公屏上了', undefined, 3000);
+  }
   // 公屏上来了新帖子、或者你发了话：叫醒正在等的循环
   let kick = null;
   const wake = () => { if (kick) { const k = kick; kick = null; k(); } };
+  const relay = x => x.from === 'dispatcher' && !x.task;   // 调度者自己发的
+  const forCoord = x => x.n > R.seen && !relay(x) && x.to.includes('调度者');   // 要调度者看的新帖子
 
-  // 调度者看一次公屏：转消息、加任务；idle 为真时（没人在做、也没有等着做的任务）还要决定收不收尾
+  // 调度者看一次公屏：@ 人、加任务；idle 为真时（大家都没动静了）还要决定收不收尾
   async function coordinate(idle) {
-    // R.seen：调度者看到第几号帖子了。它自己发的帖子不用再看
     const me = R, upto = R.postN || 0, fresh = R.board.filter(x => x.n > R.seen && !relay(x)), older = R.board.filter(x => x.n <= R.seen).slice(-10);
     const nm = x => x.to.length ? `${x.name} → ${x.to.join('、')}` : x.name;
     const table = R.tasks.map(x => `- ${x.id}（${x.who || nameOf(x.assignee)}）${x.title}：${({ todo: '等着做', doing: '在做', done: '做完了', waiting: '等用户确认', skipped: '跳过', failed: '失败了' })[x.status] || x.status}`).join('\n');
-    log(idle ? '调度者在看公屏，检查是不是都做完了…' : `调度者在看公屏上的 ${fresh.length} 条新帖子…`);
-    const r = await dispatcher(`你是一个小团队的调度者，大家在一块「公屏」上协作。每个人只看得到你转给他的消息，看不到整个公屏，所以别人需要的内容要你转过去、写清楚。\n\n用户的需求：\n${R.request}\n\n团队成员：\n${teamText()}\n\n任务表：\n${table}\n\n${older.length ? `之前的帖子（你已经看过）：\n${older.map(x => `- ${nm(x)}：${short(x.text, 300)}`).join('\n')}\n\n` : ''}公屏上新的帖子：\n${fresh.length ? fresh.map(x => `- [${x.n}] ${nm(x)}${x.task ? `（任务 ${x.task} 的产出）` : ''}：${short(x.text, 4000)}`).join('\n') : '（没有）'}\n\n` +
-      `${idle ? '现在没有正在做或等着做的任务。请检查项目文件夹里的实际改动，判断需求是否完成：完成了（或者需要用户决定才能继续）就写总结报告；没完成就加任务。' : '还有任务在做，不用等它们。只处理新帖子：需要的话把内容转给相关的人，或者加新任务。没什么要做的就都留空。'}\n` +
-      `转消息：posts 里写 {"to":["名字"或"全体"],"text":"要转达的内容"}，转给的人下次开工时会看到。加任务：tasks 用和之前一样的格式（assignee、title、detail、deps、files）；新任务开工时只看得到你转给它的消息。\n` +
-      `只输出一个 JSON，不要别的文字：{"posts":[],"tasks":[],"done":false,"report":""}。done 为 true 时 report 写给用户的总结报告（Markdown：做了什么、改了哪些文件、每个人做了什么、还剩什么问题或需要用户决定的事）。`, 'plan');
+    log(idle ? '监工：大家都没动静了，叫醒调度者看看是不是做完了…' : `调度者在看公屏上的 ${fresh.length} 条新帖子…`);
+    const r = await dispatcher(`你是一个小团队的调度者，大家在一块「公屏」上用 @名字 协作（蜂群模式）。你只负责拆活、看结果、汇报，不亲自做任务。被 @ 到的人会被叫醒接着干，没被 @ 的人在待命、不花钱。\n\n用户的需求：\n${R.request}\n\n团队成员：\n${teamText()}\n\n任务表：\n${table}\n\n${older.length ? `之前的帖子（你已经看过）：\n${older.map(x => `- ${nm(x)}：${short(x.text, 300)}`).join('\n')}\n\n` : ''}公屏上新的帖子：\n${fresh.length ? fresh.map(x => `- [${x.n}] ${nm(x)}${x.task ? `（${x.task}）` : ''}：${short(x.text, 4000)}`).join('\n') : '（没有）'}\n\n` +
+      `${idle ? '现在没有人在做事，也没有等着做的任务。请检查项目文件夹里的实际改动，判断需求是否完成：完成了（或者需要用户决定才能继续）就写总结报告；没完成就 @ 人或者加任务。' : '还有人在做事，不用等他们。只处理新帖子：需要的话 @ 相关的人（交代、追问、请人返工），或者加新任务。没什么要做的就都留空。'}\n` +
+      `@ 人：posts 里写 {"to":["名字"或"全体"],"text":"要说的话"}，被 @ 的人会被叫醒、看到这条。加任务：tasks 用和之前一样的格式（assignee、title、detail、deps、files），不能分给调度者和验证员。\n` +
+      `只输出一个 JSON，不要别的文字：{"posts":[],"tasks":[],"done":false,"report":""}。done 为 true 时 report 写给用户的总结报告（Markdown：做了什么、改了哪些文件、每个人做了什么、验证结果、还剩什么问题或需要用户决定的事）。`, 'plan');
     live(me);
     R.seen = Math.max(R.seen, upto);   // 它想的时候新来的帖子还没看，下次再看
     const j = firstJson(r.text) || {};
-    for (const x of (Array.isArray(j.posts) ? j.posts : []).slice(0, 12)) {
-      const to = (Array.isArray(x.to) ? x.to : [x.to]).map(v => String(v || '').replace(/^@/, '').trim()).filter(Boolean);
-      if (x.text && to.length) post('dispatcher', to, x.text);
-    }
     const more = Array.isArray(j.tasks) && j.tasks.length ? toTasks(j.tasks, R.tasks.length) : [];
     if (more.length) { R.tasks.push(...more); R.round++; log(`调度者加了 ${more.length} 个任务`); }
+    let woke = 0;
+    for (const x of (Array.isArray(j.posts) ? j.posts : []).slice(0, 12)) {
+      const to = (Array.isArray(x.to) ? x.to : [x.to]).map(v => String(v || '').replace(/^@/, '').trim()).filter(Boolean);
+      if (x.text && to.length) { const before = R.tasks.length; post('dispatcher', to, x.text); woke += R.tasks.length - before; }
+    }
     saveRun(); push();
-    if (idle && !more.length) { R.report = j.report || (j.done ? '' : r.text) || '调度者没写报告'; return true; }
+    if (idle && !more.length && !woke) { R.report = j.report || (j.done ? '' : r.text) || '调度者没写报告'; return true; }
     return false;
   }
 
-  async function runBoard() {
+  async function runSwarm() {
     const me = R, limit = Math.max(1, Math.min(6, +cfg.parallel || 3));
     R.board = R.board || []; R.seen = R.seen || 0;
     const running = new Map();
     let coord = null, halt = null;
     const isText = t => t.assignee !== 'dispatcher' && (member(t.assignee) || {}).worker === 'text';
-    // 前面的任务做完、调度者也看过它的产出（该转的已经转了）才开工
-    const ready = t => t.deps.every(d => { const x = R.tasks.find(y => y.id === d); if (!x) return true; if (!['done', 'skipped'].includes(x.status)) return false; const b = R.board.filter(y => y.task === d && y.from !== 'user').pop(); return !b || b.n <= R.seen; });
+    // 前面的任务做完、它的人没有还在返工的、交给调度者的帖子调度者也看过了，才开工
+    const ready = t => t.deps.every(d => {
+      const x = R.tasks.find(y => y.id === d); if (!x) return true;
+      if (!['done', 'skipped'].includes(x.status)) return false;
+      // 它还在返工、或者验证员还在看它的改动
+      if (R.tasks.some(y => y.kind === 'reply' && (y.assignee === x.assignee || y.from === x.assignee) && ['todo', 'doing', 'waiting'].includes(y.status))) return false;
+      return !R.board.some(b => b.from === x.assignee && b.to.includes('调度者') && b.n > R.seen);
+    });
     // 会改文件的任务：和正在做的任务负责的文件有重叠、或者有一方没写负责哪些文件，就先不同时做
     const norm = f => String(f).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '').toLowerCase();
     const overlap = (a, b) => a.some(x => b.some(y => { x = norm(x); y = norm(y); return x === y || x.startsWith(y + '/') || y.startsWith(x + '/'); }));
-    // 同一个人一次只做一个任务
-    const clash = t => { for (const id of running.keys()) if ((R.tasks.find(x => x.id === id) || {}).assignee === t.assignee) return true; if (isText(t) || project().permission === 'plan') return false; for (const id of running.keys()) { const o = R.tasks.find(x => x.id === id); if (!o || isText(o)) continue; if (!t.files.length || !o.files.length || overlap(t.files, o.files)) return true; } return false; };
+    // 同一个人一次只做一件事；验证员只读，不和别人抢文件
+    const reads = t => isText(t) || project().permission === 'plan' || (member(t.assignee) || {}).verifier;
+    const clash = t => { for (const id of running.keys()) if ((R.tasks.find(x => x.id === id) || {}).assignee === t.assignee) return true; if (reads(t)) return false; for (const id of running.keys()) { const o = R.tasks.find(x => x.id === id); if (!o || reads(o)) continue; if (!t.files.length || !o.files.length || overlap(t.files, o.files)) return true; } return false; };
     const launch = t => {
+      // 任务书贴到公屏上（回应别人的不用）
+      if (t.kind !== 'reply' && !t.briefed) { t.briefed = true; post('dispatcher', [nameOf(t.assignee)], `任务书 ${t.id}「${t.title}」\n${t.detail}${t.files && t.files.length ? `\n负责的文件：${t.files.join('、')}（别的文件不要动）` : ''}${t.deps.length ? `\n接着这些任务做：${t.deps.join('、')}` : ''}`); }
       const pr = doTask(t, t.allowOnce ? 'auto' : null, t.allow || null).then(() => { live(me); t.allowOnce = false; t.allow = null; })
         .catch(e => {
           if (e.stale || R !== me || e.message === '已停止' || abort.signal.aborted) { halt = halt || e; return; }
-          // 公屏方式下一个人出错不拖垮大家：记成失败、发到公屏，调度者决定怎么办
+          // 一个人出错不拖垮大家：记成失败、贴到公屏，调度者决定怎么办
           t.status = 'failed'; t.output = [t.output, '出错：' + e.message].filter(Boolean).join('\n\n'); log(`${t.who || nameOf(t.assignee)} 出错了：${e.message}`);
-          post(t.assignee, ['调度者'], `任务 ${t.id}「${t.title}」失败了：${short(e.message, 600)}`, t.id);
+          post(t.assignee, ['调度者'], `${t.id}「${t.title}」失败了：${short(e.message, 600)}`, t.id);
         })
         .finally(() => { running.delete(t.id); saveRun(); push(); });
       running.set(t.id, pr);
@@ -404,12 +460,12 @@ module.exports = function activate(api) {
         }
         R.peak = Math.max(R.peak, running.size);
       }
-      if (!coord && R.board.some(x => x.n > R.seen && !relay(x))) coord = coordinate(false).finally(() => { coord = null; });
+      if (!coord && R.board.some(forCoord)) coord = coordinate(false).finally(() => { coord = null; });
       if (!running.size && !coord) {
         if (asking) { R.phase = 'waiting'; R.confirm = asking.confirm; log(`${asking.who} 想做的事需要你同意：${asking.confirm.denials.slice(0, 3).join('；')}`); saveRun(); push(); win().focus(); return; }
         if (budgetStop()) return;
         if (!R.tasks.some(t => t.status === 'todo' && ready(t))) {
-          // 没有能开工的了（都做完，或者剩下的任务等的前置任务失败了）：调度者收尾或者加任务
+          // 监工：没人在做、也没有能开工的了（都做完，或者剩下的等的前置任务失败了）：叫醒调度者收尾或者接着安排
           R.phase = 'reporting'; push();
           const done = await coordinate(true); live(me);
           if (done) break;
@@ -423,6 +479,16 @@ module.exports = function activate(api) {
       await Promise.race(waits); kick = null;
     }
     return finishRun();
+  }
+
+  // 成员列表（照 /swarm 的 Members）：在做 / 待命，用什么模型，最近一条帖子
+  function swarmMembers() {
+    if (!R || R.collab !== 'swarm') return [];
+    const busy = new Set(R.tasks.filter(t => t.status === 'doing').map(t => t.assignee));
+    const last = id => { const b = (R.board || []).filter(x => x.from === id).pop(); return b ? b.n : null; };
+    const d = cfg.dispatcher;
+    return [{ id: 'dispatcher', name: '调度者', role: '总指挥', state: ['planning', 'reporting'].includes(R.phase) ? 'active' : 'waiting', model: `${(H.HARNESSES[d.harness] || {}).name || d.harness}${d.model ? ' · ' + d.model : ''}`, last: last('dispatcher') },
+      ...pets().map(p => { const m = member(p.id); return { id: p.id, name: p.name, avatar: p.avatar(), role: m.verifier ? '验证员' : m.role, state: busy.has(p.id) ? 'active' : 'waiting', model: m.worker === 'text' ? '她自己的语言模型' : `${H.HARNESSES[m.worker].name}${m.model ? ' · ' + m.model : ''}`, last: last(p.id) }; })];
   }
 
   async function finishRun() {
@@ -509,7 +575,7 @@ module.exports = function activate(api) {
     const c = R.confirm, t = R.tasks.find(x => x.id === c.task); R.confirm = null; if (t) t.confirm = null;
     if (allow && !c.whole && c.raw && c.raw.length) { t.status = 'todo'; t.allow = c.raw; log(`你同意了这 ${c.raw.length} 项，${t.who} 重新做这个任务（只放行这几项，别的照样要问）`); }
     else if (allow) { t.status = 'todo'; t.allowOnce = true; log(`你同意了，${t.who} 用「全自动」重新做这个任务（这个任务里它做什么都不再问）`); }
-    else { t.status = 'done'; t.output += '\n（用户没同意运行需要确认的操作，这部分没做）'; log('你没同意，跳过这一步'); if (R.collab === 'board') post(t.assignee, ['调度者'], t.output, t.id); }
+    else { t.status = 'done'; t.output += '\n（用户没同意运行需要确认的操作，这部分没做）'; log('你没同意，跳过这一步'); if (R.collab === 'swarm') swarmDone(t, t.output); }
     R.phase = 'running'; abort = new AbortController(); push();
     runAll().catch(e => { if (e.stale || R !== me) return; R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; failDoing(R.phase); log('出错：' + e.message); saveRun(); push(); });
     return view();
@@ -553,9 +619,9 @@ module.exports = function activate(api) {
   api.handle('say', ({ text } = {}) => {
     text = String(text || '').trim();
     if (!text) return view();
-    if (!R || R.collab !== 'board' || !['review', 'running', 'waiting', 'reporting'].includes(R.phase)) return { ok: false, text: '现在没有用公屏的工作在进行' };
-    const to = [...new Set([...text.matchAll(/@([^\s@，,：:]+)/g)].map(m => m[1]))];
-    post('user', to.length ? ['调度者', ...to] : ['调度者'], text); saveRun(); return view();
+    if (!R || R.collab !== 'swarm' || !['review', 'running', 'waiting', 'reporting'].includes(R.phase)) return { ok: false, text: '现在没有蜂群模式的工作在进行' };
+    const to = mentions(text);
+    post('user', to.length ? to : ['调度者'], text); saveRun(); return view();
   });
   api.handle('restore', () => restore().catch(e => ({ ok: false, text: '没还原成：' + e.message })));
   api.handle('load', ({ id }) => { if (R && ['planning', 'running', 'reporting', 'waiting'].includes(R.phase)) return view(); try { R = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', String(id).replace(/\W/g, '') + '.json'), 'utf8')); } catch {} push(); return view(); });
@@ -570,7 +636,7 @@ module.exports = function activate(api) {
     if (patch.team) for (const [id, v] of Object.entries(patch.team)) cfg.team[id] = { ...(cfg.team[id] || {}), ...v };
     if (patch.currency && fx.CURRENCIES.includes(patch.currency)) cfg.currency = patch.currency;
     if ('persona' in patch) cfg.persona = !!patch.persona;
-    if (patch.collab === 'board' || patch.collab === 'sequential') cfg.collab = patch.collab;
+    if ('swarm' in patch) cfg.swarm = !!patch.swarm;
     if ('parallel' in patch) cfg.parallel = Math.max(1, Math.min(6, Math.round(+patch.parallel) || 3));
     if (patch.overrides) for (const [id, v] of Object.entries(patch.overrides)) cfg.overrides[id] = { ...(cfg.overrides[id] || {}), ...v, args: { ...((cfg.overrides[id] || {}).args || {}), ...(v.args || {}) } }; if (patch.overrides) detCache = null;
     if ('active' in patch) cfg.active = patch.active;
