@@ -125,6 +125,8 @@ const importTests = async () => {
   const secs = I.sections('# 一\n甲\n## 二\n乙\n# 三\n丙');
   check('分小节：按标题', secs.length === 3 && secs[1].title === '二' && secs[1].level === 2 && secs[2].text.includes('丙'), secs);
   check('没有标题的长文：切成几段', I.sections('字'.repeat(10000)).length >= 3);
+  const pic = await I.importModule(path.join(__dirname, 'fixtures', 'trpg', 'pic.docx'));
+  check('Word 里的图片：在原来的位置插〔资料图〕标记', /旧地图：\n\n〔资料图 image1\.png〕\n\n地图背面/.test(pic.md) && pic.images[0].name === 'image1.png', pic.md);
   const bad = path.join(TMP, 'bad.zip'); fs.writeFileSync(bad, 'not a zip');
   let e1 = ''; try { await I.importModule(bad); } catch (e) { e1 = e.message; }
   check('坏的 zip 报错', !!e1);
@@ -142,15 +144,38 @@ check('.r 3d6 力量', (x => x.expr === '3d6' && x.reason === '力量')(P('.r 3d
 check('不是指令返回 null', P('我去看看门后面') === null);
 C.setRng();
 
+// ---------- Carbon 评审后补的规则 ----------
+check('对抗：成功等级高的赢', C.opposed({ level: 'hard', skill: 40, value: 15 }, { level: 'regular', skill: 80, value: 60 }) === 1);
+check('对抗：等级一样技能高的赢', C.opposed({ level: 'regular', skill: 40, value: 30 }, { level: 'regular', skill: 60, value: 50 }) === -1);
+check('对抗：技能也一样骰子小的赢', C.opposed({ level: 'regular', skill: 50, value: 30 }, { level: 'regular', skill: 50, value: 40 }) === 1);
+check('对抗：两边都失败谁也没赢', C.opposed({ level: 'fail', skill: 50, value: 80 }, { level: 'fumble', skill: 50, value: 100 }) === 0);
+check('对抗：失败的赢不了成功的', C.opposed({ level: 'fail', skill: 90, value: 95 }, { level: 'regular', skill: 10, value: 9 }) === -1);
+{
+  const q = C.makeSheet({ occupation: '医生', mode: 'quick', age: 30 });
+  const others = C.ATTRS.filter(k => k !== 'EDU').map(k => q.attrs[k]).sort((a, b) => b - a);
+  check('快速开始的属性：80/70/60/60/50/50/50/40，职业的关键属性（医生的教育）拿 80', q.attrs.EDU >= 80 && JSON.stringify(others) === '[70,60,60,50,50,50,40]', q.attrs);
+  C.setValue(q, '信用评级', '=', 95);
+  check('.st 信用评级 会更新资产', q.wealth && q.wealth.level === C.wealth(95, q.era).level && q.wealth.level !== C.wealth(30, q.era).level, q.wealth);
+  q.hp = q.hpMax = 12; q.attrs.CON = 50; q.status = [];
+  C.setRng(seq([10, 10]));   // 体质检定掷 99：没过
+  const w = C.damage(q, 6);
+  check('重伤：当场过体质检定，没过就昏迷', q.status.includes('重伤') && q.status.includes('昏迷') && w.notes.join('').includes('体质'), w.notes);
+  q.db = '1d4'; C.setRng(seq([4]));
+  check('投掷武器加一半伤害加值（掷出来再除以 2）', C.weaponDamage(q, '投石').total === 4 + 2);
+  C.setRng();
+  check('KP 指令：.w @名字、.show、.combat、.day', (a => a[0].cmd === 'whisper' && a[0].target === '小克' && a[0].text === '你看到影子' && a[1].file === 'map' && a[2].on === false && a[3].cmd === 'day')([P('.w @小克 你看到影子'), P('.show map'), P('.combat off'), P('.day')]));
+}
+
 // ---------- 跑一局（假的桌宠，两个 AI 调查员 + 用户，带模组） ----------
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'trpg-'));
 const handlers = {}, said = [], notes = [], emitted = [], seen = {};
 const fakePet = (id, name, brain) => ({ id, name, alive: true, isMain: id === 'main', avatar: () => null, say: (t) => said.push([name, t]), noteRoom: e => notes.push([name, e]), actAs: async o => { (seen[name] = seen[name] || []).push(o); return brain(o); } });
 let kpCalls = 0, kpPlan = null;
-const EMPTY = { narration: '', mood: '', checks: [], sanity: [], damage: [], whispers: [], show: [], read: [], combat: false, ask: [], memo: '', end: false, epilogue: '' };
+const EMPTY = { narration: '', mood: '', checks: [], sanity: [], damage: [], whispers: [], show: [], read: [], combat: false, ask: [], recap: '', newDay: false, memo: '', end: false, epilogue: '' };
 const kpBrain = async ({ schema, task }) => {
   if (schema.required.includes('intro')) return { title: '雾港失踪案', intro: '你们收到一封信，说港口的灯塔看守失踪了。', secret: '看守被深潜者带走了。线索：日记、渔夫、地下室。' };
   if (schema.required.includes('occupation')) return { name: '小克', occupation: '作家', age: 30, gender: '女', residence: '', birthplace: '', look: '', ideology: '', people: '', place: '', treasure: '', traits: '', background: '写怪谈的作家', skills: ['侦查', '图书馆使用'], interests: ['神秘学'], weapons: [] };
+  if (schema.required.includes('answer')) return { answer: '失败后打 .push 就能孤注一掷。' };
   kpCalls++;
   if (task.includes('必须结束')) return { ...EMPTY, narration: '灯塔熄灭了，一切归于平静。', end: true, epilogue: '调查员们救出了看守。' };
   if (kpPlan) { const r = kpPlan; kpPlan = null; return { ...EMPTY, ...r }; }
@@ -206,11 +231,17 @@ const lastKp = () => seen['小克'].at(-1);
   check('两个 AI 调查员车好卡（名字就是她自己）', await until(() => g.players.slice(1).every(p => p.sheet)) && g.players[1].sheet.name === '大肥鱼' && g.players[1].sheet.occupation === '士兵' && g.players[2].sheet.occupation === '医生');
   check('AI 车卡带了背景故事和武器', g.players[1].sheet.backstory.ideology === '相信科学' && g.players[1].sheet.weapons.includes('.38 左轮'));
   check('第二个车卡的知道队友是谁（尽量互补）', seen['早苗'][0].task.includes('大肥鱼（士兵）'));
+  check('车卡锁：大家车好卡后等用户点「车卡完成，开团」', await until(() => g.wait === 'ready') && g.phase === 'prep' && !seen['小克'].some(o => o.schema.required.includes('narration')));
+  check('车卡锁：这时候说话会提示去点按钮', /车卡完成/.test(table.userSay('我们出发吧').text || ''));
+  res = table.editSheet({ background: '小报记者，胆子大' });
+  check('车卡锁：开团前还能改卡', me.background === '小报记者，胆子大');
+  table.editSheet({ background: '小报记者' });
 
   // 第一轮：明骰、暗骰、悄悄话、资料图；只点名大肥鱼
   kpPlan = { narration: '雾很浓。灯塔的门半开着。', checks: [{ who: '大肥鱼', skill: '侦查', difficulty: '普通', bonus: 0, opposed: 0, secret: false, reason: '看门口' }, { who: '阿梨', skill: '聆听', difficulty: '困难', bonus: 0, opposed: 0, secret: false, reason: '听里面' }, { who: '阿梨', skill: '心理学', difficulty: '普通', bonus: 0, opposed: 0, secret: true, reason: '看穿守门人' }],
     whispers: [{ who: '大肥鱼', text: '你闻到一股鱼腥味，只有你注意到。' }], show: ['map'], ask: ['大肥鱼'], memo: '第一幕' };
   pcReply['大肥鱼'] = { say: '早苗，你看这脚印像不像蹼？', to: '早苗', roll: { skill: '', difficulty: '普通', weapon: '', reason: '' } };
+  table.ready();
   check('KP 开场后等用户', await until(() => g.wait === 'user'));
   const kp1 = seen['小克'].find(o => o.schema.required.includes('narration'));
   check('KP 每轮拿到调查员的卡和模组', kp1.task.includes('大肥鱼（大肥鱼扮演）') && kp1.task.includes('老汤姆') && kp1.task.includes('map.png'));
@@ -267,6 +298,44 @@ const lastKp = () => seen['小克'].at(-1);
   check('战斗中敏捷比用户高的先行动了，低的还没', g.players.filter(p => p.id !== 'user').every(p => g.log.slice(kpAt).some(e => e.kind === 'pc' && e.name === p.sheet.name) === (dexOrder.indexOf(p.id) < dexOrder.indexOf('user'))));
   table.rollPending(0);
   check('点按钮掷理智检定', g.pending.length === 0 && g.log.some(e => e.text.includes('阿梨的理智')));
+  // 场外提问：KP 回答，不占行动
+  await until(() => g.wait === 'user');
+  const kpBefore = kpCalls;
+  res = table.userSay('//孤注一掷怎么用？');
+  check('场外提问：KP 简短回答，还是等用户行动', res.ok && await until(() => g.log.some(e => e.kind === 'kpooc' && e.text.includes('.push'))) && g.wait === 'user' && kpCalls === kpBefore);
+  check('单括号开头是动作，不算场外', (() => { const n = g.log.length; table.userSay('（蹲下看脚印）'); return g.log[n].kind === 'user'; })());
+  check('AI 当 KP 时用户不能用 KP 指令', /KP/.test(table.userSay('.combat on').text || ''));
+  // 怪物攻击（对抗闪避，输了扣血）、线索板、新的一天
+  await until(() => g.wait === 'user');
+  kpPlan = { narration: '鳞片手扑向阿梨！', combat: false, checks: [{ who: '阿梨', skill: '闪避', difficulty: '普通', bonus: 0, opposed: 60, secret: false, damage: '1d6', reason: '躲开鳞片手' }], recap: '线索：看守的日记在二楼', newDay: true };
+  const k2 = kpCalls; table.skip();
+  check('KP 让用户对抗闪避', await until(() => kpCalls > k2 && g.pending.some(x => x.skill === '闪避' && x.damage === '1d6')) && await until(() => g.wait === 'user'));
+  check('线索板给大家看', table.view().game.recap.includes('日记在二楼'));
+  check('新的一天：每日理智重算', g.day === 2 && g.players.every(p => p.sheet.sanToday === 0) && g.log.some(e => e.kind === 'sys' && e.text.startsWith('第 2 天')));
+  const hp0 = g.players[0].sheet.hp;
+  C.setRng(seq([10, 10, 2, 1, 3]));   // 阿梨 99 失败，怪物 01 大成功，伤害 1d6=3
+  table.rollPending(g.pending.findIndex(x => x.skill === '闪避')); C.setRng();
+  check('对抗输了：程序扣血', g.players[0].sheet.hp === Math.max(0, hp0 - 3) && g.log.some(e => e.text.includes('阿梨受伤') && e.text.includes('躲开鳞片手')), g.log.slice(-3).map(e => e.text));
+  check('掷完检定后提示「交给 KP」', (x => x.kind === 'roll' && x.who === 'user')(g.log.at(-1)));
+  // 成长检定只认成长标记
+  const sh = g.players[0].sheet; sh.marks = [];
+  table.userSay('.en 侦查');
+  check('.en 没有成长标记：不改卡', /没有成长标记|没成功过/.test(g.log.at(-1).text || table.userSay('.en 侦查').text || ''));
+  sh.marks = ['侦查']; const sk0 = sh.skills.侦查; C.setRng(seq([99, 5]));
+  table.userSay('.en'); C.setRng();
+  check('.en 有成长标记：成长写回卡上，标记用掉', sh.skills.侦查 === Math.min(99, sk0 + 5) && !sh.marks.length, [sk0, sh.skills.侦查]);
+  table.userSay('.en 侦查 30');
+  check('.en 技能 数值：只掷不改卡', g.log.at(-1).text.includes('不改卡') && sh.skills.侦查 === Math.min(99, sk0 + 5));
+  // 让 KP 重说：回到上一轮 KP 说话之前
+  check('能让 KP 重说', table.view().canRedo);
+  table.redo(); g = table._game();
+  check('让 KP 重说：上一轮的描述撤掉，KP 重新说', !g.log.some(e => e.text === '鳞片手扑向阿梨！') && await until(() => g.log.some(e => e.kind === 'kp' && e.text === '你们继续往下走。')) && g.players[0].sheet.hp === hp0);
+  await until(() => g.wait === 'user');
+  // 暂停再继续：重新告诉别的插件她们在忙
+  const st0 = emitted.filter(([e, d]) => e === 'peer-talk' && d.state === 'start').length;
+  table.pause(true); table.pause(false);
+  check('继续时重新发 peer-talk start', emitted.filter(([e, d]) => e === 'peer-talk' && d.state === 'start').length === st0 + 1);
+  await until(() => g.wait === 'user');
   check('桌宠头上冒气泡', said.some(([n]) => n === '小克') && said.some(([n]) => n === '大肥鱼'));
   check('她们的日记里记了跑团的事', notes.some(([n, e]) => n === '大肥鱼' && /^跑团/.test(e.topic)));
   check('开团后不能重新分点', (() => { g.round = 3; try { table.editSheet({ alloc: { occ: { 信用评级: 20 } } }); return false; } catch { return true; } })());
@@ -282,6 +351,8 @@ const lastKp = () => seen['小克'].at(-1);
   check('AI 调查员自动做成长检定', g.log.some(e => e.text.includes('大肥鱼的成长检定')));
   check('结束时每个角色的日记里记一句总结', notes.filter(([, e]) => e.summary).length === 3);
   check('结束通知 peer-talk stop', emitted.some(([e, d]) => e === 'peer-talk' && d.state === 'stop'));
+  const md = fs.readFileSync(table.exportMd(g.id), 'utf8');
+  check('导出记录成 Markdown（结束后带守秘人资料）', md.startsWith('# 雾港失踪案') && md.includes('## 记录') && md.includes('深潜者') && md.includes('阿梨'));
 
   // ---------- 用户当 KP，AI 扮演新角色 ----------
   said.length = 0;
@@ -301,11 +372,32 @@ const lastKp = () => seen['小克'].at(-1);
   check('只有被点名的行动（小克没说话）', !g.log.some(e => e.kind === 'pc' && e.name === '小克'));
   table.userSay('.en 侦查 @大肥鱼的角色');
   check('.en 成长检定', g.log.at(-1).text.includes('成长检定'));
+  res = table.userSay('.ra 侦查 @小');
+  check('名字只写一个字对不上人（不会乱认）', !res.ok && /没有叫/.test(res.text));
+  res = table.userSay('.w @大肥鱼的角色 你觉得背后发冷');
+  check('用户当 KP：.w 悄悄话', res.ok && (e => e.kind === 'whisper' && e.to === 'p1')(g.log.at(-1)));
+  check('用户当 KP：.show 没有资料图时报错', !table.userSay('.show 地图').ok);
+  table.userSay('.combat on');
+  check('用户当 KP：.combat on', g.combat === true);
+  await until(() => g.wait === 'user');
+  table.userSay('怪物冲了过来！');
+  const dq = g.players.filter(p => p.id !== 'user').sort((a, b) => b.sheet.attrs.DEX - a.sheet.attrs.DEX).map(p => p.id);
+  check('用户当 KP：战斗中按敏捷排', JSON.stringify(g.queue.length ? g.queue : dq) === JSON.stringify(dq) || g.queue.length < 2, [g.queue, dq]);
+  await until(() => g.wait === 'user');
+  table.userSay('.day');
+  check('用户当 KP：.day 过一天', g.day === 2);
   table.end();
   check('用户当 KP 直接结束', g.ended);
 
   // 删模组
   check('删掉模组', table.removeModule(mod.id) && !table.modules().length);
+
+  // 调查员全倒下了：KP 收尾，不会自己一直说下去
+  table.newGame({ kp: 'main', players: ['p1'], userPlays: false });
+  g = table._game();
+  await until(() => g.phase === 'play' && g.round >= 1);
+  g.players[0].sheet.status.push('昏迷');
+  check('调查员全倒下：KP 收尾结束这局', await until(() => g.ended) && g.epilogue.includes('救出'));
 
   // 重新打开：上次没跑完的接着跑
   table.newGame({ kp: 'main', players: ['p1'], userPlays: false });

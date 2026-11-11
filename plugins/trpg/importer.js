@@ -19,6 +19,11 @@ function decode(buf) {
 }
 const unxml = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&amp;/g, '&');
 
+// 图片文件名：只要文件名本身，去掉不能用的字符，最长 80 个字（保留扩展名）
+function imgName(n) {
+  const b = path.basename(String(n).replace(/\\/g, '/')).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_'), ext = path.extname(b).slice(0, 10);
+  return b.length <= 80 ? b : b.slice(0, 80 - ext.length) + ext;
+}
 // ---------- Word（.docx）：段落、标题、列表、表格，图片另存 ----------
 function docx(buf) {
   const files = zip.read(buf, { file: LIMITS.file });
@@ -30,12 +35,21 @@ function docx(buf) {
     const name = ((m[2].match(/<w:name w:val="([^"]+)"/) || [])[1] || '').toLowerCase();
     const n = name.match(/^(?:heading|标题)\s*(\d)$/); if (n) level[m[1]] = +n[1]; else if (name === 'title' || name === '标题') level[m[1]] = 1;
   }
+  // 图片关系：rId → word/media/xxx.png（正文里在图片出现的位置插一个〔资料图 xxx.png〕，KP 知道图在哪一段）
+  const rels = {};
+  for (const m of get('word/_rels/document.xml.rels').matchAll(/<Relationship\b[^>]*>/g)) {
+    const id = (m[0].match(/\bId="([^"]+)"/) || [])[1], target = (m[0].match(/\bTarget="([^"]+)"/) || [])[1];
+    if (id && target && /(^|\/)media\//.test(target)) rels[id] = imgName(target);
+  }
+  const pics = p => [...p.matchAll(/r:(?:embed|id)="([^"]+)"/g)].map(m => rels[m[1]]).filter(Boolean);
   const para = p => {
     const style = (p.match(/<w:pStyle w:val="([^"]+)"/) || [])[1];
     let lv = style ? level[style] || (/^heading(\d)$/i.test(style) ? +style.slice(7) : 0) : 0;
     const outline = p.match(/<w:outlineLvl w:val="(\d)"/); if (!lv && outline) lv = +outline[1] + 1;
     const text = unxml([...p.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\/>|<w:br\/>/g)].map(m => (m[0].startsWith('<w:tab') ? '\t' : m[0].startsWith('<w:br') ? '\n' : m[1])).join('')).trim();
-    if (!text) return '';
+    const imgs = [...new Set(pics(p))].map(n => `〔资料图 ${n}〕`).join(' ');
+    if (!text) return imgs;
+    if (imgs) return `${lv ? `${'#'.repeat(Math.min(6, lv))} ` : ''}${text} ${imgs}`;
     if (lv) return `${'#'.repeat(Math.min(6, lv))} ${text}`;
     if (/<w:numPr>/.test(p)) return `- ${text}`;
     return text;
@@ -53,7 +67,7 @@ function docx(buf) {
       out.push([line(rows[0]), `|${' --- |'.repeat(w)}`, ...rows.slice(1).map(line)].join('\n'));
     } else { const t = para(x); if (t) out.push(t); }
   }
-  const images = files.filter(f => /^word\/media\//.test(f.name) && IMAGE.includes(path.extname(f.name).toLowerCase())).map(f => ({ name: path.basename(f.name), data: f.data }));
+  const images = files.filter(f => /^word\/media\//.test(f.name) && IMAGE.includes(path.extname(f.name).toLowerCase())).map(f => ({ name: imgName(f.name), data: f.data }));
   return { md: out.join('\n\n'), images };
 }
 
@@ -112,7 +126,7 @@ async function convertOne(name, buf) {
   if (ext === '.docx') return docx(buf);
   if (ext === '.pdf') return pdf(buf);
   if (HTML.includes(ext)) return html(buf);
-  if (IMAGE.includes(ext)) return { md: '', images: [{ name: path.basename(name), data: buf }] };
+  if (IMAGE.includes(ext)) return { md: '', images: [{ name: imgName(name), data: buf }] };
   if (ext === '.doc') return { skipped: '老的 .doc 格式读不了，在 Word 里另存为 .docx 再导入' };
   return { skipped: '不认识的格式' };
 }
@@ -134,12 +148,14 @@ async function importModule(file) {
     let r;
     try { r = await convertOne(e.name, e.data); } catch (err) { notes.push(`${e.name}：没读出来（${err.message}）`); continue; }
     if (r.skipped) { notes.push(`${e.name}：${r.skipped}`); continue; }
+    let md = (r.md || '').trim();
     for (const im of r.images || []) {
       if (images.length >= LIMITS.images) { notes.push(`图片太多，只留了前 ${LIMITS.images} 张`); break; }
-      let n = im.name.replace(/[\\/:*?"<>|]/g, '_'); while (images.some(x => x.name === n)) n = `_${n}`;
+      let n = imgName(im.name); while (images.some(x => x.name === n)) n = imgName(`_${n}`);
+      // 重名改了名字：正文里的〔资料图〕标记也跟着改
+      if (n !== im.name) md = md.split(`〔资料图 ${im.name}〕`).join(`〔资料图 ${n}〕`);
       images.push({ name: n, data: im.data });
     }
-    const md = (r.md || '').trim();
     if (md) parts.push(entries.length > 1 ? `# 〔${e.name}〕\n\n${md}` : md);
   }
   let md = parts.join('\n\n');

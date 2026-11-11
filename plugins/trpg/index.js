@@ -18,6 +18,10 @@ module.exports = function activate(api) {
   api.handle('load', ({ id } = {}) => table.load(id));
   api.handle('resume', ({ id } = {}) => table.resume(id));
   api.handle('cfg', patch => table.setCfg(patch || {}));
+  api.handle('ready', () => table.ready());
+  api.handle('redo', () => { try { return table.redo(); } catch (e) { return { ok: false, text: e.message }; } });
+  // 导出记录：存成 Markdown，用系统默认的程序打开
+  api.handle('export', ({ id } = {}) => { try { const f = table.exportMd(id); api.openPath(f); return { ok: true, file: f }; } catch (e) { return { ok: false, text: e.message }; } });
 
   // 模组：选一个 .zip（或 Word / PDF / txt / md / 网页），转成 Markdown 存进同步文件夹，以后开团直接选
   api.handle('pickModule', async () => {

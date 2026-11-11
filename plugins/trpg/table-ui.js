@@ -20,10 +20,12 @@
     if (!S) return;
     const g = viewing || S.game;
     $('title').textContent = g ? `${g.title || '（KP 在准备模组…）'}${viewing ? '（往期）' : ''}` : '跑团';
-    $('meta').textContent = g ? [`KP：${g.kpName}`, g.round ? `第 ${g.round} 轮` : '', g.combat && !g.ended ? '战斗中' : '', money(g.usage), g.ended ? '已结束' : S.paused && !viewing ? '暂停中' : ''].filter(Boolean).join(' · ') : '';
+    $('meta').textContent = g ? [`KP：${g.kpName}`, g.round ? `第 ${g.round} 轮` : '', g.day > 1 ? `故事第 ${g.day} 天` : '', g.combat && !g.ended ? '战斗中' : '', money(g.usage), g.ended ? '已结束' : S.paused && !viewing ? '暂停中' : ''].filter(Boolean).join(' · ') : '';
     const live = !!(S.game && !S.game.ended) && !viewing;
     $('pause').hidden = $('end').hidden = !live;
     $('pause').textContent = S.paused ? '继续' : '暂停';
+    $('redo').hidden = !(S.canRedo && !viewing && S.game && S.game.kp !== 'user' && !S.busy);
+    $('export').hidden = !g;
 
     // 记录
     const log = $('log');
@@ -34,6 +36,7 @@
         const hid = e.hidden ? ' hid' : '';
         if (e.kind === 'kp' || e.kind === 'intro') return `<div class="e kp ${e.kind}"><div class="av" ${av}>${e.avatar ? '' : 'KP'}</div><div style="flex:1"><div class="who">${esc(e.kind === 'intro' ? `开场 · ${e.name}` : `KP · ${e.name}`)}</div><div class="text">${esc(e.text)}</div></div></div>`;
         if (e.kind === 'whisper') return `<div class="e kp whisper"><div class="av" ${av}>KP</div><div style="flex:1"><div class="who">KP 悄悄告诉${e.to === 'user' ? '你' : esc(e.toName)}</div><div class="text">${esc(e.text)}</div></div></div>`;
+        if (e.kind === 'ooc' || e.kind === 'kpooc') return `<div class="e ooc">（场外）${esc(e.kind === 'kpooc' ? `KP · ${e.name}` : e.name)}：${esc(e.text)}</div>`;
         if (e.kind === 'handout') return `<div class="e handout"><div class="who">KP 给大家看了：${esc(e.file)}</div>${e.url ? `<img src="${esc(e.url)}" alt="${esc(e.file)}" data-zoom>` : '<div class="sys">（图片找不到了）</div>'}</div>`;
         if (e.kind === 'pc' || e.kind === 'user') return `<div class="e pc ${e.who === 'user' ? 'me' : ''}"><div class="av" ${av}>${e.who === 'user' ? '你' : ''}</div><div><div class="who">${esc(e.name)}</div><div class="text">${esc(e.text)}</div></div></div>`;
         if (e.kind === 'roll') {
@@ -59,6 +62,7 @@
       side.innerHTML = order +
         (pend.length ? `<h2>等你掷</h2><div class="pend">${pend.map(({ x, i }) => `<button class="primary" type="button" data-roll="${i}">${x.kind === 'san' ? `理智检定 ${esc(x.loss)}` : `${DIFF[x.difficulty] || ''}${esc(x.skill)}${x.opposed ? `（对抗 ${x.opposed}）` : ''}${x.bonus > 0 ? ` 奖励骰×${x.bonus}` : x.bonus < 0 ? ` 惩罚骰×${-x.bonus}` : ''}`}${userKp ? `（${esc(invName(g, x.who))}）` : ''}${x.reason ? ` · ${esc(x.reason)}` : ''}</button>`).join('')}</div>` : '') +
         (lf && me ? `<h2>刚才的${esc(lf.skill)}检定失败了</h2><div class="pend"><button class="secondary" type="button" data-act="push">孤注一掷（重掷，失败后果更严重）</button>${lf.luckNeed > 0 && me.sheet.luck >= lf.luckNeed ? `<button class="secondary" type="button" data-act="luck">花 ${lf.luckNeed} 点幸运补成成功（剩 ${me.sheet.luck}）</button>` : ''}</div>` : '') +
+        (g.recap ? `<h2>线索板</h2><div class="card recap" style="cursor:default">${esc(g.recap)}</div>` : '') +
         (g.scenario ? `<h2>背景</h2><div class="card intro-card" style="cursor:default">${esc(g.scenario.intro)}</div>` : '') +
         `<h2>调查员（点开看完整的卡）</h2>` + g.players.map(p => card(p)).join('');
       side.querySelectorAll('[data-roll]').forEach(b => { b.onclick = async () => apply(await call('roll', { index: +b.dataset.roll })); });
@@ -72,16 +76,23 @@
     if (viewing) t = '在看往期的记录。';
     else if (!sg || sg.ended) t = sg ? '这局结束了。打 .en 给成功过的技能做成长检定，或者点「新的一局」。' : '';
     else if (S.paused) t = '暂停中。点「继续」接着跑。';
-    else if (sg.phase === 'prep') t = S.busy ? `${nameOf(S.calling)}在准备…` : '准备中…';
-    else if (sg.wait === 'user') { mine = true; t = sg.kp === 'user' ? '轮到你（KP）：描述发生了什么，点名谁行动；或者点「让大家继续」。' : sg.pending.some(x => x.who === 'user') ? '轮到你了：先在右边掷骰，再说你做什么（或者点「这轮不行动」）。' : sg.combat ? '战斗轮，轮到你了：说你做什么（攻击就 .ra 斗殴 / .ra 手枪，打中了 .dmg 武器）。' : '轮到你了：说你的调查员做什么。不想行动就点「这轮不行动」。'; }
+    else if (S.cooldown) t = `每分钟的发言次数到上限了，${Math.max(1, Math.ceil((S.cooldown - Date.now()) / 1000))} 秒后接着跑（设置里可以调）。`;
+    else if (sg.wait === 'ready') { mine = true; t = '大家都车好卡了。点右边自己的卡看看、改改，弄好了点「车卡完成，开团」。'; }
+    else if (sg.phase === 'prep') t = (S.busy ? `${nameOf(S.calling)}在准备…` : '准备中…') + (sg.players.some(p => p.id === 'user') && !sg.userReady ? ' 你可以先点右边自己的卡分点、写背景。' : '');
+    else if (sg.wait === 'user') { mine = true; t = sg.kp === 'user' ? '轮到你（KP）：描述发生了什么，点名谁行动；或者点「让大家继续」。' : sg.pending.some(x => x.who === 'user') ? '轮到你了：先在右边掷骰，再说你做什么（或者点「这轮不行动」）。' : justRolled(sg) ? '检定掷完了：说你接着做什么，或者点「交给 KP」让 KP 描述结果。' : sg.combat ? '战斗轮，轮到你了：说你做什么（攻击就 .ra 斗殴 / .ra 手枪，打中了 .dmg 武器）。' : '轮到你了：说你的调查员做什么。不想行动就点「这轮不行动」。'; }
     else if (S.busy) t = `${nameOf(S.calling)}在想…`;
     else t = '…';
     turn.textContent = t; turn.className = mine ? 'mine' : '';
     $('skip').hidden = !(sg && !sg.ended && !viewing && (sg.wait === 'user' || S.paused));
-    $('skip').textContent = S.paused ? '继续' : sg && sg.kp === 'user' ? '让大家继续' : '这轮不行动';
+    $('skip').textContent = S.paused ? '继续' : sg && sg.kp === 'user' ? '让大家继续' : sg && justRolled(sg) && !sg.pending.some(x => x.who === 'user') ? '交给 KP' : '这轮不行动';
+    $('ready').hidden = !(sg && !sg.ended && !viewing && sg.phase === 'prep' && !sg.userReady && sg.players.some(p => p.id === 'user'));
     $('err').textContent = S.lastError || '';
     if (sheetOf && !$('sheetBox').hidden && !document.activeElement.closest?.('#inv')) renderSheet();
   }
+
+  // 用户这一轮刚掷完骰（最后一条是用户的骰子）
+  const justRolled = g => { const e = g.log[g.log.length - 1]; return !!(e && e.kind === 'roll' && e.who === 'user'); };
+  setInterval(() => { if (S && S.cooldown) { if (S.cooldown < Date.now()) S.cooldown = 0; render(); } }, 1000);
 
   function card(p) {
     const s = p.sheet;
@@ -181,6 +192,9 @@
   });
   $('input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('form').requestSubmit(); } });
   $('skip').onclick = async () => apply(await call('skip'));
+  $('ready').onclick = async () => apply(await call('ready'));
+  $('redo').onclick = async () => { if (confirm('让 KP 把上一轮重说一遍？上一轮之后的骰子和发言都会撤掉。')) apply(await call('redo')); };
+  $('export').onclick = async () => { const g = viewing || S.game; if (!g) return; const r = await call('export', { id: g.id }); if (r && r.ok === false) $('err').textContent = r.text; else if (r && r.file) $('err').textContent = `记录存到了 ${r.file}`; };
   $('pause').onclick = async () => apply(await call('pause', { on: !S.paused }));
   $('end').onclick = async () => { if (confirm(S.game.kp === 'user' ? '结束这一局？' : '让 KP 收尾、结束这一局？')) apply(await call('end')); };
   $('log').addEventListener('click', e => { const im = e.target.closest('img[data-zoom]'); if (im) { $('zoomImg').src = im.src; $('zoom').hidden = false; } });

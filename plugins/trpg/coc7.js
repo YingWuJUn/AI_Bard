@@ -102,6 +102,16 @@ function sanCheck(san, loss) {
   if (after <= 0) notes.push('理智归零：永久疯狂');
   return { check: c, lost, after, lossText: r.text, notes, text: `理智 ${c.text}，失去 ${r.text.includes('=') ? r.text : r.total} 点（${san} → ${after}）` };
 }
+// 对抗检定：两边各掷一次。至少普通成功才可能赢；成功等级高的赢，等级一样技能高的赢，技能也一样骰子小的赢；两边都失败谁也没赢。
+// 返回 1（a 赢）、-1（b 赢）、0（平局 / 都没成功）
+function opposed(a, b) {
+  const ok = x => x.level !== 'fail' && x.level !== 'fumble';
+  if (!ok(a) && !ok(b)) return 0;
+  if (RANK[a.level] !== RANK[b.level]) return RANK[a.level] > RANK[b.level] ? 1 : -1;
+  if (a.skill !== b.skill) return a.skill > b.skill ? 1 : -1;
+  if (a.value !== b.value) return a.value < b.value ? 1 : -1;
+  return 0;
+}
 // 成长检定：掷出大于技能值（或大于 95）就加 1d10
 function growth(skill) {
   const v = d(100);
@@ -213,8 +223,17 @@ function spread(points, skills, base, { cap = 80, weights } = {}) {
 
 // 车卡。mode：'standard' 按规则书分职业点和兴趣点（默认）；'quick' 是快速开始规则（本职 70/60/60/50/50/50/40/40，信用评级 40，四个兴趣各 +20）
 const QUICK_OCC = [70, 60, 60, 50, 50, 50, 40, 40];
+// 快速开始的属性：80、70、60、60、50、50、50、40，先给职业技能点公式里用到的属性（乘数大的先），幸运照常 3d6×5
+const QUICK_ATTRS = [80, 70, 60, 60, 50, 50, 50, 40];
+function quickAttrs(occ) {
+  const o = OCCUPATIONS[occ] || OCCUPATIONS.私家侦探;
+  const keys = [...new Set([...[...o.points].sort((x, y) => y[1] - x[1]).map(([k]) => k), ...(o.alt || []), 'DEX', 'INT', 'CON', 'POW', 'APP', 'SIZ', 'STR', 'EDU'])];
+  const a = Object.fromEntries(keys.map((k, i) => [k, QUICK_ATTRS[i]]));
+  a.LUCK = (d(6) + d(6) + d(6)) * 5;
+  return a;
+}
 function makeSheet({ name, occupation, age, gender, residence, birthplace, background, skills = [], interests = [], attrs, weapons, backstory, mode = 'standard', era, player } = {}) {
-  const a = { ...(attrs || rollAttrs()) };
+  const a = { ...(attrs || (mode === 'quick' ? quickAttrs(occupation) : rollAttrs())) };
   for (const k of [...ATTRS, 'LUCK']) a[k] = Math.max(1, Math.min(99, Math.round(Number(a[k]) || 50)));
   age = Math.max(15, Math.min(89, Math.round(Number(age) || 25)));
   const ageNotes = attrs && attrs.aged ? [] : applyAge(a, age);
@@ -279,11 +298,11 @@ function setAlloc(s, { occ, int } = {}) {
 // 武器伤害：extreme 为 true 时（极难成功）穿刺武器打出最大伤害再加一次，别的武器打出最大伤害
 function weaponDamage(s, name, { extreme = false } = {}) {
   const w = WEAPONS[name]; if (!w) throw new Error(`没有这件武器：${name}`);
-  const half = String(s.db).startsWith('-') ? String(Math.ceil(Number(s.db) / 2)) : s.db === '0' ? '0' : s.db.replace(/^(\d*)d(\d+)$/, (_, n, f) => `${n || 1}d${Math.max(1, Math.floor(f / 2))}`);
-  const expr = w.damage.split('/')[0].replace('半db', `(${half})`).replace(/\+燃烧$/, '');
+  // 半个伤害加值：掷出伤害加值再除以 2（规则书：投掷武器加一半的伤害加值）
+  const expr = w.damage.split('/')[0].replace('半db', '(db)/2').replace(/\+燃烧$/, '');
   if (!extreme) { const r = roll(expr, { db: s.db }); return { total: Math.max(0, r.total), text: `${name} ${r.text}` }; }
   const max = maxOf(expr.replace(/db/g, `(${s.db})`));
-  if (w.imp) { const r = roll(expr.replace(/[+-]?db/g, ''), {}); return { total: max + r.total, text: `${name} 极难成功贯穿：最大 ${max} + ${r.text}` }; }
+  if (w.imp) { const r = roll(expr.replace(/[+-]?\(db\)\/2|[+-]?db/g, ''), {}); return { total: max + r.total, text: `${name} 极难成功贯穿：最大 ${max} + ${r.text}` }; }
   return { total: max, text: `${name} 极难成功：最大伤害 ${max}` };
 }
 
@@ -313,6 +332,7 @@ function setValue(sheet, name, op, num) {
   else {
     if (!cur && !(k in SKILLS) && !/^\S{1,12}$/.test(k)) throw new Error(`技能名不对：${name}`);
     const key = cur ? cur.key : k; sheet.extra = { ...(sheet.extra || {}), [key]: Math.min(99, v) }; sheet.skills[key] = Math.min(99, v);
+    if (key === '信用评级') sheet.wealth = wealth(sheet.skills[key], sheet.era);
     if (key === '克苏鲁神话') { sheet.sanMax = 99 - sheet.skills[key]; sheet.san = Math.min(sheet.san, sheet.sanMax); }
   }
   return { key: k, before: base, after: valueOf(sheet, k).value };
@@ -322,7 +342,12 @@ function damage(sheet, amount) {
   const before = sheet.hp, n = Math.round(Number(amount) || 0);
   sheet.hp = Math.max(0, Math.min(sheet.hpMax, sheet.hp - n));
   const notes = [];
-  if (n > 0 && n >= Math.ceil(sheet.hpMax / 2) && n <= sheet.hpMax) { if (!sheet.status.includes('重伤')) sheet.status.push('重伤'); notes.push('重伤：要过体质检定，不过就昏迷'); }
+  if (n > 0 && n >= Math.ceil(sheet.hpMax / 2) && n <= sheet.hpMax) {
+    if (!sheet.status.includes('重伤')) sheet.status.push('重伤');
+    // 重伤当场过体质检定，没过就昏迷
+    if (sheet.hp > 0) { const c = check(sheet.attrs.CON); notes.push(`重伤：体质 ${c.text}${c.success ? '，撑住了' : '，昏了过去'}`); if (!c.success && !sheet.status.includes('昏迷')) sheet.status.push('昏迷'); }
+    else notes.push('重伤');
+  }
   if (n > sheet.hpMax) { sheet.hp = 0; if (!sheet.status.includes('死亡')) sheet.status.push('死亡'); notes.push('一次伤害超过最大体力：当场死亡'); }
   else if (sheet.hp === 0 && n > 0) { const s = sheet.status.includes('重伤') ? '濒死' : '昏迷'; if (!sheet.status.includes(s)) sheet.status.push(s); notes.push(s === '濒死' ? '濒死：每轮要过体质检定，急救才能稳住' : '体力归零：昏迷'); }
   if (n < 0 && sheet.hp > 0) sheet.status = sheet.status.filter(s => s !== '昏迷' && s !== '濒死');
@@ -350,6 +375,12 @@ function parse(text) {
   let s = String(text || '').trim();
   if (!/^[.。．]/.test(s)) return null;
   s = s.slice(1).trim();
+  let m0;
+  // KP 用的：.w @名字 悄悄话、.show 图名、.combat on|off、.day
+  if ((m0 = s.match(/^w\s*[@＠](\S+)\s+([\s\S]+)$/i))) return { cmd: 'whisper', target: m0[1], text: m0[2].trim() };
+  if ((m0 = s.match(/^show\s+(.+)$/i))) return { cmd: 'show', file: m0[1].trim() };
+  if ((m0 = s.match(/^(?:combat|战斗)\s*(on|off|开|关|开始|结束)?$/i))) return { cmd: 'combat', on: !/off|关|结束/i.test(m0[1] || 'on') };
+  if (/^(day|新的一天|过夜)$/i.test(s)) return { cmd: 'day' };
   let target = null;
   const at = s.match(/\s*[@＠](\S+)\s*$/); if (at) { target = at[1]; s = s.slice(0, at.index).trim(); }
   let m;
@@ -396,6 +427,8 @@ const HELP = [
   '.coc 3　掷三组属性看看',
   '.ti　疯狂发作症状',
   '你当 KP 时，在指令后面加 @名字 让那个调查员掷，比如 .ra 聆听 @小克',
+  '你当 KP 时还能用：.w @名字 悄悄话　.show 图名（给大家看资料图）　.combat on / off（战斗轮按敏捷行动）　.day（过了一天：每日理智重算、自然恢复 1 点体力）',
+  '// 开头、双括号（（ ））或「场外：」开头的话是场外：问 KP 规则、问刚才发生了什么，不占你的行动',
 ].join('\n');
 
-module.exports = { MODERN_ONLY, NONSTD, isModern, normDiff, roll, maxOf, d100, level, check, sanCheck, growth, makeSheet, recalc, setAlloc, applyAge, occPoints, resolveOccSkills, weaponDamage, valueOf, setValue, damage, rollAttrs, attrSum, parse, canon, bout, setRng, SKILLS, SOCIAL, OCCUPATIONS, AGES, WEAPONS, BACKSTORY, wealth, pointsFormula, ATTRS, ATTR_ZH, LEVEL, DIFF, HELP };
+module.exports = { opposed, quickAttrs, MODERN_ONLY, NONSTD, isModern, normDiff, roll, maxOf, d100, level, check, sanCheck, growth, makeSheet, recalc, setAlloc, applyAge, occPoints, resolveOccSkills, weaponDamage, valueOf, setValue, damage, rollAttrs, attrSum, parse, canon, bout, setRng, SKILLS, SOCIAL, OCCUPATIONS, AGES, WEAPONS, BACKSTORY, wealth, pointsFormula, ATTRS, ATTR_ZH, LEVEL, DIFF, HELP };

@@ -19,11 +19,12 @@ process.stdin.on('end', () => {
       const n = (s.match(/【KP】/g) || []).length, names = [...s.matchAll(/^- ([^（\n]+)（[^）]*扮演）/gm)].map(m => m[1]);
       const end = s.includes('必须结束'), map = (s.match(/资料图（[^）]*）：([^\n、]+)/) || [])[1];
       return out({ narration: end ? '灯塔的灯终于熄了。海面上有什么东西沉了下去。' : n === 0 ? '雾从海面漫上来，灯塔的铁门半开着，门缝里透出一股咸腥味。楼梯上有一串湿漉漉的脚印，一直通往地下室。' : '地下室的水面泛起涟漪，一只长着鳞片的手扒住了台阶。',
-        mood: '', checks: n === 0 ? names.map((w, i) => ({ who: w, skill: i ? '聆听' : '侦查', difficulty: i ? '困难' : '普通', bonus: 0, opposed: 0, secret: false, reason: i ? '听地下室的动静' : '看脚印' })) : [],
+        mood: '', checks: n === 0 ? names.map((w, i) => ({ who: w, skill: i ? '聆听' : '侦查', difficulty: i ? '困难' : '普通', bonus: 0, opposed: 0, secret: false, damage: '', reason: i ? '听地下室的动静' : '看脚印' })) : [],
         sanity: n === 1 ? names.map(w => ({ who: w, loss: '1/1d6', reason: '看到鳞片手' })) : [], damage: [],
         whispers: n === 0 && names[1] ? [{ who: names[1], text: '你注意到门框上刻着一个奇怪的符号，别人好像都没看见。' }] : [],
-        show: n === 0 && map ? [map] : [], read: [], combat: n === 1, ask: [], memo: '', end, epilogue: end ? '调查员们逃出了灯塔，看守再也没有回来。' : '' });
+        show: n === 0 && map ? [map] : [], read: [], combat: n === 1, ask: [], recap: n >= 0 ? '线索：楼梯上的湿脚印通往地下室' : '', newDay: false, memo: '', end, epilogue: end ? '调查员们逃出了灯塔，看守再也没有回来。' : '' });
     }
+    if (s.includes('"answer"')) return out({ answer: '检定失败后可以打 .push 孤注一掷，再失败后果更严重。' });
     if (s.includes('"roll"')) {
       const me = (s.match(/轮到你（([^）]+)）了/) || [])[1] || '我', mate = ([...((s.match(/队友：([^\n]+)/) || [])[1] || '').matchAll(/([^（、]+)（([^，）]+)扮演/g)].find(m => m[2] !== '用户') || [])[1];
       const fight = s.includes('现在是战斗轮');

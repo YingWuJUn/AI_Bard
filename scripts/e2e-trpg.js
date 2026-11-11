@@ -46,8 +46,15 @@ fs.writeFileSync(DATA + '/plugin-data/trpg/config.json', JSON.stringify({ perMin
   await t.click('#newGo');
   const turn = () => t.textContent('#turn');
   let ok = false;
+  for (let i = 0; i < 60 && !ok; i++) { await sleep(1000); ok = /车卡完成/.test(await turn()); }
+  check('大家车好卡后等用户点「车卡完成，开团」', ok && await t.isVisible('#ready'));
+  await t.screenshot({ path: OUT + '/trpg-ready.png' });
+  await t.click('#ready');
+  ok = false;
   for (let i = 0; i < 60 && !ok; i++) { await sleep(1000); ok = /轮到你/.test(await turn()); }
   check('KP 读模组、大家车卡、开场后轮到用户', ok);
+  check('线索板显示在右边', (await t.textContent('#side')).includes('线索板') && (await t.textContent('#side')).includes('湿脚印'));
+  check('能让 KP 重说', await t.isVisible('#redo'));
   check('开场背景显示出来', (await t.textContent('#side')).includes('灯塔看守失踪'));
   check('右边三张调查员卡（阿梨、大肥鱼、早苗）', (await t.$$('#side .card .name')).length === 3);
   check('KP 让用户掷的检定在右边有按钮', (await t.$$('[data-roll]')).length === 1);
@@ -55,7 +62,6 @@ fs.writeFileSync(DATA + '/plugin-data/trpg/config.json', JSON.stringify({ perMin
   check('AI 调查员的检定程序直接掷了', (await log()).includes('大肥鱼的困难聆听检定') && (await log()).includes('早苗的困难聆听检定'));
   check('KP 给大家看资料图', (await t.$$('#log img')).length >= 1);
   check('给早苗的悄悄话用户看不到', !(await log()).includes('奇怪的符号'));
-  check('AI 调查员之间会搭话', /大肥鱼[\s\S]*这脚印[\s\S]*早苗[\s\S]*这脚印/.test(await log()));
   check('看不到守秘人资料', !(await t.textContent('body')).includes('深潜者'));
   await t.screenshot({ path: OUT + '/trpg-turn.png' });
   // 调查员页：打开自己的卡、分点
@@ -74,6 +80,12 @@ fs.writeFileSync(DATA + '/plugin-data/trpg/config.json', JSON.stringify({ perMin
   await t.click('[data-roll]');
   await sleep(500);
   check('点按钮掷 KP 要的检定', (await log()).includes('阿梨的侦查检定（看脚印）'));
+  check('掷完检定：提示接着说或者交给 KP', (await turn()).includes('检定掷完了') && (await t.textContent('#skip')) === '交给 KP');
+  await t.fill('#input', '//孤注一掷怎么用？');
+  await t.press('#input', 'Enter');
+  ok = false;
+  for (let i = 0; i < 30 && !ok; i++) { await sleep(500); ok = (await log()).includes('（场外）KP'); }
+  check('场外提问：KP 回答，不占行动', ok && /轮到你/.test(await turn()));
   await t.fill('#input', '.r 1d6+2 煤油灯');
   await t.press('#input', 'Enter'); await sleep(500);
   check('.r 指令', /阿梨掷骰（煤油灯）：1d6\[\d\]\+2 = \d/.test(await log()));
@@ -82,6 +94,7 @@ fs.writeFileSync(DATA + '/plugin-data/trpg/config.json', JSON.stringify({ perMin
   ok = false;
   for (let i = 0; i < 40 && !ok; i++) { await sleep(1000); ok = (await log()).includes('鳞片的手'); }
   check('用户行动后 KP 接着描述', ok);
+  check('用户也在轮换里：用户先说，AI 调查员接着行动、互相搭话', /大肥鱼[\s\S]*这脚印[\s\S]*早苗[\s\S]*这脚印/.test(await log()));
   ok = false;
   for (let i = 0; i < 20 && !ok; i++) { await sleep(500); ok = (await log()).includes('大肥鱼的理智'); }
   check('大肥鱼的理智检定程序掷了', ok);

@@ -14,7 +14,7 @@ const { writeAtomic } = require('../../src/core/safe');
 const C = require('./coc7');
 const { sections } = require('./importer');
 
-const DEFAULTS = { kp: 'main', players: [], userPlays: true, userName: '', userOcc: '私家侦探', userAge: 30, userGender: '', sheetMode: 'standard', pcMode: 'self', model: 'chat', perMinute: 8, maxRounds: 60, era: '1920 年代的美国', theme: '' };
+const DEFAULTS = { kp: 'main', players: [], userPlays: true, userName: '', userOcc: '私家侦探', userAge: 30, userGender: '', sheetMode: 'standard', pcMode: 'self', model: 'chat', perMinute: 12, maxRounds: 60, era: '1920 年代的美国', theme: '' };
 const FULL_MAX = 24000;    // 模组不超过这么多字：每轮整份给 KP；超过：给目录和 KP 要看的小节
 const READ_MAX = 16000;    // 长模组每轮给 KP 看的小节总字数
 const CHAIN_MAX = 2;       // 每轮 AI 调查员之间最多互相接几次话
@@ -22,15 +22,17 @@ const USER = 'user';
 
 const DIFF_ENUM = ['普通', '困难', '极难'];
 const KP_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['narration', 'mood', 'checks', 'sanity', 'damage', 'whispers', 'show', 'read', 'combat', 'ask', 'memo', 'end', 'epilogue'],
+  type: 'object', additionalProperties: false, required: ['narration', 'mood', 'checks', 'sanity', 'damage', 'whispers', 'show', 'read', 'combat', 'ask', 'recap', 'newDay', 'memo', 'end', 'epilogue'],
   properties: {
     narration: { type: 'string', description: '这一轮你作为 KP 的描述和 NPC 的台词（30~300 字），所有调查员都看得到' },
     mood: { type: 'string' },
-    checks: { type: 'array', description: '要调查员做的技能 / 属性检定；不需要就空数组', items: { type: 'object', additionalProperties: false, required: ['who', 'skill', 'difficulty', 'bonus', 'opposed', 'secret', 'reason'], properties: {
+    checks: { type: 'array', description: '要调查员做的技能 / 属性检定；不需要就空数组', items: { type: 'object', additionalProperties: false, required: ['who', 'skill', 'difficulty', 'bonus', 'opposed', 'secret', 'damage', 'reason'], properties: {
       who: { type: 'string', description: '调查员名字' }, skill: { type: 'string', description: '技能或属性名，比如 侦查、聆听、图书馆使用、敏捷、幸运' },
       difficulty: { type: 'string', enum: DIFF_ENUM }, bonus: { type: 'integer', description: '奖励骰个数，惩罚骰写负数，一般是 0' },
       opposed: { type: 'integer', description: '对抗检定时写 NPC 的技能值（比如 NPC 的潜行 50 对调查员的侦查），不是对抗写 0' },
-      secret: { type: 'boolean', description: '暗骰：结果只有你知道（心理学、调查员不该知道成败的检定）' }, reason: { type: 'string' } } } },
+      secret: { type: 'boolean', description: '暗骰：结果只有你知道（心理学、调查员不该知道成败的检定）' },
+      damage: { type: 'string', description: '这次检定输了 / 失败了调查员要受的伤（比如怪物攻击：skill 写闪避或格斗(斗殴)，opposed 写怪物的攻击技能，damage 写怪物的伤害 1d6+1d4）；不会受伤留空' },
+      reason: { type: 'string' } } } },
     sanity: { type: 'array', description: '理智检定；不需要就空数组', items: { type: 'object', additionalProperties: false, required: ['who', 'loss', 'reason'], properties: {
       who: { type: 'string' }, loss: { type: 'string', description: '成功扣/失败扣，比如 0/1d3、1/1d6、1d4/1d10' }, reason: { type: 'string' } } } },
     damage: { type: 'array', description: '调查员受伤（正数）或治疗（负数，比如急救成功 -1）；不需要就空数组', items: { type: 'object', additionalProperties: false, required: ['who', 'amount', 'reason'], properties: {
@@ -39,7 +41,9 @@ const KP_SCHEMA = {
     show: { type: 'array', items: { type: 'string' }, description: '给调查员看的资料图（模组里的图片文件名，地图、信件、手稿）；没有就空数组' },
     read: { type: 'array', items: { type: 'string' }, description: '下一轮你想翻看的模组小节（写目录里的标题，最多 3 个）；不需要就空数组' },
     combat: { type: 'boolean', description: '现在是战斗轮（大家按敏捷顺序行动）就 true' },
-    ask: { type: 'array', items: { type: 'string' }, description: '接下来想让哪些调查员行动（写名字）；空数组表示让所有人自由行动' },
+    ask: { type: 'array', items: { type: 'string' }, description: '接下来想让哪些调查员行动（写名字）；空数组表示让所有人自由行动。战斗时可以只写这一轮要行动的人（还是按敏捷排）' },
+    recap: { type: 'string', description: '公开线索板：调查员们已经知道的线索、去过的地方、要找的人（每条一行，300 字内），所有人都看得到，会整个替换旧的；没变化就照抄上一版' },
+    newDay: { type: 'boolean', description: '故事里过了一夜、到了新的一天就 true（每日理智损失重新算，没有重伤的调查员自然恢复 1 点体力）' },
     memo: { type: 'string', description: '你自己的进度笔记，玩家看不到（300 字内：到哪了、给过哪些线索、NPC 和怪物的状态、接下来打算），会整个替换旧笔记' },
     end: { type: 'boolean', description: '这一局结束了就 true' },
     epilogue: { type: 'string', description: '结束时写尾声：每个调查员的结局、真相揭晓（100~400 字）；没结束留空' },
@@ -89,7 +93,8 @@ module.exports = function makeTable(api) {
   try { cfg = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')) }; } catch {}
   const saveCfg = () => { try { writeAtomic(cfgFile, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
 
-  let game = null, timer = null, busy = false, paused = false, endAsked = false, lastError = null, calling = null, callingGame = null;
+  let game = null, timer = null, busy = false, paused = false, endAsked = false, lastError = null, calling = null, callingGame = null, cooldown = 0;
+  let kpSnap = null;   // KP 上一轮说话前的样子（「让 KP 重说」用，只放在内存里）
   const aiTimes = [];
   const win = () => api.window('table');
   const pets = () => api.pets.list().filter(p => p.alive);
@@ -99,12 +104,18 @@ module.exports = function makeTable(api) {
   const save = () => { if (game) save0(game); };
   const log = (entry, g = game) => { g.log.push({ t: Date.now(), ...entry }); };
   const kpName = g => (g.kp === USER ? '你' : (petById(g.kp) || {}).name || g.kpName || 'KP');
+  // 按名字找调查员：先找完全一样的；对不上再模糊找（两个字以上、只对上一个人才算，免得「小」把「小克」「小林」都对上）
   const player = (g, who) => {
-    const s = String(who || '').trim().replace(/^@/, ''); if (!s) return null;
-    return g.players.find(p => p.sheet && p.sheet.name === s) || g.players.find(p => p.name === s)
-      || (/^(你|用户|玩家)$/.test(s) ? g.players.find(p => p.id === USER) : null)
-      || g.players.find(p => p.sheet && (p.sheet.name.includes(s) || s.includes(p.sheet.name)));
+    const s = String(who || '').trim().replace(/^[@＠]/, ''); if (!s) return null;
+    const exact = g.players.find(p => p.sheet && p.sheet.name === s) || g.players.find(p => p.name === s);
+    if (exact) return exact;
+    if (/^(你|用户|玩家)$/.test(s)) return g.players.find(p => p.id === USER) || null;
+    if (s.length < 2) return null;
+    const hits = g.players.filter(p => [p.sheet && p.sheet.name, p.id !== USER && p.name].some(n => n && n.length >= 2 && (n.includes(s) || s.includes(n))));
+    return hits.length === 1 ? hits[0] : null;
   };
+  // 一段话里提到了哪些调查员（名字两个字以上）
+  const mentioned = (g, text, list = g.players) => list.filter(p => [p.sheet && p.sheet.name, p.id !== USER && p.name].some(n => n && n.length >= 2 && text.includes(n)));
   const userPlayer = g => g.players.find(p => p.id === USER);
   const alive = p => p.sheet && !p.sheet.status.some(s => s === '死亡' || s === '昏迷' || s === '永久疯狂');
   const nameOf = (g, id) => { const p = g.players.find(x => x.id === id); return p && p.sheet ? p.sheet.name : id === USER ? '你' : (petById(id) || {}).name || id; };
@@ -168,12 +179,12 @@ module.exports = function makeTable(api) {
     const seen = e => g.ended || (!e.hidden && (!e.to || e.to === USER || userKp));
     const img = name => { try { const f = modPath(g.module.id, 'images', path.basename(name)); return fs.existsSync(f) ? pathToFileURL(f).href : null; } catch { return null; } };
     return {
-      cfg, paused, busy, lastError, calling,
+      cfg, paused, busy, lastError, calling, cooldown: cooldown > Date.now() ? cooldown : 0, canRedo: !!(kpSnap && g && kpSnap.id === g.id && g === game),
       pets: live.map(p => ({ id: p.id, name: p.name, isMain: p.isMain })),
       occupations: Object.entries(C.OCCUPATIONS).map(([k, o]) => ({ name: k, formula: C.pointsFormula(o), cr: o.cr, skills: o.skills, era: o.era || '' })),
       skillsList: Object.keys(C.SKILLS), weapons: C.WEAPONS, backstoryFields: C.BACKSTORY, help: C.HELP, modules: modules(),
       game: g && {
-        id: g.id, title: g.title, started: g.started, ended: g.ended, kp: g.kp, kpName: g.kpName, era: g.era, phase: g.phase, round: g.round, wait: g.wait, combat: g.combat, usage: g.usage,
+        id: g.id, title: g.title, started: g.started, ended: g.ended, kp: g.kp, kpName: g.kpName, era: g.era, phase: g.phase, round: g.round, wait: g.wait, combat: g.combat, usage: g.usage, recap: g.recap || '', userReady: !!g.userReady, day: g.day || 1,
         module: g.module, scenario: g.scenario && { title: g.scenario.title, intro: g.scenario.intro, secret: g.ended ? g.scenario.secret : undefined },
         memo: g.ended ? g.memo : undefined, epilogue: g.epilogue,
         players: g.players.map(p => ({ ...p, avatar: p.id === USER ? null : avatar(p.id) })),
@@ -215,18 +226,21 @@ module.exports = function makeTable(api) {
     game = {
       id: Date.now().toString(36), rules: 'coc7', title: '', started: Date.now(), kp, kpName: kp === USER ? '你' : petById(kp).name, era: cfg.era || DEFAULTS.era,
       theme: String(opts.theme ?? cfg.theme ?? '').slice(0, 300), module: mod && { id: mod.id, title: mod.title, chars: mod.chars, images: mod.images },
-      pcMode: cfg.pcMode, players, scenario: null, log: [], memo: '', reading: [], pending: [], queue: [], wait: null, combat: false, chain: 0, lead: 0,
+      pcMode: cfg.pcMode, players, scenario: null, log: [], memo: '', recap: '', day: 1, userReady: !userPlays, ooc: [], reading: [], pending: [], queue: [], wait: null, combat: false, chain: 0, lead: 0,
       phase: 'prep', round: 0, ended: false, epilogue: '', lastFail: null, useChat: cfg.model !== 'idle', usage: { input: 0, output: 0, cost: 0, unknown: false },
     };
-    endAsked = false; paused = false; lastError = null;
+    endAsked = false; paused = false; lastError = null; kpSnap = null;
     const up = userPlayer(game);
-    if (up) log({ kind: 'sys', text: `你的调查员：${sheetLine(up.sheet)}。点右边的卡打开调查员页，可以改名字、背景、分技能点。` });
+    if (up) log({ kind: 'sys', text: `你的调查员：${sheetLine(up.sheet)}。点右边的卡打开调查员页，可以改名字、背景、分技能点。弄好了点下面的「车卡完成，开团」。` });
     if (kp === USER) game.title = String(opts.title || game.theme || '你主持的一局').slice(0, 30);
     save(); push();
     api.emit('peer-talk', { state: 'start', pets: [kp, ...aiIds].filter(id => id !== USER), room: true });
     schedule(300);
     return { ok: true };
   }
+  // 桌面上的角色进入 / 离开「在跑团」状态（别的插件据此不去打扰她们）
+  const talkPets = g => [g.kp, ...g.players.map(p => p.id)].filter(id => id !== USER);
+  function talkStart() { if (game && !game.ended) api.emit('peer-talk', { state: 'start', pets: talkPets(game), room: true }); }
   function finish() {
     if (!game) return;
     api.emit('peer-talk', { state: 'stop', pets: [game.kp, ...game.players.map(p => p.id)].filter(id => id !== USER), room: true });
@@ -263,7 +277,7 @@ module.exports = function makeTable(api) {
 
   // ---------- 掷骰 ----------
   // 某个调查员做一次检定，结果写进记录
-  function doCheck(g, p, { skill, value = null, difficulty = 'regular', bonus = 0, reason = '', opposed = 0, secret = false, weapon = '', pushed = false }) {
+  function doCheck(g, p, { skill, value = null, difficulty = 'regular', bonus = 0, reason = '', opposed = 0, secret = false, weapon = '', pushed = false, damage = '' }) {
     let label = skill, v = value;
     if (v == null) {
       const f = C.valueOf(p.sheet, skill);
@@ -272,21 +286,23 @@ module.exports = function makeTable(api) {
     }
     const r = C.check(v, { difficulty: opposed ? 'regular' : difficulty, bonus });
     const tag = `${pushed ? '孤注一掷：' : ''}${!opposed && C.DIFF[r.difficulty] !== '普通' ? C.DIFF[r.difficulty] : ''}${label}${r.bonus > 0 ? `（奖励骰×${r.bonus}）` : r.bonus < 0 ? `（惩罚骰×${-r.bonus}）` : ''}`;
-    let text = `${p.sheet.name}的${tag}检定${reason ? `（${reason}）` : ''}：${r.text}`, success = r.success;
-    // 对抗：比成功等级，等级一样技能高的赢
+    let text = `${p.sheet.name}的${tag}检定${reason ? `（${reason}）` : ''}：${r.text}`, success = r.success, won = success ? 1 : -1;
+    // 对抗：至少普通成功才能赢，成功等级高的赢，等级一样技能高的赢，都失败谁也没赢
     if (opposed > 0) {
-      const npc = C.check(opposed), rank = x => ({ fumble: 0, fail: 1, regular: 2, hard: 3, extreme: 4, critical: 5 }[x]);
-      success = rank(r.level) > rank(npc.level) || (rank(r.level) === rank(npc.level) && rank(r.level) >= 2 && v >= opposed);
-      text += `；对手 ${npc.text}，${success ? '调查员赢了' : '调查员输了'}`;
+      const npc = C.check(opposed); won = C.opposed(r, npc); success = won > 0;
+      text += `；对手 ${npc.text}，${won > 0 ? '调查员赢了' : won < 0 ? '调查员输了' : '两边都没成功，谁也没占到便宜'}`;
     }
     if (secret) text = `【暗骰】${text}`;
     log({ kind: 'roll', who: p.id, name: p.sheet.name, text, level: r.level, success, hidden: secret || undefined }, g);
     // 攻击打中了：程序掷武器伤害（打在 NPC 身上，KP 按伤害描述）
+    // 输了要受伤（怪物攻击、陷阱）：程序直接掷伤害扣体力
+    const dmg = String(damage || '').trim();
+    if (dmg && won < 0) { try { doDamage(g, p, { amount: dmg, reason: reason || '被打中了' }); } catch (e) { api.log('伤害没算', e.message); } }
     if (weapon && success && C.WEAPONS[weapon]) { try { const dmg = C.weaponDamage(p.sheet, weapon, { extreme: r.level === 'extreme' || r.level === 'critical' }); log({ kind: 'roll', who: p.id, name: p.sheet.name, text: `${p.sheet.name}的伤害：${dmg.text}` }, g); } catch (e) { api.log('伤害没算', e.message); } }
     // 记下最近一次能孤注一掷的失败（战斗、理智、幸运、对抗、已经孤注一掷过的不能再推）
     if (!success && !pushed && !opposed && !secret && !g.combat && r.level !== 'fumble' && !/^(LUCK|SAN)$/.test(C.canon(skill))) g.lastFail = { who: p.id, skill: label, difficulty: r.difficulty, bonus: r.bonus, reason, value: r.value, target: r.target, luckNeed: r.value - r.target };
     else if (g.lastFail && g.lastFail.who === p.id) g.lastFail = null;
-    if (r.success && C.canon(label) in C.SKILLS) { p.sheet.marks = [...new Set([...(p.sheet.marks || []), C.canon(label)])]; }   // 成长标记（跑完后 .en）
+    if (r.success && C.canon(label) in C.SKILLS && !/^(信用评级|克苏鲁神话)$/.test(C.canon(label))) { p.sheet.marks = [...new Set([...(p.sheet.marks || []), C.canon(label)])]; }   // 成长标记（跑完后 .en）
     return { ...r, success };
   }
   // 孤注一掷：重掷最近一次失败的检定
@@ -305,6 +321,7 @@ module.exports = function makeTable(api) {
     log({ kind: 'roll', who: p.id, name: p.sheet.name, text: `${p.sheet.name}花了 ${f.luckNeed} 点幸运，${f.skill}检定算作成功（幸运 ${p.sheet.luck + f.luckNeed} → ${p.sheet.luck}）`, success: true }, g);
   }
   function doSan(g, p, { loss, reason = '' }) {
+    if (p.sheet.sanDayStart == null) p.sheet.sanDayStart = p.sheet.san;   // 今天开始时的理智（不定性疯狂按它的五分之一算）
     const r = C.sanCheck(p.sheet.san, loss);
     p.sheet.san = r.after;
     const notes = [];
@@ -316,13 +333,23 @@ module.exports = function makeTable(api) {
       else notes.push(`智力 ${intc.text}：没意识到自己看到了什么，逃过一劫`);
     }
     p.sheet.sanToday = (p.sheet.sanToday || 0) + r.lost;
-    if (!p.sheet.status.includes('不定性疯狂') && p.sheet.sanToday >= Math.ceil((p.sheet.san + p.sheet.sanToday) / 5) && r.after > 0) { p.sheet.status.push('不定性疯狂'); notes.push('今天失去的理智达到五分之一：陷入不定性疯狂'); }
+    if (!p.sheet.status.includes('不定性疯狂') && r.lost > 0 && p.sheet.sanToday >= Math.max(1, Math.floor(p.sheet.sanDayStart / 5)) && r.after > 0) { p.sheet.status.push('不定性疯狂'); notes.push('今天失去的理智达到五分之一：陷入不定性疯狂'); }
     log({ kind: 'roll', who: p.id, name: p.sheet.name, text: `${p.sheet.name}的${r.text}${reason ? `（${reason}）` : ''}${notes.length ? '。' + notes.join('；') : ''}`, level: r.check.level, success: r.check.success }, g);
     return r;
   }
+  // 新的一天：每日理智损失重新算；没有重伤的自然恢复 1 点体力
+  function newDay(g) {
+    g.day = (g.day || 1) + 1; const healed = [];
+    for (const p of g.players) {
+      const s = p.sheet; if (!s) continue;
+      s.sanToday = 0; s.sanDayStart = s.san;
+      if (s.hp > 0 && s.hp < s.hpMax && !s.status.includes('重伤') && !s.status.includes('死亡')) { s.hp++; healed.push(s.name); }
+    }
+    log({ kind: 'sys', text: `第 ${g.day} 天。每日理智损失重新算${healed.length ? `；${healed.join('、')}休息了一晚，恢复 1 点体力` : ''}。` }, g);
+  }
   function doDamage(g, p, { amount, reason = '' }) {
     const s = String(amount || '').trim(); const neg = /^-/.test(s);
-    const rr = C.roll(neg ? s.slice(1) : s, { db: '0' }); const n = neg ? -rr.total : rr.total;
+    const rr = C.roll(neg ? s.slice(1) : s, { db: '0' }); const n = neg ? -rr.total : Math.max(0, rr.total);
     const r = C.damage(p.sheet, n);
     log({ kind: 'roll', who: p.id, name: p.sheet.name, text: `${p.sheet.name}${n >= 0 ? '受伤' : '恢复'} ${rr.text.includes('=') ? rr.text : Math.abs(n)}${reason ? `（${reason}）` : ''}，HP ${r.before} → ${r.after}${r.notes.length ? '。' + r.notes.join('；') : ''}` }, g);
   }
@@ -342,6 +369,19 @@ module.exports = function makeTable(api) {
         return;
       }
       case 'ti': log({ kind: 'roll', who: USER, name: '你', text: `疯狂发作：${C.bout()}` }); return;
+      // KP 用的指令
+      case 'whisper': case 'show': case 'combat': case 'day': {
+        if (g.kp !== USER) throw new Error('这是 KP 用的指令，这局 KP 不是你');
+        if (c.cmd === 'whisper') { log({ kind: 'whisper', who: USER, name: 'KP（你）', to: who.id, text: c.text.slice(0, 1000) }); return; }
+        if (c.cmd === 'show') {
+          const imgs = (g.module && g.module.images) || [];
+          const f = imgs.find(x => x === c.file) || imgs.find(x => x.includes(c.file) || c.file.includes(x));
+          if (!f) throw new Error(imgs.length ? `模组里没有这张图。有：${imgs.join('、')}` : '这局的模组没有资料图');
+          log({ kind: 'handout', who: USER, name: 'KP（你）', file: f, text: `资料图：${f}` }); return;
+        }
+        if (c.cmd === 'combat') { g.combat = c.on; log({ kind: 'sys', text: c.on ? '战斗开始：大家按敏捷从高到低行动。' : '战斗结束。' }); return; }
+        newDay(g); return;
+      }
       case 'roll': {
         const r = C.roll(c.expr, { db: who && who.sheet ? who.sheet.db : '0' });
         log({ kind: 'roll', who: who ? who.id : USER, name: who && who.sheet ? who.sheet.name : '你', text: `${who && who.sheet ? who.sheet.name : '你'}${c.hidden ? '暗骰' : '掷骰'}${c.reason ? `（${c.reason}）` : ''}：${r.text}`, hidden: c.hidden && g.kp !== USER ? true : undefined });
@@ -356,7 +396,7 @@ module.exports = function makeTable(api) {
         // 有等着这个人掷的检定：用 KP 定的难度
         const i = g.pending.findIndex(x => x.kind === 'check' && x.who === who.id && (!c.skill || C.canon(x.skill) === C.canon(c.skill)));
         const pend = i >= 0 ? g.pending.splice(i, 1)[0] : null;
-        doCheck(g, who, { skill: c.skill || (pend && pend.skill), value: c.value, difficulty: c.difficulty !== 'regular' ? c.difficulty : pend ? pend.difficulty : 'regular', bonus: c.bonus || (pend ? pend.bonus : 0), reason: pend ? pend.reason : '', opposed: pend ? pend.opposed : 0 });
+        doCheck(g, who, { skill: c.skill || (pend && pend.skill), value: c.value, difficulty: c.difficulty !== 'regular' ? c.difficulty : pend ? pend.difficulty : 'regular', bonus: c.bonus || (pend ? pend.bonus : 0), reason: pend ? pend.reason : '', opposed: pend ? pend.opposed : 0, damage: pend ? pend.damage : '' });
         return;
       }
       case 'san': {
@@ -382,9 +422,9 @@ module.exports = function makeTable(api) {
         log({ kind: 'sys', text: `${who.sheet.name}的卡：${out.join('，')}` }); return;
       }
       case 'growth': {
-        // .en 不写技能：把这局成功过（有成长标记）的技能都做一次成长检定
+        // .en 不写技能：把这局成功过（有成长标记）的技能都做一次成长检定；写了技能也要有成长标记才改卡
         const list = c.skill ? [c.skill] : (who.sheet.marks || []);
-        if (!list.length) throw new Error('这局还没有成功过的技能（成长标记），或者写上技能名：.en 侦查');
+        if (!list.length) throw new Error('这局还没有成功过的技能（没有成长标记）。成功过的技能跑完后才能做成长检定');
         growAll(g, who, list, c.value); return;
       }
       default: throw new Error('不认识这个指令。打 .help 看看能用哪些');
@@ -392,16 +432,24 @@ module.exports = function makeTable(api) {
   }
 
   // 成长检定：list 里的技能各掷一次，成长了写回卡上
+  // 规则：只有这局成功过（有成长标记）的技能能成长，每个标记用一次；.en 技能 数值 只是按那个数掷一次看看，不改卡
   function growAll(g, p, list, value = null) {
-    const lines = [];
+    const s = p.sheet, lines = [], used = [];
     for (const sk of list) {
-      const f = C.valueOf(p.sheet, sk); const v = value ?? (f ? f.value : null);
-      if (v == null) { lines.push(`卡上没有「${sk}」`); continue; }
-      const r = C.growth(v); if (f && r.up) C.setValue(p.sheet, f.key, '=', r.after);
-      lines.push(`${f ? f.label : sk}：${r.text}`);
+      const f = C.valueOf(s, sk);
+      if (value != null) { lines.push(`${f ? f.label : sk}（按 ${value} 掷，不改卡）：${C.growth(value).text}`); continue; }
+      if (!f || !(f.key in s.skills)) { lines.push(`卡上没有「${sk}」这个技能`); continue; }
+      if (!(s.marks || []).includes(f.key)) { lines.push(`${f.label}：这局没成功过，没有成长标记`); continue; }
+      const r = C.growth(f.value);
+      if (r.up) {
+        if (s.extra && f.key in s.extra) s.extra[f.key] = Math.min(99, s.extra[f.key] + r.up);   // .st 直接改过的技能：加在改过的值上
+        else s.growth = { ...(s.growth || {}), [f.key]: ((s.growth || {})[f.key] || 0) + r.up };
+        C.recalc(s);
+      }
+      used.push(f.key); lines.push(`${f.label}：${r.text}`);
     }
-    p.sheet.marks = (p.sheet.marks || []).filter(k => !list.includes(k));
-    log({ kind: 'roll', who: p.id, name: p.sheet.name, text: `${p.sheet.name}的成长检定\n${lines.join('\n')}` }, g);
+    s.marks = (s.marks || []).filter(k => !used.includes(k));
+    log({ kind: 'roll', who: p.id, name: s.name, text: `${s.name}的成长检定\n${lines.join('\n')}` }, g);
   }
 
   // 用户说话：骰子指令，或者调查员的行动 / KP 的描述
@@ -414,22 +462,33 @@ module.exports = function makeTable(api) {
       try { command(c); } catch (e) { save(); push(); return { ok: false, text: e.message }; }
       save(); push(); return { ok: true };
     }
-    if (game.phase === 'prep' && game.kp !== USER) return { ok: false, text: 'KP 还在准备，等一下' };
     const g = game;
+    // 场外（// 、双括号「（（」或「场外：」开头）：问 KP 规则、问刚才发生了什么，不占行动。单括号是动作，不算场外
+    const ooc = text.match(/^(?:\/\/|[（(]{2}|(?:场外|ooc)\s*[:：]|[（(](?:场外|ooc)[）):：]?)\s*([\s\S]*?)\s*[）)]*$/i);
+    if (ooc && ooc[1].trim()) {
+      const me = userPlayer(g);
+      log({ kind: 'ooc', who: USER, name: g.kp === USER ? 'KP（你）' : me ? me.sheet.name : '你', text: ooc[1].trim() });
+      if (g.kp !== USER) { g.ooc = [...(g.ooc || []), ooc[1].trim()].slice(-3); if (!paused) schedule(300); }
+      save(); push(); return { ok: true };
+    }
+    if (g.phase === 'prep' && g.kp !== USER) return { ok: false, text: g.wait === 'ready' ? '大家都车好卡了：看完自己的卡，点「车卡完成，开团」' : 'KP 还在准备，等一下' };
+    if (g.phase === 'prep') return { ok: false, text: '调查员还在车卡，等一下' };
     if (g.kp === USER) {
       log({ kind: 'kp', who: USER, name: 'KP（你）', text });
-      // 点了名的先行动，没点名就大家轮一遍
+      // 点了名的先行动，没点名就大家轮一遍；战斗轮按敏捷
       const ai = g.players.filter(p => p.id !== USER && alive(p));
-      const named = ai.filter(p => text.includes(p.name) || (p.sheet && text.includes(p.sheet.name)));
-      g.queue = (named.length ? named : rotate(ai, g)).map(p => p.id); g.chain = 0;
+      const named = mentioned(g, text, ai);
+      const list = named.length ? named : rotate(ai, g);
+      g.queue = (g.combat ? [...list].sort((a, b) => b.sheet.attrs.DEX - a.sheet.attrs.DEX) : list).map(p => p.id); g.chain = 0;
       g.round++;
     } else {
       const me = userPlayer(g);
       log({ kind: 'user', who: USER, name: me ? me.sheet.name : '你', text });
       autoRollLeft();
       if (g.queue[0] === USER) g.queue.shift();
-      // 对某个 AI 队友说话：让她接一句
-      const to = g.players.find(p => p.id !== USER && alive(p) && (text.includes(p.sheet.name) || text.includes(p.name)));
+      // 对某个 AI 队友说话（只提到一个人时）：让她接一句
+      const named = mentioned(g, text, g.players.filter(p => p.id !== USER && alive(p)));
+      const to = named.length === 1 ? named[0] : null;
       if (to && !g.queue.includes(to.id) && g.chain < CHAIN_MAX && !g.combat) { g.queue.unshift(to.id); g.chain++; }
     }
     g.wait = null;
@@ -443,10 +502,54 @@ module.exports = function makeTable(api) {
     g.pending = g.pending.filter(x => !left.includes(x));
     for (const x of left) { const p = g.players.find(q => q.id === x.who); if (!p) continue; x.kind === 'san' ? doSan(g, p, x) : doCheck(g, p, x); }
   }
+  // 用户车好卡了：开团
+  function ready() {
+    const g = game; if (!g || g.ended || g.userReady) return view();
+    g.userReady = true; if (g.wait === 'ready') g.wait = null;
+    log({ kind: 'sys', text: '你车好卡了。' }); save(); push(); if (!paused) schedule(200); return view();
+  }
+  // 让 KP 重说上一轮：回到 KP 上一次说话之前（那之后的骰子、发言都撤掉），KP 重新想一遍
+  function redo() {
+    const g = game;
+    if (!g || !kpSnap || kpSnap.id !== g.id) throw new Error('现在没有能重说的 KP 发言');
+    const back = JSON.parse(kpSnap.data); kpSnap = null;
+    back.usage = g.usage;   // 用量不回退
+    const wasEnded = g.ended; game = back; endAsked = false;
+    log({ kind: 'sys', text: '（你让 KP 把上一轮重说一遍）' }, back);
+    if (wasEnded) api.emit('peer-talk', { state: 'start', pets: [back.kp, ...back.players.map(p => p.id)].filter(id => id !== USER), room: true });
+    save(); push(); if (!paused) schedule(300); return view();
+  }
+  // 把这一局的记录导出成 Markdown（结束了的局包括守秘人资料）
+  function exportMd(id) {
+    let g = game && (!id || game.id === id) ? game : null;
+    if (!g) { try { g = JSON.parse(fs.readFileSync(fileOf(id), 'utf8')); } catch { throw new Error('找不到这一局'); } }
+    const v = view(g).game, when = new Date(g.started).toLocaleString('zh-CN');
+    const lines = [`# ${g.title || '跑团记录'}`, '', `- 开始：${when}`, `- KP：${g.kpName}`, `- 时代：${g.era}`, ...(g.module ? [`- 模组：${g.module.title}`] : []), ''];
+    lines.push('## 调查员', '', ...g.players.filter(p => p.sheet).map(p => `- ${sheetBrief(p.sheet)}（${p.id === USER ? '你' : p.name}扮演）`), '');
+    if (g.scenario) lines.push('## 开场背景', '', g.scenario.intro, '');
+    lines.push('## 记录', '');
+    for (const e of v.log) {
+      const t = String(e.text || '').replace(/\n/g, '  \n');
+      if (e.kind === 'kp' || e.kind === 'intro') lines.push(`**KP（${e.name}）**：${t}`, '');
+      else if (e.kind === 'whisper') lines.push(`> KP 悄悄告诉${e.toName}：${t}`, '');
+      else if (e.kind === 'handout') lines.push(`*KP 给大家看了资料图：${e.file}*`, '');
+      else if (e.kind === 'roll') lines.push(`🎲 ${t}`, '');
+      else if (e.kind === 'ooc' || e.kind === 'kpooc') lines.push(`*（场外）${e.name}：${t}*`, '');
+      else if (e.kind === 'sys') lines.push(`*${t}*`, '');
+      else lines.push(`**${e.name}**：${t}`, '');
+    }
+    if (g.recap) lines.push('## 线索板', '', g.recap, '');
+    if (g.ended && g.scenario && g.scenario.secret) lines.push('## 守秘人资料', '', g.scenario.secret, '');
+    if (g.ended && g.memo) lines.push('## KP 的笔记', '', g.memo, '');
+    const outDir = path.join(api.dataDir, 'exports'); fs.mkdirSync(outDir, { recursive: true });
+    const f = path.join(outDir, `${String(g.title || '跑团记录').replace(/[\\/:*?"<>|\s]/g, '_').slice(0, 40)}-${g.id}.md`);
+    fs.writeFileSync(f, lines.join('\n'));
+    return f;
+  }
   // 「这轮不行动」/ 继续
   function skip() {
     if (!game || game.ended) return view();
-    if (paused) { paused = false; schedule(200); push(); return view(); }
+    if (paused) { paused = false; talkStart(); schedule(200); push(); return view(); }
     if (game.wait) {
       autoRollLeft(); game.wait = null; if (game.queue[0] === USER) game.queue.shift();
       log({ kind: 'sys', text: game.kp === USER ? '（你让大家继续）' : '（你这轮没有行动）' }); save(); schedule(200);
@@ -476,10 +579,15 @@ module.exports = function makeTable(api) {
     if (api.quiet && api.quiet()) return schedule(30000);   // 免打扰：先停着
     const now = Date.now();
     while (aiTimes.length && now - aiTimes[0] > 60e3) aiTimes.shift();
-    if (aiTimes.length >= cfg.perMinute) return schedule(aiTimes[0] + 60e3 - now + 200);
+    if (aiTimes.length >= cfg.perMinute) { cooldown = aiTimes[0] + 60e3 + 200; push(); return schedule(cooldown - now); }   // 每分钟发言数到了：界面上显示还要等多久
+    cooldown = 0;
     if (g.phase === 'prep') return prep(g);
+    if (g.ooc && g.ooc.length && g.kp !== USER) return oocTurn(g);
     if (g.wait) return;
-    const next = g.queue[0];
+    // 调查员全倒下了（死亡、昏迷、永久疯狂）：KP 收尾
+    if (g.kp !== USER && !g.players.some(alive)) endAsked = true;
+    let next = g.queue[0];
+    while (next && !alive(g.players.find(p => p.id === next) || {})) { g.queue.shift(); next = g.queue[0]; }
     if (next === USER) { g.wait = USER; save(); push(); return; }
     if (next) return pcTurn(g, next);
     if (g.kp === USER) { g.wait = USER; save(); push(); return; }
@@ -534,9 +642,23 @@ module.exports = function makeTable(api) {
       log({ kind: 'sys', who: todo.id, text: `${pet.name}车好了卡：${sheetLine(todo.sheet)}；擅长 ${topSkills(todo.sheet)}${todo.sheet.background ? `\n${todo.sheet.background}` : ''}` }, g);
       save(); push(); return schedule(800);
     }
-    g.phase = 'play';
+    // 用户还在看自己的卡：等用户点「车卡完成，开团」
+    if (!g.userReady && userPlayer(g)) { if (g.wait !== 'ready') { g.wait = 'ready'; save(); push(); } return; }
+    g.phase = 'play'; g.wait = null;
     if (g.kp === USER) { log({ kind: 'sys', text: '大家都准备好了。你是 KP，描述开场吧。要谁检定就打 .ra 技能 @名字' }, g); g.wait = USER; }
     save(); push(); schedule(300);
+  }
+
+  // 场外提问：KP 简短回答，不推进剧情、不占谁的行动
+  const OOC_SCHEMA = { type: 'object', additionalProperties: false, required: ['answer'], properties: { answer: { type: 'string', description: '场外回答（1~150 字）' } } };
+  async function oocTurn(g) {
+    const kp = petById(g.kp), q = g.ooc.shift(); if (!kp || !q) { save(); return schedule(200); }
+    const task = `你是这场「克苏鲁的呼唤」第七版跑团的守秘人（KP）。用户在场外问了一句（不是调查员的行动）。用一两句话回答：规则怎么用、刚才发生了什么、现在的处境。不要推进剧情，不要剧透守秘人资料，不要替调查员决定。\n` +
+      `# 公开线索板\n${g.recap || '（还没有）'}\n# 规则速查\n${C.HELP}`;
+    const r = await act(g, kp, { task, content: `最近的记录：\n${transcript(g, USER)}\n\n用户场外问：${q}`, schema: OOC_SCHEMA, sayKeys: ['answer'], label: 'trpg' });
+    if (stale(g)) return;
+    if (r && String(r.answer || '').trim()) log({ kind: 'kpooc', who: g.kp, name: kp.name, text: String(r.answer).trim().slice(0, 400) }, g);
+    save(); push(); schedule(600);
   }
 
   // KP 的一轮
@@ -554,17 +676,19 @@ module.exports = function makeTable(api) {
       `# 调查员\n${g.players.filter(p => p.sheet).map(p => `- ${p.sheet.name}（${p.id === USER ? '用户扮演' : `${p.name}扮演`}）：${sheetBrief(p.sheet)}`).join('\n')}\n` +
       `# 模组《${g.scenario.title}》\n开场背景（玩家知道）：${g.scenario.intro}\n守秘人资料（不要直接告诉玩家，让他们自己调查出来）：${g.scenario.secret}${images}\n` +
       (g.module ? `${moduleContext(g)}\n` : '') +
-      `# 你的笔记\n${g.memo || '（还没有）'}\n` +
+      `# 你的笔记\n${g.memo || '（还没有）'}\n# 公开线索板（上一版）\n${g.recap || '（还没有）'}\n现在是故事里的第 ${g.day || 1} 天。\n` +
       `# 规则\n- 骰子由程序掷，你绝对不要自己编骰子结果或替调查员决定检定成败。需要检定时写进 checks（技能用卡上的名字），理智检定写进 sanity，调查员受伤写进 damage，下一轮你会看到结果再描述后果。\n` +
       `- 只有结果不确定、失败有代价时才要检定；困难、极难用在确实难的事上；和 NPC 较量用对抗（opposed 写 NPC 的技能值）；心理学这类让调查员不该知道成败的检定用暗骰（secret）。看到恐怖的东西才过理智（常见 0/1d3、1/1d6，神话生物 1/1d10 起）。\n` +
       `- 调查员检定失败后可能会「孤注一掷」重试；孤注一掷再失败时，给出严重的后果。\n` +
-      `- 战斗时 combat 设 true，大家会按敏捷顺序行动；调查员攻击的命中和伤害程序会掷出来，你来描述 NPC 和怪物受到的影响（NPC 的体力记在笔记里）。\n` +
+      `- 战斗时 combat 设 true，大家会按敏捷顺序行动；调查员攻击的命中和伤害程序会掷出来，你来描述 NPC 和怪物受到的影响（NPC 的体力记在笔记里）。怪物攻击调查员：在 checks 里让被攻击的人做闪避或格斗(斗殴)的对抗检定（opposed 写怪物的攻击技能，damage 写怪物的伤害），调查员输了程序会扣血。\n` +
+      `- recap 是公开线索板，调查员都看得到：记下他们已经知道的线索和要点。故事里过了一夜就把 newDay 设 true。\n` +
       `- 只有某个调查员能发现的东西，用 whispers 悄悄告诉他。\n` +
       `- 描述场景和 NPC 的言行，给调查员留下行动空间，不要替调查员行动或说话。每轮 30~300 字。几个调查员时照顾到每个人。\n` +
       `- ask 写这轮想让谁行动；${userPlayer(g) ? '写了用户的调查员名字，或者 ask 为空时，会等用户回复。' : ''}\n- ${rules}`;
     const r = await act(g, kp, { task, content: `最近的记录：\n${transcript(g, g.kp, true)}\n\n轮到你（KP）了。`, schema: KP_SCHEMA, sayKeys: ['narration', 'epilogue'], label: 'trpg' });
     if (stale(g)) return;
     if (!r || !String(r.narration || '').trim()) { push(); return schedule(15000); }
+    kpSnap = { id: g.id, data: JSON.stringify(g) };   // 「让 KP 重说」回到这里
     g.round++; g.chain = 0;
     const say = String(r.narration).trim();
     log({ kind: 'kp', who: g.kp, name: kp.name, text: say, mood: r.mood }, g);
@@ -573,6 +697,8 @@ module.exports = function makeTable(api) {
     const arr = x => (Array.isArray(x) ? x : []);
     g.reading = arr(r.read).map(String).slice(0, 3);
     g.combat = !!r.combat;
+    if (typeof r.recap === 'string' && r.recap.trim()) g.recap = r.recap.trim().slice(0, 600);
+    if (r.newDay) newDay(g);
     for (const name of arr(r.show)) {
       const f = g.module && (g.module.images || []).find(x => x === name || x.includes(name) || name.includes(x));
       if (f) log({ kind: 'handout', who: g.kp, name: kp.name, file: f, text: `资料图：${f}` }, g);
@@ -581,7 +707,8 @@ module.exports = function makeTable(api) {
     for (const x of arr(r.damage)) { const p = player(g, x.who); if (p && p.sheet) { try { doDamage(g, p, x); } catch (e) { api.log('伤害没算', e.message); } } }
     for (const x of arr(r.checks)) {
       const p = player(g, x.who); if (!p || !p.sheet || !x.skill) continue;
-      const item = { kind: 'check', who: p.id, skill: String(x.skill), difficulty: C.normDiff(x.difficulty), bonus: Math.max(-2, Math.min(2, Math.round(Number(x.bonus) || 0))), opposed: Math.max(0, Math.min(200, Math.round(Number(x.opposed) || 0))), secret: !!x.secret, reason: String(x.reason || '') };
+      let dmg = String(x.damage || '').trim(); try { if (dmg) C.roll(dmg.replace(/^-/, ''), { db: '0' }); } catch { dmg = ''; }
+      const item = { kind: 'check', who: p.id, skill: String(x.skill), difficulty: C.normDiff(x.difficulty), bonus: Math.max(-2, Math.min(2, Math.round(Number(x.bonus) || 0))), opposed: Math.max(0, Math.min(200, Math.round(Number(x.opposed) || 0))), secret: !!x.secret, damage: dmg.replace(/^-/, ''), reason: String(x.reason || '') };
       // 用户的明骰等用户掷；暗骰和 AI 的直接掷
       if (p.id === USER && !item.secret) g.pending.push(item); else doCheck(g, p, item);
     }
@@ -592,17 +719,13 @@ module.exports = function makeTable(api) {
     }
     if (r.end || phase === 'mustEnd') return endGame(g, String(r.epilogue || '').trim());
     // 接下来谁行动
-    const asked = arr(r.ask).map(n => player(g, n)).filter(Boolean);
-    const up = userPlayer(g);
-    let order;
-    if (g.combat) order = g.players.filter(alive).sort((a, b) => b.sheet.attrs.DEX - a.sheet.attrs.DEX).map(p => p.id);   // 战斗：按敏捷
-    else {
-      const ai = rotate((asked.length ? asked : g.players).filter(p => p.id !== USER && alive(p)), g);
-      order = [...new Set(ai.map(p => p.id))];
-      if (up && alive(up) && (!asked.length || asked.includes(up) || g.pending.some(x => x.who === USER))) order.push(USER);
-    }
-    if (up && g.pending.some(x => x.who === USER) && !order.includes(USER)) order.push(USER);
+    // 接下来谁行动：只算还能行动的人。战斗按敏捷（KP 可以只点这一轮行动的几个人）；平时轮流，每轮换一个人先说，用户也在轮换里
+    const asked = [...new Set(arr(r.ask).map(n => player(g, n)).filter(p => p && alive(p)))];
+    const up = userPlayer(g), pool = (asked.length ? asked : g.players).filter(alive);
+    let order = g.combat ? [...pool].sort((a, b) => b.sheet.attrs.DEX - a.sheet.attrs.DEX).map(p => p.id) : rotate(pool, g).map(p => p.id);
+    if (up && alive(up) && g.pending.some(x => x.who === USER) && !order.includes(USER)) order.push(USER);
     g.queue = order;
+    if (!order.length && g.kp !== USER) endAsked = true;   // 没人能行动了：下一轮 KP 收尾
     for (const p of g.players) if (p.id !== USER) { const pet = petById(p.id); if (pet) pet.noteRoom({ topic: `跑团：${g.title}`, name: `KP ${kp.name}`, content: say }); }
     save(); push(); schedule(Math.max(2500, 1200 + say.length * 40));
   }
@@ -617,7 +740,8 @@ module.exports = function makeTable(api) {
     const task = `你在和用户一起跑团（「克苏鲁的呼唤」第七版），KP 是${kpName(g)}。${self}：${sheetBrief(p.sheet)}。\n背景：${p.sheet.background}${p.sheet.backstory && p.sheet.backstory.ideology ? `；信念：${p.sheet.backstory.ideology}` : ''}\n` +
       `队友：${mates}。你们是一个小队，可以分头行动，也可以互相商量、配合（对某个队友说话就把他的名字写进 to，他会回你）。\n` +
       (g.combat ? '现在是战斗轮，轮到你行动：攻击（roll 写格斗或射击技能，weapon 写武器）、闪避、逃跑、掩护队友都行，说清楚对谁做什么。\n' : '') +
-      `根据 KP 最新的描述和大家的行动，说出你这一轮做什么、说什么（1~100 字，动作写在括号里），带着你自己的性格。` +
+      (g.recap ? `公开线索板：\n${g.recap}\n` : '') +
+      `根据 KP 最新的描述和大家的行动，说出你这一轮做什么、说什么（1~100 字，动作写在括号里），带着你自己的性格。一轮只做一件事，给队友留出行动的空间，别一个人把事情都做完。` +
       `想做一件结果不确定的事（搜查房间、偷听、说服 NPC），就在 roll.skill 写技能名（用你卡上有的），程序会替你掷；不需要就留空。` +
       (canPush ? `你刚才的「${g.lastFail.skill}」检定失败了，可以孤注一掷（push 设 true，说明你怎么冒更大的风险再试）；失败会有严重后果。` : '') +
       `别替 KP 描述结果，别替别的调查员行动，别自己编骰子结果；悄悄话只有你知道，要不要告诉队友你自己决定。${p.sheet.status.length ? `你现在的状态：${p.sheet.status.join('、')}，按这个状态来演。` : ''}`;
@@ -649,6 +773,8 @@ module.exports = function makeTable(api) {
       if (e.kind === 'sys') return `【系统】${e.text}`;
       if (e.kind === 'handout') return `【KP 给大家看了资料图】${e.file}`;
       if (e.kind === 'whisper') return `【KP 悄悄告诉${isKp ? nameOf(g, e.to) : '你'}】${e.text}`;
+      if (e.kind === 'ooc') return `【场外】${e.name}：${e.text}`;
+      if (e.kind === 'kpooc') return `【KP 场外回答】${e.text}`;
       return `${e.who === me ? '（你）' : ''}${e.name}${e.kind === 'user' ? '（用户）' : ''}：${e.text}`;
     }).join('\n');
   }
@@ -667,11 +793,11 @@ module.exports = function makeTable(api) {
   }
 
   return {
-    view, newGame, userSay, skip, rollPending, userAction, editSheet,
+    view, newGame, userSay, skip, rollPending, userAction, editSheet, ready, redo, exportMd,
     importModule: async file => saveModule(await require('./importer').importModule(file)),
     modules, removeModule, moduleText, moduleDir: id => modPath(id),
     open: () => { api.openWindow({ id: 'table', page: 'table.html', title: '跑团', width: 1180, height: 880, minWidth: 640, minHeight: 520 }); setTimeout(push, 300); },
-    pause: on => { paused = !!on; if (!paused) schedule(300); push(); return view(); },
+    pause: on => { paused = !!on; if (!paused) { talkStart(); schedule(300); } push(); return view(); },
     end: () => {
       if (!game || game.ended) return view();
       if (game.kp === USER) { endGame(game, '（KP 宣布这局结束）'); return view(); }
@@ -683,7 +809,7 @@ module.exports = function makeTable(api) {
       try {
         const g = JSON.parse(fs.readFileSync(fileOf(id), 'utf8')); if (g.ended) return view();
         if (game && game.id !== g.id && !game.ended) { save(); finish(); }
-        game = g; paused = true; push(); return view();
+        game = g; paused = true; kpSnap = null; endAsked = false; push(); return view();
       } catch { return view(); }
     },
     setCfg: patch => {

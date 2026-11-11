@@ -30,6 +30,8 @@
   .roll b { font-weight: 600; }
   .roll.ok b { color: var(--ok); } .roll.bad b { color: var(--err); }
   .sys { font-size: 13px; color: var(--muted); white-space: pre-wrap; text-align: center; }
+  .ooc { font-size: 13px; color: var(--muted); white-space: pre-wrap; font-style: italic; padding: 2px 12px; }
+  .recap { white-space: pre-wrap; font-size: 13px; }
   .typing { color: var(--muted); font-size: 12px; text-align: center; }
   .empty { margin: auto; max-width: 460px; text-align: center; color: var(--muted); line-height: 1.8; }
 
@@ -115,7 +117,9 @@
   <h1 id="title">跑团</h1><span class="meta" id="meta"></span>
   <button class="primary" type="button" id="newBtn">新的一局</button>
   <button class="secondary" type="button" id="pause">暂停</button>
+  <button class="quiet" type="button" id="redo" hidden title="KP 上一轮说得不好：撤掉重说">让 KP 重说</button>
   <button class="quiet" type="button" id="end">结束这局</button>
+  <button class="quiet" type="button" id="export" hidden title="把这局的记录存成 Markdown">导出记录</button>
   <button class="quiet" type="button" id="archBtn">往期</button>
   <button class="quiet" type="button" id="optBtn">设置</button>
 </header>
@@ -124,7 +128,7 @@
   <aside id="side"></aside>
 </main>
 <footer>
-  <div class="row"><span id="turn"></span><span style="flex:1"></span><button class="secondary" type="button" id="skip" hidden>继续</button></div>
+  <div class="row"><span id="turn"></span><span style="flex:1"></span><button class="primary" type="button" id="ready" hidden>车卡完成，开团</button><button class="secondary" type="button" id="skip" hidden>继续</button></div>
   <form id="form"><textarea id="input" placeholder="说你的调查员做什么、说什么，或者打骰子指令（.ra 侦查  .r 1d6  .sc 1/1d6  .help）。Enter 发送" aria-label="行动或指令"></textarea><button class="primary" type="submit">发送</button></form>
   <div id="err" role="alert"></div>
 </footer>
