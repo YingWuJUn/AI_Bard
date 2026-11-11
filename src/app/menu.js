@@ -11,8 +11,8 @@ function loginArgs() { return app.isPackaged ? [] : [ctx.ROOT]; }
 
 // 插件菜单项：place 'top' 放在右键菜单第一组（和「聊天」一起），'quick' 放在右键菜单的插件组，'action' 放进右键菜单的「动作」子菜单；
 // 不写的只出现在完整菜单里；order 小的排前面。
-// modes：只在这些模式下出现在右键菜单里（模式在「生活方式」页切换：simple 简洁 / family 家庭组 / studio 工作室）；完整菜单里一直都有
-const inMode = m => !Array.isArray(m.modes) || !ctx.uiMode || m.modes.includes(ctx.uiMode);
+// toggle：右键菜单里显不显示看这个开关（「生活方式」页的「右键显示聊天室 / 工作室」）；完整菜单里一直都有
+const inMode = m => !m.toggle || !ctx.menuToggles || ctx.menuToggles[m.toggle] !== false;
 const pluginItems = (pet, filter, { full = false } = {}) => ctx.plugins.menuItems.filter(m => (!m.mainOnly || pet.isMain) && (full || inMode(m)) && filter(m))
   .map((m, i) => [m, i]).sort(([a, i], [b, j]) => (a.order ?? 100) - (b.order ?? 100) || i - j).map(([m]) => m)
   .map(m => ({ label: m.label, click: () => { try { m.click(handleOf(pet)); } catch (e) { console.error(e); } } }));

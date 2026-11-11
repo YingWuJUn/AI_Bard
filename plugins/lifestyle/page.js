@@ -7,18 +7,18 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
   const sel = (opts, value, onchange, label) => h('select', { 'aria-label': label, onchange }, opts.map(([v, n]) => h('option', { value: v, selected: v === value }, n)));
   const lv = S.levels.map(l => [l, l]);
 
-  // ---------- 模式 ----------
-  const MODE_HELP = {
-    simple: '就是桌宠：在桌面上溜达、坐窗口、陪着你。右键菜单里不显示聊天室和工作室（托盘 / 菜单栏图标的完整菜单里还有）。',
-    family: '右键菜单里多了「打开聊天室」。聊天室开着的时候（不管哪个模式），她们会走进聊天室窗口里，站在左右两边听大家聊。',
-    studio: '右键菜单里有「打开聊天室」和「打开工作室」。工作室开着的时候，她们会走到工作室窗口（工位）旁边；谁在干活，头顶会冒出在做什么。',
-  };
-  const modeBox = h('div', { class: 'list' }, h('div', { class: 'item' },
-    h('div', { class: 'controls', role: 'radiogroup', 'aria-label': '模式' }, Object.entries(S.modes).map(([k, n]) =>
-      h('label', { class: 'check', style: 'margin-right:14px' }, h('input', { type: 'radio', name: 'life-mode', value: k, checked: cfg.mode === k, onchange: () => set({ mode: k }) }), n))),
-    h('div', { class: 'help', style: 'margin:6px 0 0' }, MODE_HELP[cfg.mode] || ''),
-    cfg.mode === 'family' ? h('div', { class: 'controls', style: 'margin-top:8px' }, btn('secondary', S.roomOpen ? '聊天室已经开着' : '打开聊天室', () => window.pet.plugin.call('multi-pet', 'room.open'), 'users')) : null,
-    cfg.mode === 'studio' ? h('div', { class: 'controls', style: 'margin-top:8px' }, btn('secondary', S.studioOpen ? '工作室已经开着' : '打开工作室', () => window.pet.plugin.call('studio', 'open'), 'desk')) : null));
+  // ---------- 聊天室和工作室（以前的「模式」，用户 2026-11-11 改成独立开关） ----------
+  const chk = (key, label, help) => h('div', { class: 'item' },
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!cfg[key], onchange: e => set({ [key]: e.target.checked }) }), label),
+    help ? h('div', { class: 'help', style: 'margin:4px 0 0' }, help) : null);
+  const modeBox = h('div', { class: 'list' },
+    chk('menuRoom', '右键菜单里显示「打开聊天室」', '聊天室开着的时候，她们会走进聊天室窗口里，站在左右两边听大家聊（这个一直会）。'),
+    chk('menuStudio', '右键菜单里显示「打开工作室」'),
+    chk('studioGather', '干活时走到工位旁', '工作室开着的时候，她们走到工作室窗口旁边；谁在干活，头顶会冒出在做什么。'),
+    h('div', { class: 'item' }, h('div', { class: 'help', style: 'margin:0 0 6px' }, '托盘 / 菜单栏图标的完整菜单里一直都有这两个。'),
+      h('div', { class: 'controls' },
+        btn('secondary', S.roomOpen ? '聊天室已经开着' : '打开聊天室', () => window.pet.plugin.call('multi-pet', 'room.open'), 'users'),
+        btn('secondary', S.studioOpen ? '工作室已经开着' : '打开工作室', () => window.pet.plugin.call('studio', 'open'), 'desk'))));
 
   // ---------- 走动 ----------
   const petRows = S.pets.map(p => h('div', { class: 'item' }, h('div', { class: 'controls' },
@@ -96,7 +96,7 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
     h('div', { class: 'item' }, h('div', { class: 'help', style: 'margin:0 0 4px' }, '最近看过的（只在这次运行里保留；值得记的已经写进她的日记）'), obs));
 
   return [h('h1', {}, '生活方式'), h('p', { class: 'lead' }, '让她在桌面上自己过日子：溜达、跳上窗口坐着、你忙的时候让开。走动不花额度。'),
-    h('h2', {}, '模式', info('简洁：就是桌宠。家庭组：多了聊天室，她们会围过去聊天。工作室：接上 Claude Code、Codex 这些工具，大家一起干活。')), modeBox,
+    h('h2', {}, '聊天室和工作室', info('聊天室：几只桌宠一起聊天。工作室：接上 Claude Code、Codex 这些工具，大家一起干活。')), modeBox,
     h('h2', {}, '走动'), move,
     h('h2', {}, '看应用', info('默认关闭。打开后她会偶尔瞄一眼你允许的程序，记进日记，可能说一句。会调用模型，花额度。')), watch];
 });

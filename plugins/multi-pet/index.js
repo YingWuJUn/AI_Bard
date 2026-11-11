@@ -78,9 +78,9 @@ module.exports = function activate(api) {
     if (cfg.pauseWhenAway && idle > 600) { schedule(); return; }  // 没人看就不聊，省点额度
     converse().then(r => api.log('闲聊结果', r.text)).catch(e => api.log(e.message));
   });
-  // ---------- 聊天室（家庭组模式） ----------
+  // ---------- 聊天室 ----------
   const room = makeRoom(api);
-  api.addMenuItem({ label: '打开聊天室', place: 'quick', order: 2, modes: ['family', 'studio'], click: () => room.open() });   // 简洁模式的右键菜单里不显示（用户 2026-11-11）
+  api.addMenuItem({ label: '打开聊天室', place: 'quick', order: 2, toggle: 'room', click: () => room.open() });   // 「生活方式」页打开「右键显示聊天室」才在右键菜单里（用户 2026-11-11）
   api.handle('room.open', () => { room.open(); return true; });
   api.handle('room.state', () => room.view());
   api.handle('room.say', ({ text }) => room.userSay(text));

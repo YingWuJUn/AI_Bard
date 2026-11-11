@@ -7,9 +7,11 @@ const path = require('path');
 const LEVELS = { 好动: [25, 60], 一般: [60, 150], 安静: [180, 420], 不动: null };  // 两次行动之间隔几秒（随机）
 const BLACKLIST = ['密码', 'password', '银行', 'bank', '支付', '登录', 'login', 'sign in', '无痕', 'incognito', 'inprivate', 'private',
   '邮箱', 'mail', 'outlook', '账单', '钱包', 'wallet', 'secret', '.env', '身份证', '简历', '病历', '私信'];
-const MODES = { simple: '简洁', family: '家庭组', studio: '工作室' };
 const DEFAULTS = {
-  mode: 'simple',                                 // 简洁 / 家庭组（聊天室开着时凑过去）/ 工作室（干活时走到工位旁）
+  // 三个独立开关（用户 2026-11-11 取消了「简洁 / 家庭组 / 工作室」三选一的模式）
+  menuRoom: false,                                // 右键菜单里显示「打开聊天室」（托盘 / 菜单栏的完整菜单里一直有）
+  menuStudio: false,                              // 右键菜单里显示「打开工作室」
+  studioGather: false,                            // 工作室开着时走到工位旁边（聊天室开着时一直会凑过去，决策 87）
   level: '一般', levels: {}, paused: {}, perched: {},        // levels / paused：按桌宠 id 单独设
   style: 'auto',                                  // auto：角色包有行走帧就走，没有就蹦跳；hop / walk 固定
   climb: true, dodge: true, nightQuiet: true, awaySeconds: 120,
@@ -28,6 +30,12 @@ module.exports = function activate(api) {
   const file = path.join(api.dataDir, 'config.json');
   let cfg = JSON.parse(JSON.stringify(DEFAULTS));
   try { const saved = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); cfg = { ...cfg, ...saved, watch: { ...cfg.watch, ...(saved.watch || {}), model: { ...cfg.watch.model, ...((saved.watch || {}).model || {}) } } }; } catch {}
+  // 以前的模式换成对应的开关：家庭组 → 右键有聊天室；工作室 → 右键有聊天室和工作室、干活时走到工位旁
+  if ('mode' in cfg) {
+    if (cfg.mode === 'family' || cfg.mode === 'studio') cfg.menuRoom = true;
+    if (cfg.mode === 'studio') { cfg.menuStudio = true; cfg.studioGather = true; }
+    delete cfg.mode;
+  }
   const save = () => { try { writeAtomic(file, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
 
   const S = new Map();  // 桌宠 id → { timer, perch, holdUntil, lastDrag, dodgeAt, overlap }
@@ -221,7 +229,7 @@ module.exports = function activate(api) {
     const w = winOf(mode), place = PLACES[mode];
     if (event === 'close') { w.bounds = null; release(place.label); return; }
     w.bounds = bounds;
-    if (mode !== 'family' && cfg.mode !== mode) return;  // 聊天室不管什么模式，开着就走到两边（决策 87）；工作室只在工作室模式
+    if (mode === 'studio' && !cfg.studioGather) return;  // 聊天室开着就走到两边（决策 87）；工作室要打开「干活时走到工位旁」
     clearTimeout(w.t); w.t = setTimeout(() => gatherAt(w.bounds, place.label, { sides: mode === 'family' }).catch(e => api.log('凑过去失败', e.message)), event === 'moved' ? 800 : 300);
   });
 
@@ -322,25 +330,28 @@ module.exports = function activate(api) {
   // ---------- 设置页 ----------
   api.addSettingsPage({ id: 'life', title: '生活方式', icon: 'walk', script: 'page.js' });
   api.handle('state', () => ({
-    cfg, modes: MODES, roomOpen: !!roomWin.bounds, studioOpen: !!studioWin.bounds, levels: Object.keys(LEVELS), defaultBlacklist: BLACKLIST, available: api.desktop.available(),
+    cfg, roomOpen: !!roomWin.bounds, studioOpen: !!studioWin.bounds, levels: Object.keys(LEVELS), defaultBlacklist: BLACKLIST, available: api.desktop.available(),
     pets: api.pets.list().map(p => ({ id: p.id, name: p.name, isMain: p.isMain, perched: !!(S.get(p.id) || {}).perch, why: why(p) })),
     seen: [...seen.values()].sort((a, b) => b.t - a.t).map(s => s.process),
     observations, lastError, lastSkip, looksHour: looks.filter(t => Date.now() - t < 3600e3).length, watching, night: night(),
   }));
-  if (api.setMode) api.setMode(MODES[cfg.mode] ? cfg.mode : 'simple');   // 右键菜单按模式显示聊天室 / 工作室
+  // 右键菜单里显示哪些（菜单项写 toggle: 'room' / 'studio'）
+  const menus = () => { if (api.setMenuToggles) api.setMenuToggles({ room: !!cfg.menuRoom, studio: !!cfg.menuStudio }); };
+  menus(); save();
   api.handle('setConfig', patch => {
-    if (patch && 'mode' in patch) {
-      patch.mode = MODES[patch.mode] ? patch.mode : 'simple';
-      if (api.setMode) api.setMode(patch.mode);
-      for (const [m, place] of Object.entries(PLACES)) if (patch.mode !== m) release(place.label);
-      const w = winOf(patch.mode); if (w && w.bounds) setTimeout(() => gatherAt(w.bounds, PLACES[patch.mode].label).catch(() => {}), 200);
+    patch = { ...(patch || {}) }; delete patch.mode;
+    if ('studioGather' in patch) {
+      patch.studioGather = !!patch.studioGather;
+      if (!patch.studioGather) release(PLACES.studio.label);
+      else if (studioWin.bounds) setTimeout(() => gatherAt(studioWin.bounds, PLACES.studio.label).catch(() => {}), 200);
     }
+    for (const k of ['menuRoom', 'menuStudio']) if (k in patch) patch[k] = !!patch[k];
     for (const [k, v] of Object.entries(patch || {})) {
       if (k === 'watch') cfg.watch = { ...cfg.watch, ...v, model: { ...cfg.watch.model, ...(v.model || {}) } };
       else if (k === 'levels' || k === 'paused') { cfg[k] = { ...cfg[k], ...v }; for (const [id, x] of Object.entries(v)) if (x == null || x === false) delete cfg[k][id]; }
       else cfg[k] = v;
     }
-    save(); for (const p of api.pets.list()) schedule(p);
+    save(); menus(); for (const p of api.pets.list()) schedule(p);
     return cfg;
   });
   // 设置页的"现在看一眼"：3 秒后看当时的窗口（给你时间切过去），不经过判断、不受冷却限制，但白名单和黑名单照样生效
