@@ -60,14 +60,14 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSO
   const porcelain = () => execFileSync('git', ['status', '--porcelain'], { cwd: PROJ }).toString().trim().split('\n').sort().join(',');
   check('开工前存了 git 快照，没动分支和没提交的改动', s.run.snapshot && s.run.snapshot.type === 'git' && porcelain() === '?? dirty.txt' && execFileSync('git', ['log', '--oneline'], { cwd: PROJ }).toString().trim().split('\n').length === 1);
   // 每人一个分支（DECISIONS #102）：大肥鱼在 项目/大肥鱼 子文件夹（它的分支）里改，项目文件夹本身还没动；子文件夹不算项目的改动
-  check('每人一个分支：大肥鱼在自己的子文件夹里干活', fs.existsSync(path.join(PROJ, '大肥鱼', 'hello.txt')) && !fs.existsSync(path.join(PROJ, 'hello.txt')) && /studio\/.+\/p1/.test(execFileSync('git', ['branch', '--list', 'studio/*'], { cwd: PROJ }).toString()));
+  check('每人一个分支：大肥鱼在自己的子文件夹里干活', fs.existsSync(path.join(PROJ, '.studio', '大肥鱼', 'hello.txt')) && !fs.existsSync(path.join(PROJ, 'hello.txt')) && /studio\/.+\/p1/.test(execFileSync('git', ['branch', '--list', 'studio/*'], { cwd: PROJ }).toString()));
   check('确认框写明只放行这几项', (await w.textContent('#confirm')).includes('只放行'));
   await w.screenshot({ path: path.join(OUT, 'studio-confirm.png') });
   await w.click('#allow');
   s = await waitPhase(['done', 'error']);
   check('同意后做完，调度者写了报告', s.run.phase === 'done' && s.run.report.includes('总结'));
   check('文件真的改了（指挥者合并了大肥鱼的分支）', fs.existsSync(path.join(PROJ, 'hello.txt')) && s.run.report.includes('各人的分支') && (s.run.merges || []).some(m => m.name === '大肥鱼' && m.merged));
-  check('只出文字的小克，产出存成文件合并进来了', fs.readdirSync(path.join(PROJ, '工作室产出', '小克')).some(f => f.startsWith('t1-')));
+  check('只出文字的小克，产出存在它自己的子文件夹里，不合并进项目', fs.readdirSync(path.join(PROJ, '.studio', '小克', '工作室产出')).some(f => f.startsWith('t1-')) && !fs.existsSync(path.join(PROJ, '工作室产出')));
   check('同意后只放行了被拦下的那一项，没有改成全自动', s.run.tasks[1].output.includes('只放行了 npm test'));
   check('蜂群模式默认不开：这一轮是原来的排队方式，没有公屏', s.run.collab === 'sequential' && !(s.run.board || []).length && await w.isHidden('#boardCard'));
   // 还原：这一轮新建的文件删掉，开工前就有、还没提交的改动留着，分支上没有多出提交

@@ -83,7 +83,7 @@ async function t15() {
   const slow = path.join(ROOT, 'slow-harness.js');
   fs.writeFileSync(slow, `setTimeout(() => require(${JSON.stringify(path.join(__dirname, 'fake-harness.js'))}), 1500);`);
   const proj = path.join(ROOT, 'proj'); fs.mkdirSync(proj, { recursive: true });
-  const dataDir = path.join(ROOT, 'studio'); fs.mkdirSync(dataDir, { recursive: true });
+  const dataDir = path.join(ROOT, 'ud', 'plugin-data', 'studio'); fs.mkdirSync(dataDir, { recursive: true });   // 和真的一样放在数据文件夹里（项目文件夹不能在数据文件夹里）
   const args = `"${slow}" plan {prompt}`;
   fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({ dispatcher: { harness: 'claude', model: '' }, overrides: { claude: { command: process.execPath, args: { plan: args, edit: args, auto: args } } }, projects: [{ id: 'px', name: 'p', type: 'local', path: proj, permission: 'plan' }], active: 'px' }));
   const handlers = {}, noop = () => {};
@@ -215,6 +215,17 @@ async function tEffort() {
     check('工作室：读得懂 Command Code 的输出和用量', r.text === 'OK' && r.usage.input === 18711 && r.usage.output === 2 && !r.error && !r.usage.estimated);
     const a = H.buildArgs(H.HARNESSES.cmdcode.args.edit, '写个文件', 'deepseek/deepseek-v4.1-flash', '');
     check('工作室：Command Code 改文件档用 accept-edits，没填努力度就不带 --effort', a[0] === '-p' && a[1] === '写个文件' && a.includes('accept-edits') && !a.includes('--effort') && a.includes('deepseek/deepseek-v4.1-flash'));
+  }
+  {
+    // Carbon 审查工作室后的修复（2026-11-11）
+    const H = require('../plugins/studio/harness'), { firstJson } = require('../plugins/studio/index');
+    check('工作室：--model={model} 没填时不误删前一个开关', JSON.stringify(H.buildArgs('-p {prompt} --json --model={model}', 'P', '', '')) === '["-p","P","--json"]');
+    const cx = ['{"type":"x","info":{"total_token_usage":{"input_tokens":100,"output_tokens":10}}}', '{"type":"x","info":{"total_token_usage":{"input_tokens":250,"output_tokens":30}}}', '{"type":"item.completed","item":{"type":"agent_message","text":"好"}}'].join('\n');
+    const cr = H.parseOutput('codex', cx);
+    check('工作室：Codex 的累计用量取最后一次，不重复加', cr.usage.input === 250 && cr.usage.output === 30 && cr.text === '好');
+    check('工作室：JSON 前面有说明文字、说明里还有花括号也能解析', (firstJson('我先说明一下 {这个} 情况：\n{"tasks":[{"id":"t1","title":"a}b"}],"notes":"x"}') || {}).notes === 'x');
+    check('工作室：优先读 ```json 代码块', (firstJson('参考 {"a":1}\n```json\n{"done":true}\n```\n后面 {"b":2}') || {}).done === true);
+    check('工作室：解析不了就是 null', firstJson('没有 JSON {也不是') === null);
   }
   await t8(); await t3(); await tWho(); await t13(); await t15(); await tEffort();
   if (process.platform !== 'win32') await t4(); else console.log('跳过 #4（Windows 上假 codex 要另写）');

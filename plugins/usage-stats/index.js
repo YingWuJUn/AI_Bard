@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const ROLE = { chat: '聊天', idle: '待机', judge: '判断', image: '画图', vision: '看图' };
+const ROLE = { chat: '聊天', idle: '待机', judge: '判断', image: '画图', vision: '看图', studio: '工作室' };
 // 按本地时间分月（和「今天」的算法一致）
 const month = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 

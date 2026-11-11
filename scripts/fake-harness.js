@@ -26,7 +26,9 @@ if (prompt.includes('拆成几个任务') && !prompt.includes('同时做两件�
   else out(JSON.stringify({ posts: [], tasks: [] }));
 } else if (prompt.includes('你是验证员')) {
   // 验证员：第一次挑个毛病 @ 写的人，返工之后通过
-  out(prompt.includes('修好了 a.txt') ? '看过改动、跑过测试，验证通过。' : '看了 a.txt 的改动。\n@大肥鱼 a.txt 少了一行说明，补上');
+  // 验证员要在自己的文件夹里看得到被检查的代码（Carbon #11）
+  if (!fs.existsSync('a.txt')) return out('我的文件夹里看不到 a.txt，没法验证');
+  out(fs.readFileSync('a.txt', 'utf8').includes('说明') ? '看过改动、跑过测试，验证通过。' : '看了 a.txt 的改动。\n@大肥鱼 a.txt 少了一行说明，补上');
 } else if (prompt.includes('少了一行说明')) {
   if (mode === 'plan') return out('只读模式，没改文件');
   fs.writeFileSync('a.txt', 'a\n说明\n');

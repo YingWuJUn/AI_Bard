@@ -54,7 +54,8 @@ function buildArgs(template, prompt, model, effort = '') {
   const out = [], vals = { model, effort };
   for (const t of splitArgs(template)) {
     const k = ['model', 'effort'].find(k => t.includes(`{${k}}`));
-    if (k) { if (!vals[k]) { if (out.length && out.at(-1).startsWith('-')) out.pop(); continue; } out.push(t.replace(`{${k}}`, vals[k])); continue; }
+    // 没填值：{model}、key={effort} 这种是前一个开关的值，连同开关一起去掉；--model={model} 这种写法只去掉它自己，不能误删前一个开关（Carbon #15）
+    if (k) { if (!vals[k]) { if (!t.startsWith('-') && out.length && out.at(-1).startsWith('-')) out.pop(); continue; } out.push(t.replace(`{${k}}`, vals[k])); continue; }
     out.push(t === '{prompt}' ? prompt : t);
   }
   return out;
@@ -85,15 +86,17 @@ function parseOutput(id, out) {
       if (j.is_error) r.error = r.text || j.subtype || '出错了';
     } catch {}
   } else if (id === 'codex') {
-    let last = '';
+    let last = '', total = null;
     for (const line of out.split('\n')) {
       let j; try { j = JSON.parse(line); } catch { continue; }
       const item = j.item || j.msg || {};
       if ((item.type === 'agent_message' || item.type === 'assistant_message') && (item.text || item.message)) last = item.text || item.message;
-      const u = j.usage || (j.info && j.info.total_token_usage) || null;
-      if (u && (u.input_tokens || u.output_tokens)) { r.usage.input += u.input_tokens || 0; r.usage.output += u.output_tokens || 0; }
+      // total_token_usage 是累计数，取最后一个就行，不能每次都加（Carbon #15）；单轮的 usage 才累加
+      if (j.info && j.info.total_token_usage) total = j.info.total_token_usage;
+      else if (j.usage && (j.usage.input_tokens || j.usage.output_tokens)) { r.usage.input += j.usage.input_tokens || 0; r.usage.output += j.usage.output_tokens || 0; }
       if (j.type === 'error' || j.type === 'turn.failed') r.error = (j.message || (j.error && j.error.message) || '出错了');
     }
+    if (total && (total.input_tokens || total.output_tokens)) r.usage = { input: total.input_tokens || 0, output: total.output_tokens || 0 };
     if (last) r.text = last;
   } else if (id === 'cmdcode') {
     // 逐行的事件流，最后一行 {"type":"result","subtype":"success","finalText","usage":{inputTokens,outputTokens,cacheReadTokens,cacheWriteTokens}}
