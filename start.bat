@@ -31,7 +31,10 @@ pause
 exit /b 1
 
 :run
-start "" "%EXE%" .
+rem 用 PowerShell 的 Start-Process 启动：electron 不会挂在这个命令行窗口上，窗口跟着就关了（用户 2026-11-11 不要显示命令行）。
+rem 要看输出排查问题时，在这个文件夹里打开终端运行 "%EXE%" .
+powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "Start-Process -FilePath (Join-Path (Get-Location) '%EXE%') -ArgumentList '.' -WorkingDirectory (Get-Location)"
+if errorlevel 1 start "" "%EXE%" .
 rem 等几秒看它是不是还开着：马上退出说明启动失败（它自己会弹窗说原因）
 timeout /t 4 /nobreak >nul
 tasklist /fi "imagename eq electron.exe" 2>nul | find /i "electron.exe" >nul

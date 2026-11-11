@@ -83,7 +83,7 @@ async function t15() {
   const slow = path.join(ROOT, 'slow-harness.js');
   fs.writeFileSync(slow, `setTimeout(() => require(${JSON.stringify(path.join(__dirname, 'fake-harness.js'))}), 1500);`);
   const proj = path.join(ROOT, 'proj'); fs.mkdirSync(proj, { recursive: true });
-  const dataDir = path.join(ROOT, 'studio'); fs.mkdirSync(dataDir, { recursive: true });
+  const dataDir = path.join(ROOT, 'ud', 'plugin-data', 'studio'); fs.mkdirSync(dataDir, { recursive: true });   // 和真的一样放在数据文件夹里（项目文件夹不能在数据文件夹里）
   const args = `"${slow}" plan {prompt}`;
   fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({ dispatcher: { harness: 'claude', model: '' }, overrides: { claude: { command: process.execPath, args: { plan: args, edit: args, auto: args } } }, projects: [{ id: 'px', name: 'p', type: 'local', path: proj, permission: 'plan' }], active: 'px' }));
   const handlers = {}, noop = () => {};
@@ -206,6 +206,30 @@ async function tEffort() {
     const O = { id: 'o', type: 'ollama', kinds: ['llm'], models: ['qwen3:8b', 'llama3.2'] };
     check('有别的连接时不选本机 Ollama，只有它时才用', plans([...P, O]).every(p => p.models.chat.adapter !== 'o' && p.models.idle.adapter !== 'o') && plans([O])[0].models.chat.adapter === 'o');
     check('没有能聊天的连接时不出方案', !plans([{ id: 'j', type: 'jev', kinds: ['judge'], models: [] }]).some(p => p.models.chat));
+  }
+  {
+    // 工作室：Command Code 命令行的输出（2026-11-11 在用户 Windows 上实测的格式）
+    const H = require('../plugins/studio/harness');
+    const out = ['{"type":"run_start"}', '{"type":"text_delta","text":"O"}', '{"type":"result","subtype":"success","sessionId":"x","stopReason":"end_turn","usage":{"inputTokens":14615,"outputTokens":2,"cacheReadTokens":4096,"cacheWriteTokens":0},"durationMs":4126,"finalText":"OK"}'].join('\n');
+    const r = H.parseOutput('cmdcode', out);
+    check('工作室：读得懂 Command Code 的输出和用量', r.text === 'OK' && r.usage.input === 18711 && r.usage.output === 2 && !r.error && !r.usage.estimated);
+    const a = H.buildArgs(H.HARNESSES.cmdcode.args.edit, '写个文件', 'deepseek/deepseek-v4.1-flash', '');
+    check('工作室：Command Code 改文件档用 accept-edits，没填努力度就不带 --effort', a[0] === '-p' && a[1] === '写个文件' && a.includes('accept-edits') && !a.includes('--effort') && a.includes('deepseek/deepseek-v4.1-flash'));
+  }
+  {
+    // Carbon 审查工作室后的修复（2026-11-11）
+    const H = require('../plugins/studio/harness'), { firstJson } = require('../plugins/studio/index');
+    check('工作室：--model={model} 没填时不误删前一个开关', JSON.stringify(H.buildArgs('-p {prompt} --json --model={model}', 'P', '', '')) === '["-p","P","--json"]');
+    const cx = ['{"type":"x","info":{"total_token_usage":{"input_tokens":100,"output_tokens":10}}}', '{"type":"x","info":{"total_token_usage":{"input_tokens":250,"output_tokens":30}}}', '{"type":"item.completed","item":{"type":"agent_message","text":"好"}}'].join('\n');
+    const cr = H.parseOutput('codex', cx);
+    check('工作室：Codex 的累计用量取最后一次，不重复加', cr.usage.input === 250 && cr.usage.output === 30 && cr.text === '好');
+    check('工作室：JSON 前面有说明文字、说明里还有花括号也能解析', (firstJson('我先说明一下 {这个} 情况：\n{"tasks":[{"id":"t1","title":"a}b"}],"notes":"x"}') || {}).notes === 'x');
+    check('工作室：优先读 ```json 代码块', (firstJson('参考 {"a":1}\n```json\n{"done":true}\n```\n后面 {"b":2}') || {}).done === true);
+    check('工作室：解析不了就是 null', firstJson('没有 JSON {也不是') === null);
+    const st = ['{"type":"system","subtype":"init"}', '{"type":"assistant","message":{"content":[{"type":"text","text":"在做"}]}}', '{"type":"result","subtype":"success","is_error":false,"result":"做完了","total_cost_usd":0.5,"usage":{"input_tokens":10,"output_tokens":5},"permission_denials":[]}'].join('\n');
+    const sr = H.parseOutput('claude', st);
+    check('工作室：读得懂 Claude Code 的 stream-json（边做边输出，不会被当成卡住）', sr.text === '做完了' && sr.costUsd === 0.5 && sr.usage.output === 5 && /stream-json --verbose/.test(H.HARNESSES.claude.args.edit));
+    check('工作室：Command Code 的努力度只给它认的几档', JSON.stringify(H.HARNESSES.cmdcode.efforts) === '["off","low","high","max"]' && H.HARNESSES.cmdcode.effortMap.xhigh === 'max');
   }
   await t8(); await t3(); await tWho(); await t13(); await t15(); await tEffort();
   if (process.platform !== 'win32') await t4(); else console.log('跳过 #4（Windows 上假 codex 要另写）');

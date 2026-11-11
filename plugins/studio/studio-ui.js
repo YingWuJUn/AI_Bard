@@ -40,9 +40,15 @@
     const workers = [['text', '只出文字（用她自己的语言模型）'], ...Object.entries(S.harnesses).map(([id, h]) => [id, `${h.name}（能改文件）${h.found ? '' : ' 没找到'}`])];
     $('team').innerHTML = S.pets.map(p => { const t = c.team[p.id] || {}; return `<div class="member"><div class="av" style="${p.avatar ? `background-image:url('${esc(p.avatar)}')` : ''}"></div>
       <div class="row"><b>${esc(p.name)}</b><input data-id="${esc(p.id)}" data-k="role" value="${esc(t.role || (p.isMain ? '产品经理' : '程序员'))}" aria-label="${esc(p.name)}的工作角色" class="grow"></div>
-      <select data-id="${esc(p.id)}" data-k="worker" aria-label="${esc(p.name)}用什么干活">${workers.map(([k, n]) => `<option value="${k}" ${(t.worker || 'text') === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>`; }).join('') || '<div class="muted">桌面上还没有角色</div>';
+      <select data-id="${esc(p.id)}" data-k="worker" aria-label="${esc(p.name)}用什么干活">${workers.map(([k, n]) => `<option value="${k}" ${(t.worker || 'text') === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+      <span></span><label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="lead" ${t.lead ? 'checked' : ''}> 当指挥者（就是调度者本人，用上面选的工具；也能接任务）</label>
+      ${c.swarm && !t.lead && (t.worker || 'text') !== 'text' ? `<span></span><label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="verifier" ${t.verifier ? 'checked' : ''}> 当验证员（蜂群模式：检查别人的改动、跑测试，也能接任务）</label>` : ''}</div>`; }).join('') || '<div class="muted">桌面上还没有角色</div>';
     $('currency').innerHTML = S.currencies.map(x => `<option ${x === c.currency ? 'selected' : ''}>${x}</option>`).join('');
     $('fx').textContent = S.fxInfo; $('persona').checked = !!c.persona;
+    $('swarm').checked = !!c.swarm;
+    $('branches').checked = c.branches !== false;
+    $('parallel').innerHTML = [1, 2, 3, 4, 5, 6].map(n => `<option value="${n}" ${n === (c.parallel || 3) ? 'selected' : ''}>${n} 个</option>`).join('');
+    $('parallel').hidden = $('parallelLabel').hidden = !c.swarm;
     $('history').innerHTML = `<option value="">${S.history.length ? '翻看以前的工作…' : '还没有以前的工作'}</option>` + S.history.map(h => `<option value="${esc(h.id)}">${esc(h.request || '（空）')} · ${esc(h.project || '')} · ${PHASE[h.phase] || h.phase}</option>`).join('');
     // 本轮
     $('title').textContent = R ? (PHASE[R.phase] || R.phase) : '工作室';
@@ -55,7 +61,7 @@
       $('tasksTitle').textContent = `任务${R.round > 1 ? `（第 ${R.round} 轮）` : ''}`;
       $('notes').textContent = R.notes || '';
       const name = id => id === 'dispatcher' ? '调度者' : (S.pets.find(p => p.id === id) || { name: id }).name;
-      $('tasks').innerHTML = R.tasks.map(t => `<tr><td>${esc(t.id)}</td><td>${esc(t.who || name(t.assignee))}</td><td><b>${esc(t.title)}</b><div class="muted">${esc(t.detail)}</div>${t.output ? `<details><summary>产出</summary><div style="white-space:pre-wrap">${esc(t.output)}</div></details>` : ''}</td><td class="st s-${t.status}">${ST[t.status] || t.status}</td><td>${esc(t.costText || '')}</td></tr>`).join('');
+      $('tasks').innerHTML = R.tasks.map(t => `<tr${t.kind === 'reply' ? ' class="muted"' : ''}><td>${esc(t.id)}</td><td>${esc(t.who || name(t.assignee))}</td><td><b>${esc(t.title)}</b><div class="muted">${esc(t.detail)}</div>${t.output ? `<details><summary>产出</summary><div style="white-space:pre-wrap">${esc(t.output)}</div></details>` : ''}</td><td class="st s-${t.status}">${ST[t.status] || t.status}</td><td>${esc(t.costText || '')}</td></tr>`).join('');
       $('confirm').hidden = !R.confirm;
       if (R.confirm) {
         const c = R.confirm, kind = c.type === 'budget' ? 'budget' : c.type === 'deliver' ? 'deliver' : c.whole ? 'whole' : 'fine';
@@ -66,6 +72,20 @@
           whole: ['需要你同意', '同意，这个任务改用全自动重做', '不同意，跳过', '这几项没法单独放行。同意的话，这个任务会用「全自动」权限从头重做一遍：不只是上面这几项，这个任务里它运行命令、改文件、联网都不会再问你。'],
         }[kind];
         $('confirm').innerHTML = `<b>${T[0]}</b><div>${c.denials.map(esc).join('<br>')}</div>${T[3] ? `<div class="muted" style="margin-top:6px">${T[3]}</div>` : ''}<div class="row"><button class="primary" type="button" id="allow">${T[1]}</button><button class="secondary" type="button" id="deny">${T[2]}</button></div>`;
+      }
+      // 公屏
+      const board = R.board || [];
+      $('boardCard').hidden = R.collab !== 'swarm';
+      $('members').innerHTML = (S.members || []).map(m => `<span class="mem ${m.state}" title="${esc(m.model)}">${m.avatar ? `<span class="av" style="background-image:url('${esc(m.avatar)}')"></span>` : ''}<span class="dot"></span><b>${esc(m.name)}</b><span class="muted">${esc(m.role)} · ${m.state === 'active' ? '在做' : '待命'}${m.last ? ` · #${m.last}` : ''}</span></span>`).join('');
+      $('sayRow').hidden = !['review', 'running', 'waiting', 'reporting'].includes(R.phase);
+      const avOf = from => (S.pets.find(p => p.id === from) || {}).avatar;
+      const box = $('board'), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40, sig = board.length + ':' + (board.length ? board[board.length - 1].n : 0);
+      if (box.dataset.sig !== sig) {
+        box.dataset.sig = sig;
+        box.innerHTML = board.length ? board.map(b => { const av = avOf(b.from), long = b.text.length > 600; return `<div class="post p-${esc(b.from === 'dispatcher' || b.from === 'user' ? b.from : 'pet')}"><div class="av" style="${av ? `background-image:url('${esc(av)}')` : ''}"></div>
+          <div class="who"><b>#${b.n} ${esc(b.name)}</b>${b.to.length ? ` → ${esc(b.to.join('、'))}` : ''}${b.task ? ` · 任务 ${esc(b.task)}` : ''} · ${new Date(b.t).toLocaleTimeString('zh-CN', { hour12: false })}</div>
+          <div class="txt">${long ? `<details><summary>${esc(b.text.slice(0, 200))}…</summary>${esc(b.text)}</details>` : esc(b.text)}</div></div>`; }).join('') : '<div class="muted">还没有帖子</div>';
+        if (atEnd) box.scrollTop = box.scrollHeight;
       }
       $('reportCard').hidden = !R.report; $('report').textContent = R.report || '';
       $('log').textContent = R.log.map(l => `${new Date(l.t).toLocaleTimeString('zh-CN', { hour12: false })}  ${l.text}`).join('\n');
@@ -110,9 +130,15 @@
   };
   $('dModelCustom').onchange = async e => apply(await call('setConfig', { dispatcher: { model: e.target.value.trim() } }));
   $('dEffort').onchange = async e => apply(await call('setConfig', { dispatcher: { effort: e.target.value } }));
-  $('team').onchange = async e => { const x = e.target; if (!x.dataset.id) return; apply(await call('setConfig', { team: { [x.dataset.id]: { [x.dataset.k]: x.value.trim() } } })); };
+  $('team').onchange = async e => { const x = e.target; if (!x.dataset.id) return; apply(await call('setConfig', { team: { [x.dataset.id]: { [x.dataset.k]: x.type === 'checkbox' ? x.checked : x.value.trim() } } })); };
   $('currency').onchange = async e => apply(await call('setConfig', { currency: e.target.value }));
   $('persona').onchange = async e => apply(await call('setConfig', { persona: e.target.checked }));
+  $('swarm').onchange = async e => apply(await call('setConfig', { swarm: e.target.checked }));
+  $('branches').onchange = async e => apply(await call('setConfig', { branches: e.target.checked }));
+  $('parallel').onchange = async e => apply(await call('setConfig', { parallel: +e.target.value }));
+  const say = async () => { const v = $('say').value.trim(); if (!v) return; const r = await call('say', { text: v }); if (r && r.text && !r.cfg) { $('err').textContent = r.text; return; } $('say').value = ''; apply(r); };
+  $('sayBtn').onclick = say;
+  $('say').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) say(); };
   $('history').onchange = async e => { if (e.target.value) apply(await call('load', { id: e.target.value })); };
   // 本轮
   $('plan').onclick = async () => { const v = $('req').value.trim(); if (!v) { $('err').textContent = '先写需求'; return; } $('err').textContent = ''; apply(await call('plan', { request: v, projectId: S.cfg.active })); };

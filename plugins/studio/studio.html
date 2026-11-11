@@ -17,6 +17,7 @@
   .member { display: grid; grid-template-columns: 32px 1fr; gap: 4px 8px; align-items: center; }
   .av { width: 32px; height: 32px; border-radius: 50%; background: var(--panel) center 8% / 190% auto no-repeat; border: 1px solid var(--line-strong); grid-row: span 2; }
   .member input, .member select { width: 100%; }
+  .member label input { width: auto; margin: 0 4px 0 0; vertical-align: -2px; }
   textarea#req { width: 100%; height: 80px; resize: vertical; line-height: 1.5; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -32,6 +33,20 @@
   details summary { cursor: pointer; font-size: 13px; }
   .err { color: var(--err); font-size: 13px; }
   .over { color: var(--err); font-weight: 600; }
+  #board { display: grid; gap: 8px; max-height: 360px; overflow-y: auto; }
+  .post { display: grid; grid-template-columns: 28px 1fr; gap: 2px 8px; font-size: 13px; }
+  .post .av { width: 28px; height: 28px; grid-row: span 2; }
+  .post .who { color: var(--muted); font-size: 12px; }
+  .post .who b { color: var(--text, inherit); }
+  .post .txt { white-space: pre-wrap; line-height: 1.5; overflow-wrap: anywhere; }
+  .post.p-dispatcher .txt { color: var(--accent); }
+  .post.p-user .txt { font-weight: 600; }
+  #members { display: flex; flex-wrap: wrap; gap: 6px; }
+  .mem { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px 3px 4px; font-size: 12px; }
+  .mem .av { width: 22px; height: 22px; }
+  .mem .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .mem.active .dot { background: var(--ok); }
+  .mem .muted { font-size: 11px; }
   @media (max-width: 760px) { body { grid-template-columns: 1fr; height: auto; } aside { border-right: 0; border-bottom: 1px solid var(--line); } }
 </style></head>
 <body>
@@ -74,6 +89,10 @@
       <label class="small">花费显示成</label>
       <select id="currency" aria-label="币种"></select>
       <div class="muted" id="fx"></div>
+      <label class="small"><input type="checkbox" id="swarm"> 蜂群模式（照 Antigravity /swarm：大家在公屏上 @ 着协作，能同时做的一起做，验证员检查改动）</label>
+      <label class="small"><input type="checkbox" id="branches"> 每人一个分支：各自在「项目/.studio/自己名字」子文件夹里干活，做完由指挥者决定合并哪些（项目不是 git 仓库的会先 git init）</label>
+      <label class="small" for="parallel" id="parallelLabel">最多几个任务同时做</label>
+      <select id="parallel"></select>
       <label class="small"><input type="checkbox" id="persona"> 带上她们的人设（默认不带）</label>
       <select id="history" aria-label="以前的工作"></select>
     </div>
@@ -88,6 +107,9 @@
   </div>
   <div class="card confirm" id="confirm" hidden></div>
   <div class="card" id="tasksCard" hidden><h2 id="tasksTitle">任务</h2><div class="muted" id="notes"></div><table><thead><tr><th>#</th><th>谁</th><th>任务</th><th>状态</th><th>花费</th></tr></thead><tbody id="tasks"></tbody></table></div>
+  <div class="card" id="boardCard" hidden><h2>公屏</h2><div class="muted">蜂群模式：大家在这里用 @名字 说话，被 @ 到的人会被叫醒接着干。你也可以说话：写 @名字 直接叫那个人，不写就是给调度者。</div>
+    <div id="members"></div><div id="board"></div>
+    <div class="row" id="sayRow"><input id="say" class="grow" placeholder="在公屏上说点什么，比如：@大肥鱼 别改 README" aria-label="在公屏上说话"><button class="secondary" type="button" id="sayBtn">发到公屏</button></div></div>
   <div class="card" id="reportCard" hidden><div class="row"><h2 class="grow" style="margin:0">总结报告</h2><button class="quiet" type="button" id="openReport">用别的程序打开</button></div><div id="report"></div></div>
   <details class="card" id="logCard"><summary>过程记录</summary><div id="log"></div></details>
 </main>

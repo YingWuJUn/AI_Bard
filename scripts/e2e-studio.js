@@ -16,12 +16,12 @@ fs.writeFileSync(path.join(PROJ, 'dirty.txt'), '没提交的改动\n');
 
 const FAKE_LLM = path.join(__dirname, 'fake-llm.js'), FAKE_H = path.join(__dirname, 'fake-harness.js');
 fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ providers: [{ id: 'fake', type: 'command', name: '假模型', options: { command: process.execPath, args: `"${FAKE_LLM}"`, promptVia: 'stdin' } }], models: { idle: { adapter: 'fake', model: '' }, chat: { adapter: 'fake', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: '', model: '' } }, moderation: { politics: false, r18: false } }));
-fs.writeFileSync(path.join(DATA, 'profiles.json'), JSON.stringify([{ id: 'p1', name: '大肥鱼', character: 'dafeiyu', models: {}, scale: null, x: null, y: null, created: Date.now() }]));
+fs.writeFileSync(path.join(DATA, 'profiles.json'), JSON.stringify([{ id: 'p1', name: '大肥鱼', character: 'dafeiyu', models: {}, scale: null, x: null, y: null, created: Date.now() }, { id: 'p2', name: '早苗', character: 'dafeiyu', models: {}, scale: null, x: null, y: null, created: Date.now() }]));
 const args = m => `"${FAKE_H}" ${m} {prompt}`;
 fs.mkdirSync(path.join(DATA, 'plugin-data', 'studio'), { recursive: true });
 fs.writeFileSync(path.join(DATA, 'plugin-data', 'studio', 'config.json'), JSON.stringify({
   dispatcher: { harness: 'claude', model: '' }, currency: 'CNY',
-  team: { main: { role: '产品经理', worker: 'text' }, p1: { role: '程序员', worker: 'claude' } },
+  team: { main: { role: '产品经理', worker: 'text' }, p1: { role: '程序员', worker: 'claude' }, p2: { role: '测试', worker: 'claude', verifier: true } },
   overrides: { claude: { command: process.execPath, args: { plan: args('plan'), edit: args('edit'), auto: args('auto') } } },
   projects: [{ id: 'px', name: '测试项目', type: 'local', path: PROJ, permission: 'edit' }], active: 'px',
 }));
@@ -58,14 +58,18 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSO
   s = await waitPhase(['waiting', 'error', 'done']);
   check('需要权限时停下来等确认', s.run.phase === 'waiting' && s.run.confirm && s.run.confirm.denials[0].includes('npm test'));
   const porcelain = () => execFileSync('git', ['status', '--porcelain'], { cwd: PROJ }).toString().trim().split('\n').sort().join(',');
-  check('开工前存了 git 快照，没动分支和没提交的改动', s.run.snapshot && s.run.snapshot.type === 'git' && porcelain() === '?? dirty.txt,?? hello.txt' && execFileSync('git', ['log', '--oneline'], { cwd: PROJ }).toString().trim().split('\n').length === 1);
+  check('开工前存了 git 快照，没动分支和没提交的改动', s.run.snapshot && s.run.snapshot.type === 'git' && porcelain() === '?? dirty.txt' && execFileSync('git', ['log', '--oneline'], { cwd: PROJ }).toString().trim().split('\n').length === 1);
+  // 每人一个分支（DECISIONS #102）：大肥鱼在 项目/大肥鱼 子文件夹（它的分支）里改，项目文件夹本身还没动；子文件夹不算项目的改动
+  check('每人一个分支：大肥鱼在自己的子文件夹里干活', fs.existsSync(path.join(PROJ, '.studio', '大肥鱼', 'hello.txt')) && !fs.existsSync(path.join(PROJ, 'hello.txt')) && /studio\/.+\/p1/.test(execFileSync('git', ['branch', '--list', 'studio/*'], { cwd: PROJ }).toString()));
   check('确认框写明只放行这几项', (await w.textContent('#confirm')).includes('只放行'));
   await w.screenshot({ path: path.join(OUT, 'studio-confirm.png') });
   await w.click('#allow');
   s = await waitPhase(['done', 'error']);
   check('同意后做完，调度者写了报告', s.run.phase === 'done' && s.run.report.includes('总结'));
-  check('文件真的改了', fs.existsSync(path.join(PROJ, 'hello.txt')));
+  check('文件真的改了（指挥者合并了大肥鱼的分支）', fs.existsSync(path.join(PROJ, 'hello.txt')) && s.run.report.includes('各人的分支') && (s.run.merges || []).some(m => m.name === '大肥鱼' && m.merged));
+  check('只出文字的小克，产出存在它自己的子文件夹里，不合并进项目', fs.readdirSync(path.join(PROJ, '.studio', '小克', '工作室产出')).some(f => f.startsWith('t1-')) && !fs.existsSync(path.join(PROJ, '工作室产出')));
   check('同意后只放行了被拦下的那一项，没有改成全自动', s.run.tasks[1].output.includes('只放行了 npm test'));
+  check('蜂群模式默认不开：这一轮是原来的排队方式，没有公屏', s.run.collab === 'sequential' && !(s.run.board || []).length && await w.isHidden('#boardCard'));
   // 还原：这一轮新建的文件删掉，开工前就有、还没提交的改动留着，分支上没有多出提交
   const rs = await w.evaluate(() => window.pet.plugin.call('studio', 'restore'));
   check('还原到开工前：新文件没了，你没提交的改动还在', rs && rs.ok && !fs.existsSync(path.join(PROJ, 'hello.txt')) && fs.readFileSync(path.join(PROJ, 'dirty.txt'), 'utf8') === '没提交的改动\n' && porcelain() === '?? dirty.txt');
@@ -98,6 +102,33 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSO
   s = await waitPhase(['waiting', 'error', 'done']);
   if (s.run.phase === 'waiting' && s.run.confirm && s.run.confirm.type !== 'budget') { await w.click('#allow'); s = await waitPhase(['waiting', 'error', 'done']); }
   check('点继续后做完，这一轮没再因为额度停', s.run.phase === 'done' && s.run.log.filter(l => l.text.startsWith('额度预警')).length === 1);
+  check('排队方式：这一轮没用公屏', s.run.collab === 'sequential' && !(s.run.board || []).length);
+
+  // 蜂群模式（DECISIONS #101，照 Antigravity /swarm）：打开开关；任务书贴公屏；互不依赖的任务同时做；@ 谁谁醒；
+  // 改了文件的交给验证员，验证员 @ 写的人返工，返工完交回验证员，通过后调度者收尾
+  await w.setChecked('#swarm', true); await sleep(400);
+  check('设置里打开了蜂群模式，团队里出现「当验证员」', (await state()).cfg.swarm === true && await w.isChecked('#team input[data-id=p2][data-k=verifier]'));
+  await w.click('#editorTitle'); await sleep(500); await w.fill('#bAmount', '0'); await w.click('#saveProject'); await sleep(800);
+  await w.fill('#req', '同时做两件事'); await w.click('#plan');
+  s = await waitPhase(['review', 'error']);
+  check('蜂群：拆好了两个互不依赖的任务，没分给验证员', s.run.collab === 'swarm' && s.run.phase === 'review' && s.run.tasks.length === 2 && s.run.tasks.every(t => !t.deps.length && t.assignee !== 'p2'));
+  await w.fill('#say', '@大肥鱼 注意格式'); await w.click('#sayBtn'); await sleep(300);
+  check('你可以在公屏上 @ 人', ((await state()).run.board || []).some(b => b.from === 'user' && b.to.includes('大肥鱼')));
+  await w.click('#start');
+  s = await waitPhase(['done', 'error', 'waiting'], 60);
+  const SB = s.run.board || [], has = (from, to, txt) => SB.some(b => b.name === from && b.to.includes(to) && b.text.includes(txt));
+  check('蜂群：两个任务同时开工', s.run.phase === 'done' && s.run.peak === 2);
+  check('蜂群：任务书贴在了公屏上', has('调度者', '小克', '任务书') && has('调度者', '大肥鱼', '任务书'));
+  check('蜂群：大肥鱼开工时看到了你 @ 它的话', (s.run.tasks.find(t => t.id === 't2') || {}).output.includes('看到了你在公屏上的提醒'));
+  check('蜂群：改了文件的产出交给了验证员早苗', has('大肥鱼', '早苗', '写好了 a.txt'));
+  check('蜂群：验证员 @ 大肥鱼返工，大肥鱼修好后交回验证员', has('早苗', '大肥鱼', '少了一行说明') && has('大肥鱼', '早苗', '修好了 a.txt') && fs.readFileSync(path.join(PROJ, 'a.txt'), 'utf8').includes('说明'));
+  check('蜂群：验证通过后交给调度者，调度者写了报告', has('早苗', '调度者', '验证通过') && s.run.report.includes('总结（公屏）'));
+  check('蜂群：成员列表里有验证员', (s.members || []).some(m => m.name === '早苗' && m.role === '验证员'));
+  await w.screenshot({ path: path.join(OUT, 'studio-board.png'), fullPage: true });
+  // 指挥者：勾上小克，调度者就显示成小克，小克不再出现在可以接任务的人里
+  await w.setChecked('#team input[data-id=main][data-k=lead]', true); await sleep(400);
+  const sl = await state();
+  check('勾「当指挥者」后，调度者就是小克', sl.cfg.team.main.lead === true && (sl.members || [])[0].name === '小克' && !(sl.members || []).slice(1).some(m => m.name === '小克'));
   await app.close();
   console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);
 })().catch(e => { console.error('出错', e); process.exit(1); });
