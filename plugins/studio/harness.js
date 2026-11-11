@@ -13,7 +13,7 @@ const HARNESSES = {
     name: 'Claude Code', command: 'claude', site: 'docs.claude.com/claude-code',
     args: { plan: '-p {prompt} --output-format json --permission-mode plan --model {model} --effort {effort}', edit: '-p {prompt} --output-format json --permission-mode acceptEdits --model {model} --effort {effort}', auto: '-p {prompt} --output-format json --permission-mode bypassPermissions --model {model} --effort {effort}' },
     memory: 'CLAUDE.md', verified: true, priceModel: 'claude-opus-5-5',
-    models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-1'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   },
   codex: {
     name: 'Codex', command: 'codex', site: 'github.com/openai/codex',

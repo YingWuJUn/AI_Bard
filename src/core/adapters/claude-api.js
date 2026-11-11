@@ -9,7 +9,7 @@ module.exports = {
   description: 'Anthropic 官方 API，按用量计费。',
   setup: ['在 console.anthropic.com 的 API Keys 页面创建一个 key', '把 key 粘贴到下面的「Key」里（加密存在这台电脑；也可以存成环境变量 ANTHROPIC_API_KEY）（方法见"Key 的变量名"旁边的说明）', '回到这里点"测试连接"'],
   kinds: ['llm'], vision: true,
-  models: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'],
+  models: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5', 'claude-fable-5-2'],   // 2026-11-11 按 Anthropic 模型列表核对；Fable 5.2 最强也最贵
   fields: [...keyFields('ANTHROPIC_API_KEY'),
     { key: 'workspaceId', label: '工作区 ID', placeholder: '一般留空', tip: '只有"个人 key / 服务账号 key"在创建时没有限定工作区，才需要填。\n在 Console 的 Workspaces 页面 ID 一列能看到，形如 wrkspc_…。\n不填时调用报"must include the anthropic-workspace-id header"就是要填这个。' },
     { key: 'baseUrl', label: '接口地址', default: 'https://api.anthropic.com', tip: '一般不用改。用了中转服务时才填中转商给的地址。' }],
