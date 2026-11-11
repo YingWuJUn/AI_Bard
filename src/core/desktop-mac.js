@@ -10,6 +10,7 @@ try {
   cg = {
     list: CGL.func('void* CGWindowListCopyWindowInfo(uint32 option, uint32 relativeToWindow)'),
     rectFromDict: CGL.func('bool CGRectMakeWithDictionaryRepresentation(void* dict, _Out_ CGRect* rect)'),
+    buttonState: CGL.func('bool CGEventSourceButtonState(int32 stateID, uint32 button)'),
     count: CF.func('long CFArrayGetCount(void* arr)'),
     at: CF.func('void* CFArrayGetValueAtIndex(void* arr, long i)'),
     get: CF.func('void* CFDictionaryGetValue(void* dict, void* key)'),
@@ -64,4 +65,7 @@ function info(hwnd) {
   } catch (e) { return null; }
 }
 
-module.exports = { available: () => !!cg, foreground, info };
+// 鼠标左键现在是不是按着（0 = kCGEventSourceStateCombinedSessionState，0 = 左键）；读不到返回 null
+function mouseDown() { if (!cg) return null; try { return !!cg.buttonState(0, 0); } catch { return null; } }
+
+module.exports = { available: () => !!cg, foreground, info, mouseDown };

@@ -327,7 +327,7 @@ module.exports = function activate(api) {
     seen: [...seen.values()].sort((a, b) => b.t - a.t).map(s => s.process),
     observations, lastError, lastSkip, looksHour: looks.filter(t => Date.now() - t < 3600e3).length, watching, night: night(),
   }));
-  if (api.setMode) api.setMode(cfg.mode);   // 右键菜单按模式显示聊天室 / 工作室
+  if (api.setMode) api.setMode(MODES[cfg.mode] ? cfg.mode : 'simple');   // 右键菜单按模式显示聊天室 / 工作室
   api.handle('setConfig', patch => {
     if (patch && 'mode' in patch) {
       patch.mode = MODES[patch.mode] ? patch.mode : 'simple';

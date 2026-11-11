@@ -28,7 +28,10 @@
   }
   async function fromFiles(files) {
     const list = [...files].slice(0, MAX_FILES), atts = [];
-    for (const f of list) atts.push(await one(f));
+    for (const f of list) {
+      try { atts.push(await one(f)); }
+      catch (e) { if (/^image\//.test(f.type)) throw e; atts.push({ kind: 'file', name: f.name || '文件' }); }   // 读不了的（比如拖进来的是文件夹）只告诉她名字，别连累别的文件
+    }
     return atts;
   }
   async function fromDataTransfer(dt) {
@@ -39,7 +42,10 @@
   }
   // 粘贴：只处理图片和文件（文字照常粘贴到输入框）
   async function fromClipboard(e) {
-    const files = [...(e.clipboardData && e.clipboardData.items || [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean);
+    const cd = e.clipboardData;
+    // Word、Excel、WPS 复制文字时会顺带一张预览图：有文字就按文字粘贴
+    if (cd && (cd.getData('text/plain') || '').trim()) return null;
+    const files = [...(cd && cd.items || [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean);
     if (!files.length) return null;
     e.preventDefault();
     return fromFiles(files.map((f, i) => (f.name && f.name !== 'image.png' ? f : new File([f], `粘贴的图片${i ? i + 1 : ''}.png`, { type: f.type }))));

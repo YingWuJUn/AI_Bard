@@ -98,6 +98,7 @@ app.whenReady().then(() => { try {
   setTimeout(daily, 60e3); setInterval(daily, 24 * 3600e3);
   setupTray();
   require('./app/quiet').setupQuiet();
+  require('./app/drop-watch').setupDropWatch();
   maybeWelcome();
 
   setInterval(() => ctx.plugins.emit('tick', { idle: powerMonitor.getSystemIdleTime(), quiet: !!(ctx.isQuiet && ctx.isQuiet()) }), 60e3);

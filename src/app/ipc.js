@@ -56,7 +56,7 @@ function registerChatIpc() {
     return talk(pet, () => pet.brain.chat(text, { attachments: Array.isArray(atts) ? atts : [] }));
   });
   H('chat:regen', pet => talk(pet, () => pet.brain.regenerate()));
-  H('chat:undo', pet => pet.brain.undoLast());
+  H('chat:undo', pet => { const r = pet.brain.undoLast(); for (const w of [pet.chatWin, pet.isMain ? ctx.quickWin : null]) send(w, 'chat:changed', null); return r; });
   H('chat:confirm', (pet, ok) => { const r = pet.brain.confirm(ok); pet.say(r.say.join('\n'), r.mood); return r; });
 }
 
@@ -114,7 +114,7 @@ function registerSettingsIpc() {
     } catch (e) { return { ok: false, text: e.message }; }
   });
   // 在设置里填 key：加密存在本机（core/keystore.js）。key 只进不出，页面上只看得到「存过没有」
-  H('keys:set', (pet, { name, value }) => { if (!ctx.keys) throw new Error('还没准备好'); ctx.keys.set(String(name || ''), value); clearEnvCache(); return settingsPayload(pet); });
+  H('keys:set', (pet, { name, value } = {}) => { if (!ctx.keys) throw new Error('还没准备好'); ctx.keys.set(String(name || ''), value); clearEnvCache(); return settingsPayload(pet); });
   H('keys:remove', (pet, name) => { if (ctx.keys) ctx.keys.remove(String(name || '')); clearEnvCache(); return settingsPayload(pet); });
   H('providers:models', async (pet, id) => { clearEnvCache(); try { return await pet.models.listModels(id); } catch { return { suggested: [], live: [] }; } });
   H('settings:approve', (pet, name) => { pet.characters.approvePending(name); reloadPack(pet.characters.current.id); return settingsPayload(pet); });
@@ -170,7 +170,8 @@ function registerMemoryIpc() {
   H('memory:compressed-set', (pet, text) => { pet.memory.setCompressed(text); return settingsPayload(pet); });
   H('memory:review', async pet => { try { const b = await pet.reflector.run({ manual: true }); return { ok: true, brief: b }; } catch (e) { return { ok: false, text: e.message }; } });
   // 按日期看：还没审视的日记和归档都算（同一天两边都有就合在一起按时间排）；不带日期返回有记录的日期
-  H('memory:archive', (pet, { day, q }) => q ? pet.memory.searchArchive(q) : day ? [...pet.memory.readDiary(day), ...pet.memory.readArchive(day)].sort((a, b) => (a.t || 0) - (b.t || 0))
+  const uniq = list => { const seen = new Set(); return list.filter(m => { const k = `${m.t}|${m.role}|${m.content}`; if (seen.has(k)) return false; seen.add(k); return true; }); };
+  H('memory:archive', (pet, { day, q } = {}) => q ? pet.memory.searchArchive(q) : day ? uniq([...pet.memory.readDiary(day), ...pet.memory.readArchive(day)]).sort((a, b) => (a.t || 0) - (b.t || 0))
     : [...new Set([...pet.memory.diaryDays(), ...pet.memory.archiveDays()])].sort().reverse());
   H('growth:decide', (pet, { id, status, to }) => { pet.memory.decide(id, status, to); return settingsPayload(pet); });
   H('growth:restore', pet => { pet.memory.restoreOriginal(); return settingsPayload(pet); });

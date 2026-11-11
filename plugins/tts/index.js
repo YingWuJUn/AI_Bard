@@ -35,7 +35,10 @@ module.exports = function activate(api) {
     if (cfg.engine === 'openai') {
       const o = cfg.openai, key = getEnv(o.keyEnv);
       if (!key) throw new Error(`没找到 ${o.keyEnv}：到「连接」页填 key，或者设环境变量`);
-      const r = await fetch(String(o.base || DEFAULTS.openai.base).replace(/\/+$/, '') + '/audio/speech', {
+      const base = String(o.base || DEFAULTS.openai.base).replace(/\/+$/, '');
+      // key 会放在请求头里发出去：不是本机的地址必须用 https，免得 key 在网上明文传
+      if (!/^https:\/\//i.test(base) && !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/i.test(base)) throw new Error('接口地址要用 https://（本机的服务可以用 http://127.0.0.1）');
+      const r = await fetch(base + '/audio/speech', {
         method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
         body: JSON.stringify({ model: o.model || DEFAULTS.openai.model, voice: o.voice || 'alloy', input: text, response_format: 'mp3', speed: Math.min(4, Math.max(0.25, Number(cfg.rate) || 1)) }),
         signal: AbortSignal.timeout(60000),
@@ -60,24 +63,27 @@ module.exports = function activate(api) {
   async function speak(text, petId, { force = false } = {}) {
     if (!force && (!cfg.enabled || (api.quiet && api.quiet()))) return;
     const t = clean(text); if (!t) return;
-    queue.push({ t, petId }); if (queue.length > 4) queue.splice(0, queue.length - 4);
+    queue.push({ t, petId, force }); if (queue.length > 4) queue.splice(0, queue.length - 4);
     if (speaking) return;
     speaking = true;
     try {
       while (queue.length) {
-        const { t: line, petId: id } = queue.shift();
+        const { t: line, petId: id, force: f } = queue.shift();
         try {
           const audio = await fetchAudio(line);
+          if (!f && (!cfg.enabled || (api.quiet && api.quiet()))) continue;   // 等音频的时候进了免打扰 / 关掉了朗读
           ensurePlayer();
           for (let i = 0; i < 30 && !ready; i++) await new Promise(r => setTimeout(r, 100));   // 窗口刚开：等它加载好
-          const done = new Promise(r => { pending = r; setTimeout(r, 60000); });
-          player.send('speak', { text: line, audio, voice: cfg.voices[id] || cfg.voices.main || '', rate: Number(cfg.rate) || 1, volume: Number(cfg.volume) || 1 });
-          await done; lastError = '';
+          const my = ++seq; lastError = '';
+          const done = new Promise(r => { pending = { seq: my, r }; setTimeout(r, 60000); });
+          player.send('speak', { seq: my, text: line, audio, voice: cfg.voices[id] || cfg.voices.main || '', rate: Number(cfg.rate) || 1, volume: Number(cfg.volume) || 1 });
+          await done; pending = null;   // 超时了也清掉（读成没读成看 lastError，窗口报错时会写上）
         } catch (e) { lastError = e.message; api.log('朗读失败', e.message); }
       }
     } finally { speaking = false; }
   }
-  let pending = null;
+  let pending = null, seq = 0;   // pending：正在读的那一句 { seq, r }；窗口回报时对一下 seq，上一句迟到的回报不算
+  const settle = n => { if (pending && (n == null || n === pending.seq)) { const { r } = pending; pending = null; r(); } };
 
   api.on('reply', d => { if (cfg.what === 'chat' && d && d.say) speak(d.say.join('，'), d.pet); });
   api.on('said', d => { if (cfg.what === 'all' && d && !d.system) speak(d.text, d.pet); });
@@ -85,8 +91,8 @@ module.exports = function activate(api) {
 
   // 窗口那边调过来的
   api.handle('voices', list => { ready = true; if (Array.isArray(list)) voices = list.filter(v => v && typeof v.name === 'string').slice(0, 300).map(v => ({ name: v.name, lang: String(v.lang || ''), local: !!v.local })); return true; });
-  api.handle('ended', () => { if (pending) { const r = pending; pending = null; r(); } return true; });
-  api.handle('error', msg => { lastError = String(msg || '').slice(0, 200); if (pending) { const r = pending; pending = null; r(); } return true; });
+  api.handle('ended', n => { settle(Number.isFinite(n) ? n : null); return true; });
+  api.handle('error', e => { const n = e && typeof e === 'object' ? e.seq : null; if (n != null && pending && n !== pending.seq) return true; lastError = String((e && typeof e === 'object' ? e.msg : e) || '').slice(0, 200); settle(n); return true; });
 
   // 设置页
   api.addSettingsPage({ id: 'main', title: '朗读', icon: 'speaker', script: 'page.js' });
