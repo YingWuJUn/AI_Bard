@@ -1,6 +1,6 @@
 // 各家最新模型的列表（用户 2026-11-11）：模型下拉默认只列最新的，旧模型藏起来，设置里打开「显示旧模型」才列。
 // 主要是给 OpenCode Zen、OpenRouter 这类聚合中转站用：它们的 /models 一拉就是几十上百个，新旧混在一起。
-// 只管认得出是哪一家的模型（下面 FAMILIES 里的）；认不出的（Llama、Mistral、本机模型……）不算旧，照常列在「其他」里。
+// 只管认得出是哪一家的模型（下面 FAMILIES 里的）；比列表里还新的版本也算最新；认不出的（Llama、Mistral、本机模型……）不算旧，照常列在「其他」里。
 // 每次发 beta 版都要核对这里（见 docs/RELEASE.md、scripts/check-models.js）。
 const CHECKED = '2026-11-11';
 // family：怎么认出是这一家；latest：现在的最新一代（写基础名，带 -high、-preview、日期之类后缀的也算）
@@ -19,13 +19,29 @@ const norm = id => {
 };
 const familyOf = id => { const m = norm(id); return FAMILIES.find(f => f.test.test(m)) || null; };
 // 'latest' 最新 / 'old' 旧 / 'other' 认不出是哪家的
+// 版本号和型号：claude-opus-5-5 → 5.5 / opus，gpt-6.1-sol → 6.1 / sol，gemini-3.5-flash-lite → 3.5 / flash-lite
+const VARIANT = /-(preview|latest|exp|high|medium|low|thinking|instruct|chat)$/;
+function parse(m) {
+  const body = m.replace(/^(claude|gpt|gemini|deepseek|o(?=\d))-?/, '');
+  const v = body.match(/v?(\d+)(?:[.-](\d)(?!\d))?/);
+  if (!v) return null;
+  let line = body.replace(v[0], '').replace(/^-+|-+$/g, '').replace(/--+/g, '-');
+  while (VARIANT.test('-' + line) && line) line = ('-' + line).replace(VARIANT, '').replace(/^-/, '');
+  return { ver: Number(v[1]) + Number(v[2] || 0) / 10, line };
+}
+// 'latest' 最新 / 'old' 旧 / 'other' 认不出是哪家的、或者看不出版本的（deepseek-chat 这种别名）
+// 列表里没有、但版本号比列表里同型号的还新的（比如以后出的 claude-opus-6），也算最新，不会被藏起来
 // 画图模型不分新旧（各家画图模型的版本号和聊天模型不是一套），都算 other
 function classify(id) {
   const m = norm(id);
   if (/image|imagen|dall-e/.test(m)) return 'other';
   const f = FAMILIES.find(x => x.test.test(m));
   if (!f) return 'other';
-  return f.latest.some(l => m === l || m.startsWith(l + '-')) ? 'latest' : 'old';
+  if (f.latest.some(l => m === l || m.startsWith(l + '-'))) return 'latest';
+  const p = parse(m); if (!p) return 'other';
+  const known = f.latest.map(parse).filter(Boolean), same = known.filter(k => k.line === p.line);
+  const top = Math.max(...(same.length ? same : known).map(k => k.ver));
+  return p.ver > top ? 'latest' : 'old';
 }
 const tags = ids => Object.fromEntries([...new Set(ids || [])].map(id => [id, classify(id)]));
 // 给设置页的「各家最新模型」看
