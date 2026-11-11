@@ -46,6 +46,7 @@
     $('currency').innerHTML = S.currencies.map(x => `<option ${x === c.currency ? 'selected' : ''}>${x}</option>`).join('');
     $('fx').textContent = S.fxInfo; $('persona').checked = !!c.persona;
     $('swarm').checked = !!c.swarm;
+    $('branches').checked = c.branches !== false;
     $('parallel').innerHTML = [1, 2, 3, 4, 5, 6].map(n => `<option value="${n}" ${n === (c.parallel || 3) ? 'selected' : ''}>${n} 个</option>`).join('');
     $('parallel').hidden = $('parallelLabel').hidden = !c.swarm;
     $('history').innerHTML = `<option value="">${S.history.length ? '翻看以前的工作…' : '还没有以前的工作'}</option>` + S.history.map(h => `<option value="${esc(h.id)}">${esc(h.request || '（空）')} · ${esc(h.project || '')} · ${PHASE[h.phase] || h.phase}</option>`).join('');
@@ -133,6 +134,7 @@
   $('currency').onchange = async e => apply(await call('setConfig', { currency: e.target.value }));
   $('persona').onchange = async e => apply(await call('setConfig', { persona: e.target.checked }));
   $('swarm').onchange = async e => apply(await call('setConfig', { swarm: e.target.checked }));
+  $('branches').onchange = async e => apply(await call('setConfig', { branches: e.target.checked }));
   $('parallel').onchange = async e => apply(await call('setConfig', { parallel: +e.target.value }));
   const say = async () => { const v = $('say').value.trim(); if (!v) return; const r = await call('say', { text: v }); if (r && r.text && !r.cfg) { $('err').textContent = r.text; return; } $('say').value = ''; apply(r); };
   $('sayBtn').onclick = say;

@@ -16,6 +16,10 @@ if (prompt.includes('拆成几个任务') && !prompt.includes('同时做两件�
     { id: 't1', assignee: names[0], title: '写一段文案', detail: '一句话', deps: [], files: [] },
     { id: 't2', assignee: names[1], title: '慢任务：写 a.txt', detail: '新建 a.txt', deps: [], files: ['a.txt'] },
   ], notes: '两件事同时做' }));
+} else if (prompt.includes('哪些分支可以合并')) {
+  // 指挥者：分支全都合并
+  const names = [...prompt.matchAll(/^- ([^（\n]+)（分支 /gm)].map(m => m[1]);
+  out(JSON.stringify({ merge: names, skip: {} }));
 } else if (prompt.includes('公屏上新的帖子')) {
   // 蜂群模式的调度者：大家都没动静了就收尾，不然什么都不用做
   if (prompt.includes('现在没有人在做事')) out(JSON.stringify({ done: true, report: '## 总结（公屏）\n- 大家在公屏上 @ 着协作，验证员检查过改动\n\n没有遗留问题。' }));

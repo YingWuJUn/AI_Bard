@@ -11,6 +11,7 @@ const DEFAULTS = {
   currency: 'CNY', persona: false,
   swarm: false,             // 蜂群模式（照 Antigravity /swarm，DECISIONS #101）：不开就是原来的排队方式
   parallel: 3,              // 蜂群模式下最多几个任务同时做
+  branches: true,           // 每个 AI 在项目文件夹下自己名字的子文件夹里干活，那是它自己的分支；做完由指挥者决定合并哪些（用户 2026-11-11，DECISIONS #102）
   overrides: {},            // harness id → { command, model, args: { plan, edit, auto, cloud } }
   projects: [],             // { id, name, type: 'local' | 'github', path, repo, permission: 'plan' | 'edit' | 'auto', cloud, budget }
                             // budget: { amount, currency, period: 'month' | 'total', notify: ['pet', 'system', 'pause'] }，amount 为 0 表示不预警
@@ -20,6 +21,7 @@ const NOTIFY = { pet: '她在桌面上说一声', system: '系统通知', pause:
 const PERIOD = { month: '每个月', total: '累计' };
 const month = (t = Date.now()) => new Date(t).toISOString().slice(0, 7);
 const PERM = { plan: '只出方案（只读）', edit: '可以改文件（运行命令要先问你）', auto: '全自动（什么都不问）' };
+const IDENT = { GIT_AUTHOR_NAME: 'studio', GIT_AUTHOR_EMAIL: 'studio@localhost', GIT_COMMITTER_NAME: 'studio', GIT_COMMITTER_EMAIL: 'studio@localhost' };
 const SECRET_FILE = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|.*\.p12|.*\.pfx|id_(rsa|dsa|ecdsa|ed25519)|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$/i;
 const now = () => Date.now();
 const firstJson = s => { const a = s.indexOf('{'), b = s.lastIndexOf('}'); if (a < 0 || b <= a) return null; try { return JSON.parse(s.slice(a, b + 1)); } catch { return null; } };
@@ -116,13 +118,13 @@ module.exports = function activate(api) {
     const key = `${R && R.id}:${id}`; if (warned.has(key)) return; warned.add(key);
     log(`注意：${h.name} 没有命令行开关能限制权限，「${PERM[perm] || perm}」对它不保证生效，实际能做什么按它自己的设置（默认可以改文件）`);
   }
-  async function dispatcher(prompt, permission = 'plan', allow) {
+  async function dispatcher(prompt, permission = 'plan', allow, cwd) {
     const p = project(), d = cfg.dispatcher, L = lead();
     if (L) { const m = member(L.id); if (m) m.pet.say('我想想怎么安排…', undefined, 3000); }
     const perm = p.cloud && (cfg.overrides[d.harness] || {}).args && cfg.overrides[d.harness].args.cloud ? 'cloud' : permission;
     const me = R;
     warnPerm(d.harness, perm);
-    const r = await H.run(d.harness, { prompt, model: d.model, effort: d.effort, permission: perm, cwd: p.path, overrides: cfg.overrides, signal: abort.signal, allow });
+    const r = await H.run(d.harness, { prompt, model: d.model, effort: d.effort, permission: perm, cwd: cwd || p.path, overrides: cfg.overrides, signal: abort.signal, allow });
     live(me);
     addCost(null, r.usage, r.costUsd, priceModel(d.harness, d.model));
     if (r.error) throw new Error(r.error);
@@ -204,8 +206,7 @@ module.exports = function activate(api) {
       if (head) await git(['read-tree', head], p.path, env);
       await git(['add', '-A'], p.path, env);
       const tree = (await git(['write-tree'], p.path, env)).out.trim();
-      const ident = { GIT_AUTHOR_NAME: 'studio', GIT_AUTHOR_EMAIL: 'studio@localhost', GIT_COMMITTER_NAME: 'studio', GIT_COMMITTER_EMAIL: 'studio@localhost' };
-      const sha = (await git(['commit-tree', tree, ...(head ? ['-p', head] : []), '-m', '工作室开工前的快照'], p.path, ident)).out.trim();
+      const sha = (await git(['commit-tree', tree, ...(head ? ['-p', head] : []), '-m', '工作室开工前的快照'], p.path, IDENT)).out.trim();
       await git(['update-ref', `refs/studio/${id}`, sha], p.path);
       return { type: 'git', sha, head, keep: true };
     } finally { fs.rmSync(idx, { force: true }); }
@@ -213,7 +214,13 @@ module.exports = function activate(api) {
   async function prepare(p) {
     if (p.permission === 'plan') return;
     const me = R;
-    const isGit = fs.existsSync(path.join(p.path, '.git'));
+    let isGit = fs.existsSync(path.join(p.path, '.git'));
+    // 每人一个分支要用 git：项目文件夹还不是 git 仓库的，先 git init（只在本地，不连任何远程）
+    if (cfg.branches && !isGit && p.type !== 'github') {
+      await git(['init', '-q'], p.path); live(me);
+      await git(['commit', '-q', '--allow-empty', '-m', '工作室：初始化'], p.path, IDENT); live(me);
+      isGit = true; log('项目文件夹还不是 git 仓库：已经 git init，好让每个 AI 有自己的分支');
+    }
     if (p.type === 'github') {
       await checkOrigin(p); live(me);
       // 干完会把这个文件夹里的改动提交、推送出去：开工前必须是干净的，不然你自己没提交的东西会被一起带上
@@ -223,12 +230,14 @@ module.exports = function activate(api) {
       await git(['checkout', '-b', branch], p.path); live(me);
       me.branch = branch;
       log(`在新分支 ${branch} 上干活，不动主分支`);
+      if (cfg.branches) me.wt = { base: (await git(['rev-parse', 'HEAD'], p.path)).out.trim(), dirs: {} };
       return;
     }
     if (isGit) {
       const snap = await gitSnapshot(p, me.id); live(me);
       me.snapshot = snap;
       log(`开工前存了快照（${snap.sha.slice(0, 7)}，没动你的分支和没提交的改动），做坏了可以还原`);
+      if (cfg.branches) me.wt = { base: snap.sha, dirs: {} };   // 各人的分支从快照开始：你没提交的改动她们也看得到
     } else {
       const dst = path.join(api.dataDir, 'snapshots', me.id);
       try { await fs.promises.cp(p.path, dst, { recursive: true, filter: s => !/[\\/](node_modules|\.git)([\\/]|$)/.test(s) }); }
@@ -240,6 +249,105 @@ module.exports = function activate(api) {
     }
   }
 
+  // ---------- 每人一个分支（DECISIONS #102）----------
+  // 每个 AI 在「项目文件夹/它的名字」里干活：那是一个 git worktree，分支 studio/<这一轮>/<桌宠 id>，从开工时的样子开始。
+  // 只出文字的 AI，产出存成 工作室产出/<名字>/<任务>.md 提交在它的分支上。做完以后指挥者看各分支，决定合并哪些到项目文件夹。
+  const safeName = s => String(s || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').trim() || 'ai';
+  const wtGit = (args, dir) => git(args, dir, IDENT);
+  async function ensureWt(id) {
+    const p = project(), w = R.wt;
+    if (w.dirs[id]) return w.dirs[id];
+    const name = safeName(nameOf(id)), branch = `studio/${R.id}/${String(id).replace(/[^\w.-]/g, '_')}`;
+    let dir = path.join(p.path, name);
+    // 上一轮留下的同名子文件夹：是工作室的 worktree 就收掉（分支还在），不是就换个名字，不碰你的东西
+    const list = (await git(['worktree', 'list', '--porcelain'], p.path)).out;
+    const isWt = d => list.split('\n').some(l => l.startsWith('worktree ') && path.resolve(l.slice(9).trim()) === path.resolve(d));
+    if (fs.existsSync(dir)) { if (isWt(dir)) await git(['worktree', 'remove', '--force', dir], p.path); else dir = path.join(p.path, `${name}-工作室`); }
+    if (fs.existsSync(dir) && isWt(dir)) await git(['worktree', 'remove', '--force', dir], p.path);
+    await git(['worktree', 'add', '-q', '-b', branch, dir, w.base], p.path);
+    // 子文件夹别算进项目本身的改动里
+    try {
+      let common = (await git(['rev-parse', '--git-common-dir'], p.path)).out.trim(); if (!path.isAbsolute(common)) common = path.join(p.path, common);
+      const ex = path.join(common, 'info', 'exclude'), line = `/${path.basename(dir)}/`;
+      fs.mkdirSync(path.dirname(ex), { recursive: true });
+      const cur = fs.existsSync(ex) ? fs.readFileSync(ex, 'utf8') : '';
+      if (!cur.split(/\r?\n/).includes(line)) fs.appendFileSync(ex, (cur && !cur.endsWith('\n') ? '\n' : '') + line + '\n');
+    } catch {}
+    w.dirs[id] = { dir, branch, name: nameOf(id) };
+    log(`${nameOf(id)} 的分支 ${branch}，在子文件夹「${path.basename(dir)}」里`);
+    saveRun(); return w.dirs[id];
+  }
+  async function enterWt(t) {
+    const me = R, W = await ensureWt(t.assignee); live(me);
+    // 前面任务那些人的成果先并进来（排队方式：所有做完的人；蜂群：deps 里的人和 @ 它的验证员要看的人）
+    const fromTasks = t.deps.length ? t.deps.map(d => R.tasks.find(x => x.id === d)).filter(Boolean) : (R.collab === 'swarm' ? [] : R.tasks.filter(x => x.status === 'done'));
+    const from = [...new Set(fromTasks.map(x => x.assignee).filter(a => a !== t.assignee && R.wt.dirs[a]))];
+    for (const a of from) {
+      try { await wtGit(['merge', '-q', '--no-edit', R.wt.dirs[a].branch], W.dir); }
+      catch (e) { await wtGit(['merge', '--abort'], W.dir).catch(() => {}); log(`把 ${nameOf(a)} 的分支并给 ${nameOf(t.assignee)} 时有冲突，没并：${short(e.message, 200)}`); }
+    }
+    live(me);
+    let note = `\n\n你在自己的文件夹里干活：${W.dir}（这是你自己的 git 分支 ${W.branch}，从开工时的项目开始）。新建和修改的文件都放在这里，不要改这个文件夹以外的东西；做完会自动提交，最后由指挥者决定合并哪些。`;
+    const watch = t.kind === 'reply' && t.from && R.wt.dirs[t.from] && member(t.assignee) && member(t.assignee).verifier ? R.wt.dirs[t.from] : null;
+    if (watch) note += `\n要检查的是 ${watch.name} 的改动：在文件夹 ${watch.dir}（分支 ${watch.branch}），和开工时比用 git diff ${R.wt.base} ${watch.branch}。你自己写的测试放在你自己的文件夹里。`;
+    return { ...W, note };
+  }
+  // 做完一个任务：只出文字的把产出存成文件；然后把这个人文件夹里的改动提交到它的分支
+  async function commitWt(t, text, isText) {
+    const W = R.wt && R.wt.dirs[t.assignee]; if (!W) return;
+    try {
+      if (isText) { const f = path.join(W.dir, '工作室产出', safeName(W.name), `${t.id}-${safeName(short(t.title, 30))}.md`); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `# ${t.title}\n\n${text}\n`); }
+      await wtGit(['add', '-A'], W.dir);
+      if ((await wtGit(['status', '--porcelain'], W.dir)).out.trim()) await wtGit(['commit', '-q', '-m', `${W.name}：${short(t.title, 60)}`], W.dir);
+    } catch (e) { log(`${W.name} 的分支没提交成：${short(e.message, 200)}`); }
+  }
+  // 收尾前：指挥者看各分支，决定合并哪些；合并 = 把分支和开工时的差别放进项目文件夹（和以前直接改项目文件夹的效果一样，可以还原）
+  async function mergeBranches() {
+    const p = project(), me = R, w = R.wt;
+    if (!w || R.mergeDone) return;
+    const rows = [];
+    for (const [id, W] of Object.entries(w.dirs)) {
+      const stat = (await git(['diff', '--stat', w.base, W.branch], p.path)).out.trim(); live(me);
+      const commits = (await git(['log', '--format=- %s', `${w.base}..${W.branch}`], p.path)).out.trim(); live(me);
+      if (stat) rows.push({ id, W, stat, commits });
+    }
+    R.mergeDone = true; R.merges = [];
+    if (!rows.length) { log('各分支都没有改动，不用合并'); return; }
+    log(`${nameOf('dispatcher')}在看 ${rows.length} 个分支，决定合并哪些…`);
+    R.phase = 'reporting'; push();
+    const r = await dispatcher(`你是这个团队的指挥者。每个人在项目文件夹下自己名字的子文件夹里干活，那是他们各自的 git 分支。现在要决定哪些分支可以合并进项目。\n\n用户的需求：\n${R.request}\n\n${R.report ? `你写的总结：\n${short(R.report, 3000)}\n\n` : ''}各分支（和开工时比）：\n${rows.map(x => `- ${x.W.name}（分支 ${x.W.branch}，文件夹 ${x.W.dir}）\n  提交：\n${x.commits.split('\n').map(l => '  ' + l).join('\n')}\n  改动：\n${x.stat.split('\n').map(l => '  ' + l).join('\n')}`).join('\n')}\n\n可以用 git diff 看具体改动。哪些分支可以合并？没完成、没通过验证、和需求无关、或者会和别的分支冲突的不要合并。只输出一个 JSON，不要别的文字：{"merge":["名字"],"skip":{"名字":"不合并的理由"}}`, 'plan');
+    live(me);
+    const j = firstJson(r.text) || {}, want = new Set((Array.isArray(j.merge) ? j.merge : []).map(x => canon(String(x).replace(/^@/, '').trim())));
+    for (const x of rows) {
+      const ok = want.has(x.W.name) || want.has(canon(x.W.name));
+      if (!ok) { R.merges.push({ name: x.W.name, branch: x.W.branch, merged: false, why: String((j.skip || {})[x.W.name] || '指挥者没选') }); continue; }
+      R.merges.push({ name: x.W.name, branch: x.W.branch, merged: null });
+    }
+    // 先在一个临时的合并分支上（项目文件夹外）依次 git merge 选中的分支：各分支之间互相并过也没关系，git 会处理；
+    // 有冲突的那个跳过。最后把合并结果和开工时的差别放进项目文件夹
+    const pick = R.merges.filter(m => m.merged === null);
+    if (pick.length) {
+      const tmp = path.join(api.dataDir, 'merge', R.id), mb = `studio/${R.id}/合并`;
+      fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(path.dirname(tmp), { recursive: true });
+      await git(['worktree', 'add', '-q', '-b', mb, tmp, w.base], p.path); live(me);
+      try {
+        for (const m of pick) {
+          try { await wtGit(['merge', '-q', '--no-edit', m.branch], tmp); m.merged = true; }
+          catch (e) { await wtGit(['merge', '--abort'], tmp).catch(() => {}); m.merged = false; m.why = '和前面合并的分支有冲突：' + short(e.message, 200); }
+          live(me);
+        }
+        if (pick.some(m => m.merged)) {
+          const diff = (await git(['diff', '--binary', w.base, mb], p.path)).out;
+          if (diff.trim()) await exec('git', ['apply', '--whitespace=nowarn', '-'], { cwd: p.path, input: diff, timeout: 600000 });
+        }
+      } catch (e) { for (const m of pick) if (m.merged) { m.merged = false; m.why = '放进项目文件夹时出错：' + short(e.message, 200); } log('合并出错：' + e.message); }
+      finally { await git(['worktree', 'remove', '--force', tmp], p.path).catch(() => {}); }
+    }
+    log('合并：' + R.merges.map(m => `${m.name}${m.merged ? ' 合并了' : ' 没合并'}`).join('，'));
+    R.report = (R.report || '') + `\n\n## 各人的分支\n${R.merges.map(m => `- ${m.name}（${m.branch}）：${m.merged ? '已合并进项目文件夹' : '没合并，' + m.why}`).join('\n')}\n\n分支和子文件夹都还在，可以自己再看或者手动合并。`;
+    saveRun(); push();
+  }
+
   // ---------- 干活 ----------
   // allow：用户刚同意放行的那几个操作（只对 Claude Code 有效，见 harness.js）
   async function doTask(t, permOverride, allow) {
@@ -249,9 +357,13 @@ module.exports = function activate(api) {
     let ctx = done.length ? `\n\n前面已经完成的任务：\n${done.map(x => `- ${x.id}（${x.who}）${x.title}：${short(x.output, 1200)}`).join('\n')}` : '';
     if (swarm) ctx = swarmContext(t);
     t.status = 'doing'; t.started = now(); push();
+    // 每人一个分支：在它自己的子文件夹里干活，开工前把前面任务那些人的分支并进来
+    const W = R.wt ? await enterWt(t) : null; live(me);
+    if (W) ctx += W.note;
     if (t.assignee === 'dispatcher') {
       t.who = nameOf('dispatcher'); log(`${t.who}（调度者）在做：${t.title}`);
-      const r = await dispatcher(`你是这个团队的调度者，现在亲自做一个任务。\n\n用户的需求：${R.request}\n\n你的任务：${t.title}\n${t.detail}${ctx}\n\n做完后用几句话说明做了什么、改了哪些文件。`, permOverride || p.permission, allow);
+      const r = await dispatcher(`你是这个团队的调度者，现在亲自做一个任务。\n\n用户的需求：${R.request}\n\n你的任务：${t.title}\n${t.detail}${ctx}\n\n做完后用几句话说明做了什么、改了哪些文件。`, permOverride || p.permission, allow, W && W.dir);
+      if (W) await commitWt(t, r.text);
       return finishTask(t, r);
     }
     const m = member(t.assignee); if (!m) throw new Error('这个角色不在桌面上了');
@@ -268,13 +380,15 @@ module.exports = function activate(api) {
         calling.set(m.pet.id, { task: t, run: R });
         const text = await m.pet.models.llm('chat', { system: `你是一个小团队里的「${m.role}」，认真完成分给你的任务。${persona}`, messages: [{ role: 'user', content: prompt }] });
         calling.delete(m.pet.id); live(me);
+        if (W) await commitWt(t, String(text), true);
         return finishTask(t, { text: String(text), usage: { input: 0, output: 0 }, costUsd: 0, denials: [], skipCost: true });
       }
       warnPerm(m.worker, permOverride || p.permission);
-      const r = await H.run(m.worker, { prompt, model: m.model, effort: m.effort, permission: permOverride || p.permission, cwd: p.path, overrides: cfg.overrides, signal: abort.signal, allow });
+      const r = await H.run(m.worker, { prompt, model: m.model, effort: m.effort, permission: permOverride || p.permission, cwd: W ? W.dir : p.path, overrides: cfg.overrides, signal: abort.signal, allow });
       live(me);
       addCost(t, r.usage, r.costUsd, priceModel(m.worker, m.model));
       if (r.error) { t.output = [r.text, r.stderr].filter(Boolean).join('\n\n'); throw new Error(r.error); }
+      if (W) await commitWt(t, r.text);
       return finishTask(t, r);
     } finally { if ((calling.get(m.pet.id) || {}).task === t) calling.delete(m.pet.id); api.emit('studio-work', { state: 'stop', pets: [m.pet.id] }); }
   }
@@ -316,7 +430,7 @@ module.exports = function activate(api) {
       if (budgetStop()) return;
       R.phase = 'reporting'; push(); log('调度者在检查结果…');
       const results = R.tasks.map(x => `- ${x.id}（${x.who}）${x.title}：${short(x.output, 1500)}`).join('\n');
-      const r = await dispatcher(`你是这个团队的调度者。用户的需求：\n${R.request}\n\n这一轮任务都做完了，结果如下：\n${results}\n\n请检查项目文件夹里的实际改动，判断需求是否完成。\n- 还需要继续做：只输出 JSON {"done":false,"tasks":[...同之前的格式...]}\n- 已经完成，或者需要用户来决定才能继续：只输出 JSON {"done":true,"report":"给用户的总结报告，Markdown 格式：做了什么、改了哪些文件、每个人做了什么、还剩什么问题或需要用户决定的事"}`);
+      const r = await dispatcher(`你是这个团队的调度者。用户的需求：\n${R.request}\n\n这一轮任务都做完了，结果如下：\n${results}\n\n请检查${R.wt ? '各人子文件夹（各自的分支）' : '项目文件夹'}里的实际改动，判断需求是否完成。\n- 还需要继续做：只输出 JSON {"done":false,"tasks":[...同之前的格式...]}\n- 已经完成，或者需要用户来决定才能继续：只输出 JSON {"done":true,"report":"给用户的总结报告，Markdown 格式：做了什么、改了哪些文件、每个人做了什么、还剩什么问题或需要用户决定的事"}`);
       const j = firstJson(r.text);
       if (j && j.done === false && Array.isArray(j.tasks) && j.tasks.length) {
         R.round++; const more = toTasks(j.tasks, R.tasks.length); R.tasks.push(...more);
@@ -401,7 +515,7 @@ module.exports = function activate(api) {
     const table = R.tasks.map(x => `- ${x.id}（${x.who || nameOf(x.assignee)}）${x.title}：${({ todo: '等着做', doing: '在做', done: '做完了', waiting: '等用户确认', skipped: '跳过', failed: '失败了' })[x.status] || x.status}`).join('\n');
     log(idle ? '监工：大家都没动静了，叫醒调度者看看是不是做完了…' : `调度者在看公屏上的 ${fresh.length} 条新帖子…`);
     const r = await dispatcher(`你是一个小团队的调度者，大家在一块「公屏」上用 @名字 协作（蜂群模式）。你只负责拆活、看结果、汇报，不亲自做任务。被 @ 到的人会被叫醒接着干，没被 @ 的人在待命、不花钱。\n\n用户的需求：\n${R.request}\n\n团队成员：\n${teamText()}\n\n任务表：\n${table}\n\n${older.length ? `之前的帖子（你已经看过）：\n${older.map(x => `- ${nm(x)}：${short(x.text, 300)}`).join('\n')}\n\n` : ''}公屏上新的帖子：\n${fresh.length ? fresh.map(x => `- [${x.n}] ${nm(x)}${x.task ? `（${x.task}）` : ''}：${short(x.text, 4000)}`).join('\n') : '（没有）'}\n\n` +
-      `${idle ? '现在没有人在做事，也没有等着做的任务。请检查项目文件夹里的实际改动，判断需求是否完成：完成了（或者需要用户决定才能继续）就写总结报告；没完成就 @ 人或者加任务。' : '还有人在做事，不用等他们。只处理新帖子：需要的话 @ 相关的人（交代、追问、请人返工），或者加新任务。没什么要做的就都留空。'}\n` +
+      `${idle ? `现在没有人在做事，也没有等着做的任务。请检查${R.wt ? '各人子文件夹（各自的分支）' : '项目文件夹'}里的实际改动，判断需求是否完成：完成了（或者需要用户决定才能继续）就写总结报告；没完成就 @ 人或者加任务。` : '还有人在做事，不用等他们。只处理新帖子：需要的话 @ 相关的人（交代、追问、请人返工），或者加新任务。没什么要做的就都留空。'}\n` +
       `@ 人：posts 里写 {"to":["名字"或"全体"],"text":"要说的话"}，被 @ 的人会被叫醒、看到这条。加任务：tasks 用和之前一样的格式（assignee、title、detail、deps、files），不能分给调度者和验证员。\n` +
       `只输出一个 JSON，不要别的文字：{"posts":[],"tasks":[],"done":false,"report":""}。done 为 true 时 report 写给用户的总结报告（Markdown：做了什么、改了哪些文件、每个人做了什么、验证结果、还剩什么问题或需要用户决定的事）。`, 'plan');
     live(me);
@@ -500,6 +614,7 @@ module.exports = function activate(api) {
 
   async function finishRun() {
     const p = project(), me = R;
+    if (R.wt && !R.mergeDone) { R.phase = 'reporting'; push(); await mergeBranches(); live(me); }
     // GitHub 项目：推送之前先给你看要提交哪些文件、推到哪里（全自动的项目不问）
     if (p.type === 'github' && p.permission !== 'plan' && R.branch) {
       const d = await stage(p); live(me);
@@ -647,6 +762,7 @@ module.exports = function activate(api) {
     if (patch.currency && fx.CURRENCIES.includes(patch.currency)) cfg.currency = patch.currency;
     if ('persona' in patch) cfg.persona = !!patch.persona;
     if ('swarm' in patch) cfg.swarm = !!patch.swarm;
+    if ('branches' in patch) cfg.branches = !!patch.branches;
     if ('parallel' in patch) cfg.parallel = Math.max(1, Math.min(6, Math.round(+patch.parallel) || 3));
     if (patch.overrides) for (const [id, v] of Object.entries(patch.overrides)) cfg.overrides[id] = { ...(cfg.overrides[id] || {}), ...v, args: { ...((cfg.overrides[id] || {}).args || {}), ...(v.args || {}) } }; if (patch.overrides) detCache = null;
     if ('active' in patch) cfg.active = patch.active;
