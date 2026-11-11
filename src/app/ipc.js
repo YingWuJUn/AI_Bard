@@ -30,19 +30,33 @@ function registerPetIpc() {
   O('open-settings', (pet, page) => openSettings(pet, page));
   O('bubble-action', (pet, a) => { if (a === 'growth') openSettings(pet, 'growth'); if (a === 'conn') openSettings(pet, ctx.settings.get('providers').length ? 'models' : 'conn'); });
   ctx.handle('idle-time', () => powerMonitor.getSystemIdleTime());
-  H('idle-talk', (pet, c) => pet.brain.idleTalk(c));
+  // 免打扰时不自言自语（不调用模型）
+  H('idle-talk', async (pet, c) => {
+    if (ctx.isQuiet && ctx.isQuiet()) return null;
+    const r = await pet.brain.idleTalk(c);
+    if (r && r.say) ctx.plugins.emit('said', { pet: pet.id, text: String(r.say), idle: true });
+    return r;
+  });
 }
 
 function registerChatIpc() {
   H('chat:history', pet => { const c = pet.characters.current, v = pet.characters.view(); return { name: pet.name(), avatar: v.moods[c.states.idle], history: pet.memory.recent(40) }; });
-  H('chat:send', async (pet, text) => {
-    ctx.plugins.emit('chat', { text, pet: pet.id });
+  // 聊天：聊天窗、快速提问框、把东西拖到她身上都走这里。atts 是拖进来 / 粘贴的图片和文件（见 renderer/attach.js）
+  const talk = async (pet, fn) => {
     send(pet.win, 'pet:think', true);
-    const r = await pet.brain.chat(text);
-    send(pet.win, 'pet:think', false);
-    pet.say(r.say.join('\n'), r.mood, Math.min(15000, 3000 + r.say.join('').length * 250));
+    let r; try { r = await fn(); } finally { send(pet.win, 'pet:think', false); }
+    if (r.say && r.say.length) pet.say(r.say.join('\n'), r.mood, Math.min(15000, 3000 + r.say.join('').length * 250));
+    // 别的窗口（聊天窗 / 快速提问框）也刷新一下聊天记录
+    for (const w of [pet.chatWin, pet.isMain ? ctx.quickWin : null]) send(w, 'chat:changed', null);
     return r;
+  };
+  H('chat:send', async (pet, text, atts) => {
+    text = String(text || '').slice(0, 20000);
+    ctx.plugins.emit('chat', { text, pet: pet.id });
+    return talk(pet, () => pet.brain.chat(text, { attachments: Array.isArray(atts) ? atts : [] }));
   });
+  H('chat:regen', pet => talk(pet, () => pet.brain.regenerate()));
+  H('chat:undo', pet => pet.brain.undoLast());
   H('chat:confirm', (pet, ok) => { const r = pet.brain.confirm(ok); pet.say(r.say.join('\n'), r.mood); return r; });
 }
 
@@ -99,6 +113,9 @@ function registerSettingsIpc() {
       return { ok: true, text: await a.chat({ system: '用一句很短的中文打个招呼。', messages: [{ role: 'user', content: '你好' }], model, options, workDir: path.join(ctx.UD(), 'work', 'test') }) };
     } catch (e) { return { ok: false, text: e.message }; }
   });
+  // 在设置里填 key：加密存在本机（core/keystore.js）。key 只进不出，页面上只看得到「存过没有」
+  H('keys:set', (pet, { name, value }) => { if (!ctx.keys) throw new Error('还没准备好'); ctx.keys.set(String(name || ''), value); clearEnvCache(); return settingsPayload(pet); });
+  H('keys:remove', (pet, name) => { if (ctx.keys) ctx.keys.remove(String(name || '')); clearEnvCache(); return settingsPayload(pet); });
   H('providers:models', async (pet, id) => { clearEnvCache(); try { return await pet.models.listModels(id); } catch { return { suggested: [], live: [] }; } });
   H('settings:approve', (pet, name) => { pet.characters.approvePending(name); reloadPack(pet.characters.current.id); return settingsPayload(pet); });
   H('settings:remove-mood', (pet, { name, pending }) => { pet.characters.removeMood(name, { pending }); reloadPack(pet.characters.current.id); return settingsPayload(pet); });
@@ -149,8 +166,12 @@ function registerMemoryIpc() {
   H('memory:core-edit', (pet, { id, text, section }) => { pet.memory.updateCore(id, text, { by: 'user', section }); return settingsPayload(pet); });
   H('memory:core-remove', (pet, id) => { pet.memory.removeCore(id, { by: 'user' }); return settingsPayload(pet); });
   H('memory:undo', (pet, id) => { pet.memory.undoChange(id); return settingsPayload(pet); });
+  H('memory:entry-remove', (pet, e) => { pet.memory.removeEntry({ t: Number(e && e.t), content: String((e && e.content) ?? '') }); send(pet.chatWin, 'chat:changed', null); return settingsPayload(pet); });
+  H('memory:compressed-set', (pet, text) => { pet.memory.setCompressed(text); return settingsPayload(pet); });
   H('memory:review', async pet => { try { const b = await pet.reflector.run({ manual: true }); return { ok: true, brief: b }; } catch (e) { return { ok: false, text: e.message }; } });
-  H('memory:archive', (pet, { day, q }) => q ? pet.memory.searchArchive(q) : day ? pet.memory.readArchive(day) : pet.memory.archiveDays());
+  // 按日期看：还没审视的日记和归档都算（同一天两边都有就合在一起按时间排）；不带日期返回有记录的日期
+  H('memory:archive', (pet, { day, q }) => q ? pet.memory.searchArchive(q) : day ? [...pet.memory.readDiary(day), ...pet.memory.readArchive(day)].sort((a, b) => (a.t || 0) - (b.t || 0))
+    : [...new Set([...pet.memory.diaryDays(), ...pet.memory.archiveDays()])].sort().reverse());
   H('growth:decide', (pet, { id, status, to }) => { pet.memory.decide(id, status, to); return settingsPayload(pet); });
   H('growth:restore', pet => { pet.memory.restoreOriginal(); return settingsPayload(pet); });
 }

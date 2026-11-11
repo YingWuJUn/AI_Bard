@@ -9,6 +9,10 @@ const DEFAULTS = {
   character: 'xiaoke',
   welcomeDone: false,  // 新手向导做过（或跳过）了
   prices: {},
+  // 免打扰：当前窗口全屏时自动藏起来（app/quiet.js）
+  dnd: { autoFullscreen: true },
+  // 全局快捷键（Electron 的写法）：hide 藏起来 / 回来（老板键），quick 快速提问。空字符串 = 不用
+  hotkeys: process.platform === 'darwin' ? { hide: 'Control+Option+H', quick: 'Control+Option+K' } : { hide: 'Ctrl+Alt+H', quick: 'Ctrl+Alt+K' },
   workshop: { submitUrl: '' },  // 工坊投稿页地址（决策 #82）；空着就不显示投稿按钮  // 用户补充的模型单价：{ 模型名: [输入, 输出] }（美元/百万 token）
   models: {
     // adapter 填「连接」里添加的连接 id。默认都为空，用户自己添加连接后再选。

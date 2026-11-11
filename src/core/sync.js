@@ -101,6 +101,33 @@ function mergeLines(localTxt, remoteTxt, baseSet) {
   return merged.length ? merged.join('\n') + '\n' : '';
 }
 
+// 记忆的 state.json（重点记忆、压缩记忆……）两台电脑都改了：以后改的那份为准，另一份里「上次同步以后」新加或改过的
+// 重点记忆补进来（按条目 id），这样两边各记的事都不丢；上次同步以前就有、现在新的那份里没了的，是被删掉的，不补回来。
+// 让她忘掉的（forgotten 里的 id）不补。解析不了返回 null（交给「谁后改听谁的」）
+const isMemState = p => /^memory\/(.+\/)?state\.json$/.test(p);
+function mergeMemState(newerTxt, olderTxt, since) {
+  let a, b; try { a = JSON.parse(newerTxt); b = JSON.parse(olderTxt); } catch { return null; }
+  if (!isObj(a) || !isObj(b) || !Array.isArray(a.core) || !Array.isArray(b.core)) return null;
+  const gone = new Set([...(a.forgotten || []), ...(b.forgotten || [])]), byId = new Map(a.core.filter(isObj).map(c => [c.id, c]));
+  let added = 0;
+  for (const c of b.core) {
+    if (!isObj(c) || !c.id || gone.has(c.id) || !(Number(c.t) > since)) continue;
+    const mine = byId.get(c.id);
+    if (!mine) { a.core.push(c); byId.set(c.id, c); added++; }
+    else if (Number(c.t) > Number(mine.t || 0)) { Object.assign(mine, c); added++; }
+  }
+  a.core = a.core.filter(c => !isObj(c) || !gone.has(c.id));
+  if (gone.size) a.forgotten = [...gone].slice(-2000);
+  // 修改记录、性格申请：按 id 合在一起（都带时间，留最近的）
+  for (const k of ['changes', 'patches']) {
+    if (!Array.isArray(a[k]) || !Array.isArray(b[k])) continue;
+    const ids = new Set(a[k].filter(isObj).map(x => x.id));
+    for (const x of b[k]) if (isObj(x) && x.id && !ids.has(x.id) && Number(x.t) > since) { a[k].push(x); added++; }
+    a[k].sort((x, y) => (Number(y && y.t) || 0) - (Number(x && x.t) || 0)); if (k === 'changes') a[k] = a[k].slice(0, 500);
+  }
+  return { text: JSON.stringify(a, null, 2), added };
+}
+
 class Sync extends EventEmitter {
   // dir：用户数据目录。virtual：{ '@settings': { read() → 对象, write(对象) }, ... } 不是文件、但也要同步的东西
   constructor({ dir, virtual = {} }) {
@@ -578,6 +605,18 @@ class Sync extends EventEmitter {
     const f = this.resolve(p); if (!f) return null;
     try { return fs.readFileSync(f); } catch { return null; }
   }
+  // 冲突时输掉的那份：存到 <数据文件夹>/sync-conflicts/<日期>/，保留 30 天
+  keepConflict(p, data, who) {
+    try {
+      const day = new Date().toISOString().slice(0, 10), dir = path.join(this.dir, 'sync-conflicts', day);
+      const name = p.replace(/\//g, '__').replace(/(\.[^.]+)?$/, m => `.${String(who).replace(/[^\w\u4e00-\u9fff-]/g, '_').slice(0, 30)}-${Date.now().toString(36)}${m}`);
+      fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, name), data);
+      this.conflicts = [{ path: p, who, t: now() }, ...(this.conflicts || [])].slice(0, 20);
+      this.emit('conflict', { path: p, who });
+      const root = path.join(this.dir, 'sync-conflicts'), cut = new Date(now() - 30 * 86400e3).toISOString().slice(0, 10);
+      for (const d of fs.readdirSync(root)) if (/^\d{4}-\d\d-\d\d$/.test(d) && d < cut) fs.rmSync(path.join(root, d), { recursive: true, force: true });
+    } catch (e) { console.error('[sync] 另存冲突文件失败', p, e.message); }
+  }
   // 写入（data 为 null 是删除）；返回是否真的改了
   writeItem(p, data, mtime) {
     if (this.virtual[p]) {
@@ -595,7 +634,11 @@ class Sync extends EventEmitter {
       fs.writeFileSync(tmp, data);
       // 保留原来的修改时间：「谁后改听谁的」看的是这个，不能让"刚同步过来"冒充"刚改过"
       if (Number.isFinite(mtime) && mtime > 0) { try { fs.utimesSync(tmp, new Date(mtime), new Date(mtime)); } catch {} }
-      fs.renameSync(tmp, f);
+      // Windows 上文件正被别的程序打开（比如刚画完的图还在写）时会 EBUSY / EPERM：等一下再试两次，还不行就留到下一轮
+      for (let i = 0; ; i++) {
+        try { fs.renameSync(tmp, f); break; }
+        catch (e) { if (i >= 2 || !['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) { try { fs.rmSync(tmp, { force: true }); } catch {} throw e; } Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150); }
+      }
       return true;
     } catch (e) { console.error('[sync] 写入失败', p, e.message); return false; }
   }
@@ -639,7 +682,7 @@ class Sync extends EventEmitter {
       const caps = remote[CAPS_KEY] || {}; delete remote[CAPS_KEY];
       peer.old = !caps.big;   // 对方是旧版：它的清单不列超限文件，缺项不能当成删除（issue #6）
       const base = this.cfg.base[peer.id] || {};
-      const pull = [], push = [], delLocal = [], delRemote = [], merge = [], same0 = [], tooBig = [];
+      const pull = [], push = [], delLocal = [], delRemote = [], merge = [], same0 = [], tooBig = [], conflict = [];
       for (const p of new Set([...Object.keys(local), ...Object.keys(remote), ...Object.keys(base)])) {
         if (!this.virtual[p] && !this.resolve(p)) continue;
         // 任一边超过大小上限：这一轮不碰它（不传、不删），基线也不动
@@ -653,22 +696,37 @@ class Sync extends EventEmitter {
         if (!R) { push.push(p); continue; }
         if (p.endsWith('.jsonl')) merge.push(p);
         else if (!B && peer.winner) (peer.winner === this.cfg.id ? push : pull).push(p);  // 第一次同步：听配对时选的那台
-        else (remote[p].m > local[p].m ? pull : push).push(p);
+        else if (B && isMemState(p)) merge.push(p);   // 两边都改了记忆：合在一起
+        else { const toPull = remote[p].m > local[p].m; (toPull ? pull : push).push(p); if (B && !this.virtual[p]) conflict.push(p); }  // 两边都改了：后改的赢，输的那份另存
       }
       // 从对方拿内容（分批，免得一次太大）
       const got = {};
-      const need = [...pull, ...merge];
+      const need = [...new Set([...pull, ...merge, ...conflict])];
       for (const part of batches(need, p => (remote[p] && remote[p].s) || 256 * 1024)) Object.assign(got, await this.call(peer, '/get', { paths: part }));
       // ok：这一轮确认两边一样了的文件 → 那份内容（null = 两边都没有了）。只有这些推进基线，跳过的保留原来的基线
       const changed = [], toRemote = {}, mtimes = {}, ok = new Map(), failedPut = [];
       // 写之前再确认一次本地文件没在这期间被改过（她可能刚记了一句日记），改过就留到下一轮
       const same = p => { const cur = this.readItem(p); return (cur ? sha(cur) : undefined) === (local[p] && local[p].h); };
       for (const p of need) if (got[p] != null && typeof got[p] !== 'string') delete got[p];
+      // 两边都改过、只能留一份的：输的那份存进 sync-conflicts/（这台电脑上，不再同步），以后还能找回来
+      for (const p of conflict) {
+        if (got[p] == null) continue;
+        const loser = pull.includes(p) ? this.readItem(p) : Buffer.from(got[p], 'base64');
+        if (loser) this.keepConflict(p, loser, pull.includes(p) ? this.cfg.name || '这台电脑' : peer.name || '另一台电脑');
+      }
       for (const p of pull) if (got[p] != null && same(p) && this.writeItem(p, Buffer.from(got[p], 'base64'), remote[p] && remote[p].m)) { changed.push(p); ok.set(p, Buffer.from(got[p], 'base64')); }
       for (const p of delLocal) if (same(p) && this.writeItem(p, null)) { changed.push(p); ok.set(p, null); }
       for (const p of merge) {
         if (got[p] == null || !same(p)) continue;
-        const merged = Buffer.from(mergeLines(this.readItem(p).toString('utf8'), Buffer.from(got[p], 'base64').toString('utf8'), base[p] && base[p].lines));
+        const lt = this.readItem(p).toString('utf8'), rt = Buffer.from(got[p], 'base64').toString('utf8');
+        let merged;
+        if (p.endsWith('.jsonl')) merged = Buffer.from(mergeLines(lt, rt, base[p] && base[p].lines));
+        else {
+          const rNewer = remote[p].m > local[p].m, m = mergeMemState(rNewer ? rt : lt, rNewer ? lt : rt, Number(peer.lastSync) || 0);
+          if (!m) { this.keepConflict(p, Buffer.from(rNewer ? lt : rt), rNewer ? this.cfg.name || '这台电脑' : peer.name || '另一台电脑'); merged = Buffer.from(rNewer ? rt : lt); }
+          else merged = Buffer.from(m.text);
+          if (m && m.added) this.emit('merged', { path: p, added: m.added });
+        }
         if (!this.writeItem(p, merged)) continue;
         changed.push(p); toRemote[p] = merged.toString('base64'); ok.set(p, merged);
       }
@@ -712,7 +770,7 @@ class Sync extends EventEmitter {
       role: this.role(), host: this.hostPeer() ? this.hostPeer().name : null,
       addresses: Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address),
       code: this.code && now() < this.code.until ? { code: this.code.code, until: this.code.until } : null,
-      moving: (this.cfg.moved || []).map(m => m.name), handover: !!this.cfg.handover,
+      moving: (this.cfg.moved || []).map(m => m.name), handover: !!this.cfg.handover, conflicts: this.conflicts || [],
       peers: this.cfg.peers.map(p => ({ id: p.id, name: p.name, host: p.host, lastSync: p.lastSync, lastError: p.lastError || null, tooBig: p.tooBig || [], old: !!p.old, online: this.seen.has(p.id) && now() - this.seen.get(p.id).t < 90e3, initiator: this.initiates(p) })),
       seen: [...this.seen.values()].filter(s => now() - s.t < 90e3 && !this.peer(s.id)).map(({ id, name, host, port }) => ({ id, name, host, port })),
       lastError: this.lastError || null,
@@ -720,4 +778,4 @@ class Sync extends EventEmitter {
   }
 }
 
-module.exports = { Sync, mergeLines, PORT, pake, seal, unseal, keyOf };
+module.exports = { Sync, mergeLines, mergeMemState, PORT, pake, seal, unseal, keyOf };

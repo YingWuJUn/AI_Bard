@@ -15,9 +15,9 @@ async function call(model, key, body, onUsage, ms) {
 module.exports = {
   id: 'gemini-api',
   name: 'Gemini API',
-  group: 'API（key 放在环境变量里）',
+  group: 'API（要 key）',
   description: 'Google AI Studio 的 Gemini 接口。聊天和画图都能用，有免费额度。',
-  setup: ['打开 aistudio.google.com，点 Get API key 创建 key', '把 key 存成环境变量 GEMINI_API_KEY', '回到这里点"测试连接"'],
+  setup: ['打开 aistudio.google.com，点 Get API key 创建 key', '把 key 粘贴到下面的「Key」里（加密存在这台电脑；也可以存成环境变量 GEMINI_API_KEY）', '回到这里点"测试连接"'],
   kinds: ['llm', 'image'], vision: true,
   imageModels: ['gemini-3.1-flash-image-preview', 'gemini-3-pro-image-preview'],   // Nano Banana 2 / Nano Banana Pro
   models: ['gemini-4-argon', 'gemini-3.1-pro-preview', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'],   // 常用；能联网时会列出 key 能用的全部模型
@@ -34,7 +34,7 @@ module.exports = {
   },
 
   async chat({ system, messages, schema, images, model, options: o, onUsage }) {
-    const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`没有找到环境变量 ${o.apiKeyEnv}`);
+    const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     const body = {
       systemInstruction: { parts: [{ text: system }] },
       contents: (messages.length ? messages : [{ role: 'user', content: '（开始）' }]).map(m => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.content }] })),
@@ -45,7 +45,7 @@ module.exports = {
   },
 
   async generateImage({ prompt, refImages = [], outPath, model, options: o }) {
-    const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`没有找到环境变量 ${o.apiKeyEnv}`);
+    const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     const parts = [...refImages.map(r => ({ inlineData: { mimeType: 'image/png', data: fs.readFileSync(r).toString('base64') } })), { text: prompt }];
     const out = (await call(model && /image/i.test(model) ? model : o.imageModel, key, { contents: [{ role: 'user', parts }], generationConfig: { responseModalities: ['IMAGE'] } }, null, IMAGE_MS)).find(p => p.inlineData);
     if (!out) throw new Error('Gemini 没有返回图片');

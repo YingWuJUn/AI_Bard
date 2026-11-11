@@ -1,0 +1,8 @@
+{
+  "id": "tts",
+  "name": "朗读",
+  "version": "1.0.0",
+  "description": "把她说的话读出来：系统自带的语音（免费、不联网），或者 OpenAI 的语音接口、本机的 GPT-SoVITS 这类服务。默认关着，在设置的「朗读」页打开。",
+  "main": "index.js",
+  "permissions": ["windows", "network", "pets"]
+}

@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
-const { launchSpec, killTree } = require('../../src/core/proc');
+const { launchSpec, killTree, track } = require('../../src/core/proc');
 
 // 权限三档 → 各家的参数。priceModel：没填模型时按它的默认模型、用公开 API 价折算花费（订阅制也算个等值）
 const HARNESSES = {
@@ -90,6 +90,7 @@ function parseOutput(id, out) {
 }
 
 const MAX_MS = 2 * 3600e3;            // 一次调用最长两小时，再长多半是卡住了
+const STALL_MS = 20 * 60e3;          // 20 分钟一点输出都没有：多半在等登录、确认或者网络卡死了
 const MAX_OUT = 64 * 1024 * 1024;     // 输出上限
 
 // Claude Code 被拦下的操作 → --allowedTools 的写法（同意哪几个就只放行哪几个）
@@ -118,16 +119,19 @@ function run(id, { prompt, model, effort, permission = 'edit', cwd, overrides = 
     const t0 = Date.now();
     // .cmd / .bat 不再用 shell: true（cmd.exe 会把提示词里的 %变量% 换成真实的值）：统一走 proc.launchSpec
     const spec = launchSpec(file, args);
-    const child = spawn(spec.file, spec.args, { cwd, windowsHide: true, detached: process.platform !== 'win32', env: { ...process.env, ...(o.env || {}), ...(spec.env || {}) }, ...spec.options });
+    const child = track(spawn(spec.file, spec.args, { cwd, windowsHide: true, detached: process.platform !== 'win32', env: { ...process.env, ...(o.env || {}), ...(spec.env || {}) }, ...spec.options }));
     let out = '', err = '', stopped = null;
     const kill = why => { if (!stopped) stopped = why; killTree(child); };
     const onAbort = () => kill('已停止');
     if (signal) signal.addEventListener('abort', onAbort, { once: true });
     const timer = setTimeout(() => kill(`${h.name} 跑了超过 ${Math.round(maxMs / 60000)} 分钟还没结束，已经停掉`), maxMs);
-    const grow = () => { if (out.length + err.length > MAX_OUT) kill(`${h.name} 的输出太多，已经停掉`); };
+    let stall = null;
+    const poke = () => { clearTimeout(stall); stall = setTimeout(() => kill(`${h.name} 已经 ${Math.round(STALL_MS / 60000)} 分钟没有任何输出，可能在等登录、确认或者网络卡住了，已经停掉`), STALL_MS); };
+    poke();
+    const grow = () => { poke(); if (out.length + err.length > MAX_OUT) kill(`${h.name} 的输出太多，已经停掉`); };
     child.stdout.on('data', d => { out += d; grow(); if (onLine) for (const l of String(d).split('\n')) if (l.trim()) onLine(l); });
     child.stderr.on('data', d => { err += d; grow(); });
-    const end = () => { clearTimeout(timer); if (signal) signal.removeEventListener('abort', onAbort); };
+    const end = () => { clearTimeout(timer); clearTimeout(stall); if (signal) signal.removeEventListener('abort', onAbort); };
     child.on('error', e => { end(); reject(e); });
     child.stdin.on('error', () => {});
     child.stdin.end();

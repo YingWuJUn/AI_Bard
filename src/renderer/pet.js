@@ -142,6 +142,17 @@
   petEl.addEventListener('dblclick', () => { clearTimeout(clickTimer); window.pet.openChat(); });
   petEl.addEventListener('contextmenu', e => { e.preventDefault(); window.pet.menu(); });
 
+  // 把图片、文件、链接拖到她身上：她看一看说说想法（回答在气泡里，也记进聊天记录）
+  window.addEventListener('dragover', e => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; if (ignoring) { ignoring = false; window.pet.setIgnore(false); } });
+  window.addEventListener('dragleave', e => { if (!e.relatedTarget && !ignoring) { ignoring = true; window.pet.setIgnore(true); } });
+  window.addEventListener('drop', async e => {
+    e.preventDefault(); lastInteract = Date.now();
+    let r; try { r = await Attach.fromDataTransfer(e.dataTransfer); } catch (err) { say('这个我打不开：' + err.message, { ms: 5000 }); return; }
+    if (!r.atts.length && !r.text) return;
+    try { await window.pet.dropOnPet(r.text ? `看看这个：${r.text}` : '看看这个', r.atts); } catch (err) { say('没看成：' + err.message, { ms: 6000 }); }
+    updateHit(e);
+  });
+
   window.pet.on('cmd', async c => {
     lastInteract = Date.now();
     if (c === 'talk') { const r = await window.pet.idleTalk({ sysIdle: 0, minutesSinceTalk: 999 }); say(r ? r.say : pick(L().click), r || {}); }

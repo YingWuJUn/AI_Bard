@@ -24,10 +24,13 @@ function settingsPayload(pet) {
   const providers = [...(settings.get('providers') || [])].sort((x, y) => rankOf(x) - rankOf(y)).map(p => {
     const a = adapters.get(p.type), o = a ? { ...adapters.defaults(a), ...p.options } : {};
     return { ...p, typeName: a ? a.name : p.type + '（类型已不存在）', kinds: a ? a.kinds : [], vision: !!(a && a.vision), visionViaFile: !!(a && a.visionViaFile), models: a ? (a.modelsFor ? a.modelsFor(o) : a.models) : [], imageModels: a ? (a.imageModelsFor ? a.imageModelsFor(o) : a.imageModels || []) : [],
-      available: a ? avail(a, o) : false, envMissing: a ? (a.fields || []).filter(f => f.env && o[f.key] && !getEnv(o[f.key], o.keyScope)).map(f => o[f.key]) : [] };
+      available: a ? avail(a, o) : false,
+      // 设置里直接填的 key：只告诉界面「这个变量名存过没有」，不把 key 发给页面
+      keys: a ? (a.fields || []).filter(f => f.env && o[f.key]).map(f => ({ field: f.key, name: o[f.key], stored: !!(ctx.keys && ctx.keys.has(o[f.key])) })) : [],
+      envMissing: a ? (a.fields || []).filter(f => f.env && o[f.key] && !getEnv(o[f.key], o.keyScope)).map(f => o[f.key]) : [] };
   });
   return {
-    settings: st.get(), types, providers, presets: plans(providers),
+    settings: st.get(), types, providers, presets: plans(providers), keysAvailable: !!(ctx.keys && ctx.keys.available()),
     scope: { petId: pet.id, isMain: pet.isMain, name: pet.name(), mainName: ctx.main().name(), mainModels: settings.get('models'), follows: pet.isMain ? {} : Object.fromEntries(Object.keys(settings.get('models')).map(r => [r, !st.overridden(r)])) },
     characters: characters.list().map(({ id, name }) => ({ id, name })),
     current: { name: pet.name(), avatar: characters.view().moods[c.states.idle] },
@@ -45,10 +48,12 @@ function settingsPayload(pet) {
     imagesToday: brain.imagesToday().n,
     memoryInfo: {
       core: memory.data.core, coreTokens: memory.coreTokens(), compressed: memory.data.compressed, compressedTokens: est(memory.data.compressed),
+      recent: memory.data.recent.slice(-40).map(({ role, content, t }) => ({ role, content, t })), diaryDays: memory.diaryDays().reverse(),
       diaryTokens: memory.diaryTokens, lastReview: memory.data.lastReview, reviewing: reflector.running, archiveDays: memory.archiveDays().length,
     },
     growth: { patches: memory.data.patches, changes: memory.data.changes.slice(0, 100), reviews: memory.data.reviews.slice(0, 20), personality: c.personalityText },
     page: pet.settingsPage,
+    quiet: ctx.quietState ? ctx.quietState() : null, mac: process.platform === 'darwin',
   };
 }
 

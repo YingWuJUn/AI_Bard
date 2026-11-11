@@ -91,6 +91,7 @@ module.exports = function activate(api) {
   // 现在能不能动；不能动时返回原因（设置页会显示）
   const why = pet => {
     const s = st(pet.id), now = Date.now();
+    if (api.quiet && api.quiet()) return '免打扰中';
     if (!pet.alive || !pet.visible) return '不在桌面上';
     if (cfg.paused[pet.id]) return '你让她别乱跑';
     if (!LEVELS[levelOf(pet.id)]) return '活跃程度是「不动」';
@@ -302,7 +303,7 @@ module.exports = function activate(api) {
     const f = api.desktop.foreground(); if (!f || f.own || !f.process) return;
     seen.set(lc(f.process), { process: f.process, t: Date.now() });
     if (seen.size > 40) seen.delete([...seen.entries()].sort((a, b) => a[1].t - b[1].t)[0][0]);
-    const w = W(); if (!w.enabled || watching) return;
+    const w = W(); if (!w.enabled || watching || (api.quiet && api.quiet())) return;   // 免打扰时不看
     if (!w.apps.some(a => lc(a) === lc(f.process)) || f.minimized || !f.title || blocked(f.title)) { cand = null; return; }
     const key = `${f.hwnd}|${f.title}`;
     if (!cand || cand.key !== key) { cand = { key, since: Date.now() }; return; }

@@ -24,7 +24,8 @@ function createPetInstance(id) {
   pet.name = () => (!isMain && pet.profile() && pet.profile().name) || pet.characters.current.name;
   pet.brain = new Brain({ settings: st, models: pet.models, characters: pet.characters, memory: pet.memory, dataDir: UD, displayName: isMain ? null : () => pet.profile() && pet.profile().name });
   pet.reflector = new Reflector({ settings: st, models: pet.models, memory: pet.memory, brain: pet.brain });
-  pet.say = (text, mood, ms, action) => send(pet.win, 'pet:show', { text, mood, ms, action });
+  // 说一句话（气泡）。插件会收到 'said' 事件（朗读插件用它把气泡读出来）
+  pet.say = (text, mood, ms, action) => { send(pet.win, 'pet:show', { text, mood, ms, action }); try { ctx.plugins.emit('said', { pet: id, text: String(text || ''), system: !!action }); } catch {} };
   pet.refreshSettings = () => send(pet.settingsWin, 'settings:changed', null);
 
   const { brain, reflector, memory, characters } = pet;

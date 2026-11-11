@@ -17,7 +17,7 @@ function fromAnswers(answers) {
 async function post(url, key, body, onUsage) {
   const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(60000) });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401) throw new Error('JEV 拒绝了这个 key（401），检查环境变量里的 key');
+  if (res.status === 401) throw new Error('JEV 拒绝了这个 key（401），检查 key 填得对不对');
   if (!res.ok) throw new Error(`JEV ${res.status}: ${typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail || data.error || '')}`);
   reportUsage(data.usage, onUsage);
   return fromAnswers(data.answers);
@@ -37,7 +37,7 @@ const official = {
   description: 'JEV 出品方 TypeSafe 的官方接口，只回答"要不要""选哪个"的概率，非常便宜。只能当判断模型。',
   setup: [
     '登录 console.typesafe.ai，在 API Keys 页面（console.typesafe.ai/keys）创建 key。注意：TypeSafe 2026 年 9 月起暂停了新用户注册，没账号的话用下面的 Command Code 方式',
-    '把 key 存成环境变量 TYPESAFE_API_KEY',
+    '把 key 粘贴到下面的「Key」里（加密存在这台电脑；也可以存成环境变量 TYPESAFE_API_KEY）',
     '到「模型」页把"判断模型"选成这个连接，模型用 jev-latest',
   ],
   kinds: ['judge'],
@@ -53,7 +53,7 @@ const official = {
   },
   async judge({ state, questions, model, options: o = {}, onUsage }) {
     const key = getEnv(o.apiKeyEnv, o.keyScope);
-    if (!key) throw new Error(`没有找到环境变量 ${o.apiKeyEnv}`);
+    if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     return post('https://api.typesafe.ai/v1/systemone', key, { model: model || 'jev-latest', state, questions: toQuestions(questions) }, onUsage);
   },
 };
@@ -64,7 +64,7 @@ const viaCommandCode = {
   group: GROUP,
   description: '通过 Command Code 调用 JEV，用 Command Code 的 key 或命令行登录。只能当判断模型。',
   setup: [
-    '在 commandcode.ai/settings/keys 创建 key，存成环境变量 COMMAND_CODE_API_KEY（和 Command Code API 用同一个）',
+    '在 commandcode.ai/settings/keys 创建 key，粘贴到下面的「Key」里或存成环境变量 COMMAND_CODE_API_KEY（和 Command Code API 用同一个）',
     '"调用方式"选 API 就够了。选命令行的话要先 npm install -g command-code 再运行 commandcode login',
     '到「模型」页把"判断模型"选成这个连接',
   ],
@@ -72,7 +72,7 @@ const viaCommandCode = {
   models: ['typesafe/jev'],
   fields: [
     { key: 'mode', label: '调用方式', type: 'select', default: 'api', options: [['api', 'API'], ['cli', 'commandcode 命令行']],
-      tip: 'API：直接联网调用，只要环境变量里有 key。\n命令行：用本机装的 commandcode，需要它已经登录，并且电脑上装了较新的 Node.js。' },
+      tip: 'API：直接联网调用，只要有 key（「Key」里填的或环境变量）。\n命令行：用本机装的 commandcode，需要它已经登录，并且电脑上装了较新的 Node.js。' },
     ...keyFields('COMMAND_CODE_API_KEY').map(f => ({ ...f, showIf: { mode: 'api' } })),
   ],
   available: o => o.mode === 'cli' ? !!which('commandcode') : !!getEnv(o.apiKeyEnv, o.keyScope),
@@ -87,7 +87,7 @@ const viaCommandCode = {
       return fromAnswers(res.answers);
     }
     const key = getEnv(o.apiKeyEnv, o.keyScope);
-    if (!key) throw new Error(`没有找到环境变量 ${o.apiKeyEnv}`);
+    if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     return post('https://api.commandcode.ai/provider/v1/systemone', key, { model: model || 'typesafe/jev', ...body }, onUsage);
   },
 };

@@ -40,11 +40,16 @@ function center(pet) {
   win.setPosition(Math.round(wa.x + (wa.width - b.width) / 2), Math.round(wa.y + (wa.height - b.height) / 2));
   if (!win.isVisible()) win.show();
 }
-// 显示 / 隐藏全部：有谁藏着就全部显示，都在就全部藏起来
+// 显示 / 隐藏全部：有谁藏着就全部显示，都在就全部藏起来。免打扰中就是退出免打扰
 function toggleAll() {
+  if (ctx.isQuiet && ctx.isQuiet()) return require('./quiet').setQuiet(false);
   const pets = [...ctx.pets.values()].filter(p => p.win && !p.win.isDestroyed()), show = pets.some(p => !p.win.isVisible());
   for (const p of pets) show ? p.win.show() : p.win.hide();
 }
+
+// 免打扰：全部藏起来，后台不主动调用模型。菜单里显示快捷键（只是提示，真正的快捷键是全局注册的）
+const hotkey = k => { const v = (ctx.settings.get('hotkeys') || {})[k]; return v || undefined; };
+const quietItem = () => ({ label: '免打扰（全部藏起来、暂停后台）', type: 'checkbox', checked: !!(ctx.isQuiet && ctx.isQuiet()), accelerator: hotkey('hide'), registerAccelerator: false, click: () => require('./quiet').toggleQuiet() });
 
 // 「动作」子菜单：让她做点什么（用户 2026-11-11：别乱跑、睡觉、退出这些放回右键里）
 function actions(pet) {
@@ -56,6 +61,8 @@ function actions(pet) {
     { type: 'separator' },
     { label: '回到屏幕中间', click: () => center(pet) },
     { label: '藏起来', click: () => win.hide() },
+    quietItem(),
+    { label: '快速提问…', accelerator: hotkey('quick'), registerAccelerator: false, click: () => require('./quick').openQuick() },
     { type: 'separator' },
     { label: '退出程序', click: () => app.quit() },
   ];
@@ -87,6 +94,8 @@ function buildFullMenu(pet) {
     { label: '回到屏幕中间', click: () => center(pet) },
     { label: '回到右下角', click: () => { const wa = screen.getPrimaryDisplay().workArea; const [w, h] = win.getSize(); win.setPosition(wa.x + wa.width - w - 40, wa.y + wa.height - h); } },
     { label: '显示 / 隐藏全部', click: toggleAll },
+    quietItem(),
+    { label: '快速提问…', accelerator: hotkey('quick'), registerAccelerator: false, click: () => require('./quick').openQuick() },
     { label: '重新载入', click: () => { pet.characters.load(pet.settings.get('character')); win.reload(); } },
     { label: '退出', click: () => app.quit() },
   ]);
@@ -95,7 +104,8 @@ function buildFullMenu(pet) {
 function setupTray() {
   const m = ctx.main(), trayIcon = nativeImage.createFromPath(ctx.icon());
   const tray = ctx.tray = new Tray(process.platform === 'darwin' ? trayIcon.resize({ height: 18 }) : trayIcon.resize({ width: 16, height: 16 }));
-  tray.setToolTip(`${APP_NAME_ZH} · ${m.characters.current.fullName || m.characters.current.name}`);
+  ctx.trayTip = () => { const c = ctx.main().characters.current; return `${APP_NAME_ZH} · ${c.fullName || c.name}` + (ctx.isQuiet && ctx.isQuiet() ? '（免打扰中，点图标回来）' : ''); };
+  tray.setToolTip(ctx.trayTip());
   const full = () => tray.popUpContextMenu(buildFullMenu(ctx.main()));
   // Mac 菜单栏图标习惯点一下就出菜单；Windows 托盘左键显示 / 隐藏，右键出完整菜单
   if (process.platform === 'darwin') tray.on('click', full);
@@ -103,4 +113,4 @@ function setupTray() {
   tray.on('right-click', full);
 }
 
-module.exports = { buildMenu, buildFullMenu, setupTray };
+module.exports = { buildMenu, buildFullMenu, setupTray, toggleAll };

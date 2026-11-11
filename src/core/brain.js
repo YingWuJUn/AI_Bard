@@ -104,20 +104,42 @@ class Brain extends EventEmitter {
   }
 
   // 返回 { say:[...], mood, confirm? }
-  async chat(text) {
+  // attachments：拖进来 / 粘贴的东西 [{ kind: 'image', name, mime, data } | { kind: 'text', name, text } | { kind: 'file', name }]。
+  //   图片和文件内容只在这一轮发给模型；记忆里只记「发来了什么」，不存图片和文件原文。
+  // again：重新生成（上一句她的回答已经去掉了，用户那句还在，不再记一遍）
+  async chat(text, { attachments = [], again = false } = {}) {
     if (this.busy) return { say: ['等我说完上一句'], mood: this.char.states.think };
     this.busy = true;
     try {
-      if (this.pendingConfirm) {  // 只认短短的确认/取消；说了别的就当没这回事
+      if (this.pendingConfirm && !again) {  // 只认短短的确认/取消；说了别的就当没这回事
         const t = text.trim().replace(/[。！!～~，,.]+$/, '');
         if (/^(好|好的|确认|可以|行|嗯|改吧|ok|yes|是)$/i.test(t)) return this.confirm(true);
         if (/^(不|不要|算了|别|取消|不改了|no|cancel)/i.test(t)) return this.confirm(false);
         this.pendingConfirm = null;
       }
-      this.memory.add('user', text);
+      const atts = (Array.isArray(attachments) ? attachments : []).filter(a => a && typeof a === 'object' && typeof a.name === 'string').slice(0, 6);
+      const images = atts.filter(a => a.kind === 'image' && typeof a.data === 'string' && /^image\/(png|jpeg|webp|gif)$/.test(a.mime)).map(a => ({ mime: a.mime, data: a.data }));
+      const files = atts.filter(a => a.kind === 'text' && typeof a.text === 'string');
+      const others = atts.filter(a => a.kind === 'file');
+      if (!again) {
+        const note = atts.length ? `（发来了：${atts.map(a => a.name.slice(0, 60)).join('、')}）` : '';
+        this.memory.add('user', [text, note].filter(Boolean).join('\n') || '（发来了一些东西）');
+        this.lastAtts = atts.length ? { images, files, others, t: Date.now() } : null;
+      }
+      // 重新生成时用回上一轮的附件（只记在内存里，重启后就没了）
+      const use = again && this.lastAtts ? this.lastAtts : { images, files, others };
+      const messages = this.memory.recent();
+      if (use.files.length || use.others.length || use.images.length) {
+        const i = messages.map(m => m.role).lastIndexOf('user');
+        if (i >= 0) messages[i] = { role: 'user', content: [messages[i].content,
+          ...use.files.map(f => `\n【文件：${f.name}】\n${String(f.text).slice(0, 60000)}`),
+          use.others.length ? `\n（还有这些文件你打不开，只看得到名字：${use.others.map(f => f.name).join('、')}）` : '',
+          use.images.length ? `\n（附了 ${use.images.length} 张图片）` : ''].filter(Boolean).join('\n') };
+      }
       // 等模型的时候可能换了角色或清空了记忆：回复还是说出来，但记忆、遗忘、设置都不动（issue #11）
       const gen = this.memory.gen, same = () => this.memory.gen === gen;
-      const r = await this.models.llm('chat', { system: this.systemPrompt(), messages: this.memory.recent(), schema: CHAT_SCHEMA });
+      // 图片是用户自己拖进来的：命令行 AI 看图要先存成临时文件，这种情况允许（用完就删）
+      const r = await this.models.llm('chat', { system: this.systemPrompt(), messages, schema: CHAT_SCHEMA, images: use.images.length ? use.images : undefined, allowDisk: true });
       let say = (r.say || []).filter(Boolean).slice(0, 3);
       if (!say.length) say = ['嗯'];
       if (!(await this.moderate(say))) say = ['这个话题换一个吧'];
@@ -140,6 +162,25 @@ class Brain extends EventEmitter {
       if (e.code === 'unset') return { say: ['我还没接上能说话的模型。右键我 → 设置 → 「连接」里点 ＋ 添加一个，再到「模型」页选上，就能聊天啦'], mood: this.char.states.think || this.char.states.idle, unset: true };
       return { say: [pick(this.char.lines.error) || '出错了'], mood: this.char.states.idle, error: e.message };
     } finally { this.busy = false; }
+  }
+
+  // 撤回最后一轮：她最后那句回答和你那句话都从眼前的对话和日记里删掉
+  undoLast() {
+    if (this.busy) return { ok: false, text: '她还在想，等她说完再撤回' };
+    const r = this.memory.data.recent; if (!r.length) return { ok: false, text: '没有可以撤回的' };
+    let n = 0;
+    if (r.at(-1).role === 'assistant') { this.memory.dropLast('assistant'); n++; }
+    if (r.length && r.at(-1).role === 'user') { this.memory.dropLast('user'); n++; }
+    this.lastAtts = null; this.pendingConfirm = null;
+    return { ok: n > 0, removed: n, history: this.memory.recent(40) };
+  }
+  // 重新生成：去掉她最后那句回答，用你那句话再问一次
+  async regenerate() {
+    if (this.busy) return { say: ['等我说完上一句'], mood: this.char.states.think };
+    const r = this.memory.data.recent;
+    if (!r.length || r.at(-1).role !== 'assistant' || r.length < 2 || r.at(-2).role !== 'user') return { say: [], error: '最后一句不是她的回答，没法重新生成' };
+    this.memory.dropLast('assistant');
+    return this.chat(r.at(-1).content, { again: true });
   }
 
   // 忘掉某件事：让待机模型挑出要删的重点记忆和关键词，日记、归档里含关键词的话一起删
