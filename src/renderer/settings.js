@@ -55,8 +55,13 @@
 
   // ---------- 连接选项（给模型下拉用） ----------
   const fitConns = kinds => D.providers.filter(p => p.kinds.some(x => kinds.includes(x)));
-  const modelCache = {};  // 连接 id → 服务商实时模型列表
+  const modelCache = {}, tagCache = {};  // 连接 id → 服务商实时模型列表；模型名 → latest / old / other
   const CUSTOM = '__custom__';
+  // 旧模型：认得出是哪家、又不是那家最新一代的（core/model-catalog.js）。默认藏起来，「显示旧模型」打开才列
+  const tagOf = m => tagCache[m] || (D.modelTags || {})[m] || 'other';
+  const showOld = () => !!D.settings.showOldModels;
+  const visibleModels = ms => (showOld() ? ms : ms.filter(m => tagOf(m) !== 'old'));
+  const firstModel = ms => visibleModels(ms)[0] || ms[0] || '';
 
   function modelPicker(role, name, cfg, conn) {
     const wrap = h('div', { class: 'model-pick' });
@@ -66,20 +71,26 @@
     const fill = live => {
       // 绘图模型：列这个连接的画图模型；服务商实时列表里只留名字像画图模型的
       const isImg = role === 'image' && conn && conn.imageModels && conn.imageModels.length;
-      const sug = conn ? (isImg ? conn.imageModels : conn.models) : [], liveOnly = (live || []).filter(m => !sug.includes(m) && (!isImg || /image|dall-e|imagen/i.test(m)));
-      const known = [...sug, ...liveOnly];
+      const allSug = conn ? (isImg ? conn.imageModels : conn.models) : [], allLive = (live || []).filter(m => !allSug.includes(m) && (!isImg || /image|dall-e|imagen/i.test(m)));
+      const sug = visibleModels(allSug), latest = allLive.filter(m => tagOf(m) === 'latest'), other = allLive.filter(m => tagOf(m) === 'other'), old = allLive.filter(m => tagOf(m) === 'old').concat(allSug.filter(m => tagOf(m) === 'old'));
+      const known = [...sug, ...latest, ...other, ...(showOld() ? old.filter(m => !sug.includes(m)) : [])];
+      const opt = m => h('option', { value: m, selected: m === cfg.model }, m);
+      const hiddenOld = showOld() ? 0 : old.filter(m => m !== cfg.model).length;
       sel.replaceChildren(
         !conn ? h('option', { value: '' }, '先选左边的连接') : null,
         conn && !cfg.model ? h('option', { value: '', selected: true }, '默认模型') : null,
-        cfg.model && !known.includes(cfg.model) ? h('option', { value: cfg.model, selected: true }, cfg.model) : null,
-        sug.length ? h('optgroup', { label: '常用' }, sug.map(m => h('option', { value: m, selected: m === cfg.model }, m))) : null,
-        liveOnly.length ? h('optgroup', { label: `服务商提供的（${liveOnly.length}）` }, liveOnly.map(m => h('option', { value: m, selected: m === cfg.model }, m))) : null,
+        cfg.model && !known.includes(cfg.model) ? h('option', { value: cfg.model, selected: true }, cfg.model + (tagOf(cfg.model) === 'old' ? '（旧模型）' : '')) : null,
+        sug.length ? h('optgroup', { label: '常用' }, sug.map(opt)) : null,
+        latest.length ? h('optgroup', { label: `服务商提供的 · 各家最新（${latest.length}）` }, latest.map(opt)) : null,
+        other.length ? h('optgroup', { label: `服务商提供的 · 其他（${other.length}）` }, other.map(opt)) : null,
+        showOld() && old.filter(m => !sug.includes(m)).length ? h('optgroup', { label: `旧模型（${old.filter(m => !sug.includes(m)).length}）` }, old.filter(m => !sug.includes(m)).map(opt)) : null,
+        hiddenOld ? h('option', { value: '', disabled: true }, `还有 ${hiddenOld} 个旧模型没列出来（上面打开「显示旧模型」）`) : null,
         conn ? h('option', { value: CUSTOM }, '自己填…') : null);
     };
     sel.onchange = e => { if (e.target.value === CUSTOM) { sel.hidden = true; input.hidden = false; input.value = cfg.model || ''; input.focus(); } else setModel(e.target.value); };
     input.onkeydown = e => { if (e.key === 'Escape') { input.hidden = true; sel.hidden = false; fill(modelCache[conn.id]); } };
     fill(conn && modelCache[conn.id]);
-    if (conn && !modelCache[conn.id]) S.listModels(conn.id).then(r => { modelCache[conn.id] = r.live || []; if (r.live && r.live.length) fill(modelCache[conn.id]); });
+    if (conn && !modelCache[conn.id]) S.listModels(conn.id).then(r => { Object.assign(tagCache, r.tags || {}); modelCache[conn.id] = r.live || []; if (r.live && r.live.length) fill(modelCache[conn.id]); });
     wrap.append(sel, input);
     return wrap;
   }
@@ -143,6 +154,15 @@
         h('b', {}, p.label), h('small', {}, p.desc), h('span', { class: 'pv' }, desc(p.models).join('\n'))))));
   }
 
+  // 各家最新模型 +「显示旧模型」开关（用户 2026-11-11：OpenCode 这类聚合站一拉几十上百个模型，新旧混在一起）
+  function latestBox() {
+    const c = D.modelCatalog; if (!c) return null;
+    return h('div', { class: 'latest-models' },
+      check('showOldModels', D.settings.showOldModels, '显示旧模型', '默认只列 Claude、GPT、Gemini、DeepSeek 各家最新一代的模型，旧的藏起来。认不出是哪家的模型（比如 Llama、Qwen、本机模型）一直都会列出来。已经选了的旧模型不受影响，照样能用。'),
+      h('details', {}, h('summary', {}, `各家最新模型（${c.checked} 核对）`),
+        h('ul', {}, c.families.map(f => h('li', {}, h('b', {}, f.name + '：'), f.latest.join('、'))))));
+  }
+
   // ---------- 各页 ----------
   const pages = {
     models() {
@@ -159,7 +179,7 @@
           ctl = h('div', { class: 'none' }, h('span', { class: 'muted' }, role === 'judge' ? `没有判断用的连接，现在用${judgeBy}代替` : '还没有能做这件事的连接'),
             btn('secondary', '去添加', () => { page = 'conn'; drawNav(); draw(); }, 'plus'));
         } else {
-          const sel = h('select', { 'aria-label': name + '的连接', onchange: e => { const v = e.target.value; if (v === FOLLOW) return set({ [`models.${role}`]: null }); const o = conns.find(x => x.id === v); set({ [`models.${role}`]: o ? { adapter: o.id, model: (role === 'image' && o.imageModels && o.imageModels.length ? o.imageModels : o.models)[0] || '' } : { adapter: '', model: '' } }); } },
+          const sel = h('select', { 'aria-label': name + '的连接', onchange: e => { const v = e.target.value; if (v === FOLLOW) return set({ [`models.${role}`]: null }); const o = conns.find(x => x.id === v); set({ [`models.${role}`]: o ? { adapter: o.id, model: firstModel(role === 'image' && o.imageModels && o.imageModels.length ? o.imageModels : o.models) } : { adapter: '', model: '' } }); } },
             extra ? h('option', { value: FOLLOW, selected: follows }, followLabel) : null,
             h('option', { value: '', selected: !follows && !conn }, role === 'judge' ? `未选择（用${judgeBy}）` : '未选择'),
             conns.map(o => h('option', { value: o.id, selected: !follows && o.id === cfg.adapter }, `${o.name}${o.available ? '' : ' · 还不能用'}`)));
@@ -169,8 +189,8 @@
         list.append(h('div', { class: 'item' }, h('div', { class: 'role' + (conns.length ? '' : ' empty-role') }, h('div', { class: 'name' }, name, info(tip)), ctl, out)));
       }
       return [h('h1', {}, '模型'), h('p', { class: 'lead' }, D.scope.isMain ? '四件事分别用哪个模型。左边选「连接」里添加过的服务，右边选这个服务的模型。' : `${D.scope.name}用的模型。选「跟随${D.scope.mainName}」就和主角色一样，主角色换了她也跟着换；也可以单独选。连接在主程序设置里添加。`),
-        h('div', { class: 'hint' }, icon('info'), h('div', {}, '左边只列出你添加过、能做这件事的连接。右边的「常用」是推荐的模型；能联网查到时，还会列出服务商提供的全部模型。列表里没有的，选最后一项「自己填…」。')),
-        presetBox(), list];
+        h('div', { class: 'hint' }, icon('info'), h('div', {}, '左边只列出你添加过、能做这件事的连接。右边的「常用」是推荐的模型；能联网查到时，还会列出服务商提供的模型（只列各家最新的，旧模型要打开下面的开关）。列表里没有的，选最后一项「自己填…」。')),
+        latestBox(), presetBox(), list];
     },
 
     conn() {

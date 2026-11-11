@@ -6,6 +6,7 @@
 const { registry } = require('../src/core/adapters');
 const { priceOf, SOURCES } = require('../src/core/prices');
 const { HARNESSES } = require('../plugins/studio/harness');
+const catalog = require('../src/core/model-catalog');
 
 const MAX_AGE_DAYS = Number(process.argv[2]) || 14;
 const PRICED = /^(claude|gpt|gemini|deepseek|jev)/i;   // 这些按 API 价估钱；CLI 别名（sonnet、auto……）和本机模型不管
@@ -24,9 +25,18 @@ for (const [m, where] of [...seen].sort()) {
   console.log(`  ${p ? '  ' : '✗ '}${m.padEnd(34)} ${p ? `${p[0]} / ${p[1]}` : '没有单价'}    ${where.join('、')}`);
   if (!p) problems.push(`${m} 没有单价（${where.join('、')}）`);
 }
+// 「各家最新模型」（core/model-catalog.js）：每个都要有单价；连接里列的模型如果是旧的，提醒一下（不算错，有的订阅只能用旧的）
+console.log(`\n各家最新模型（${catalog.CHECKED} 核对）：`);
+for (const f of catalog.FAMILIES) for (const m of f.latest) {
+  const p = priceOf(m);
+  console.log(`  ${p ? '  ' : '✗ '}${m.padEnd(34)} ${p ? `${p[0]} / ${p[1]}` : '没有单价'}`);
+  if (!p) problems.push(`最新模型 ${m} 没有单价`);
+}
+const oldListed = [...seen].filter(([m]) => catalog.classify(m) === 'old');
+if (oldListed.length) console.log('\n连接里还列着旧模型（默认会藏起来，看看要不要换成新的）：\n' + oldListed.map(([m, w]) => `  ${m}    ${w.join('、')}`).join('\n'));
 console.log('\n单价来源：');
 const now = Date.now();
-for (const [k, s] of Object.entries(SOURCES)) {
+for (const [k, s] of Object.entries({ ...SOURCES, catalog: { name: '各家最新模型列表（core/model-catalog.js）', checked: catalog.CHECKED } })) {
   const age = Math.floor((now - new Date(s.checked).getTime()) / 86400e3);
   console.log(`  ${age > MAX_AGE_DAYS ? '✗ ' : '  '}${k.padEnd(10)} ${s.checked}（${age} 天前）  ${s.name}`);
   if (age > MAX_AGE_DAYS) problems.push(`${k} 的单价 ${age} 天没核对了（超过 ${MAX_AGE_DAYS} 天）`);

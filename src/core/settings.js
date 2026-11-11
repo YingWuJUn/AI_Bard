@@ -9,6 +9,7 @@ const DEFAULTS = {
   character: 'xiaoke',
   welcomeDone: false,  // 新手向导做过（或跳过）了
   prices: {},
+  showOldModels: false,  // 模型下拉里也列旧模型（默认只列各家最新的，见 core/model-catalog.js）
   // 免打扰：当前窗口全屏时自动藏起来（app/quiet.js）
   dnd: { autoFullscreen: true },
   // 全局快捷键（Electron 的写法）：hide 藏起来 / 回来（老板键），quick 快速提问。空字符串 = 不用

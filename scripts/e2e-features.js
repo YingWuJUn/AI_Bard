@@ -16,7 +16,7 @@ fs.mkdirSync(DATA + '/plugin-data/multi-pet', { recursive: true });
 fs.writeFileSync(DATA + '/plugin-data/multi-pet/config.json', JSON.stringify({ talkEvery: 0, rev: 1 }));
 
 (async () => {
-  const app = await electron.launch({ executablePath: require('electron'), args: [APP, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, XIAOKE_PET_DATA: DATA }, cwd: APP });
+  const app = await electron.launch({ executablePath: require('electron'), args: [APP, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, XIAOKE_PET_DATA: DATA, E2E_AGG_KEY: 'test-key' }, cwd: APP });
   const errors = [];
   app.process().stdout.on('data', d => fs.appendFileSync(OUT + '/app.log', d));
   app.process().stderr.on('data', d => { fs.appendFileSync(OUT + '/app.log', d); if (/TypeError|ReferenceError|is not a function|Cannot read/.test(String(d))) errors.push(String(d)); });
@@ -147,6 +147,30 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/config.json', JSON.stringify({ t
     check('只开工作室：右键有工作室，没有聊天室', !top.includes('打开聊天室') && top.includes('打开工作室') || (console.log(top), false));
     const lc = await P(() => window.pet.plugin.call('lifestyle', 'setConfig', { mode: 'studio', menuStudio: false }));
     check('旧的 mode 不再接受', !('mode' in lc) || (console.log(lc), false));
+
+    // ---- 聚合中转站的模型列表：默认只列各家最新的，「显示旧模型」打开才列旧的（用户 2026-11-11）----
+    const srv = require('http').createServer((q, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ data: ['claude-opus-5-5', 'anthropic/claude-opus-4.5', 'gpt-5.5', 'gpt-6.1-sol', 'gemini-2.5-pro', 'meta-llama/llama-4'].map(id => ({ id })) })); });
+    await new Promise(r => srv.listen(0, '127.0.0.1', r));
+    s = await P(() => window.pet.settings.addProvider('openai-api'));
+    const agg = s.providers.filter(p => p.type === 'openai-api').at(-1);
+    await P(([id, port]) => window.pet.settings.updateProvider(id, { options: { preset: 'custom', baseUrl: `http://127.0.0.1:${port}/v1`, apiKeyEnv: 'E2E_AGG_KEY' } }), [agg.id, srv.address().port]);
+    const lm = await P(id => window.pet.settings.listModels(id), agg.id);
+    check('拉到的模型分了新旧', lm.tags && lm.tags['claude-opus-5-5'] === 'latest' && lm.tags['anthropic/claude-opus-4.5'] === 'old' && lm.tags['gpt-5.5'] === 'old' && lm.tags['meta-llama/llama-4'] === 'other' || (console.log(JSON.stringify(lm)), false));
+    await P(id => window.pet.settings.set({ 'models.judge': { adapter: id, model: '' } }), agg.id);
+    const sw2 = app.windows().find(w => /settings\.html/.test(w.url()));
+    const judgeOpts = () => sw2.evaluate(() => [...document.querySelector('select[aria-label="判断模型的模型"]').options].map(o => o.value || o.textContent));
+    if (sw2) {
+      await sw2.evaluate(() => [...document.querySelectorAll('nav button')].find(b => b.textContent.includes('模型')).click()); await sleep(1500);
+      let o = await judgeOpts();
+      check('默认只列最新的和认不出的，旧的藏起来', o.includes('claude-opus-5-5') && o.includes('gpt-6.1-sol') && o.includes('meta-llama/llama-4') && !o.includes('gpt-5.5') && !o.includes('anthropic/claude-opus-4.5') && o.some(x => /还有 3 个旧模型/.test(x)) || (console.log(o), false));
+      check('模型页有「显示旧模型」和各家最新模型', await sw2.evaluate(() => /显示旧模型/.test(document.body.innerText) && /各家最新模型/.test(document.body.innerText)));
+      await sw2.evaluate(() => [...document.querySelectorAll('label.check')].find(l => /显示旧模型/.test(l.textContent)).querySelector('input').click()); await sleep(1500);
+      o = await judgeOpts();
+      check('打开「显示旧模型」后旧的也列出来', o.includes('gpt-5.5') && o.includes('anthropic/claude-opus-4.5') && o.includes('gemini-2.5-pro') || (console.log(o), false));
+      await sw2.screenshot({ path: OUT + '/settings-models-old.png', fullPage: true });
+    } else check('设置窗还开着', false);
+    await P(() => window.pet.settings.set({ showOldModels: false, 'models.judge': { adapter: '', model: '' } }));
+    srv.close();
   } catch (e) { console.log('出错', e); failed++; }
   check('主进程没有报脚本错误', errors.length === 0 || (console.log(errors.join('\n')), false));
   await app.close().catch(() => {});

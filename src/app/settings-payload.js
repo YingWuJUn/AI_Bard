@@ -8,6 +8,7 @@ const { getEnv, clearEnvCache } = require('../core/env');
 const { est } = require('../core/memory');
 const { PERMS } = require('../core/plugin-review');
 const { plans } = require('../core/presets');
+const modelCatalog = require('../core/model-catalog');
 
 const avail = (a, o) => { try { return !!a.available(o); } catch { return false; } };
 
@@ -30,7 +31,8 @@ function settingsPayload(pet) {
       envMissing: a ? (a.fields || []).filter(f => f.env && o[f.key] && !getEnv(o[f.key], o.keyScope)).map(f => o[f.key]) : [] };
   });
   return {
-    settings: st.get(), types, providers, presets: plans(providers), keysAvailable: !!(ctx.keys && ctx.keys.available()),
+    settings: st.get(), types, providers, presets: plans(providers),
+    modelCatalog: modelCatalog.catalog(), modelTags: modelCatalog.tags(providers.flatMap(p => [...(p.models || []), ...(p.imageModels || [])])), keysAvailable: !!(ctx.keys && ctx.keys.available()),
     scope: { petId: pet.id, isMain: pet.isMain, name: pet.name(), mainName: ctx.main().name(), mainModels: settings.get('models'), follows: pet.isMain ? {} : Object.fromEntries(Object.keys(settings.get('models')).map(r => [r, !st.overridden(r)])) },
     characters: characters.list().map(({ id, name }) => ({ id, name })),
     current: { name: pet.name(), avatar: characters.view().moods[c.states.idle] },
