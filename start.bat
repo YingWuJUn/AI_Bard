@@ -10,6 +10,8 @@ set "EXE=node_modules\electron\dist\electron.exe"
 rem 不只看 node_modules 在不在：上次装到一半断了也会留下这个文件夹。看程序本体和必需的库是不是真的装好了
 if not exist "%EXE%" goto install
 if not exist "node_modules\koffi\package.json" goto install
+rem 0.1.7 起跑团导入 PDF 模组要用 pdfjs-dist：老的安装里没有，补装一次
+if not exist "node_modules\pdfjs-dist\package.json" goto install
 goto run
 
 :install

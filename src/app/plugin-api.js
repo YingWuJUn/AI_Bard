@@ -46,6 +46,8 @@ function handleOf(pet) {
     // 聊天室：围绕一个话题说一句；noteRoom 把一句记进她的日记（标明来自聊天室）
     roomTalk: opts => pet.brain.roomTalk(opts),
     noteRoom: entry => pet.memory.addRoom(entry),
+    // 按她的人设做一件事、回一段 JSON（跑团插件用，见 Brain.actAs）
+    actAs: opts => pet.brain.actAs(opts),
     avatar: () => { try { const c = pet.characters.current; return pet.characters.view().moods[c.states.idle]; } catch { return null; } },
     // 转身：'left' / 'right'，停下后也保持这个朝向
     face: dir => send(pet.win, 'pet:face', dir),
