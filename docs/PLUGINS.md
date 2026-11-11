@@ -136,6 +136,7 @@ api.openWindow({ id: 'player', page: 'player.html', show: false })  // 看不见
 - `api.prices.list()` / `api.prices.set(模型, [输入, 输出] | null)`：单价表（美元 / 百万 token，带来源），`set` 改价或恢复默认。
 - `api.fx.format(美元, 'CNY')`、`api.fx.rates()`、`api.fx.CURRENCIES`：程序共用的汇率，每天取一次。
 - 桌宠句柄新增：`roomTalk({ topic, participants, transcript, moderator, phase, useChat })`、`noteRoom({ topic, name, content, mine, summary })`、`avatar()`。
+- `actAs({ task, content, schema, useChat, sayKeys, label })`：让她带着自己的人设和重点记忆做一件事，按 `schema` 回 JSON（跑团插件用它让角色当 KP、当调查员、车卡）。`sayKeys` 列出的字段会过审核，被拦下返回 `null`；模型不按 JSON 回时把那句话放进 `sayKeys[0]`。`mood` 会换成她有的表情。
 
 ## 设置页
 

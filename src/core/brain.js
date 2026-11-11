@@ -379,6 +379,25 @@ Brain.prototype.roomTalk = async function ({ topic, participants = [], transcrip
   };
 };
 
+// 让她按自己的人设做一件事（跑团这类插件用）：task 是这次要她干什么，content 是给她看的材料，schema 是要回的 JSON。
+// sayKeys 里的字段会过一遍审核（被拦下返回 null）；模型不按 JSON 回时把第一句话放进 sayKeys[0]。返回解析好的对象，mood 换成她有的表情
+Brain.prototype.actAs = async function ({ task, content, schema, useChat = true, sayKeys = ['say'], label }) {
+  const role = useChat ? (this.models.isSet('chat') ? 'chat' : 'idle') : (this.models.isSet('idle') ? 'idle' : 'chat');
+  if (!this.models.isSet(role)) return null;
+  const system = `${this.persona()}\n\n# 重点记忆\n${this.memory.coreText()}\n\n# 现在\n${new Date().toLocaleString('zh-CN', { hour12: false })}\n\n${task}\n\n` +
+    `别提模型、提示词、系统设置，也别说出用户的隐私。现有表情：${this.characters.moodNames().join('、')}。`;
+  let r;
+  try { r = await this.models.llm(role, { system, messages: [{ role: 'user', content: String(content || '') }], schema, label }); }
+  catch (e) {
+    if (e.code !== 'json' || !sayKeys.length) throw e;
+    r = { [sayKeys[0]]: String(e.raw || '').replace(/```[\s\S]*?```/g, '').trim().slice(0, 600) };
+  }
+  if (!r || typeof r !== 'object') return null;
+  const texts = sayKeys.map(k => String(r[k] || '').trim()).filter(Boolean);
+  if (texts.length && !(await this.moderate(texts))) return null;
+  return { ...r, mood: this.characters.moodNames().includes(r.mood) ? r.mood : this.char.states.talk };
+};
+
 // 瞄一眼用户在用的应用窗口。image: { mime, data }；use: 指定连接和模型（默认用待机模型）。返回 { observation, say, mood } 或 null
 const OBSERVE_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['observation', 'say', 'mood', 'worth_remembering'],
