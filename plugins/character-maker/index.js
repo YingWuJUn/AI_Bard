@@ -223,7 +223,7 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
       reference: moods[mainName], style: look().replace(/\.$/, ''), moods,
       states: { ...Object.fromEntries(STATES.map(s => [s, s === 'idle' ? mainName : pick(s)])), idleVariants: idleV.length ? idleV : (B && B.idleVariants || []).filter(n => moods[n]) },
       madeWith: '角色工坊',
-      ...(B ? { basedOn: { id: B.id, name: B.name, author: B.author, license: B.license || '' } } : {}),
+      ...(B ? { basedOn: { id: B.id, name: B.name, author: B.author, ...(B.credits ? { credits: B.credits } : {}), license: B.license || '' } } : {}),
     };
     fs.writeFileSync(path.join(dest, 'character.json'), JSON.stringify(meta, null, 2));
     fs.writeFileSync(path.join(dest, 'identity.md'), T.identity.trim() + '\n');
@@ -409,7 +409,7 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
     });
     D.variantCount = Math.max(1, D.variants.length);
     const known = new Set([...Object.keys(LINE_KEYS), 'greet', 'hourly']);
-    D.base = { id: P.id, name: P.name, author: P.author, license: P.license, mainName: mainName.slice(0, 12), states: P.states, idleVariants: P.states.idleVariants || [],
+    D.base = { id: P.id, name: P.name, author: P.author, credits: P.credits || '', license: P.license, mainName: mainName.slice(0, 12), states: P.states, idleVariants: P.states.idleVariants || [],
       extraLines: Object.fromEntries(Object.entries(P.lines || {}).filter(([k]) => !known.has(k) && k !== '__proto__')) };
     D.text = { ...cleanText({ ...P, lines: P.lines }), id: P.id, name: P.name };
     D.text.style = String(P.style || '').replace(/,?\s*full body, standing, centered, plain pure white background\.?/i, '').replace(/[.\s]+$/, '');

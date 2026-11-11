@@ -18,7 +18,7 @@
   ];
 
   async function draw() {
-    $('title').textContent = step === 0 ? '你好，欢迎' : step === 1 ? '选一个角色' : step === 2 ? '接上 AI' : '试聊一句';
+    $('title').textContent = step === 0 ? '你好，欢迎来到小克的奇幻之旅' : step === 1 ? '选一个角色' : step === 2 ? '接上 AI' : '试聊一句';
     $('lead').textContent = LEADS[step]();
     [...$('steps').children].forEach((li, i) => { li.className = i === step ? 'on' : i < step ? 'done' : ''; if (i === step) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current'); });
     $('back').hidden = step === 0;

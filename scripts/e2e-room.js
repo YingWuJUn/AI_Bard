@@ -49,7 +49,7 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ per
   await sleep(4000);
   // 她们走进聊天室窗口里面，站在左右大约 20% / 80% 的地方（决策 87）
   const mid = b => b.x + b.width / 2;
-  const inRoom = (rb, pb) => pb.some(b => Math.abs(mid(b) - (rb.x + rb.width * 0.2)) < rb.width * 0.08) && pb.some(b => Math.abs(mid(b) - (rb.x + rb.width * 0.8)) < rb.width * 0.08) && pb.every(b => Math.abs(b.y + b.height - (rb.y + rb.height)) < 8 || b.y + b.height <= rb.y + rb.height);
+  const inRoom = (rb, pb) => pb.some(b => Math.abs(mid(b) - Math.max(rb.x + rb.width * 0.1, rb.x + b.width / 2)) < rb.width * 0.08) && pb.some(b => Math.abs(mid(b) - Math.min(rb.x + rb.width * 0.9, rb.x + rb.width - b.width / 2)) < rb.width * 0.08) && pb.every(b => Math.abs(b.y + b.height - (rb.y + rb.height)) < 8 || b.y + b.height <= rb.y + rb.height);
   let g, rb, pb;
   for (let i = 0; i < 15; i++) { g = await wins(); rb = g.find(w => w.title === '聊天室').b; pb = g.filter(w => w.title !== '聊天室').map(w => w.b); if (inRoom(rb, pb)) break; await sleep(1000); }
   console.log('凑过去之后', JSON.stringify(g));
@@ -64,7 +64,7 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ per
   let fishSaid = null;
   for (let i = 0; i < 20 && !fishSaid; i++) { await sleep(1000); const st = await room.evaluate(() => window.pet.plugin.call('multi-pet', 'room.state')); fishSaid = st.topic && st.topic.messages.find(m => m.who === 'p1'); }
   check('模型没按 JSON 回时，直接把那句话当发言（不报错）', fishSaid && fishSaid.text === '大白饭啊，这还用问，西瓜只能排饭后（）');
-  check('对话在中间 70% 宽的一栏里', await room.evaluate(() => { const ms = [...document.querySelectorAll('.msg')].map(m => m.getBoundingClientRect()); return ms.length > 0 && ms.every(r => r.left >= innerWidth * 0.15 - 2 && r.right <= innerWidth * 0.85 + 2); }));
+  check('对话在中间 60% 宽的一栏里', await room.evaluate(() => { const ms = [...document.querySelectorAll('.msg')].map(m => m.getBoundingClientRect()); return ms.length > 0 && ms.every(r => r.left >= innerWidth * 0.2 - 2 && r.right <= innerWidth * 0.8 + 2); }));
   check('左右两边：气泡分在两侧', await room.evaluate(() => document.querySelectorAll('.msg.left').length > 0 && document.querySelectorAll('.msg.right').length > 0));
   check('话题标签页在左边', await room.evaluate(() => document.querySelectorAll('#tabs .tab').length >= 1));
   for (let i = 0; i < 40; i++) { await sleep(1500); const st = await room.evaluate(() => window.pet.plugin.call('multi-pet', 'room.state')); if (st.topic && st.topic.ended) { console.log('结束时', st.topic.messages.length, '条，用量', JSON.stringify(st.topic.usage)); check('话题由主持者收尾并有总结', !!st.topic.summary); check('两个角色都发言了', new Set(st.topic.messages.filter(m => m.who !== 'user').map(m => m.who)).size === 2); break; } if (i === 39) { console.log('没结束', st.topic && st.topic.messages.length, st.lastError); check('话题结束', false); } }

@@ -113,7 +113,7 @@ const petsApi = {
       const meta = (() => { try { return JSON.parse(fs.readFileSync(path.join(cur.dir, 'character.json'), 'utf8')); } catch { return {}; } })();
       let lines = {}; try { const f = safeJoin(cur.dir, typeof meta.lines === 'string' ? meta.lines : 'lines.json'); if (f) lines = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {}
       return {
-        id: cur.id, name: cur.name, description: cur.description || '', author: cur.author || '', version: cur.version || '', style: typeof meta.style === 'string' ? meta.style : '',
+        id: cur.id, name: cur.name, description: cur.description || '', author: cur.author || '', credits: typeof meta.credits === 'string' ? meta.credits : '', version: cur.version || '', style: typeof meta.style === 'string' ? meta.style : '',
         license: packs.licenseOf(cur.dir, meta), reference: Object.keys(cur.moods).find(k => cur.moods[k].file === cur.referencePath) || cur.states.idle,
         identity: cur.identityText, personality: cur.personalityText, memoryRules: cur.memoryRulesText, lines, states: { ...cur.states },
         moods: Object.fromEntries(Object.entries(cur.moods).map(([k, v]) => [k, v.file])),

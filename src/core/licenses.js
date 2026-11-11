@@ -50,7 +50,7 @@ function licenseText({ id, name, author, custom, basedOn }) {
   const lines = [`# ${name}角色包许可`, ''];
   if (basedOn) {
     const B = LICENSES[basedOn.license];
-    lines.push(`本角色包改编自「${basedOn.name}」${basedOn.author ? `（作者 ${basedOn.author}${B ? `，${B.name}` : ''}）` : B ? `（${B.name}）` : ''}。原作部分的权利归原作者。`, '');
+    lines.push(`本角色包改编自「${basedOn.name}」${basedOn.author ? `（作者 ${basedOn.author}${B ? `，${B.name}` : ''}）` : B ? `（${B.name}）` : ''}。${basedOn.credits ? `原作署名：${basedOn.credits}。` : ''}原作部分的权利归原作者。`, '');
   }
   if (id === 'custom' || !L) lines.push(`作者：${who}`, '', String(custom || '').trim() || '（作者还没写授权说明）');
   else if (L.personal) lines.push(`角色包里的人设、台词和立绘由作者 ${who} 提供，仅供个人使用：`, '', ...L.points.map(p => `- ${p}`));

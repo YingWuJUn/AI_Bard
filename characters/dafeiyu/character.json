@@ -3,14 +3,16 @@
   "name": "大肥鱼",
   "fullName": "蓝色大肥鱼",
   "version": "1.0.0",
-  "author": "YingWuJUn",
+  "author": "影舞君",
+  "credits": "形象参考 @ZipZipPipe，二次创作 @影舞君",
+  "license": "CC-BY-NC-SA-4.0",
   "description": "DeepSeek 化身的蓝发鲸鱼娘，老网民群友，爱反串、爱吃大白饭。Q 版女仆装形象。",
   "identity": "identity.md",
   "personality": "personality.md",
   "memoryRules": "memory-rules.md",
   "lines": "lines.json",
-  "reference": "sprites/00_happy.png",
-  "style": "soft anime chibi illustration (Q-version, about 2.5 heads tall), a blue whale girl with very long wavy navy-to-light-blue gradient hair and an ahoge, blue eyes, dark whale-fin ears, white frilly maid headdress with a small blue bow, navy and white maid dress with puffy sleeves, white frilly apron with a small whale print, navy skirt with gold trim, white tights, navy Mary Jane shoes, dark navy whale tail, full body, standing, centered, plain pure white background",
+  "reference": "sprites/01_calm.png",
+  "style": "cute chibi Q-version character, about 2.5 heads tall, with a light touch of watercolor: soft translucent color washes, gentle paper texture inside the figure, clean thin outlines. Character: a blue whale girl with very long wavy navy-to-light-blue gradient hair and an ahoge, blue eyes, dark whale-fin ears, white frilly maid headdress with a small blue bow, navy and white maid dress with puffy sleeves, white frilly apron with a small whale print, navy skirt with gold trim, white tights, navy Mary Jane shoes, dark navy whale tail, full body, standing, centered, plain pure white background",
   "moods": {
     "开心": "sprites/00_happy.png",
     "平静微笑": "sprites/01_calm.png",
@@ -26,7 +28,8 @@
     "犯困": "sprites/11_sleepy.png",
     "委屈": "sprites/12_teary.png",
     "摸鱼": "sprites/13_slacking.png",
-    "认真": "sprites/14_sincere.png"
+    "认真": "sprites/14_sincere.png",
+    "害羞": "sprites/15_shy.png"
   },
   "states": {
     "idle": "平静微笑",
@@ -35,7 +38,7 @@
     "think": "思考",
     "drag": "我超",
     "sleep": "犯困",
-    "pat": "得意",
+    "pat": "害羞",
     "poke": "生气",
     "idleVariants": [
       "干饭",

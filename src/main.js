@@ -11,6 +11,10 @@ fixPath();
 
 // 测试或同一台电脑开多份时：XIAOKE_PET_DATA 指定另一个用户数据文件夹
 // 没指定的话：用户可以在向导或设置里把数据文件夹换到别的地方（默认位置里的 location.json 记着），要搬的话这时先搬好
+// 程序名：AI Bard：Fantastic Journey（小克的奇幻之旅）。setName 会顺带改默认的数据文件夹，所以紧接着把它固定回 xiaoke-pet，旧数据原样能找到
+const { APP_NAME, DATA_DIR_NAME } = require('./core/appname');
+app.setName(APP_NAME);
+app.setPath('userData', path.join(app.getPath('appData'), DATA_DIR_NAME));
 const DEFAULT_UD = app.getPath('userData');
 let dataLoc = { dir: DEFAULT_UD, custom: false, missing: false, notes: [], env: false };
 if (process.env.XIAOKE_PET_DATA) { app.setPath('userData', path.resolve(process.env.XIAOKE_PET_DATA)); dataLoc = { ...dataLoc, dir: path.resolve(process.env.XIAOKE_PET_DATA), env: true }; }

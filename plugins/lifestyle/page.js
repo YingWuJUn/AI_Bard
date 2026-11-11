@@ -76,7 +76,7 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
     check(W.enabled, '允许她偶尔看一眼白名单里的程序', e => setW({ enabled: e.target.checked }), '只看白名单里的程序。窗口标题变了、停稳 15 秒后，先用判断模型看标题值不值得看；值得才截这个窗口给看图模型。截图只在内存里，看完就丢，日记里只留一句话（用 Codex 看图例外，见下面的说明）。'),
     !S.available ? h('div', { class: 'help', style: 'color:var(--err)' }, '这个系统上读不到窗口信息（目前支持 Windows 和 macOS），这部分功能不会生效。') : null,
     h('div', { style: W.enabled ? '' : 'opacity:.55' },
-      field('白名单', [h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px' }, apps.length ? apps : h('span', { class: 'muted' }, '空：她什么都不看'))], null, '按程序名匹配，不区分大小写。Windows 是任务管理器「详细信息」里的名字（chrome.exe），Mac 是程序的名字（Safari、Google Chrome）。Mac 要在「系统设置 → 隐私与安全性 → 屏幕录制」里允许小克桌宠（或终端），才读得到窗口标题、截得到图。'),
+      field('白名单', [h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px' }, apps.length ? apps : h('span', { class: 'muted' }, '空：她什么都不看'))], null, '按程序名匹配，不区分大小写。Windows 是任务管理器「详细信息」里的名字（chrome.exe），Mac 是程序的名字（Safari、Google Chrome）。Mac 要在「系统设置 → 隐私与安全性 → 屏幕录制」里允许 AI Bard：Fantastic Journey（从源码运行时显示为 Electron，或者终端），才读得到窗口标题、截得到图。'),
       field('添加程序', [addSel, addIn, btn('secondary', '', addApp, 'plus', { 'aria-label': '添加到白名单', 'data-tip': '添加到白名单' })]),
       field('标题黑名单', h('textarea', { rows: 2, style: 'width:100%', 'aria-label': '标题黑名单', onchange: e => setW({ blacklist: e.target.value.split(/[,，\n]/).map(s => s.trim()).filter(Boolean) }) }, W.blacklist.join('，')), '窗口标题里有这些词就不看（用逗号分开）。', '默认挡掉密码、银行、支付、登录、无痕窗口。'),
       field('至少隔', [h('input', { type: 'number', class: 'num', min: 1, value: W.cooldown, 'aria-label': '至少隔几分钟', onchange: e => setW({ cooldown: Math.max(1, Number(e.target.value) || 10) }) }), h('span', { class: 'muted' }, '分钟看一次')]),

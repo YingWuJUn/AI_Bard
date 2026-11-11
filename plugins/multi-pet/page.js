@@ -88,6 +88,7 @@ window.registerSettingsPage('multi-pet:pets', async ({ h, btn, field, info, call
   const talk = h('div', { class: 'list' }, h('div', { class: 'item' },
     field('多久聊一次', [n('talkEvery', { min: 0, 'aria-label': '多久聊一次（分钟）' }), h('span', { class: 'muted' }, '分钟左右（0 = 不主动聊）')], null, '时间会随机前后浮动三成。每句话调用一次说话那个角色的待机模型。'),
     field('每次说几句', [n('turns', { min: 2, max: 60, 'aria-label': '每次说几句' }), h('span', { class: 'muted' }, '句，两个人轮流说')]),
+    field('每句显示多久', [n('showTime', { min: 0.5, max: 5, step: 0.5, 'aria-label': '每句显示时间的倍数' }), h('span', { class: 'muted' }, '倍')], null, '按字数算：1 倍大约是 2.5 秒加每个字 0.2 秒。默认 2 倍，看不完就调大。下一句要等这一句显示完才说。'),
     h('label', { class: 'check', style: 'margin-top:8px' }, h('input', { type: 'checkbox', checked: cfg.pauseWhenAway, onchange: e => set({ pauseWhenAway: e.target.checked }) }), '我离开电脑 10 分钟以上时不聊', info('没人看的时候就不聊，省点额度。')),
     h('div', { class: 'controls', style: 'margin-top:10px' }, btn('secondary', '现在聊一次', async e => { const b = e.currentTarget; b.disabled = true; out.textContent = '正在聊…'; const r = await call('talkNow'); out.textContent = r.text; b.disabled = false; setTimeout(redraw, 1500); }, 'play'), out),
     last));
