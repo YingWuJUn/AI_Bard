@@ -174,6 +174,9 @@ function makePluginApi(p, mgr) {
     idleTime: () => powerMonitor.getSystemIdleTime(),
     // 免打扰中（用户按了老板键，或者正在全屏玩游戏、放幻灯片）：插件别主动调用模型、别走动、别出声。切换时还会收到 'quiet' 事件 { on, why }
     quiet: () => !!(ctx.isQuiet && ctx.isQuiet()),
+    // 模式（简洁 / 家庭组 / 工作室，生活方式插件设置）：右键菜单按它显示插件菜单项（菜单项写 modes: ['family', ...]）
+    setMode: m => { ctx.uiMode = typeof m === 'string' ? m : null; },
+    mode: () => ctx.uiMode || null,
     // 桌面：当前窗口、屏幕工作区、鼠标位置、截某个窗口
     desktop: {
       available: desktop.available,

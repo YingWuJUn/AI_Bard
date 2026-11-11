@@ -327,9 +327,11 @@ module.exports = function activate(api) {
     seen: [...seen.values()].sort((a, b) => b.t - a.t).map(s => s.process),
     observations, lastError, lastSkip, looksHour: looks.filter(t => Date.now() - t < 3600e3).length, watching, night: night(),
   }));
+  if (api.setMode) api.setMode(cfg.mode);   // 右键菜单按模式显示聊天室 / 工作室
   api.handle('setConfig', patch => {
     if (patch && 'mode' in patch) {
       patch.mode = MODES[patch.mode] ? patch.mode : 'simple';
+      if (api.setMode) api.setMode(patch.mode);
       for (const [m, place] of Object.entries(PLACES)) if (patch.mode !== m) release(place.label);
       const w = winOf(patch.mode); if (w && w.bounds) setTimeout(() => gatherAt(w.bounds, PLACES[patch.mode].label).catch(() => {}), 200);
     }

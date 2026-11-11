@@ -136,6 +136,16 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/config.json', JSON.stringify({ t
     await P(() => window.pet.menu()); await sleep(300);
     const act = await app.evaluate(() => global.__act);
     check('右键「动作」里有免打扰和快速提问', act.some(l => /免打扰/.test(l)) && act.includes('快速提问…'));
+    // 模式管右键菜单：简洁不显示聊天室和工作室，家庭组只有聊天室，工作室两个都有（用户 2026-11-11）
+    await app.evaluate(({ Menu }) => { Menu.prototype.popup = function () { global.__top = this.items.map(i => i.label); }; });
+    const menuIn = async mode => { await P(m => window.pet.plugin.call('lifestyle', 'setConfig', { mode: m }), mode); await P(() => window.pet.menu()); await sleep(200); return app.evaluate(() => global.__top); };
+    let top = await menuIn('simple');
+    check('简洁模式：右键没有聊天室和工作室', !top.includes('打开聊天室') && !top.includes('打开工作室') || (console.log(top), false));
+    top = await menuIn('family');
+    check('家庭组：右键有聊天室，没有工作室', top.includes('打开聊天室') && !top.includes('打开工作室') || (console.log(top), false));
+    top = await menuIn('studio');
+    check('工作室模式：两个都有', top.includes('打开聊天室') && top.includes('打开工作室') || (console.log(top), false));
+    await P(() => window.pet.plugin.call('lifestyle', 'setConfig', { mode: 'simple' }));
   } catch (e) { console.log('出错', e); failed++; }
   check('主进程没有报脚本错误', errors.length === 0 || (console.log(errors.join('\n')), false));
   await app.close().catch(() => {});

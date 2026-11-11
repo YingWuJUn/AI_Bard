@@ -10,8 +10,10 @@ const { cancelMove } = require('./move');
 function loginArgs() { return app.isPackaged ? [] : [ctx.ROOT]; }
 
 // 插件菜单项：place 'top' 放在右键菜单第一组（和「聊天」一起），'quick' 放在右键菜单的插件组，'action' 放进右键菜单的「动作」子菜单；
-// 不写的只出现在完整菜单里；order 小的排前面
-const pluginItems = (pet, filter) => ctx.plugins.menuItems.filter(m => (!m.mainOnly || pet.isMain) && filter(m))
+// 不写的只出现在完整菜单里；order 小的排前面。
+// modes：只在这些模式下出现在右键菜单里（模式在「生活方式」页切换：simple 简洁 / family 家庭组 / studio 工作室）；完整菜单里一直都有
+const inMode = m => !Array.isArray(m.modes) || !ctx.uiMode || m.modes.includes(ctx.uiMode);
+const pluginItems = (pet, filter, { full = false } = {}) => ctx.plugins.menuItems.filter(m => (!m.mainOnly || pet.isMain) && (full || inMode(m)) && filter(m))
   .map((m, i) => [m, i]).sort(([a, i], [b, j]) => (a.order ?? 100) - (b.order ?? 100) || i - j).map(([m]) => m)
   .map(m => ({ label: m.label, click: () => { try { m.click(handleOf(pet)); } catch (e) { console.error(e); } } }));
 const group = arr => (arr.length ? [{ type: 'separator' }, ...arr] : []);
@@ -87,7 +89,7 @@ function buildFullMenu(pet) {
     { label: '聊天…', click: () => openChat(pet) },
     { label: '说句话', click: () => send(win, 'cmd', 'talk') },
     { label: '睡觉 / 醒来', click: () => send(win, 'cmd', 'toggle-sleep') },
-    ...group(pluginItems(pet, () => true)),
+    ...group(pluginItems(pet, () => true, { full: true })),
     { type: 'separator' },
     ...common(pet, { full: true }),
     { type: 'separator' },

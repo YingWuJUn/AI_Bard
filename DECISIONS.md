@@ -243,6 +243,7 @@
     - key 存储（core/keystore.js）：Electron safeStorage，keys.json 在数据文件夹根目录（不在同步的目录里）。Linux 没钥匙环时拒收，不用明文。getEnv 先看这里。
     - 同步冲突：state.json（记忆）按「以后改的为准 + 另一份上次同步后新加 / 改过的重点记忆补进来」合并，forgotten 里的不补；其他文件冲突输掉的另存 sync-conflicts/<日期>/，30 天后删。接管主机 = 取消和旧主机的配对 + 发配对码（不做"强行改别的电脑的主机"，那需要旧主机在线）。
     - 子进程：proc.run 加 stallMs（默认不开）；harness 20 分钟没输出就停；所有子进程登记，will-quit 时 taskkill /T（Windows 同步等它跑完）。
+    - 模式（用户问「8什么意思」，按推荐做，等用户在卡片上确认）：插件菜单项可以写 modes，右键菜单按生活方式里的模式过滤（简洁：都不显示；家庭组：聊天室；工作室：聊天室 + 工作室），完整菜单不过滤。
     - 朗读插件 plugins/tts：看不见的插件窗口（openWindow 加 `show: false`）里用 speechSynthesis 或放音频；默认关；新事件 'said'（气泡里的话）。Edge 在线语音、语音输入没做。
 
 ## 待定问题

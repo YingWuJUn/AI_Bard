@@ -80,7 +80,7 @@ module.exports = function activate(api) {
   });
   // ---------- 聊天室（家庭组模式） ----------
   const room = makeRoom(api);
-  api.addMenuItem({ label: '打开聊天室', place: 'quick', order: 2, click: () => room.open() });
+  api.addMenuItem({ label: '打开聊天室', place: 'quick', order: 2, modes: ['family', 'studio'], click: () => room.open() });   // 简洁模式的右键菜单里不显示（用户 2026-11-11）
   api.handle('room.open', () => { room.open(); return true; });
   api.handle('room.state', () => room.view());
   api.handle('room.say', ({ text }) => room.userSay(text));

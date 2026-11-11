@@ -75,6 +75,7 @@ module.exports = function activate(api) {
 | `api.dataDir` | 这个插件可以用来存东西的文件夹 |
 | `api.workshop` | 工坊（还没上线，先留接口）：`enabled()` 设置里填了投稿页地址才为 `true`；`submit({ kind: 'character' \| 'plugin', id, name, description, version, file })` 打开预填好的投稿页，并打开 `file` 所在文件夹让用户拖 zip |
 | `api.charactersDir` | 用户自己的角色包文件夹，放进 `<id>/` 的角色包会出现在列表里（角色工坊就存在这里） |
+| `api.mode()` | 现在的模式（`simple` / `family` / `studio`，生活方式插件设的）。`addMenuItem` 的菜单项写 `modes: ['family']` 就只在这些模式的右键菜单里出现 |
 | `api.quiet()` | 现在是不是免打扰（用户按了老板键，或者正在全屏）。免打扰时插件别主动调用模型、别走动、别出声 |
 | `api.emit(event, data)` | 发事件给所有插件（插件之间打招呼） |
 | `api.desktop` | 读桌面（目前只有 Windows），见下面 |
