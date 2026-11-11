@@ -109,53 +109,27 @@ function growth(skill) {
   return { value: v, up: 0, after: skill, text: `D100=${v}/${skill} 没有成长` };
 }
 
-// ---------- 技能表 ----------
-// 基础值（DEX、EDU 相关的在建卡时算）
-const SKILLS = {
-  会计: 5, 人类学: 1, 估价: 5, 考古学: 1, 表演: 5, 美术: 5, 摄影: 5, 伪造: 5, 魅惑: 15, 攀爬: 20, 计算机使用: 5, 信用评级: 0, 克苏鲁神话: 0,
-  乔装: 5, 闪避: 'DEX/2', 汽车驾驶: 20, 电气维修: 10, 电子学: 1, 话术: 5, '格斗(斗殴)': 25, '格斗(刀剑)': 20, '射击(手枪)': 20, '射击(步霰)': 25,
-  急救: 30, 历史: 5, 恐吓: 15, 跳跃: 20, 母语: 'EDU', 外语: 1, 法律: 5, 图书馆使用: 20, 聆听: 20, 锁匠: 1, 机械维修: 10, 医学: 1, 博物学: 10,
-  领航: 10, 神秘学: 5, 操作重型机械: 1, 说服: 10, 驾驶: 1, 精神分析: 1, 心理学: 10, 骑术: 5, 科学: 1, 妙手: 10, 侦查: 25, 潜行: 20, 生存: 10,
-  游泳: 20, 投掷: 20, 追踪: 10, 动物驯养: 5, 潜水: 1, 爆破: 1, 读唇: 1, 催眠: 1, 炮术: 1,
-};
-// 常见的别名、简写（骰娘常用的写法）
-const ALIAS = {
-  侦察: '侦查', 图书馆: '图书馆使用', 图书: '图书馆使用', 计算机: '计算机使用', 电脑: '计算机使用', 斗殴: '格斗(斗殴)', 格斗: '格斗(斗殴)', 刀剑: '格斗(刀剑)',
-  手枪: '射击(手枪)', 步枪: '射击(步霰)', 霰弹枪: '射击(步霰)', 步霰: '射击(步霰)', 开车: '汽车驾驶', 驾驶汽车: '汽车驾驶', 汽车: '汽车驾驶', 信用: '信用评级', 克苏鲁: '克苏鲁神话', cm: '克苏鲁神话',
-  听: '聆听', 隐匿: '潜行', 躲藏: '潜行', 魅力: '魅惑', 取悦: '魅惑', 快速交谈: '话术', 艺术: '美术', 母语: '母语', 自然学: '博物学', 精神病学: '精神分析', 机修: '机械维修', 电器维修: '电气维修',
-  力量: 'STR', 体质: 'CON', 体型: 'SIZ', 敏捷: 'DEX', 外貌: 'APP', 智力: 'INT', 灵感: 'INT', 意志: 'POW', 教育: 'EDU', 知识: 'EDU', 幸运: 'LUCK', 运气: 'LUCK', 理智: 'SAN', san: 'SAN', 'san值': 'SAN',
-  str: 'STR', con: 'CON', siz: 'SIZ', dex: 'DEX', app: 'APP', int: 'INT', pow: 'POW', edu: 'EDU', luck: 'LUCK', luk: 'LUCK', hp: 'HP', mp: 'MP', 体力: 'HP', 生命: 'HP', 魔法: 'MP',
-};
+// ---------- 技能、职业、车卡（数据在 coc7-data.js） ----------
+const { SKILLS, SOCIAL, ALIAS, OCCUPATIONS, AGES, WEAPONS, BACKSTORY, wealth, pointsFormula, DEFAULT_SPEC, MODERN_ONLY, NONSTD, isModern } = require('./coc7-data');
 const ATTRS = ['STR', 'CON', 'SIZ', 'DEX', 'APP', 'INT', 'POW', 'EDU'];
 const ATTR_ZH = { STR: '力量', CON: '体质', SIZ: '体型', DEX: '敏捷', APP: '外貌', INT: '智力', POW: '意志', EDU: '教育', LUCK: '幸运', SAN: '理智', HP: '体力', MP: '魔法' };
 const canon = name => {
-  const s = String(name || '').trim().replace(/（/g, '(').replace(/）/g, ')');
+  const s = String(name || '').trim().replace(/（/g, '(').replace(/）/g, ')').replace(/\s+/g, '');
   if (!s) return '';
   const low = s.toLowerCase();
   if (ALIAS[s]) return ALIAS[s];
   if (ALIAS[low]) return ALIAS[low];
   if (ATTRS.includes(s.toUpperCase()) || ['LUCK', 'SAN', 'HP', 'MP'].includes(s.toUpperCase())) return s.toUpperCase();
+  // 「科学（化学）」「射击：手枪」这类写法
+  const m = s.match(/^(艺术|技艺|手艺|艺术和手艺|艺术\/手艺|科学|格斗|射击|外语|语言|驾驶|操纵|生存)[(:：]?([^)]+)\)?$/);
+  if (m) {
+    const cat = { 技艺: '艺术', 手艺: '艺术', 艺术和手艺: '艺术', '艺术/手艺': '艺术', 语言: '外语', 操纵: '驾驶' }[m[1]] || m[1];
+    const sub = ALIAS[m[2]] && /\(/.test(ALIAS[m[2]]) ? ALIAS[m[2]].replace(/^.*\(|\)$/g, '') : m[2];
+    for (const k of [`${cat}(${sub})`, `${cat}(${sub}学)`, `${cat}(${sub.replace(/学$/, '')})`]) if (k in SKILLS) return k;
+  }
   return s;
 };
-
-// 常见职业：本职技能（前八个）和信用评级范围。职业点按 EDU×4 分（简化：不按各职业不同的公式）
-const OCCUPATIONS = {
-  私家侦探: { skills: ['侦查', '心理学', '法律', '图书馆使用', '乔装', '锁匠', '话术', '射击(手枪)'], credit: [9, 30] },
-  记者: { skills: ['图书馆使用', '心理学', '话术', '历史', '摄影', '母语', '侦查', '说服'], credit: [9, 30] },
-  教授: { skills: ['图书馆使用', '历史', '外语', '母语', '心理学', '考古学', '人类学', '说服'], credit: [20, 70] },
-  医生: { skills: ['医学', '急救', '心理学', '科学', '外语', '说服', '侦查', '精神分析'], credit: [30, 80] },
-  警探: { skills: ['侦查', '心理学', '法律', '射击(手枪)', '格斗(斗殴)', '聆听', '恐吓', '汽车驾驶'], credit: [20, 50] },
-  古董商: { skills: ['估价', '历史', '图书馆使用', '外语', '话术', '侦查', '会计', '神秘学'], credit: [30, 70] },
-  作家: { skills: ['母语', '图书馆使用', '历史', '心理学', '神秘学', '博物学', '外语', '侦查'], credit: [9, 30] },
-  艺术家: { skills: ['美术', '心理学', '侦查', '历史', '博物学', '外语', '魅惑', '摄影'], credit: [9, 50] },
-  退伍军人: { skills: ['射击(步霰)', '格斗(斗殴)', '闪避', '急救', '潜行', '生存', '攀爬', '投掷'], credit: [9, 30] },
-  图书馆员: { skills: ['图书馆使用', '会计', '外语', '母语', '历史', '神秘学', '心理学', '侦查'], credit: [9, 35] },
-  学生: { skills: ['图书馆使用', '母语', '外语', '科学', '历史', '聆听', '计算机使用', '说服'], credit: [5, 10] },
-  神职人员: { skills: ['历史', '图书馆使用', '聆听', '外语', '心理学', '说服', '魅惑', '会计'], credit: [9, 60] },
-  运动员: { skills: ['攀爬', '跳跃', '格斗(斗殴)', '游泳', '投掷', '闪避', '骑术', '魅惑'], credit: [9, 70] },
-  吟游诗人: { skills: ['表演', '魅惑', '聆听', '心理学', '历史', '话术', '外语', '妙手'], credit: [9, 30] },
-  黑帮: { skills: ['格斗(斗殴)', '射击(手枪)', '恐吓', '话术', '心理学', '潜行', '侦查', '汽车驾驶'], credit: [5, 30] },
-};
+const baseOf = (skill, a) => { const v = SKILLS[skill]; return v === 'DEX/2' ? Math.floor(a.DEX / 2) : v === 'EDU' ? a.EDU : typeof v === 'number' ? v : 1; };
 
 // 伤害加值和体格
 function dbOf(strSiz) {
@@ -163,36 +137,154 @@ function dbOf(strSiz) {
   if (strSiz <= 164) return ['1d4', 1]; if (strSiz <= 204) return ['1d6', 2];
   const k = Math.ceil((strSiz - 204) / 80); return [`${k + 1}d6`, k + 2];
 }
-function movOf({ STR, DEX, SIZ }) { return STR < SIZ && DEX < SIZ ? 7 : STR > SIZ && DEX > SIZ ? 9 : 8; }
+function movOf({ STR, DEX, SIZ }, age = 25) {
+  const base = STR < SIZ && DEX < SIZ ? 7 : STR > SIZ && DEX > SIZ ? 9 : 8;
+  return Math.max(1, base - ((AGES.find(x => age >= x.min && age <= x.max) || {}).mov || 0));
+}
 
-// 掷一组属性（.coc 车卡用）
+// 掷一组属性（.coc 车卡用）：力量、体质、敏捷、外貌、意志、幸运 3d6×5；体型、智力、教育 (2d6+6)×5
 function rollAttrs() {
   const r3 = () => (d(6) + d(6) + d(6)) * 5, r2 = () => (d(6) + d(6) + 6) * 5;
   return { STR: r3(), CON: r3(), SIZ: r2(), DEX: r3(), APP: r3(), INT: r2(), POW: r3(), EDU: r2(), LUCK: r3() };
 }
 const attrSum = a => ATTRS.reduce((s, k) => s + a[k], 0);
 
-// 车卡：掷属性（或用给的），按职业的八个本职技能 + 四个兴趣技能分点。
-// 点数直接按顺序给目标值（简化，免得模型或用户在开团前算半天）；之后可以用 .st 改
-const OCC_TARGETS = [70, 60, 60, 50, 50, 50, 40, 40], INT_TARGETS = [50, 40, 35, 30];
-function makeSheet({ name, occupation, age, background, skills = [], interests = [], attrs } = {}) {
+// 年龄修正：改 attrs（就地），返回说明
+function applyAge(a, age) {
+  const row = AGES.find(x => age >= x.min && age <= x.max); if (!row) return [];
+  const notes = [];
+  if (row.young) {
+    const s = Math.min(5, Math.max(0, a.STR - 5)); a.STR -= Math.ceil(s / 2); a.SIZ -= Math.floor(s / 2) + (5 - s); a.EDU = Math.max(5, a.EDU - 5);
+    const l2 = (d(6) + d(6) + d(6)) * 5; if (l2 > a.LUCK) { notes.push(`幸运掷两次取高：${a.LUCK} / ${l2}`); a.LUCK = l2; } else notes.push(`幸运掷两次取高：${a.LUCK} / ${l2}`);
+    notes.push('15~19 岁：力量和体型一共扣 5，教育扣 5');
+  }
+  for (let i = 0; i < row.edu; i++) { const v = d(100); if (v > a.EDU) { const g = d(10); a.EDU = Math.min(99, a.EDU + g); notes.push(`教育增强检定 ${v} > 原值，+${g}`); } else notes.push(`教育增强检定 ${v}，没有增长`); }
+  if (row.phys) {
+    // 力量、体质、敏捷平均扣，扣不动的（到 1 了）由别的补上
+    let left = row.phys; const keys = ['STR', 'CON', 'DEX'];
+    while (left > 0 && keys.some(k => a[k] > 1)) for (const k of keys) if (left > 0 && a[k] > 1) { a[k]--; left--; }
+    notes.push(`力量 / 体质 / 敏捷一共扣 ${row.phys}`);
+  }
+  if (row.app) { a.APP = Math.max(1, a.APP - row.app); notes.push(`外貌扣 ${row.app}`); }
+  if (row.mov) notes.push(`移动 -${row.mov}`);
+  return notes;
+}
+
+// 本职技能点（按职业公式，alt 里的属性取最高）和兴趣技能点（智力×2）
+function occPoints(occ, a) {
+  const o = OCCUPATIONS[occ]; if (!o) return a.EDU * 4;
+  return o.points.reduce((s, [k, n]) => s + a[k] * n, 0) + (o.alt ? Math.max(...o.alt.map(k => a[k])) * 2 : 0);
+}
+
+// 把职业的 8 个本职技能落实成具体技能：固定的照抄，「a|b」「社交」「任意」从 wanted 里按顺序挑合适的
+function resolveOccSkills(occ, wanted = []) {
+  const o = OCCUPATIONS[occ]; const want = [...new Set((wanted || []).map(canon).filter(k => k in SKILLS && k !== '信用评级' && k !== '克苏鲁神话'))];
+  if (!o) return want.slice(0, 8);
+  const out = [];
+  const take = pred => { const i = want.findIndex(k => pred(k) && !out.includes(k)); if (i < 0) return null; return want.splice(i, 1)[0]; };
+  for (const slot of o.skills) {
+    if (slot === '社交') { out.push(take(k => SOCIAL.includes(k)) || SOCIAL.find(k => !out.includes(k))); continue; }
+    if (slot === '任意') { out.push(null); continue; }
+    // 'a|b'、'格斗(*)'（格斗的任一专攻）
+    const opts = slot.split('|'), fits = k => opts.some(o => o === k || (o.endsWith('(*)') && k.startsWith(o.slice(0, -3) + '(')));
+    const fallback = opts.flatMap(o => (o.endsWith('(*)') ? [DEFAULT_SPEC[o.slice(0, -3)], ...Object.keys(SKILLS).filter(k => k.startsWith(o.slice(0, -3) + '('))] : [o])).find(k => k && !out.includes(k));
+    out.push(take(fits) || fallback || opts[0]);
+  }
+  // 「任意」最后填：用 wanted 里剩下的，没有就挑侦查、聆听这类常用的
+  const common = ['侦查', '聆听', '图书馆使用', '心理学', '闪避', '急救', '潜行', '说服'];
+  for (let i = 0; i < out.length; i++) if (!out[i]) out[i] = take(k => !out.includes(k)) || common.find(k => !out.includes(k));
+  return out;
+}
+
+// 按权重分点：每个技能最多加到 cap，分不完的往后挪。返回 { 技能: 加的点 }
+function spread(points, skills, base, { cap = 80, weights } = {}) {
+  const alloc = Object.fromEntries(skills.map(k => [k, 0])); let left = points;
+  const w = weights || skills.map((_, i) => Math.max(0.6, 1.6 - i * 0.12));
+  for (let round = 0; round < 5 && left > 0; round++) {
+    const room = skills.map(k => Math.max(0, cap - base[k] - alloc[k]));
+    const tw = skills.reduce((s, k, i) => s + (room[i] > 0 ? w[i] : 0), 0); if (!tw) break;
+    let used = 0;
+    skills.forEach((k, i) => { if (!room[i]) return; const add = Math.min(room[i], Math.floor(left * w[i] / tw)); alloc[k] += add; used += add; });
+    if (!used) { const i = room.findIndex(r => r > 0); alloc[skills[i]] += 1; used = 1; }
+    left -= used;
+  }
+  return alloc;
+}
+
+// 车卡。mode：'standard' 按规则书分职业点和兴趣点（默认）；'quick' 是快速开始规则（本职 70/60/60/50/50/50/40/40，信用评级 40，四个兴趣各 +20）
+const QUICK_OCC = [70, 60, 60, 50, 50, 50, 40, 40];
+function makeSheet({ name, occupation, age, gender, residence, birthplace, background, skills = [], interests = [], attrs, weapons, backstory, mode = 'standard', era, player } = {}) {
   const a = { ...(attrs || rollAttrs()) };
   for (const k of [...ATTRS, 'LUCK']) a[k] = Math.max(1, Math.min(99, Math.round(Number(a[k]) || 50)));
-  const occ = OCCUPATIONS[occupation] || null;
-  const occSkills = [...new Set([...(skills || []).map(canon), ...(occ ? occ.skills : [])].filter(s => s in SKILLS))].slice(0, 8);
-  const intSkills = [...new Set((interests || []).map(canon).filter(s => s in SKILLS && !occSkills.includes(s)))].slice(0, 4);
-  const sk = {};
-  for (const [k, v] of Object.entries(SKILLS)) sk[k] = v === 'DEX/2' ? Math.floor(a.DEX / 2) : v === 'EDU' ? a.EDU : v;
-  occSkills.forEach((s, i) => { sk[s] = Math.max(sk[s], OCC_TARGETS[i]); });
-  intSkills.forEach((s, i) => { sk[s] = Math.max(sk[s], INT_TARGETS[i]); });
-  const cr = occ ? occ.credit : [9, 40]; sk.信用评级 = Math.round((cr[0] + cr[1]) / 2);
-  const hp = Math.floor((a.CON + a.SIZ) / 10), mp = Math.floor(a.POW / 5), [db, build] = dbOf(a.STR + a.SIZ);
-  return {
-    name: String(name || '无名调查员').slice(0, 20), occupation: String(occupation || '自由职业').slice(0, 20), age: Math.max(15, Math.min(89, Math.round(Number(age) || 25))),
-    background: String(background || '').slice(0, 200), attrs: a,
-    hp, hpMax: hp, mp, mpMax: mp, san: a.POW, sanMax: 99, luck: a.LUCK, mov: movOf(a), db, build,
-    skills: sk, picked: [...occSkills, ...intSkills], status: [],
+  age = Math.max(15, Math.min(89, Math.round(Number(age) || 25)));
+  const ageNotes = attrs && attrs.aged ? [] : applyAge(a, age);
+  const occ = OCCUPATIONS[occupation] ? occupation : '私家侦探';
+  const occSkills = resolveOccSkills(occ, skills);
+  const intSkills = [...new Set((interests || []).map(canon).filter(k => k in SKILLS && !occSkills.includes(k) && k !== '克苏鲁神话' && k !== '信用评级'))].slice(0, 6);
+  const base = Object.fromEntries(Object.keys(SKILLS).map(k => [k, baseOf(k, a)]));
+  const o = OCCUPATIONS[occ];
+  const sheet = {
+    name: String(name || '无名调查员').slice(0, 20), player: String(player || '').slice(0, 20), occupation: occ, age, gender: String(gender || '').slice(0, 10),
+    residence: String(residence || '').slice(0, 30), birthplace: String(birthplace || '').slice(0, 30), era: String(era || '').slice(0, 20),
+    background: String(background || '').slice(0, 300), attrs: { ...a }, ageNotes, mode,
+    occSkills, intSkills, picked: [...occSkills, ...intSkills],
+    points: { occ: mode === 'quick' ? 0 : occPoints(occ, a), int: mode === 'quick' ? 0 : a.INT * 2, formula: pointsFormula(o) },
+    alloc: { occ: {}, int: {} }, skills: {}, status: [],
+    weapons: [...new Set(['徒手', ...((weapons || []).filter(w => w in WEAPONS))])].slice(0, 4),
+    backstory: Object.fromEntries(Object.keys(BACKSTORY).map(k => [k, String((backstory || {})[k] || '').slice(0, 200)])),
   };
+  if (mode === 'quick') {
+    occSkills.forEach((k, i) => { sheet.alloc.occ[k] = Math.max(0, QUICK_OCC[i] - base[k]); });
+    sheet.alloc.occ.信用评级 = Math.max(o.cr[0], Math.min(o.cr[1], 40));
+    intSkills.slice(0, 4).forEach(k => { sheet.alloc.int[k] = 20; });
+  } else {
+    // 先把信用评级分到职业范围的三分之一处，剩下的按顺序分给本职技能
+    const cr = Math.min(sheet.points.occ, Math.round(o.cr[0] + (o.cr[1] - o.cr[0]) / 3));
+    sheet.alloc.occ = { 信用评级: cr, ...spread(sheet.points.occ - cr, occSkills, base) };
+    sheet.alloc.int = spread(sheet.points.int, intSkills.length ? intSkills : occSkills, Object.fromEntries(Object.keys(base).map(k => [k, base[k] + (sheet.alloc.occ[k] || 0)])), { cap: 75 });
+  }
+  recalc(sheet);
+  const hp = Math.floor((a.CON + a.SIZ) / 10), mp = Math.floor(a.POW / 5);
+  Object.assign(sheet, { hp, hpMax: hp, mp, mpMax: mp, san: a.POW, sanStart: a.POW, sanMax: 99 - sheet.skills.克苏鲁神话, luck: a.LUCK });
+  return sheet;
+}
+// 按属性、分点重算技能值、派生值（改了分点或属性后调用；不动当前的 HP / SAN / 幸运）
+function recalc(s) {
+  const a = s.attrs;
+  const modern = isModern(s.era);
+  for (const k of Object.keys(SKILLS)) if (modern || !MODERN_ONLY.includes(k) || s.alloc.occ[k] || s.alloc.int[k]) s.skills[k] = Math.min(99, baseOf(k, a) + (s.alloc.occ[k] || 0) + (s.alloc.int[k] || 0) + ((s.growth || {})[k] || 0));
+  for (const [k, v] of Object.entries(s.extra || {})) s.skills[k] = v;   // .st 直接改过的
+  const [db, build] = dbOf(a.STR + a.SIZ); s.db = db; s.build = build; s.mov = movOf(a, s.age);
+  s.points.occLeft = s.points.occ - Object.values(s.alloc.occ).reduce((x, y) => x + y, 0);
+  s.points.intLeft = s.points.int - Object.values(s.alloc.int).reduce((x, y) => x + y, 0);
+  const cr = s.skills.信用评级; s.wealth = wealth(cr, s.era);
+  s.hpMax = Math.floor((a.CON + a.SIZ) / 10); s.mpMax = Math.floor(a.POW / 5); s.sanMax = 99 - (s.skills.克苏鲁神话 || 0);
+  return s;
+}
+// 调查员页上改分点：occ / int 是 { 技能: 点数 }。不能超过总点数，技能最多 99，信用评级要在职业范围里（规则书：信用评级用本职点）
+function setAlloc(s, { occ, int } = {}) {
+  const clean = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [canon(k), Math.max(0, Math.round(Number(v) || 0))]).filter(([k, v]) => (k in SKILLS) && v > 0));
+  const no = occ ? clean(occ) : s.alloc.occ, ni = int ? clean(int) : s.alloc.int;
+  const sum = o => Object.values(o).reduce((x, y) => x + y, 0);
+  if (sum(no) > s.points.occ) throw new Error(`本职技能点超了：用了 ${sum(no)}，一共 ${s.points.occ}`);
+  if (sum(ni) > s.points.int) throw new Error(`兴趣技能点超了：用了 ${sum(ni)}，一共 ${s.points.int}`);
+  for (const k of Object.keys(no)) if (k !== '信用评级' && !s.occSkills.includes(k)) throw new Error(`「${k}」不是本职技能，要用兴趣点`);
+  if (ni.克苏鲁神话 || no.克苏鲁神话) throw new Error('克苏鲁神话不能用技能点加');
+  const o = OCCUPATIONS[s.occupation]; const cr = no.信用评级 || 0;
+  if (o && (cr < o.cr[0] || cr > o.cr[1])) throw new Error(`${s.occupation}的信用评级要在 ${o.cr[0]}~${o.cr[1]} 之间`);
+  const a = s.attrs;
+  for (const k of new Set([...Object.keys(no), ...Object.keys(ni)])) if (baseOf(k, a) + (no[k] || 0) + (ni[k] || 0) > 99) throw new Error(`「${k}」超过 99 了`);
+  s.alloc = { occ: no, int: ni }; return recalc(s);
+}
+// 武器伤害：extreme 为 true 时（极难成功）穿刺武器打出最大伤害再加一次，别的武器打出最大伤害
+function weaponDamage(s, name, { extreme = false } = {}) {
+  const w = WEAPONS[name]; if (!w) throw new Error(`没有这件武器：${name}`);
+  const half = String(s.db).startsWith('-') ? String(Math.ceil(Number(s.db) / 2)) : s.db === '0' ? '0' : s.db.replace(/^(\d*)d(\d+)$/, (_, n, f) => `${n || 1}d${Math.max(1, Math.floor(f / 2))}`);
+  const expr = w.damage.split('/')[0].replace('半db', `(${half})`).replace(/\+燃烧$/, '');
+  if (!extreme) { const r = roll(expr, { db: s.db }); return { total: Math.max(0, r.total), text: `${name} ${r.text}` }; }
+  const max = maxOf(expr.replace(/db/g, `(${s.db})`));
+  if (w.imp) { const r = roll(expr.replace(/[+-]?db/g, ''), {}); return { total: max + r.total, text: `${name} 极难成功贯穿：最大 ${max} + ${r.text}` }; }
+  return { total: max, text: `${name} 极难成功：最大伤害 ${max}` };
 }
 
 // 在卡上找一个技能 / 属性的值。找不到返回 null
@@ -217,8 +309,12 @@ function setValue(sheet, name, op, num) {
   else if (k === 'LUCK') sheet.luck = Math.min(99, v);
   else if (k === 'HP') sheet.hp = Math.min(sheet.hpMax, v);
   else if (k === 'MP') sheet.mp = Math.min(sheet.mpMax, v);
-  else if (ATTRS.includes(k)) sheet.attrs[k] = Math.min(99, v);
-  else { if (!cur && !(k in SKILLS) && !/^\S{1,12}$/.test(k)) throw new Error(`技能名不对：${name}`); sheet.skills[cur ? cur.key : k] = Math.min(99, v); }
+  else if (ATTRS.includes(k)) { sheet.attrs[k] = Math.max(1, Math.min(99, v)); if (sheet.alloc) { recalc(sheet); sheet.hp = Math.min(sheet.hp, sheet.hpMax); sheet.mp = Math.min(sheet.mp, sheet.mpMax); } }
+  else {
+    if (!cur && !(k in SKILLS) && !/^\S{1,12}$/.test(k)) throw new Error(`技能名不对：${name}`);
+    const key = cur ? cur.key : k; sheet.extra = { ...(sheet.extra || {}), [key]: Math.min(99, v) }; sheet.skills[key] = Math.min(99, v);
+    if (key === '克苏鲁神话') { sheet.sanMax = 99 - sheet.skills[key]; sheet.san = Math.min(sheet.san, sheet.sanMax); }
+  }
   return { key: k, before: base, after: valueOf(sheet, k).value };
 }
 // 受伤 / 治疗：amount 正数是伤害。一次伤害 ≥ 最大体力的一半是重伤；体力到 0 昏迷（重伤时濒死）
@@ -272,7 +368,10 @@ function parse(text) {
     if (!ops.length) throw new Error('.st 后面写「技能 数值」，比如 .st 侦查70 hp-2');
     return { cmd: 'set', ops, target };
   }
-  if ((m = s.match(/^en\s*(\S+?)\s*(\d{1,3})?$/i))) return { cmd: 'growth', skill: m[1], value: m[2] ? Number(m[2]) : null, target };
+  if ((m = s.match(/^en\s*(\S+?)?\s*(\d{1,3})?$/i))) return { cmd: 'growth', skill: m[1] || null, value: m[2] ? Number(m[2]) : null, target };
+  if (/^(push|孤注一掷|孤注)$/i.test(s)) return { cmd: 'push', target };
+  if (/^(luck|幸运|花幸运)$/i.test(s)) return { cmd: 'luck', target };
+  if ((m = s.match(/^(?:dmg|伤害)\s*(.*?)\s*(极难|贯穿)?$/i))) return { cmd: 'dmg', weapon: m[1].trim() || null, extreme: !!m[2], target };
   if ((m = s.match(/^coc\s*(\d)?$/i))) return { cmd: 'coc', n: Math.min(5, Math.max(1, Number(m[1] || 1))) };
   if ((m = s.match(/^ti$/i))) return { cmd: 'ti' };
   if (/^(help|帮助)$/i.test(s)) return { cmd: 'help' };
@@ -289,10 +388,14 @@ const HELP = [
   '.rab 侦查 / .rap 侦查　带一个奖励骰 / 惩罚骰（.rab2 两个）',
   '.sc 1/1d6　理智检定',
   '.st 侦查70 hp-2 san-3　改卡',
-  '.en 侦查　成长检定',
+  '.en 侦查　成长检定（.en 不写技能：这局成功过的技能都检定一次）',
+  '.push　孤注一掷：重掷刚才失败的检定（失败后果更严重）',
+  '.luck　花幸运：把刚才失败的检定补成成功（差几点花几点）',
+  '.dmg .38 左轮　掷武器伤害（后面加「极难」按极难成功算）',
+  '.rh 1d100　暗骰',
   '.coc 3　掷三组属性看看',
   '.ti　疯狂发作症状',
   '你当 KP 时，在指令后面加 @名字 让那个调查员掷，比如 .ra 聆听 @小克',
 ].join('\n');
 
-module.exports = { normDiff, roll, maxOf, d100, level, check, sanCheck, growth, makeSheet, valueOf, setValue, damage, rollAttrs, attrSum, parse, canon, bout, setRng, SKILLS, OCCUPATIONS, ATTRS, ATTR_ZH, LEVEL, DIFF, HELP };
+module.exports = { MODERN_ONLY, NONSTD, isModern, normDiff, roll, maxOf, d100, level, check, sanCheck, growth, makeSheet, recalc, setAlloc, applyAge, occPoints, resolveOccSkills, weaponDamage, valueOf, setValue, damage, rollAttrs, attrSum, parse, canon, bout, setRng, SKILLS, SOCIAL, OCCUPATIONS, AGES, WEAPONS, BACKSTORY, wealth, pointsFormula, ATTRS, ATTR_ZH, LEVEL, DIFF, HELP };

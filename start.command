@@ -11,12 +11,12 @@ fi
 # 不只看 node_modules 在不在：上次装到一半断了也会留下这个文件夹。看程序本体和必需的库是不是真的装好了
 exe() { node -e "const p=require('path'),f=require('fs');const d=p.join('node_modules','electron');const t=f.readFileSync(p.join(d,'path.txt'),'utf8');const x=p.join(d,'dist',t);if(!f.existsSync(x))process.exit(1);console.log(x)" 2>/dev/null; }
 EXE="$(exe)"
-if [ -z "$EXE" ] || [ ! -f node_modules/koffi/package.json ]; then
+if [ -z "$EXE" ] || [ ! -f node_modules/koffi/package.json ] || [ ! -f node_modules/pdfjs-dist/package.json ]; then
   echo "正在安装依赖（第一次运行，或者上次没装完）..."
   npm ci --no-audit --no-fund || npm install --no-audit --no-fund
   [ -n "$(exe)" ] || node node_modules/electron/install.js
   EXE="$(exe)"
-  if [ -z "$EXE" ] || [ ! -f node_modules/koffi/package.json ]; then
+  if [ -z "$EXE" ] || [ ! -f node_modules/koffi/package.json ] || [ ! -f node_modules/pdfjs-dist/package.json ]; then
     echo
     echo "依赖没装好。常见原因是网络连不上 npm 或 GitHub（Electron 本体要从 GitHub 下载）。"
     echo "可以这样试：1. 检查网络（需要代理的话先开代理），再双击这个文件，会接着装"

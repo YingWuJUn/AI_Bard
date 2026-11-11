@@ -8,16 +8,28 @@ process.stdin.on('end', () => {
   // 跑团：KP 准备模组、车卡、KP 描述（第一轮让调查员检定）、调查员行动
   if (s.includes('克苏鲁的呼唤')) {
     const out = o => console.log(JSON.stringify(o));
-    if (s.includes('"secret"')) return out({ title: '雾港灯塔', intro: '1925 年秋，你们收到一封没有署名的信：雾港的灯塔看守失踪了三天，灯却每晚照常亮起。', secret: '看守被深潜者拖进了海里，灯是深潜者点的。线索：看守的日记、酒馆的老渔夫、地下室的湿脚印。' });
-    if (s.includes('"occupation"')) return out({ occupation: '作家', age: 27, background: '写怪谈小说，总想亲眼见一次真正的怪事。', skills: ['图书馆使用', '神秘学', '侦查'], interests: ['聆听', '心理学'] });
-    if (s.includes('"narration"')) {
-      const n = (s.match(/【KP】/g) || []).length, names = [...s.matchAll(/^- ([^（\n]+)（/gm)].map(m => m[1]);
-      const end = s.includes('必须结束');
-      return out({ narration: end ? '灯塔的灯终于熄了。海面上有什么东西沉了下去。' : n === 0 ? '雾从海面漫上来，灯塔的铁门半开着，门缝里透出一股咸腥味。楼梯上有一串湿漉漉的脚印，一直通往地下室。' : '地下室的水面泛起涟漪，一只长着鳞片的手扒住了台阶。',
-        mood: '', checks: n === 0 ? names.map((w, i) => ({ who: w, skill: i ? '聆听' : '侦查', difficulty: i ? '困难' : '普通', bonus: 0, reason: i ? '听地下室的动静' : '看脚印' })) : [],
-        sanity: n === 1 ? names.map(w => ({ who: w, loss: '1/1d6', reason: '看到鳞片手' })) : [], damage: [], ask: [], memo: '', end, epilogue: end ? '调查员们逃出了灯塔，看守再也没有回来。' : '' });
+    if (s.includes('"intro"')) return out({ title: '雾港灯塔', intro: '1925 年秋，你们收到一封没有署名的信：雾港的灯塔看守失踪了三天，灯却每晚照常亮起。', secret: '看守被深潜者拖进了海里，灯是深潜者点的。线索：看守的日记、酒馆的老渔夫、地下室的湿脚印。' + (s.includes('老汤姆') ? '（模组里的看守叫老汤姆）' : '') });
+    if (s.includes('"occupation"')) {
+      const me = (s.match(/名字就用「([^」]+)」/) || [])[1] || '无名';
+      const doc = s.includes('队友：') || /已经车好卡的队友/.test(s);
+      return out({ name: me, occupation: doc ? '医生' : '作家', age: 27, gender: '', residence: '阿卡姆', birthplace: '波士顿', look: '戴圆框眼镜，总背着一个旧皮包', ideology: '真相比安稳重要', people: '老家的妹妹', place: '阿卡姆的旧书店', treasure: '一支钢笔', traits: '好奇心太重',
+        background: '写怪谈小说，总想亲眼见一次真正的怪事。', skills: doc ? ['医学', '急救', '心理学', '科学(生物学)', '科学(药学)', '外语(拉丁语)', '图书馆使用', '侦查'] : ['技艺(文学)', '历史', '图书馆使用', '神秘学', '外语(其他)', '母语', '心理学', '侦查'], interests: ['聆听', '闪避', '射击(手枪)'], weapons: ['.38 左轮'] });
     }
-    if (s.includes('"roll"')) { const me = (s.match(/轮到你（([^）]+)）了/) || [])[1] || '我'; return out({ say: `（${me}蹲下来看脚印）这脚印……有蹼？`, mood: '', roll: { skill: '侦查', difficulty: '普通', reason: '看脚印' } }); }
+    if (s.includes('"narration"')) {
+      const n = (s.match(/【KP】/g) || []).length, names = [...s.matchAll(/^- ([^（\n]+)（[^）]*扮演）/gm)].map(m => m[1]);
+      const end = s.includes('必须结束'), map = (s.match(/资料图（[^）]*）：([^\n、]+)/) || [])[1];
+      return out({ narration: end ? '灯塔的灯终于熄了。海面上有什么东西沉了下去。' : n === 0 ? '雾从海面漫上来，灯塔的铁门半开着，门缝里透出一股咸腥味。楼梯上有一串湿漉漉的脚印，一直通往地下室。' : '地下室的水面泛起涟漪，一只长着鳞片的手扒住了台阶。',
+        mood: '', checks: n === 0 ? names.map((w, i) => ({ who: w, skill: i ? '聆听' : '侦查', difficulty: i ? '困难' : '普通', bonus: 0, opposed: 0, secret: false, reason: i ? '听地下室的动静' : '看脚印' })) : [],
+        sanity: n === 1 ? names.map(w => ({ who: w, loss: '1/1d6', reason: '看到鳞片手' })) : [], damage: [],
+        whispers: n === 0 && names[1] ? [{ who: names[1], text: '你注意到门框上刻着一个奇怪的符号，别人好像都没看见。' }] : [],
+        show: n === 0 && map ? [map] : [], read: [], combat: n === 1, ask: [], memo: '', end, epilogue: end ? '调查员们逃出了灯塔，看守再也没有回来。' : '' });
+    }
+    if (s.includes('"roll"')) {
+      const me = (s.match(/轮到你（([^）]+)）了/) || [])[1] || '我', mate = ([...((s.match(/队友：([^\n]+)/) || [])[1] || '').matchAll(/([^（、]+)（([^，）]+)扮演/g)].find(m => m[2] !== '用户') || [])[1];
+      const fight = s.includes('现在是战斗轮');
+      return out({ say: fight ? `（${me}拔出左轮）别过来！` : `（${me}蹲下来看脚印）这脚印……有蹼？`, mood: '', to: !fight && mate && !s.includes(`${mate}：`) ? mate : '',
+        roll: fight ? { skill: '射击(手枪)', difficulty: '普通', weapon: '.38 左轮', reason: '打鳞片手' } : { skill: '侦查', difficulty: '普通', weapon: '', reason: '看脚印' }, push: false });
+    }
   }
   if (s.includes('"end"')) {
     const mustEnd = s.includes('必须收尾'), canEnd = s.includes('可以收尾'), open = s.includes('先开个场') || s.includes('自己出一个');

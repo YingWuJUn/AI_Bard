@@ -1,4 +1,4 @@
-// 端到端测试：用假模型（scripts/fake-llm.js）在跑团窗口里跑一局：小克当 KP，大肥鱼和用户当调查员。
+// 端到端测试：用假模型（scripts/fake-llm.js）在跑团窗口里跑一局：导入模组，小克当 KP，大肥鱼、早苗和用户当调查员。
 // npm i --no-save playwright-core && node scripts/e2e-trpg.js [输出文件夹]
 const { _electron: electron } = require('playwright-core');
 const fs = require('fs'), path = require('path');
@@ -10,7 +10,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 require('./out-dir').prepare(OUT); fs.mkdirSync(DATA, { recursive: true });
 const prov = { id: 'fake', type: 'command', name: '假模型', options: { command: process.execPath, args: `"${FAKE}"`, promptVia: 'stdin' } };
 fs.writeFileSync(DATA + '/settings.json', JSON.stringify({ providers: [prov], models: { idle: { adapter: 'fake', model: '' }, chat: { adapter: 'fake', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: '', model: '' } }, moderation: { politics: false, r18: false } }));
-fs.writeFileSync(DATA + '/profiles.json', JSON.stringify([{ id: 'p1', name: '大肥鱼', character: 'dafeiyu', models: {}, scale: null, x: null, y: null, created: Date.now() }]));
+fs.writeFileSync(DATA + '/profiles.json', JSON.stringify([{ id: 'p1', name: '大肥鱼', character: 'dafeiyu', models: {}, scale: null, x: null, y: null, created: Date.now() }, { id: 'p2', name: '早苗', character: 'xiaoke', models: {}, scale: null, x: 200, y: null, created: Date.now() + 1 }]));
+const FIX = path.join(__dirname, 'fixtures', 'trpg', 'module.zip');
 fs.mkdirSync(DATA + '/plugin-data/lifestyle', { recursive: true });
 fs.writeFileSync(DATA + '/plugin-data/lifestyle/config.json', JSON.stringify({ nightQuiet: false, awaySeconds: 99999 }));
 fs.mkdirSync(DATA + '/plugin-data/multi-pet', { recursive: true });
@@ -29,36 +30,64 @@ fs.writeFileSync(DATA + '/plugin-data/trpg/config.json', JSON.stringify({ perMin
   check('跑团窗口打开了', !!t);
   await t.setViewportSize({ width: 1100, height: 820 }).catch(() => {});
   check('第一次打开直接弹出「新的一局」', await t.isVisible('#newSheet'));
+  // 导入模组（选文件的对话框测不了，直接叫导入），重新打开「新的一局」就能选到
+  const imp = await t.evaluate(f => window.pet.plugin.call('trpg', 'importModule', { path: f }), FIX);
+  check('导入 .zip 模组（Word + PDF + GBK txt + 图）', imp && imp.ok && imp.module.images.includes('map.png') && imp.module.sections >= 3);
+  await t.click('#newCancel'); await t.click('#newBtn'); await sleep(300);
+  await t.selectOption('#modSel', imp.module.id);
+  check('选了模组后显示它的信息', (await t.textContent('#modName')).includes('资料图 map.png'));
   await t.selectOption('#kp', 'main');
+  check('除了 KP，两个角色都能当调查员', (await t.$$('#players input:checked')).length === 2);
   await t.fill('#userName', '阿梨');
   await t.selectOption('#userOcc', '记者');
-  await t.fill('#theme', '雾港小镇的灯塔');
+  await t.fill('#userAge', '24');
+  check('选职业显示本职点公式', (await t.textContent('#occInfo')).includes('教育×4'));
   await t.screenshot({ path: OUT + '/trpg-new.png' });
   await t.click('#newGo');
   const turn = () => t.textContent('#turn');
   let ok = false;
   for (let i = 0; i < 60 && !ok; i++) { await sleep(1000); ok = /轮到你/.test(await turn()); }
-  check('KP 准备模组、大家车卡、开场后轮到用户', ok);
+  check('KP 读模组、大家车卡、开场后轮到用户', ok);
   check('开场背景显示出来', (await t.textContent('#side')).includes('灯塔看守失踪'));
-  check('右边有三张卡里的两张调查员卡（阿梨、大肥鱼）', (await t.$$('#side .card .name')).length === 2);
+  check('右边三张调查员卡（阿梨、大肥鱼、早苗）', (await t.$$('#side .card .name')).length === 3);
   check('KP 让用户掷的检定在右边有按钮', (await t.$$('[data-roll]')).length === 1);
-  check('大肥鱼的检定程序直接掷了', (await t.textContent('#log')).includes('大肥鱼的侦查检定'));
+  const log = () => t.textContent('#log');
+  check('AI 调查员的检定程序直接掷了', (await log()).includes('大肥鱼的困难聆听检定') && (await log()).includes('早苗的困难聆听检定'));
+  check('KP 给大家看资料图', (await t.$$('#log img')).length >= 1);
+  check('给早苗的悄悄话用户看不到', !(await log()).includes('奇怪的符号'));
+  check('AI 调查员之间会搭话', /大肥鱼[\s\S]*这脚印[\s\S]*早苗[\s\S]*这脚印/.test(await log()));
   check('看不到守秘人资料', !(await t.textContent('body')).includes('深潜者'));
   await t.screenshot({ path: OUT + '/trpg-turn.png' });
+  // 调查员页：打开自己的卡、分点
+  await t.click('#side .card[data-pid="user"]'); await sleep(300);
+  check('点卡打开调查员页', await t.isVisible('#sheetBox') && (await t.textContent('#inv')).includes('本职技能点'));
+  check('调查员页有属性、技能表、背景故事、武器', await t.$$eval('#inv table.sk tr', r => r.length) > 30 && (await t.textContent('#inv')).includes('思想与信念') && (await t.textContent('#inv')).includes('徒手'));
+  await t.screenshot({ path: OUT + '/trpg-sheet.png' });
+  const occIn = await t.$('#inv [data-occ="图书馆使用"]');
+  const was = occIn ? Number(await occIn.inputValue()) : 0;
+  if (occIn) await occIn.fill(String(Math.max(0, was - 10)));   // 点数默认已经分满了：先往下调 10 点
+  await t.evaluate(() => { window.__alerts = []; window.alert = m => window.__alerts.push(m); });
+  await t.click('#saveAlloc'); await sleep(400);
+  const lib = await t.evaluate(() => window.pet.plugin.call('trpg', 'state').then(v => v.game.players.find(p => p.id === 'user').sheet));
+  check('调查员页：保存分点', !!occIn && (lib.alloc.occ['图书馆使用'] || 0) === Math.max(0, was - 10) && lib.points.occLeft >= 10 && !(await t.evaluate(() => window.__alerts.length)));
+  await t.click('#invClose');
   await t.click('[data-roll]');
   await sleep(500);
-  check('点按钮掷困难聆听', (await t.textContent('#log')).includes('阿梨的困难聆听检定'));
+  check('点按钮掷 KP 要的检定', (await log()).includes('阿梨的侦查检定（看脚印）'));
   await t.fill('#input', '.r 1d6+2 煤油灯');
   await t.press('#input', 'Enter'); await sleep(500);
-  check('.r 指令', /阿梨掷骰（煤油灯）：1d6\[\d\]\+2 = \d/.test(await t.textContent('#log')));
+  check('.r 指令', /阿梨掷骰（煤油灯）：1d6\[\d\]\+2 = \d/.test(await log()));
   await t.fill('#input', '我举着煤油灯，小心地走下地下室的台阶。');
   await t.press('#input', 'Enter');
   ok = false;
-  for (let i = 0; i < 40 && !ok; i++) { await sleep(1000); ok = (await t.textContent('#log')).includes('鳞片的手'); }
+  for (let i = 0; i < 40 && !ok; i++) { await sleep(1000); ok = (await log()).includes('鳞片的手'); }
   check('用户行动后 KP 接着描述', ok);
   ok = false;
-  for (let i = 0; i < 20 && !ok; i++) { await sleep(500); ok = (await t.textContent('#log')).includes('大肥鱼的理智'); }
+  for (let i = 0; i < 20 && !ok; i++) { await sleep(500); ok = (await log()).includes('大肥鱼的理智'); }
   check('大肥鱼的理智检定程序掷了', ok);
+  check('战斗轮：顶上显示「战斗中」', (await t.textContent('#meta')).includes('战斗中'));
+  ok = false;
+  for (let i = 0; i < 30 && !ok; i++) { await sleep(500); ok = /轮到你/.test(await turn()); }
   await t.screenshot({ path: OUT + '/trpg-san.png' });
   t.once('dialog', d => d.accept());
   await t.click('#end');

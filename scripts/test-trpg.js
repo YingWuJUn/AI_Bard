@@ -50,24 +50,85 @@ C.setRng(seq([10, 10, 6]));  // 99 失败，1d6=6，一次 ≥5 提示临时疯�
 r = C.sanCheck(50, '1/1d6');
 check('一次失去 5 点以上有提示', r.lost === 6 && r.notes.some(n => n.includes('临时疯狂')), r);
 
-// ---------- 车卡 ----------
+// ---------- 车卡（调查员页） ----------
+const A = { STR: 50, CON: 60, SIZ: 65, DEX: 70, APP: 50, INT: 70, POW: 60, EDU: 80, LUCK: 50, aged: true };
 C.setRng(n => Math.ceil(n / 2));
-const s = C.makeSheet({ name: '小克', occupation: '吟游诗人', interests: ['神秘学', '潜行', '乱写的技能'] });
-check('HP = (体质+体型)/10', s.hp === Math.floor((s.attrs.CON + s.attrs.SIZ) / 10));
-check('SAN = 意志', s.san === s.attrs.POW);
-check('闪避 = 敏捷/2', s.skills.闪避 === Math.floor(s.attrs.DEX / 2));
-check('母语 = 教育', s.skills.母语 === s.attrs.EDU);
-check('本职第一技能 70', s.skills.表演 === 70);
-check('兴趣技能 50', s.skills.神秘学 === 50);
-check('不认识的技能不加进卡', !('乱写的技能' in s.skills));
+const s = C.makeSheet({ name: '小克', occupation: '作家', attrs: A, skills: ['技艺（文学）', '历史', '图书馆使用', '神秘学', '外语', '母语', '心理学', '侦查'], interests: ['潜行', '聆听', '乱写的技能'], weapons: ['小刀', '不存在的枪'] });
+const sum = o => Object.values(o).reduce((x, y) => x + y, 0);
+check('HP = (体质+体型)/10', s.hp === 12 && s.hpMax === 12);
+check('SAN = 意志，MP = 意志/5', s.san === 60 && s.mp === 12);
+check('闪避 = 敏捷/2', s.skills.闪避 === 35);
+check('母语 = 教育', s.skills.母语 === 80);
+check('作家的本职点 = 教育×4，兴趣点 = 智力×2', s.points.occ === 320 && s.points.int === 140 && s.points.formula.includes('教育'), s.points);
+check('分出去的点不超过总点数', sum(s.alloc.occ) <= 320 && sum(s.alloc.int) <= 140 && s.points.occLeft >= 0, s.alloc);
+check('信用评级在职业范围里（作家 9~30）', s.skills.信用评级 >= 9 && s.skills.信用评级 <= 30);
+check('「技艺（文学）」（旧叫法）认成「艺术(文学)」本职技能', s.occSkills.includes('艺术(文学)'), s.occSkills);
+check('「神秘学」填进「博物学|神秘学」那格', s.occSkills.includes('神秘学'));
+check('兴趣技能：认识的才加、不和本职重复', s.intSkills.includes('潜行') && !s.intSkills.includes('乱写的技能'), s.intSkills);
+check('本职技能不超过 80', s.occSkills.every(k => s.skills[k] <= 80 || k === '母语'));
+check('武器：只留认识的，徒手总在', s.weapons.includes('徒手') && s.weapons.includes('小刀') && !s.weapons.includes('不存在的枪'));
+check('伤害加值 / 体格（力量+体型 115 → 0 / 0）', s.db === '0' && s.build === 0, [s.db, s.build]);
+check('伤害加值：力量+体型 130 → +1d4 / 1', C.makeSheet({ attrs: { ...A, STR: 65 } }).db === '1d4');
+check('有资产（信用评级查表）', s.wealth && s.wealth.cash > 0 && s.wealth.assets > 0, s.wealth);
+check('背景故事十项都在', Object.keys(C.BACKSTORY).every(k => k in s.backstory));
+check('职业表：126 个以上（调查员手册 + 规则书），本职技能都能落实成 8 个真技能', Object.keys(C.OCCUPATIONS).length >= 126 && Object.keys(C.OCCUPATIONS).every(k => (r => new Set(r).size === 8 && r.every(x => x in C.SKILLS))(C.resolveOccSkills(k, []))));
+check('「格斗(任一)」挑想要的专攻', C.resolveOccSkills('替身演员', ['格斗(刀剑)', '驾驶(船)']).includes('格斗(刀剑)') && C.resolveOccSkills('替身演员', ['驾驶(船)']).includes('驾驶(船)'));
+check('角色卡上的简写：图书馆、重机、科学(天文)、操纵(飞行器)', C.canon('图书馆') === '图书馆使用' && C.canon('重机') === '操作重型机械' && C.canon('科学(天文)') === '科学(天文学)' && C.canon('操纵（飞行器）') === '驾驶(飞行器)');
+check('1920 年代的卡上没有计算机使用，现代的有', !('计算机使用' in s.skills) && '计算机使用' in C.makeSheet({ attrs: A, era: '现代' }).skills);
+check('现代的资产按现代的表', C.wealth(30, '现代').spend === 200 && C.wealth(30, '1920 年代').spend === 10);
+// 分点
+let threw2 = ''; const tryAlloc = x => { try { C.setAlloc(s, x); return ''; } catch (e) { return e.message; } };
+threw2 = tryAlloc({ occ: { 信用评级: 20, 历史: 400 } }); check('本职点超了报错', /超了/.test(threw2), threw2);
+threw2 = tryAlloc({ occ: { 信用评级: 20, '射击(手枪)': 10 } }); check('不是本职技能不能用本职点', /不是本职/.test(threw2), threw2);
+threw2 = tryAlloc({ occ: { 信用评级: 50 } }); check('信用评级超出职业范围报错', /信用评级/.test(threw2), threw2);
+threw2 = tryAlloc({ occ: { 信用评级: 20 }, int: { 克苏鲁神话: 5 } }); check('克苏鲁神话不能加点', /克苏鲁神话/.test(threw2), threw2);
+threw2 = tryAlloc({ occ: { 信用评级: 20, 图书馆使用: 70 }, int: { 图书馆使用: 20 } }); check('技能超过 99 报错', /99/.test(threw2), threw2);
+threw2 = tryAlloc({ occ: { 信用评级: 20, 图书馆使用: 60, 历史: 50 }, int: { 潜行: 30 } });
+check('合法的分点写回卡上', !threw2 && s.skills.图书馆使用 === 80 && s.skills.历史 === 55 && s.skills.潜行 === 50 && s.skills.信用评级 === 20 && s.points.occLeft === 190, [threw2, s.skills.图书馆使用, s.skills.历史, s.points]);
+// 快速车卡
+const q = C.makeSheet({ name: '阿梨', occupation: '记者', attrs: A, mode: 'quick' });
+check('快速车卡：第一个本职技能 70、后面 60', q.skills[q.occSkills[0]] === 70 && q.skills[q.occSkills[1]] === 60, q.occSkills.map(k => k + q.skills[k]));
+// 年龄
+const old = C.makeSheet({ name: '老人', occupation: '教授', age: 72, attrs: { ...A, aged: false } });
+const young = C.makeSheet({ name: '年轻人', occupation: '教授', age: 25, attrs: { ...A, aged: false } });
+check('70 多岁：力量 / 体质 / 敏捷一共扣 40、外貌扣 20、移动更慢', (A.STR + A.CON + A.DEX) - (old.attrs.STR + old.attrs.CON + old.attrs.DEX) === 40 && old.attrs.APP === 30 && old.mov < young.mov && old.ageNotes.length > 0, [old.attrs, old.mov, young.mov]);
+// 武器伤害：极难成功的贯穿武器 = 最大伤害 + 再掷一次
+C.setRng(n => n);
+check('.38 左轮普通命中 1d10', C.weaponDamage(s, '.38 左轮').total === 10);
+check('.38 左轮极难成功贯穿：10 + 1d10', C.weaponDamage(s, '.38 左轮', { extreme: true }).total === 20);
+check('棍棒极难成功（不贯穿）：最大伤害', C.weaponDamage(s, '棍棒', { extreme: true }).total === 6);
+C.setRng(n => Math.ceil(n / 2));
 check('别名：侦察 → 侦查', C.valueOf(s, '侦察').key === '侦查');
 check('属性：灵感 → 智力', C.valueOf(s, '灵感').value === s.attrs.INT);
 check('只写「射击」找同类最高的', /^射击/.test(C.valueOf(s, '射击').key));
 C.setValue(s, 'hp', '-', 3); check('.st hp-3', s.hp === s.hpMax - 3);
 C.setValue(s, '侦查', '=', 80); check('.st 侦查80', s.skills.侦查 === 80);
+C.recalc(s); check('.st 改过的技能重算后还在', s.skills.侦查 === 80);
 const big = C.damage(s, Math.ceil(s.hpMax / 2));
 check('一次伤害 ≥ 最大体力一半算重伤', s.status.includes('重伤') && big.notes.length > 0);
 C.damage(s, 99); check('伤害超过最大体力：死亡', s.status.includes('死亡'));
+
+// ---------- 导入模组 ----------
+const I = require('../plugins/trpg/importer');
+const FIX = path.join(__dirname, 'fixtures', 'trpg', 'module.zip');
+const importTests = async () => {
+  const m = await I.importModule(FIX);
+  check('zip：Word 的标题变成 Markdown 标题', /^# 雾港灯塔$/m.test(m.md) && /^## 守秘人信息$/m.test(m.md), m.md.slice(0, 200));
+  check('zip：Word 的表格变成 Markdown 表格', m.md.includes('| 看守的日记 | 灯塔二楼 | 侦查 |'));
+  check('zip：Word 的列表', m.md.includes('- 酒馆的老渔夫知道一些传说'));
+  check('zip：PDF 的文字读出来了', m.md.includes('<!-- 第 1 页 -->') && /〔m\.pdf〕[\s\S]*老汤姆/.test(m.md));
+  check('zip：GBK 编码的 txt 也认得', m.md.includes('老渔夫说：海里有东西'));
+  check('zip：图片当资料图', m.images.length === 1 && m.images[0].name === 'map.png' && m.images[0].data.length === 100);
+  check('模组名取文件名', m.title === 'module');
+  check('decode：UTF-8 BOM', I.decode(Buffer.from([0xef, 0xbb, 0xbf, 0xe4, 0xbd, 0xa0])) === '你');
+  check('html：去掉脚本、标题变 #', (x => /^# 标题$/m.test(x) && x.includes('正文&') && !x.includes('alert'))(I.html('<script>alert(1)</script><h1>标题</h1><p>正文&amp;</p>').md));
+  const secs = I.sections('# 一\n甲\n## 二\n乙\n# 三\n丙');
+  check('分小节：按标题', secs.length === 3 && secs[1].title === '二' && secs[1].level === 2 && secs[2].text.includes('丙'), secs);
+  check('没有标题的长文：切成几段', I.sections('字'.repeat(10000)).length >= 3);
+  const bad = path.join(TMP, 'bad.zip'); fs.writeFileSync(bad, 'not a zip');
+  let e1 = ''; try { await I.importModule(bad); } catch (e) { e1 = e.message; }
+  check('坏的 zip 报错', !!e1);
+};
 
 // ---------- 骰娘指令 ----------
 const P = t => C.parse(t);
@@ -81,25 +142,27 @@ check('.r 3d6 力量', (x => x.expr === '3d6' && x.reason === '力量')(P('.r 3d
 check('不是指令返回 null', P('我去看看门后面') === null);
 C.setRng();
 
-// ---------- 跑一局（假的桌宠） ----------
+// ---------- 跑一局（假的桌宠，两个 AI 调查员 + 用户，带模组） ----------
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'trpg-'));
-const handlers = {}, said = [], notes = [], emitted = [];
-const fakePet = (id, name, brain) => ({ id, name, alive: true, isMain: id === 'main', avatar: () => null, say: (t) => said.push([name, t]), noteRoom: e => notes.push([name, e]), actAs: brain });
-let kpCalls = 0;
+const handlers = {}, said = [], notes = [], emitted = [], seen = {};
+const fakePet = (id, name, brain) => ({ id, name, alive: true, isMain: id === 'main', avatar: () => null, say: (t) => said.push([name, t]), noteRoom: e => notes.push([name, e]), actAs: async o => { (seen[name] = seen[name] || []).push(o); return brain(o); } });
+let kpCalls = 0, kpPlan = null;
+const EMPTY = { narration: '', mood: '', checks: [], sanity: [], damage: [], whispers: [], show: [], read: [], combat: false, ask: [], memo: '', end: false, epilogue: '' };
 const kpBrain = async ({ schema, task }) => {
   if (schema.required.includes('intro')) return { title: '雾港失踪案', intro: '你们收到一封信，说港口的灯塔看守失踪了。', secret: '看守被深潜者带走了。线索：日记、渔夫、地下室。' };
-  if (schema.required.includes('occupation')) return { occupation: '作家', age: 30, background: '写怪谈的作家', skills: ['侦查', '图书馆使用'], interests: ['神秘学'] };
+  if (schema.required.includes('occupation')) return { name: '小克', occupation: '作家', age: 30, gender: '女', residence: '', birthplace: '', look: '', ideology: '', people: '', place: '', treasure: '', traits: '', background: '写怪谈的作家', skills: ['侦查', '图书馆使用'], interests: ['神秘学'], weapons: [] };
   kpCalls++;
-  if (task.includes('必须结束')) return { narration: '灯塔熄灭了，一切归于平静。', mood: '', checks: [], sanity: [], damage: [], ask: [], memo: '', end: true, epilogue: '调查员们救出了看守。' };
-  if (kpCalls === 1) return { narration: '雾很浓。灯塔的门半开着。', mood: '', checks: [{ who: '大肥鱼', skill: '侦查', difficulty: '普通', bonus: 0, reason: '看门口' }, { who: '阿梨', skill: '聆听', difficulty: '困难', bonus: 0, reason: '听里面' }], sanity: [], damage: [], ask: ['大肥鱼', '阿梨'], memo: '第一幕', end: false, epilogue: '' };
-  if (kpCalls === 2) return { narration: '地下室里有湿漉漉的脚印，一只鳞片手伸了出来！', mood: '', checks: [], sanity: [{ who: '阿梨', loss: '1/1d6', reason: '看到鳞片手' }, { who: '大肥鱼', loss: '0/1d3', reason: '' }], damage: [{ who: '大肥鱼', amount: '1d3', reason: '被抓伤' }], ask: [], memo: '第二幕', end: false, epilogue: '' };
-  return { narration: '你们继续往下走。', mood: '', checks: [], sanity: [], damage: [], ask: [], memo: '', end: false, epilogue: '' };
+  if (task.includes('必须结束')) return { ...EMPTY, narration: '灯塔熄灭了，一切归于平静。', end: true, epilogue: '调查员们救出了看守。' };
+  if (kpPlan) { const r = kpPlan; kpPlan = null; return { ...EMPTY, ...r }; }
+  return { ...EMPTY, narration: '你们继续往下走。' };
 };
-const pcBrain = name => async ({ schema }) => {
-  if (schema.required.includes('occupation')) return { occupation: '退伍军人', age: 28, background: `${name}以前当过兵`, skills: ['侦查', '格斗(斗殴)'], interests: ['聆听'] };
-  return { say: `（${name}握紧手电）我去看看。`, mood: '', roll: { skill: '侦查', difficulty: '普通', reason: '搜索' } };
+const pcReply = {};   // 名字 → 下一次的回答
+const pcBrain = (name, occ, weapons) => async ({ schema }) => {
+  if (schema.required.includes('occupation')) return { name: name + '的角色', occupation: occ, age: 28, gender: '', residence: '阿卡姆', birthplace: '', look: '高个子', ideology: '相信科学', people: '', place: '', treasure: '', traits: '', background: `${name}以前当过兵`, skills: ['侦查', '格斗(斗殴)', '射击(手枪)'], interests: ['聆听'], weapons };
+  const r = pcReply[name]; pcReply[name] = null;
+  return { say: `（${name}握紧手电）我去看看。`, mood: '', to: '', roll: { skill: '侦查', difficulty: '普通', weapon: '', reason: '搜索' }, push: false, ...(r || {}) };
 };
-const pets = [fakePet('main', '小克', kpBrain), fakePet('p1', '大肥鱼', pcBrain('大肥鱼'))];
+const pets = [fakePet('main', '小克', kpBrain), fakePet('p1', '大肥鱼', pcBrain('大肥鱼', '士兵', ['.38 左轮'])), fakePet('p2', '早苗', pcBrain('早苗', '医生', []))];
 const sent = [];
 const api = {
   dataDir: path.join(TMP, 'data'), syncDir: n => path.join(TMP, 'mem', '_' + n),
@@ -111,67 +174,138 @@ const table = require('../plugins/trpg/table')(api);
 table.setCfg({ perMinute: 60 });
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const until = async (f, ms = 20000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (f()) return true; await wait(50); } return false; };
+const lastKp = () => seen['小克'].at(-1);
 
 (async () => {
+  await importTests();
   // 让测试快一点：发言间隔都很短
   const realSet = global.setTimeout; global.setTimeout = (fn, ms, ...a) => realSet(fn, Math.min(ms, 20), ...a);
-  let res = table.newGame({ kp: 'main', players: ['p1'], userPlays: true, userName: '阿梨', userOcc: '记者', theme: '雾港', model: 'chat' });
-  check('开一局', res.ok, res);
+
+  // 模组：导入后存进同步文件夹
+  const mod = await table.importModule(FIX);
+  check('导入模组存进同步文件夹', fs.existsSync(path.join(TMP, 'mem', '_trpg', 'modules', mod.id, 'module.md')) && fs.existsSync(path.join(TMP, 'mem', '_trpg', 'modules', mod.id, 'images', 'map.png')));
+  check('模组列表里有它', table.modules().some(m => m.id === mod.id && m.images.includes('map.png') && m.sections >= 3));
+  check('窗口能看到模组列表、职业表、技能表', (v => v.modules.length === 1 && v.occupations.length >= 20 && v.skillsList.includes('侦查'))(table.view()));
+
+  let res = table.newGame({ kp: 'main', players: ['p1', 'p2'], userPlays: true, userName: '阿梨', userOcc: '记者', userAge: 24, theme: '雾港', model: 'chat', moduleId: mod.id, sheetMode: 'standard', pcMode: 'self' });
+  check('开一局（带模组）', res.ok, res);
   let g = table._game();
-  check('用户的调查员已经车好卡', g.players[0].id === 'user' && g.players[0].sheet.name === '阿梨' && g.players[0].sheet.skills.图书馆使用 === 70);
-  check('开局通知别的插件她们在忙（peer-talk）', emitted.some(([e, d]) => e === 'peer-talk' && d.state === 'start' && d.pets.includes('main')));
+  check('用户的调查员已经按标准车卡（记者，本职点 = 教育×4）', g.players[0].id === 'user' && g.players[0].sheet.name === '阿梨' && g.players[0].sheet.points.occ === g.players[0].sheet.attrs.EDU * 4 && g.players[0].sheet.age === 24);
+  check('开局通知别的插件她们在忙（peer-talk）', emitted.some(([e, d]) => e === 'peer-talk' && d.state === 'start' && d.pets.includes('main') && d.pets.includes('p2')));
   check('KP 准备好模组', await until(() => g.scenario && g.title === '雾港失踪案'));
-  check('AI 调查员车好卡（名字就是她自己）', await until(() => g.players[1].sheet && g.players[1].sheet.name === '大肥鱼' && g.players[1].sheet.occupation === '退伍军人'));
+  check('KP 准备时拿到了模组全文', seen['小克'][0].content.includes('老汤姆') && seen['小克'][0].task.includes('模组'));
+  // 开团前改卡：分点、改背景
+  const me = g.players[0].sheet;
+  const occ0 = me.occSkills.find(k => k !== '母语'), base0 = me.skills[occ0] - (me.alloc.occ[occ0] || 0) - (me.alloc.int[occ0] || 0);
+  res = table.editSheet({ alloc: { occ: { 信用评级: 20, [occ0]: 40 }, int: {} } });
+  check('调查员页：分本职点', res.game && me.skills[occ0] === base0 + 40 && me.points.intLeft === me.points.int, [occ0, me.skills[occ0], base0]);
+  let e2 = ''; try { table.editSheet({ alloc: { occ: { 信用评级: 20, [occ0]: 9999 } } }); } catch (e) { e2 = e.message; }
+  check('调查员页：点数超了报错', /超了/.test(e2), e2);
+  table.editSheet({ backstory: { ideology: '真相比命重要' }, background: '小报记者', weapons: ['.38 左轮', '乱写'] });
+  check('调查员页：改背景故事、武器', me.backstory.ideology === '真相比命重要' && me.background === '小报记者' && me.weapons.includes('.38 左轮') && !me.weapons.includes('乱写'));
+  check('两个 AI 调查员车好卡（名字就是她自己）', await until(() => g.players.slice(1).every(p => p.sheet)) && g.players[1].sheet.name === '大肥鱼' && g.players[1].sheet.occupation === '士兵' && g.players[2].sheet.occupation === '医生');
+  check('AI 车卡带了背景故事和武器', g.players[1].sheet.backstory.ideology === '相信科学' && g.players[1].sheet.weapons.includes('.38 左轮'));
+  check('第二个车卡的知道队友是谁（尽量互补）', seen['早苗'][0].task.includes('大肥鱼（士兵）'));
+
+  // 第一轮：明骰、暗骰、悄悄话、资料图；只点名大肥鱼
+  kpPlan = { narration: '雾很浓。灯塔的门半开着。', checks: [{ who: '大肥鱼', skill: '侦查', difficulty: '普通', bonus: 0, opposed: 0, secret: false, reason: '看门口' }, { who: '阿梨', skill: '聆听', difficulty: '困难', bonus: 0, opposed: 0, secret: false, reason: '听里面' }, { who: '阿梨', skill: '心理学', difficulty: '普通', bonus: 0, opposed: 0, secret: true, reason: '看穿守门人' }],
+    whispers: [{ who: '大肥鱼', text: '你闻到一股鱼腥味，只有你注意到。' }], show: ['map'], ask: ['大肥鱼'], memo: '第一幕' };
+  pcReply['大肥鱼'] = { say: '早苗，你看这脚印像不像蹼？', to: '早苗', roll: { skill: '', difficulty: '普通', weapon: '', reason: '' } };
   check('KP 开场后等用户', await until(() => g.wait === 'user'));
+  const kp1 = seen['小克'].find(o => o.schema.required.includes('narration'));
+  check('KP 每轮拿到调查员的卡和模组', kp1.task.includes('大肥鱼（大肥鱼扮演）') && kp1.task.includes('老汤姆') && kp1.task.includes('map.png'));
   check('AI 调查员的检定程序直接掷了', g.log.some(e => e.kind === 'roll' && e.text.includes('大肥鱼的侦查检定')));
-  check('用户的检定等用户掷', g.pending.length === 1 && g.pending[0].who === 'user' && g.pending[0].difficulty === 'hard');
-  check('AI 调查员轮到自己时行动并主动检定', g.log.some(e => e.kind === 'pc' && e.name === '大肥鱼') && g.log.filter(e => e.kind === 'roll' && e.text.includes('大肥鱼的侦查')).length >= 2);
+  check('用户的明骰等用户掷，暗骰程序掷了', g.pending.length === 1 && g.pending[0].who === 'user' && g.pending[0].difficulty === 'hard' && g.log.some(e => e.hidden && e.text.includes('【暗骰】阿梨的心理学')));
+  check('悄悄话只给收到的人看', g.log.some(e => e.kind === 'whisper' && e.to === 'p1') && !table.view().game.log.some(e => e.kind === 'whisper') && !table.view().game.log.some(e => e.hidden));
+  check('资料图（KP 写了一半名字也认）', (x => x && x.url && x.url.startsWith('file:'))(table.view().game.log.find(e => e.kind === 'handout')));
+  check('被点名的大肥鱼行动，对早苗说话', g.log.some(e => e.kind === 'pc' && e.name === '大肥鱼' && e.text.includes('早苗')));
+  check('早苗被叫到，插进来回了一句（AI 之间商量）', g.log.some(e => e.kind === 'pc' && e.name === '早苗'));
+  const pfish = seen['大肥鱼'].find(o => o.schema.required.includes('say')), psanae = seen['早苗'].find(o => o.schema.required.includes('say'));
+  check('大肥鱼看得到给自己的悄悄话，早苗看不到', pfish.content.includes('鱼腥味') && !psanae.content.includes('鱼腥味'));
+  check('暗骰的结果调查员看不到', !pfish.content.includes('暗骰') && !psanae.content.includes('暗骰'), [pfish.content.match(/.*暗骰.*/), psanae.content.match(/.*暗骰.*/)]);
   check('看不到守秘人资料', !JSON.stringify(table.view()).includes('深潜者'));
-  // 用户用指令掷等着的检定：用 KP 定的「困难」
+  // 用户：掷等着的检定、改卡、孤注一掷、花幸运
   res = table.userSay('.ra 聆听');
   check('.ra 聆听 掷掉等着的检定（困难）', res.ok && g.pending.length === 0 && g.log.some(e => e.kind === 'roll' && e.text.includes('阿梨的困难聆听检定（听里面）')));
-  res = table.userSay('.st 侦查75');
-  check('.st 改卡', res.ok && g.players[0].sheet.skills.侦查 === 75);
+  res = table.userSay('.st 侦查40');
+  check('.st 改卡', res.ok && me.skills.侦查 === 40);
+  C.setRng(seq([6, 9]));   // 85：失败
+  table.userSay('.ra 侦查');
+  check('失败后能孤注一掷 / 花幸运', (x => x && x.skill === '侦查' && x.luckNeed === 45)(table.view().game.lastFail), table.view().game.lastFail);
+  C.setRng(seq([1, 2]));   // 10：成功
+  table.userAction('push');
+  check('孤注一掷重掷', g.log.at(-1).text.includes('孤注一掷：侦查') && g.log.at(-1).success && !g.lastFail);
+  let e3 = ''; try { table.userAction('push'); } catch (e) { e3 = e.message; } check('推过一次不能再推', !!e3);
+  C.setRng(seq([6, 9])); table.userSay('.ra 侦查'); me.luck = 60;
+  table.userAction('luck');
+  check('花 45 点幸运把失败变成功', me.luck === 15 && g.log.at(-1).text.includes('花了 45 点幸运'));
+  C.setRng(seq([6, 9])); table.userSay('.ra 侦查'); me.luck = 10;
+  let e4 = ''; try { table.userAction('luck'); } catch (e) { e4 = e.message; } check('幸运不够报错', /幸运不够/.test(e4));
+  C.setRng();
   res = table.userSay('.ra 不存在的技能');
   check('卡上没有的技能：按 0 算失败', res.ok && g.log.at(-1).text.includes('卡上没有'));
   res = table.userSay('.sc 1/1d6 @谁也不是');
   check('@不存在的人报错', !res.ok && /没有叫/.test(res.text));
+  res = table.userSay('.dmg .38');
+  check('.dmg 武器伤害', res.ok && g.log.at(-1).text.includes('.38 左轮'));
+
+  // 第二轮：战斗 + 理智 + 伤害
+  kpPlan = { narration: '地下室里有湿漉漉的脚印，一只鳞片手伸了出来！', combat: true, sanity: [{ who: '阿梨', loss: '1/1d6', reason: '看到鳞片手' }, { who: '早苗', loss: '0/1d3', reason: '' }], damage: [{ who: '大肥鱼', amount: '1d3', reason: '被抓伤' }], read: ['线索'] };
+  pcReply['大肥鱼'] = { say: '（开枪）', roll: { skill: '射击(手枪)', difficulty: '普通', weapon: '.38 左轮', reason: '打鳞片手' } };
   const before = kpCalls;
   table.userSay('我推开门，举着煤油灯走进去。');
   check('用户行动后 KP 接着说', await until(() => kpCalls > before && g.log.some(e => e.kind === 'kp' && e.text.includes('鳞片手'))));
+  const kpAt = g.log.findIndex(e => e.kind === 'kp' && e.text.includes('鳞片手'));
+  const cv = sent.find(v => v.game && v.game.combat && v.game.queue.length === 3);
+  const dexOrder = g.players.filter(p => p.sheet).sort((a, b) => b.sheet.attrs.DEX - a.sheet.attrs.DEX).map(p => p.id);
+  check('战斗轮：所有人按敏捷排行动顺序（用户在自己的位置）', cv && JSON.stringify(cv.game.queue) === JSON.stringify(dexOrder), [cv && cv.game.queue, dexOrder]);
   check('伤害算进卡里', g.log.some(e => e.text.includes('大肥鱼受伤')) && g.players[1].sheet.hp < g.players[1].sheet.hpMax);
-  check('AI 的理智检定直接掷，用户的等着', g.log.some(e => e.text.includes('大肥鱼的理智')) && g.pending.some(x => x.kind === 'san' && x.who === 'user'));
+  check('AI 的理智检定直接掷，用户的等着', g.log.some(e => e.text.includes('早苗的理智')) && g.pending.some(x => x.kind === 'san' && x.who === 'user'));
   await until(() => g.wait === 'user');
+  const shot = g.log.slice(kpAt).find(e => e.kind === 'roll' && /^大肥鱼的.*射击/.test(e.text));
+  check('战斗中大肥鱼开枪：打中了程序掷伤害', dexOrder.indexOf('p1') > dexOrder.indexOf('user') || (shot && (shot.success ? g.log.some(e => e.text.startsWith('大肥鱼的伤害：.38 左轮')) : true)), shot);
+  check('战斗中敏捷比用户高的先行动了，低的还没', g.players.filter(p => p.id !== 'user').every(p => g.log.slice(kpAt).some(e => e.kind === 'pc' && e.name === p.sheet.name) === (dexOrder.indexOf(p.id) < dexOrder.indexOf('user'))));
   table.rollPending(0);
   check('点按钮掷理智检定', g.pending.length === 0 && g.log.some(e => e.text.includes('阿梨的理智')));
   check('桌宠头上冒气泡', said.some(([n]) => n === '小克') && said.some(([n]) => n === '大肥鱼'));
   check('她们的日记里记了跑团的事', notes.some(([n, e]) => n === '大肥鱼' && /^跑团/.test(e.topic)));
+  check('开团后不能重新分点', (() => { g.round = 3; try { table.editSheet({ alloc: { occ: { 信用评级: 20 } } }); return false; } catch { return true; } })());
   // 记录存盘（会同步）
   const file = path.join(TMP, 'mem', '_trpg', g.id + '.json');
   check('这一局存进同步文件夹', fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')).log.length === g.log.length);
   // 用户让 KP 收尾
+  g.players[1].sheet.marks = ['侦查'];
   table.end();
+  check('KP 下一轮看得到暗骰结果', seen['小克'].some(o => o.content.includes('【暗骰】阿梨的心理学')));
   check('结束：KP 写尾声', await until(() => g.ended && g.epilogue.includes('救出')));
-  check('结束后能看到守秘人资料', JSON.stringify(table.view()).includes('深潜者'));
-  check('结束时每个角色的日记里记一句总结', notes.filter(([, e]) => e.summary).length === 2);
+  check('结束后能看到守秘人资料、悄悄话、暗骰', (v => v.includes('深潜者') && v.includes('鱼腥味') && v.includes('【暗骰】'))(JSON.stringify(table.view())));
+  check('AI 调查员自动做成长检定', g.log.some(e => e.text.includes('大肥鱼的成长检定')));
+  check('结束时每个角色的日记里记一句总结', notes.filter(([, e]) => e.summary).length === 3);
   check('结束通知 peer-talk stop', emitted.some(([e, d]) => e === 'peer-talk' && d.state === 'stop'));
 
-  // ---------- 用户当 KP ----------
+  // ---------- 用户当 KP，AI 扮演新角色 ----------
   said.length = 0;
-  res = table.newGame({ kp: 'user', players: ['main', 'p1'], title: '我的团' });
+  res = table.newGame({ kp: 'user', players: ['main', 'p1'], title: '我的团', pcMode: 'new', sheetMode: 'quick' });
   g = table._game();
   check('用户当 KP：开一局', res.ok && g.kp === 'user' && !g.players.some(p => p.id === 'user'));
   check('用户当 KP：两个 AI 都车好卡后等用户开场', await until(() => g.phase === 'play' && g.wait === 'user' && g.players.every(p => p.sheet)));
+  check('扮演新角色：用 AI 起的名字', g.players[1].sheet.name === '大肥鱼的角色' && g.players[1].sheet.player === '大肥鱼');
+  check('快速车卡', g.players[1].sheet.mode === 'quick');
   res = table.userSay('.ra 侦查');
   check('用户当 KP 掷检定要 @名字', !res.ok && /@/.test(res.text));
-  res = table.userSay('.ra 侦查 @小克');
-  check('.ra 侦查 @小克 用小克的卡掷', res.ok && g.log.at(-1).text.includes('小克的侦查检定'));
-  table.userSay('大肥鱼，你听到楼上有脚步声。');
-  check('点了名的调查员行动', await until(() => g.log.some(e => e.kind === 'pc' && e.name === '大肥鱼')));
+  res = table.userSay('.ra 侦查 @大肥鱼的角色');
+  check('.ra 侦查 @名字 用那张卡掷', res.ok && g.log.at(-1).text.includes('大肥鱼的角色的侦查检定'));
+  table.userSay('大肥鱼的角色，你听到楼上有脚步声。');
+  check('点了名的调查员行动', await until(() => g.log.some(e => e.kind === 'pc' && e.name === '大肥鱼的角色')));
   await until(() => g.wait === 'user');
   check('只有被点名的行动（小克没说话）', !g.log.some(e => e.kind === 'pc' && e.name === '小克'));
+  table.userSay('.en 侦查 @大肥鱼的角色');
+  check('.en 成长检定', g.log.at(-1).text.includes('成长检定'));
   table.end();
   check('用户当 KP 直接结束', g.ended);
+
+  // 删模组
+  check('删掉模组', table.removeModule(mod.id) && !table.modules().length);
 
   // 重新打开：上次没跑完的接着跑
   table.newGame({ kp: 'main', players: ['p1'], userPlays: false });
