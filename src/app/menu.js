@@ -4,6 +4,7 @@ const ctx = require('./ctx');
 const { openChat, openSettings } = require('./windows');
 const { handleOf } = require('./plugin-api');
 const { send } = ctx;
+const { APP_NAME_ZH } = require('../core/appname');
 
 function loginArgs() { return app.isPackaged ? [] : [ctx.ROOT]; }
 
@@ -60,7 +61,7 @@ function buildFullMenu(pet) {
 function setupTray() {
   const m = ctx.main(), trayIcon = nativeImage.createFromPath(ctx.icon());
   const tray = ctx.tray = new Tray(process.platform === 'darwin' ? trayIcon.resize({ height: 18 }) : trayIcon.resize({ width: 16, height: 16 }));
-  tray.setToolTip(m.characters.current.fullName || m.characters.current.name);
+  tray.setToolTip(`${APP_NAME_ZH} · ${m.characters.current.fullName || m.characters.current.name}`);
   const full = () => tray.popUpContextMenu(buildFullMenu(ctx.main()));
   // Mac 菜单栏图标习惯点一下就出菜单；Windows 托盘左键显示 / 隐藏，右键出完整菜单
   if (process.platform === 'darwin') tray.on('click', full);

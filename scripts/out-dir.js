@@ -16,7 +16,7 @@ function prepare(dir) {
     for (const n of has) fs.rmSync(path.join(out, n), { recursive: true, force: true });
   }
   fs.mkdirSync(out, { recursive: true });
-  fs.writeFileSync(path.join(out, MARK), '这个文件夹是小克桌宠的测试脚本建的，每次跑测试都会清空。\n');
+  fs.writeFileSync(path.join(out, MARK), '这个文件夹是小克的奇幻之旅的测试脚本建的，每次跑测试都会清空。\n');
   return out;
 }
 module.exports = { prepare };

@@ -1,8 +1,8 @@
-# 小克桌宠
+# AI Bard：Fantastic Journey
 
-一个可以换角色、接各种 AI 的桌面宠物。默认角色是吟游诗人小克（水彩 Q 版）。Windows 和 macOS 都能用，Electron 写的。
+中文名：**小克的奇幻之旅**。一个可以换角色、接各种 AI 的桌面宠物。默认角色是吟游诗人小克（水彩 Q 版）。Windows 和 macOS 都能用，Electron 写的。
 
-> 当前版本：**beta 0.1.2**（`0.1.2-beta`）。还在测试阶段，可能有 bug，欢迎提 issue。更新记录见 [CHANGELOG.md](CHANGELOG.md)。
+> 当前版本：**beta 0.1.4**（`0.1.4-beta`）。还在测试阶段，可能有 bug，欢迎提 issue。更新记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 运行
 
