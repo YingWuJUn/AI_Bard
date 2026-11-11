@@ -11,7 +11,7 @@ const { launchSpec, killTree, track } = require('../../src/core/proc');
 const HARNESSES = {
   claude: {
     name: 'Claude Code', command: 'claude', site: 'docs.claude.com/claude-code',
-    args: { plan: '-p {prompt} --output-format json --permission-mode plan --model {model} --effort {effort}', edit: '-p {prompt} --output-format json --permission-mode acceptEdits --model {model} --effort {effort}', auto: '-p {prompt} --output-format json --permission-mode bypassPermissions --model {model} --effort {effort}' },
+    args: { plan: '-p {prompt} --output-format stream-json --verbose --permission-mode plan --model {model} --effort {effort}', edit: '-p {prompt} --output-format stream-json --verbose --permission-mode acceptEdits --model {model} --effort {effort}', auto: '-p {prompt} --output-format stream-json --verbose --permission-mode bypassPermissions --model {model} --effort {effort}' },
     memory: 'CLAUDE.md', verified: true, priceModel: 'claude-opus-5-5',
     models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   },
@@ -36,7 +36,8 @@ const HARNESSES = {
       edit: '-p {prompt} --output-format json --permission-mode accept-edits --no-session --skip-onboarding -t --model {model} --effort {effort}',
       auto: '-p {prompt} --output-format json --permission-mode yolo --no-session --skip-onboarding -t --model {model} --effort {effort}',
     },
-    models: ['deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4-pro'], efforts: ['low', 'medium', 'high', 'xhigh'],
+    // 努力度：2026-11-11 在用户电脑上实测，commandcode 只认 off / low / high / max（xhigh 会报 Unknown effort）
+    models: ['deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4-pro'], efforts: ['off', 'low', 'high', 'max'], effortMap: { minimal: 'off', medium: 'high', xhigh: 'max' },
     memory: 'AGENTS.md', verified: false, priceModel: 'deepseek-v4.1-flash',
   },
   dsh: {
@@ -76,7 +77,10 @@ function parseOutput(id, out) {
   const r = { text: out.trim(), usage: { input: 0, output: 0 }, costUsd: null, denials: [] };
   if (id === 'claude') {
     try {
-      const j = JSON.parse(out.trim().split('\n').filter(Boolean).at(-1));
+      // stream-json：边干边出事件（不然大任务要等做完才有输出，会被当成卡住停掉）；结果在最后那行 type=result。老的 json 格式也是一行 result
+      const lines = out.trim().split('\n').filter(Boolean);
+      let j = null; for (let i = lines.length - 1; i >= 0 && !j; i--) { try { const x = JSON.parse(lines[i]); if (x && x.type === 'result') j = x; } catch {} }
+      if (!j) j = JSON.parse(lines.at(-1));
       r.text = String(j.result ?? '');
       const u = j.usage || {};
       r.usage = { input: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), output: u.output_tokens || 0 };
@@ -138,6 +142,8 @@ function run(id, { prompt, model, effort, permission = 'edit', cwd, overrides = 
   const o = overrides[id] || {};
   const cmd = o.command || h.command, file = which(cmd);
   if (!file) return Promise.reject(new Error(`没找到 ${h.name}（命令 ${cmd}）。先装好、登录好，或者在工作室设置里填完整路径`));
+  // 以前存下的、这个工具不认的努力度（比如 Command Code 的 xhigh）：换成最接近的
+  if (effort && h.effortMap && h.effortMap[effort] && !(h.efforts || []).includes(effort)) effort = h.effortMap[effort];
   const args = buildArgs((o.args && o.args[permission]) || h.args[permission], prompt, model || o.model || '', effort || '');
   if (id === 'claude' && allow && allow.length) { const tools = allowedTools(allow); if (tools.length) args.push('--allowedTools', ...tools); }
   return new Promise((resolve, reject) => {

@@ -226,6 +226,10 @@ async function tEffort() {
     check('工作室：JSON 前面有说明文字、说明里还有花括号也能解析', (firstJson('我先说明一下 {这个} 情况：\n{"tasks":[{"id":"t1","title":"a}b"}],"notes":"x"}') || {}).notes === 'x');
     check('工作室：优先读 ```json 代码块', (firstJson('参考 {"a":1}\n```json\n{"done":true}\n```\n后面 {"b":2}') || {}).done === true);
     check('工作室：解析不了就是 null', firstJson('没有 JSON {也不是') === null);
+    const st = ['{"type":"system","subtype":"init"}', '{"type":"assistant","message":{"content":[{"type":"text","text":"在做"}]}}', '{"type":"result","subtype":"success","is_error":false,"result":"做完了","total_cost_usd":0.5,"usage":{"input_tokens":10,"output_tokens":5},"permission_denials":[]}'].join('\n');
+    const sr = H.parseOutput('claude', st);
+    check('工作室：读得懂 Claude Code 的 stream-json（边做边输出，不会被当成卡住）', sr.text === '做完了' && sr.costUsd === 0.5 && sr.usage.output === 5 && /stream-json --verbose/.test(H.HARNESSES.claude.args.edit));
+    check('工作室：Command Code 的努力度只给它认的几档', JSON.stringify(H.HARNESSES.cmdcode.efforts) === '["off","low","high","max"]' && H.HARNESSES.cmdcode.effortMap.xhigh === 'max');
   }
   await t8(); await t3(); await tWho(); await t13(); await t15(); await tEffort();
   if (process.platform !== 'win32') await t4(); else console.log('跳过 #4（Windows 上假 codex 要另写）');
