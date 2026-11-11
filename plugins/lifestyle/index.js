@@ -11,6 +11,7 @@ const DEFAULTS = {
   // 三个独立开关（用户 2026-11-11 取消了「简洁 / 家庭组 / 工作室」三选一的模式）
   menuRoom: false,                                // 右键菜单里显示「打开聊天室」（托盘 / 菜单栏的完整菜单里一直有）
   menuStudio: false,                              // 右键菜单里显示「打开工作室」
+  menuTrpg: false,                                // 右键菜单里显示「跑团」
   studioGather: false,                            // 工作室开着时走到工位旁边（聊天室开着时一直会凑过去，决策 87）
   level: '一般', levels: {}, paused: {}, perched: {},        // levels / paused：按桌宠 id 单独设
   style: 'auto',                                  // auto：角色包有行走帧就走，没有就蹦跳；hop / walk 固定
@@ -336,7 +337,7 @@ module.exports = function activate(api) {
     observations, lastError, lastSkip, looksHour: looks.filter(t => Date.now() - t < 3600e3).length, watching, night: night(),
   }));
   // 右键菜单里显示哪些（菜单项写 toggle: 'room' / 'studio'）
-  const menus = () => { if (api.setMenuToggles) api.setMenuToggles({ room: !!cfg.menuRoom, studio: !!cfg.menuStudio }); };
+  const menus = () => { if (api.setMenuToggles) api.setMenuToggles({ room: !!cfg.menuRoom, studio: !!cfg.menuStudio, trpg: !!cfg.menuTrpg }); };
   menus(); save();
   api.handle('setConfig', patch => {
     patch = { ...(patch || {}) }; delete patch.mode;
@@ -345,7 +346,7 @@ module.exports = function activate(api) {
       if (!patch.studioGather) release(PLACES.studio.label);
       else if (studioWin.bounds) setTimeout(() => gatherAt(studioWin.bounds, PLACES.studio.label).catch(() => {}), 200);
     }
-    for (const k of ['menuRoom', 'menuStudio']) if (k in patch) patch[k] = !!patch[k];
+    for (const k of ['menuRoom', 'menuStudio', 'menuTrpg']) if (k in patch) patch[k] = !!patch[k];
     for (const [k, v] of Object.entries(patch || {})) {
       if (k === 'watch') cfg.watch = { ...cfg.watch, ...v, model: { ...cfg.watch.model, ...(v.model || {}) } };
       else if (k === 'levels' || k === 'paused') { cfg[k] = { ...cfg[k], ...v }; for (const [id, x] of Object.entries(v)) if (x == null || x === false) delete cfg[k][id]; }
