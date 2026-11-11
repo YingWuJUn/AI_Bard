@@ -1,4 +1,4 @@
-// 端到端测试：用假模型（scripts/fake-llm.js）在聊天室里跑完一个话题，检查轮流发言、收尾、日记、记录文件、聊天室开着时她们走到两边、话题栏和标签页靠近才出来。
+// 端到端测试：用假模型（scripts/fake-llm.js）在聊天室里跑完一个话题，检查各自看聊天室、想说才说、收尾、日记、记录文件、最小化一起藏、聊天室开着时她们走到两边、话题栏和标签页靠近才出来。
 // npm i --no-save playwright-core && node scripts/e2e-room.js [输出文件夹]
 const { _electron: electron } = require('playwright-core');
 const fs = require('fs'), path = require('path');
@@ -16,7 +16,7 @@ fs.writeFileSync(DATA + '/profiles.json', JSON.stringify([{ id: 'p1', name: '大
 fs.mkdirSync(DATA + '/plugin-data/lifestyle', { recursive: true });
 fs.writeFileSync(DATA + '/plugin-data/lifestyle/config.json', JSON.stringify({ nightQuiet: false, awaySeconds: 99999 }));
 fs.mkdirSync(DATA + '/plugin-data/multi-pet', { recursive: true });
-fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ perMinute: 60, maxTurns: 12, minTurns: 6 }));
+fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ perMinute: 60, maxTurns: 12, minTurns: 6, scanMin: 1, scanMax: 2 }));
 
 (async () => {
   const app = await electron.launch({ executablePath: require('electron'), args: [APP, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, XIAOKE_PET_DATA: DATA }, cwd: APP });
@@ -43,9 +43,10 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ per
   await room.mouse.move(500, 40); await sleep(200);  // 移到话题栏上（不再贴着边）也不收
   check('鼠标在话题栏上时不收回去', await shown('#top'));
   await room.screenshot({ path: OUT + '/room-top.png' });
-  await room.fill('#input', '周末去哪玩？'); await room.click('#send');
   await room.mouse.move(500, 600); await sleep(700);
-  check('发出去、鼠标离开后话题栏收回去', !(await shown('#top')));
+  check('鼠标离开后话题栏收回去', !(await shown('#top')));
+  check('输入框一直在底下（不用拉出话题栏也能说话）', await room.evaluate(() => { const r = document.getElementById('input').getBoundingClientRect(); return r.height > 0 && r.bottom <= innerHeight && r.top > innerHeight * 0.8; }));
+  await room.fill('#input', '周末去哪玩？'); await room.click('#send');
   await sleep(4000);
   // 她们走进聊天室窗口里面，站在左右大约 20% / 80% 的地方（决策 87）
   const mid = b => b.x + b.width / 2;
@@ -58,8 +59,21 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ per
   const wa = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea);
   check('聊天室默认 1000×1000（屏幕放不下就贴满）', rb.width === Math.min(1000, wa.width) && (rb.height === 1000 || rb.height >= Math.min(1000, wa.height) - 60));
   check('聊天室标题栏在屏幕里面', rb.y >= wa.y && rb.x >= wa.x);
+  // 最小化聊天室：站在里面的她们一起藏起来；还原后出来，接着聊
+  const petVis = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter(w => w.getTitle() !== '聊天室' && w.webContents.getURL().includes('index.html')).map(w => w.isVisible()));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.getTitle() === '聊天室').minimize()); await sleep(1500);
+  // 没有窗口管理器的 Linux（xvfb）不能真的最小化：直接发 minimize / restore 事件
+  const realMin = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.getTitle() === '聊天室').isMinimized());
+  if (!realMin) { console.log('这个环境不能最小化窗口，改成直接发 minimize 事件'); await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.getTitle() === '聊天室').emit('minimize')); await sleep(1000); }
+  {
+    check('最小化聊天室：里面的角色一起藏起来', (await petVis()).every(v => !v));
+    const n0 = (await room.evaluate(() => window.pet.plugin.call('multi-pet', 'room.state'))).topic.messages.length; await sleep(5000);
+    check('最小化期间不聊（不花钱）', (await room.evaluate(() => window.pet.plugin.call('multi-pet', 'room.state'))).topic.messages.length === n0);
+    await app.evaluate(({ BrowserWindow }, real) => { const w = BrowserWindow.getAllWindows().find(x => x.getTitle() === '聊天室'); if (real) w.restore(); else w.emit('restore'); }, realMin); await sleep(2500);
+    check('还原聊天室：她们又出来了', (await petVis()).every(v => v));
+  }
   await room.keyboard.type('大肥鱼你想去哪？'); await sleep(300);
-  check('没点任何东西直接打字：话题栏出来，字进了输入框', (await shown('#top')) && (await room.inputValue('#input')) === '大肥鱼你想去哪？');
+  check('没点任何东西直接打字：字进了底下的输入框', (await room.inputValue('#input')) === '大肥鱼你想去哪？');
   await room.keyboard.press('Enter');
   let fishSaid = null;
   for (let i = 0; i < 20 && !fishSaid; i++) { await sleep(1000); const st = await room.evaluate(() => window.pet.plugin.call('multi-pet', 'room.state')); fishSaid = st.topic && st.topic.messages.find(m => m.who === 'p1'); }

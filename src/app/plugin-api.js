@@ -51,6 +51,9 @@ function handleOf(pet) {
     avatar: () => { try { const c = pet.characters.current; return pet.characters.view().moods[c.states.idle]; } catch { return null; } },
     // 转身：'left' / 'right'，停下后也保持这个朝向
     face: dir => send(pet.win, 'pet:face', dir),
+    // 藏起来 / 叫出来（不抢焦点），比如聊天室最小化时站在里面的她们一起藏
+    hide: () => { if (pet.win && !pet.win.isDestroyed()) pet.win.hide(); },
+    show: () => { if (pet.win && !pet.win.isDestroyed() && !pet.win.isVisible()) pet.win.showInactive(); },
   };
 }
 
@@ -230,7 +233,9 @@ function makePluginApi(p, mgr) {
         w.loadFile(file);
         const fire = ev => () => mgr.emit('window', { plugin: p.id, id, event: ev, bounds: w.isDestroyed() ? null : w.getBounds() });
         w.on('show', fire('open')); w.webContents.once('did-finish-load', fire('open'));
-        w.on('moved', fire('moved')); w.on('resized', fire('moved'));
+        // 最小化时不发 moved（Windows 上最小化的窗口坐标是 -32000）；最小化 / 还原单独发 minimize / restore
+        const moved = fire('moved'); w.on('moved', () => { if (!w.isMinimized()) moved(); }); w.on('resized', () => { if (!w.isMinimized()) moved(); });
+        w.on('minimize', fire('minimize')); w.on('restore', fire('restore'));
         w.on('closed', () => { pluginWins.delete(key); mgr.emit('window', { plugin: p.id, id, event: 'close', bounds: null }); });
       }
       return winHandle(key);

@@ -3,7 +3,7 @@
 let s = '';
 process.stdin.on('data', d => (s += d));
 process.stdin.on('end', () => {
-  const me = (s.match(/轮到你（([^）]+)）说了/) || [])[1] || '我';
+  const me = (s.match(/轮到你（([^）]+)）说了/) || s.match(/你（([^）]+)）看了一眼聊天室/) || [])[1] || '我';
   const n = (s.match(/\n[^\n：]+：/g) || []).length;
   // 跑团：KP 准备模组、车卡、KP 描述（第一轮让调查员检定）、调查员行动
   if (s.includes('克苏鲁的呼唤')) {
@@ -38,8 +38,10 @@ process.stdin.on('end', () => {
     const end = mustEnd || (canEnd && n > 9);
     // --plain：模仿不按 JSON 回、直接说一句话的模型（比如经 Command Code 接的 DeepSeek）
     if (process.argv.includes('--plain')) { console.log(`${me}：大白饭啊，这还用问，西瓜只能排饭后（）`); return; }
+    // 自己来看聊天室时（可以不说话）：每隔几次不说话，测「不想说就不说」
+    const pass = s.includes('不想说就 pass') && !end && n % 3 === 2;
     console.log(JSON.stringify({
-      say: open ? `大家好，我是${me}。今天聊聊周末去哪玩吧！` : end ? '那今天就聊到这里，周日公园见！' : lines[n % lines.length],
+      pass, say: pass ? '' : open ? `大家好，我是${me}。今天聊聊周末去哪玩吧！` : end ? '那今天就聊到这里，周日公园见！' : lines[n % lines.length],
       mood: '', end, summary: end ? '大家决定周日上午去公园野餐、放风筝、玩桌游。' : '', topic: open && s.includes('自己出一个') ? '周末去哪玩' : '', next: '',
     }));
     return;

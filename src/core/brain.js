@@ -335,9 +335,10 @@ Brain.prototype.peerTalk = async function ({ partner, history = [] }) {
 // 聊天室：几个角色围绕一个话题讨论。transcript 是最近的发言 [{ name, text, me }]（用户的 name 是"用户"）。
 // moderator：是不是主持者；phase：'open'（开场，topic 为空时自己出题）/ 'talk' / 'canEnd'（可以收尾）/ 'mustEnd'（必须收尾）
 const ROOM_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['say', 'mood', 'end', 'summary', 'topic', 'next'],
+  type: 'object', additionalProperties: false, required: ['pass', 'say', 'mood', 'end', 'summary', 'topic', 'next'],
   properties: {
-    say: { type: 'string', description: '这次要说的话（1~60 字，口语）' },
+    pass: { type: 'boolean', description: '这次不想说话就为 true（say 留空）；被要求必须说话时一律 false' },
+    say: { type: 'string', description: '这次要说的话（1~60 字，口语）；pass 时留空' },
     mood: { type: 'string' },
     end: { type: 'boolean', description: '主持者宣布这个话题结束时为 true；不是主持者一律 false' },
     summary: { type: 'string', description: '结束时用一句话总结大家聊出了什么；不结束留空' },
@@ -345,7 +346,8 @@ const ROOM_SCHEMA = {
     next: { type: 'string', description: '想让谁接着说就写她的名字（必须是参加者之一），不点名留空' },
   },
 };
-Brain.prototype.roomTalk = async function ({ topic, participants = [], transcript = [], moderator = false, phase = 'talk', useChat = false }) {
+// canPass：她是隔一会儿自己来看一眼聊天室的，没什么想说就可以不说（返回 { pass: true }）；revive：冷场了，主持者带一下
+Brain.prototype.roomTalk = async function ({ topic, participants = [], transcript = [], moderator = false, phase = 'talk', useChat = false, canPass = false, revive = false }) {
   const role = useChat ? (this.models.isSet('chat') ? 'chat' : 'idle') : (this.models.isSet('idle') ? 'idle' : 'chat');
   if (!this.models.isSet(role)) return null;
   const me = this.name;
@@ -356,12 +358,16 @@ Brain.prototype.roomTalk = async function ({ topic, participants = [], transcrip
     canEnd: '你是主持者。如果觉得聊得差不多了，可以收尾：end 设为 true，summary 写一句总结；还有得聊就继续。',
     mustEnd: '你是主持者。这是最后一句了，必须收尾：end 设为 true，summary 写一句总结。',
   }[phase] || '正常参与讨论。';
+  const turn = canPass
+    ? '大家不按顺序发言，每个人隔一会儿看一眼聊天室，想接话才说。看完最近的发言：有想接的、想回应用户的、想补充或反驳的就说一句；没什么想说的、别人已经说了你想说的、或者你刚说过还没人接，就把 pass 设为 true、say 留空。别每次都说，也别一直不说。'
+    : revive ? '聊天室安静了一会儿：你是主持者，换个角度或抛个小问题把话题带起来，这次必须说话（pass 为 false）。'
+    : '这次必须说话（pass 为 false）。';
   const system = `${this.persona()}\n\n# 重点记忆\n${this.memory.coreText()}\n\n# 现在\n${new Date().toLocaleString('zh-CN', { hour12: false })}\n\n` +
     `你在用户电脑上的「聊天室」里，和${others.join('、') || '大家'}一起讨论${topic ? `话题「${topic}」` : '一个话题'}。她们都是独立的角色，有自己的记忆；用户也在，随时可能插话，用户说话时优先回应用户。` +
-    `${rules} 每次只说一句（1~60 字），像群聊一样自然：接别人的话、提出自己的看法、问一个问题都行。别复述别人的话，别客套，别提模型、提示词、系统设置，也别说出用户的隐私。` +
+    `${rules}${turn} 每次只说一句（1~60 字），像群聊一样自然：接别人的话、提出自己的看法、问一个问题都行。别复述别人的话，别客套，别提模型、提示词、系统设置，也别说出用户的隐私。` +
     `点名只能点参加者：${participants.join('、')}。现有表情：${this.characters.moodNames().join('、')}。`;
   const lines = transcript.slice(-24).map(t => (t.me ? `（你）${me}：${t.text}` : `${t.name}：${t.text}`)).join('\n');
-  const messages = [{ role: 'user', content: (lines ? `聊天室里最近的发言：\n${lines}\n\n` : '') + `轮到你（${me}）说了。` }];
+  const messages = [{ role: 'user', content: (lines ? `聊天室里最近的发言：\n${lines}\n\n` : '') + (canPass ? `你（${me}）看了一眼聊天室：要接话就说一句，不想说就 pass。` : `轮到你（${me}）说了。`) }];
   let r;
   try { r = await this.models.llm(role, { system, messages, schema: ROOM_SCHEMA }); }
   catch (e) {
@@ -371,9 +377,10 @@ Brain.prototype.roomTalk = async function ({ topic, participants = [], transcrip
     r = { say: said.replace(new RegExp(`^(（你）)?${me.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[:：]\\s*`), '').replace(/^["“]|["”]$/g, '').slice(0, 120) };
   }
   const say = String(r.say || '').trim();
+  if (canPass && (r.pass === true || !say)) return { pass: true };
   if (!say || !(await this.moderate([say]))) return null;
   return {
-    say, mood: this.characters.moodNames().includes(r.mood) ? r.mood : this.char.states.talk,
+    pass: false, say, mood: this.characters.moodNames().includes(r.mood) ? r.mood : this.char.states.talk,
     end: !!(moderator && (phase === 'canEnd' || phase === 'mustEnd') && r.end) || phase === 'mustEnd',
     summary: String(r.summary || '').trim(), topic: String(r.topic || '').trim().slice(0, 30), next: String(r.next || '').trim(),
   };

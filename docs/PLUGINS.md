@@ -123,7 +123,7 @@ win.send('room', data);          // 窗口里 window.pet.on('plugin:room', d => 
 win.isOpen; win.bounds(); win.focus(); win.close();
 api.window('room')               // 之后随时拿到这个窗口
 api.on('window', ({ plugin, id, event, bounds }) => {});
-api.openWindow({ id: 'player', page: 'player.html', show: false })  // 看不见的窗口（比如放声音），不出现在屏幕和任务栏上  // event：open / moved / close（所有插件的窗口都会广播，生活方式靠它让桌宠凑过去）
+api.openWindow({ id: 'player', page: 'player.html', show: false })  // 看不见的窗口（比如放声音），不出现在屏幕和任务栏上  // event：open / moved / minimize / restore / close（所有插件的窗口都会广播，生活方式靠它让桌宠凑过去）
 ```
 
 页面必须在插件目录里，窗口里用 `window.pet.plugin.call(插件id, 方法, 参数)` 调插件的 `api.handle`。
@@ -135,8 +135,8 @@ api.openWindow({ id: 'player', page: 'player.html', show: false })  // 看不见
 - `api.notify({ title, body, onClick })`：弹一条系统通知（Windows 右下角 / Mac 通知中心），系统不支持时返回 false。
 - `api.prices.list()` / `api.prices.set(模型, [输入, 输出] | null)`：单价表（美元 / 百万 token，带来源），`set` 改价或恢复默认。
 - `api.fx.format(美元, 'CNY')`、`api.fx.rates()`、`api.fx.CURRENCIES`：程序共用的汇率，每天取一次。
-- 桌宠句柄新增：`roomTalk({ topic, participants, transcript, moderator, phase, useChat })`、`noteRoom({ topic, name, content, mine, summary })`、`avatar()`。
 - `actAs({ task, content, schema, useChat, sayKeys, label })`：让她带着自己的人设和重点记忆做一件事，按 `schema` 回 JSON（跑团插件用它让角色当 KP、当调查员、车卡）。`sayKeys` 列出的字段会过审核，被拦下返回 `null`；模型不按 JSON 回时把那句话放进 `sayKeys[0]`。`mood` 会换成她有的表情。
+- 桌宠句柄新增：`roomTalk({ topic, participants, transcript, moderator, phase, useChat, canPass, revive })`（`canPass` 为 true 时可以不说话，返回 `{ pass: true }`）、`hide()` / `show()`、`noteRoom({ topic, name, content, mine, summary })`、`avatar()`。
 
 ## 设置页
 
