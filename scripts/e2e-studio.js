@@ -122,6 +122,10 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSO
   check('蜂群：验证通过后交给调度者，调度者写了报告', has('早苗', '调度者', '验证通过') && s.run.report.includes('总结（公屏）'));
   check('蜂群：成员列表里有验证员', (s.members || []).some(m => m.name === '早苗' && m.role === '验证员'));
   await w.screenshot({ path: path.join(OUT, 'studio-board.png'), fullPage: true });
+  // 指挥者：勾上小克，调度者就显示成小克，小克不再出现在可以接任务的人里
+  await w.setChecked('#team input[data-id=main][data-k=lead]', true); await sleep(400);
+  const sl = await state();
+  check('勾「当指挥者」后，调度者就是小克', sl.cfg.team.main.lead === true && (sl.members || [])[0].name === '小克' && !(sl.members || []).slice(1).some(m => m.name === '小克'));
   await app.close();
   console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);
 })().catch(e => { console.error('出错', e); process.exit(1); });

@@ -51,7 +51,9 @@ module.exports = function activate(api) {
   const detect = () => { if (!detCache || now() - detAt > 60000) { detCache = H.detect(cfg.overrides); detAt = now(); } return detCache; };
   const history = () => histCache || (histCache = fs.readdirSync(path.join(api.dataDir, 'runs')).filter(f => /^\w+\.json$/.test(f)).sort().reverse().slice(0, 30).map(f => { try { const r = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', f), 'utf8')); return { id: r.id, request: short(r.request, 40), phase: r.phase, started: r.started, projectId: r.projectId }; } catch { return null; } }).filter(Boolean));
   const log = text => { if (!R) return; R.log.push({ t: now(), text }); if (R.log.length > 400) R.log.shift(); push(); };
-  const member = id => { const p = pets().find(x => x.id === id); const t = cfg.team[id] || {}; return p && { pet: p, role: t.role || (p.isMain ? '产品经理' : '程序员'), worker: t.worker || 'text', model: t.model || '', verifier: !!t.verifier }; };
+  const member = id => { const p = pets().find(x => x.id === id); const t = cfg.team[id] || {}; return p && { pet: p, role: t.role || (p.isMain ? '产品经理' : '程序员'), worker: t.worker || 'text', model: t.model || '', verifier: !!t.verifier && !t.lead, lead: !!t.lead }; };
+  // 指挥者：团队里勾了「当指挥者」的那个角色就是调度者本人（用上面选的调度者工具干活），不另外接任务（用户 2026-11-11）
+  const lead = () => pets().find(p => (cfg.team[p.id] || {}).lead);
 
   // 没填模型就按这个 harness 的默认模型算价
   const priceModel = (id, model) => model || (cfg.overrides[id] || {}).model || (H.HARNESSES[id] || {}).priceModel || id;
@@ -106,7 +108,7 @@ module.exports = function activate(api) {
   const push = () => { if (pushT) return; pushT = setTimeout(() => { pushT = null; win().send('studio', view()); }, 50); };
 
   // ---------- 调度者 ----------
-  const teamText = () => pets().map(p => { const m = member(p.id); return `- ${p.name}：工作角色「${m.role}」${R && R.collab === 'swarm' && m.verifier ? '（验证员：不接任务，自动检查别人的改动）' : ''}，${m.worker === 'text' ? '只能输出文字（方案、文案、评审意见），不能改文件' : `可以在项目里改文件、写代码（用 ${H.HARNESSES[m.worker].name}）`}`; }).join('\n');
+  const teamText = () => pets().filter(p => !member(p.id).lead).map(p => { const m = member(p.id); return `- ${p.name}：工作角色「${m.role}」${R && R.collab === 'swarm' && m.verifier ? '（验证员：不接任务，自动检查别人的改动）' : ''}，${m.worker === 'text' ? '只能输出文字（方案、文案、评审意见），不能改文件' : `可以在项目里改文件、写代码（用 ${H.HARNESSES[m.worker].name}）`}`; }).join('\n');
   // 有的 harness（DeepSeek Harness）没法从这里限制权限：用到只读或要确认的档位时明说，别让人以为它一定不会改文件
   const warned = new Set();
   function warnPerm(id, perm) {
@@ -115,7 +117,8 @@ module.exports = function activate(api) {
     log(`注意：${h.name} 没有命令行开关能限制权限，「${PERM[perm] || perm}」对它不保证生效，实际能做什么按它自己的设置（默认可以改文件）`);
   }
   async function dispatcher(prompt, permission = 'plan', allow) {
-    const p = project(), d = cfg.dispatcher;
+    const p = project(), d = cfg.dispatcher, L = lead();
+    if (L) { const m = member(L.id); if (m) m.pet.say('我想想怎么安排…', undefined, 3000); }
     const perm = p.cloud && (cfg.overrides[d.harness] || {}).args && cfg.overrides[d.harness].args.cloud ? 'cloud' : permission;
     const me = R;
     warnPerm(d.harness, perm);
@@ -131,7 +134,8 @@ module.exports = function activate(api) {
   function toTasks(list, offset = 0) {
     const byName = new Map(pets().map(p => [p.name, p.id]));
     // 蜂群模式：调度者不亲自干活、验证员不接任务。分错了就交给手上任务最少的工人
-    const swarm = R && R.collab === 'swarm', workers = pets().filter(p => !member(p.id).verifier).map(p => p.id);
+    const L = lead(); if (L) byName.set(L.name, 'dispatcher');   // 分给指挥者的就是调度者自己
+    const swarm = R && R.collab === 'swarm', workers = pets().filter(p => !member(p.id).verifier && !member(p.id).lead).map(p => p.id);
     const fix = id => { if (!swarm || !workers.length || (id !== 'dispatcher' && workers.includes(id))) return id; const load = w => (R.tasks || []).filter(t => t.assignee === w && t.status !== 'done').length; return workers.slice().sort((a, b) => load(a) - load(b))[0]; };
     const used = new Set((R && R.tasks || []).map(t => t.id)), rename = new Map();
     const items = (list || []).slice(0, 30).map((t, i) => {
@@ -246,7 +250,7 @@ module.exports = function activate(api) {
     if (swarm) ctx = swarmContext(t);
     t.status = 'doing'; t.started = now(); push();
     if (t.assignee === 'dispatcher') {
-      t.who = '调度者'; log(`调度者在做：${t.title}`);
+      t.who = nameOf('dispatcher'); log(`${t.who}（调度者）在做：${t.title}`);
       const r = await dispatcher(`你是这个团队的调度者，现在亲自做一个任务。\n\n用户的需求：${R.request}\n\n你的任务：${t.title}\n${t.detail}${ctx}\n\n做完后用几句话说明做了什么、改了哪些文件。`, permOverride || p.permission, allow);
       return finishTask(t, r);
     }
@@ -330,15 +334,17 @@ module.exports = function activate(api) {
   const VERIFIER = '你是验证员：只检查，不改任何文件。看这次的改动（git diff）、运行项目的测试；发现问题就单独一行写「@写代码的人 问题是什么、怎么复现」；全部没问题就写「验证通过」，不要 @ 任何人。';
   const SWARM_TALK = '\n\n你的回复会贴到公屏上。要找别人（问问题、请人返工、交代后续），就单独一行写「@名字 要说的话」，对方会被叫醒；找调度者写 @调度者。没有要找的人就不用 @。';
   const MAX_WAKES = 8;   // 每个人每轮最多被 @ 醒几次，防止两个 AI 互相 @ 停不下来
-  const nameOf = id => id === 'dispatcher' ? '调度者' : id === 'user' ? '你' : ((pets().find(p => p.id === id) || {}).name || id);
+  const nameOf = id => id === 'dispatcher' ? ((lead() || {}).name || '调度者') : id === 'user' ? '你' : ((pets().find(p => p.id === id) || {}).name || id);
+  // 名字统一：@指挥者 就是 @调度者
+  const canon = nm => { const L = lead(); return L && nm === L.name ? '调度者' : nm; };
   const idOf = nm => (pets().find(p => p.name === nm) || {}).id;
   // 一段话里 @ 到的名字（只认团队里的人、调度者和「全体」）
-  const mentions = text => { const ok = new Set([...pets().map(p => p.name), '调度者', '全体']); return [...new Set([...String(text || '').matchAll(/@([^\s@，,：:。！!？?]+)/g)].map(m => m[1]).filter(n => ok.has(n)))]; };
+  const mentions = text => { const ok = new Set([...pets().map(p => p.name), '调度者', '全体']); return [...new Set([...String(text || '').matchAll(/@([^\s@，,：:。！!？?]+)/g)].map(m => m[1]).filter(n => ok.has(n)).map(canon))]; };
   function post(from, to, text, task) {
     if (!R) return null;
     R.board = R.board || [];
     R.postN = (R.postN || R.board.length) + 1;
-    const b = { n: R.postN, t: now(), from, name: nameOf(from), to: (to || []).map(String).filter(Boolean).slice(0, 12), text: String(text || '').slice(0, 20000), task: task || null };
+    const b = { n: R.postN, t: now(), from, name: nameOf(from), to: [...new Set((to || []).map(String).filter(Boolean).map(canon))].slice(0, 12), text: String(text || '').slice(0, 20000), task: task || null };
     R.board.push(b);
     if (R.board.length > 300) R.board.splice(0, R.board.length - 300);
     for (const nm of b.to) { const id = idOf(nm); if (id && id !== from) wakeMember(id, b); }
@@ -487,8 +493,9 @@ module.exports = function activate(api) {
     const busy = new Set(R.tasks.filter(t => t.status === 'doing').map(t => t.assignee));
     const last = id => { const b = (R.board || []).filter(x => x.from === id).pop(); return b ? b.n : null; };
     const d = cfg.dispatcher;
-    return [{ id: 'dispatcher', name: '调度者', role: '总指挥', state: ['planning', 'reporting'].includes(R.phase) ? 'active' : 'waiting', model: `${(H.HARNESSES[d.harness] || {}).name || d.harness}${d.model ? ' · ' + d.model : ''}`, last: last('dispatcher') },
-      ...pets().map(p => { const m = member(p.id); return { id: p.id, name: p.name, avatar: p.avatar(), role: m.verifier ? '验证员' : m.role, state: busy.has(p.id) ? 'active' : 'waiting', model: m.worker === 'text' ? '她自己的语言模型' : `${H.HARNESSES[m.worker].name}${m.model ? ' · ' + m.model : ''}`, last: last(p.id) }; })];
+    const L = lead();
+    return [{ id: 'dispatcher', name: nameOf('dispatcher'), avatar: L ? L.avatar() : '', role: L ? '指挥者' : '总指挥', state: ['planning', 'reporting'].includes(R.phase) ? 'active' : 'waiting', model: `${(H.HARNESSES[d.harness] || {}).name || d.harness}${d.model ? ' · ' + d.model : ''}`, last: last('dispatcher') },
+      ...pets().filter(p => !member(p.id).lead).map(p => { const m = member(p.id); return { id: p.id, name: p.name, avatar: p.avatar(), role: m.verifier ? '验证员' : m.role, state: busy.has(p.id) ? 'active' : 'waiting', model: m.worker === 'text' ? '她自己的语言模型' : `${H.HARNESSES[m.worker].name}${m.model ? ' · ' + m.model : ''}`, last: last(p.id) }; })];
   }
 
   async function finishRun() {
@@ -633,7 +640,10 @@ module.exports = function activate(api) {
       if (patch.dispatcher.harness && patch.dispatcher.harness !== cfg.dispatcher.harness && !('model' in patch.dispatcher)) patch.dispatcher = { ...patch.dispatcher, model: '', effort: '' };
       cfg.dispatcher = { ...cfg.dispatcher, ...patch.dispatcher };
     }
-    if (patch.team) for (const [id, v] of Object.entries(patch.team)) cfg.team[id] = { ...(cfg.team[id] || {}), ...v };
+    if (patch.team) for (const [id, v] of Object.entries(patch.team)) {
+      if (v.lead) for (const k of Object.keys(cfg.team)) if (k !== id) cfg.team[k] = { ...cfg.team[k], lead: false };   // 指挥者只有一个
+      cfg.team[id] = { ...(cfg.team[id] || {}), ...v };
+    }
     if (patch.currency && fx.CURRENCIES.includes(patch.currency)) cfg.currency = patch.currency;
     if ('persona' in patch) cfg.persona = !!patch.persona;
     if ('swarm' in patch) cfg.swarm = !!patch.swarm;

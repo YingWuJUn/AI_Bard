@@ -41,7 +41,8 @@
     $('team').innerHTML = S.pets.map(p => { const t = c.team[p.id] || {}; return `<div class="member"><div class="av" style="${p.avatar ? `background-image:url('${esc(p.avatar)}')` : ''}"></div>
       <div class="row"><b>${esc(p.name)}</b><input data-id="${esc(p.id)}" data-k="role" value="${esc(t.role || (p.isMain ? '产品经理' : '程序员'))}" aria-label="${esc(p.name)}的工作角色" class="grow"></div>
       <select data-id="${esc(p.id)}" data-k="worker" aria-label="${esc(p.name)}用什么干活">${workers.map(([k, n]) => `<option value="${k}" ${(t.worker || 'text') === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
-      ${c.swarm ? `<span></span><label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="verifier" ${t.verifier ? 'checked' : ''}> 当验证员（蜂群模式：不接任务，检查别人的改动、跑测试）</label>` : ''}</div>`; }).join('') || '<div class="muted">桌面上还没有角色</div>';
+      <span></span><label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="lead" ${t.lead ? 'checked' : ''}> 当指挥者（就是调度者本人，用上面选的工具，不另外接任务）</label>
+      ${c.swarm && !t.lead ? `<span></span><label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="verifier" ${t.verifier ? 'checked' : ''}> 当验证员（蜂群模式：不接任务，检查别人的改动、跑测试）</label>` : ''}</div>`; }).join('') || '<div class="muted">桌面上还没有角色</div>';
     $('currency').innerHTML = S.currencies.map(x => `<option ${x === c.currency ? 'selected' : ''}>${x}</option>`).join('');
     $('fx').textContent = S.fxInfo; $('persona').checked = !!c.persona;
     $('swarm').checked = !!c.swarm;
