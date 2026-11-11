@@ -2,10 +2,11 @@
 //   ctx.js 共用状态 · pet.js 一个桌宠 · windows.js 窗口 · move.js 走动 · menu.js 菜单和托盘
 //   ipc.js 窗口消息 · settings-payload.js 设置页数据 · plugin-api.js 给插件的接口
 //   sync-setup.js 局域网同步接线 · migrate.js 旧设置升级 · welcome.js 新手向导
-const { app, screen, powerMonitor, session, dialog } = require('electron');
+const { app, screen, powerMonitor, session, dialog, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { fixPath } = require('./core/env');
+const { fixPath, setKeyStore } = require('./core/env');
+const { KeyStore } = require('./core/keystore');
 const { problems, redact } = require('./core/safe');
 fixPath();
 
@@ -74,29 +75,38 @@ app.whenReady().then(() => { try {
   for (const n of dataLoc.notes || []) ctx.warnings.push({ t: Date.now(), text: n.text });
   if (dataLoc.notes && dataLoc.notes.length) setTimeout(() => { const pet = ctx.main(); try { pet && pet.say(dataLoc.notes.map(n => n.text).join('\n'), undefined, 15000); } catch {} }, 4500);
   const UD = ctx.UD();
+  ctx.keys = new KeyStore(UD, safeStorage); setKeyStore(ctx.keys);
   ctx.settings = new Settings(UD).load();
   migrateSettings(ctx.settings);
   ctx.profiles = new Profiles(UD).load();
   ctx.settings.setMaxListeners(50);
   fs.mkdirSync(path.join(UD, 'plugins'), { recursive: true });
   ctx.plugins = new Plugins({ dirs: [path.join(UD, 'plugins'), path.join(ctx.ROOT, 'plugins')], builtinDir: path.join(ctx.ROOT, 'plugins'), settings: ctx.settings, makeApi: makePluginApi, reviewsFile: path.join(UD, 'plugin-reviews.json') });
-  registerIpc(); registerWelcomeIpc();
+  registerIpc(); registerWelcomeIpc(); require('./app/quick').registerQuickIpc();
 
   createPetInstance('main');
   screen.on('display-removed', () => setTimeout(rescueAll, 500));
+  screen.on('display-added', () => setTimeout(rescueAll, 500));
   screen.on('display-metrics-changed', () => setTimeout(rescueAll, 500));
+  // 睡眠唤醒、解锁以后屏幕排列可能变了（扩展坞、投屏）；另外每分钟兜底查一次有没有跑到屏幕外面
+  for (const ev of ['resume', 'unlock-screen']) powerMonitor.on(ev, () => setTimeout(rescueAll, 1500));
+  setInterval(rescueAll, 60e3);
   setupSync();
   ctx.plugins.loadAll();
   // 每天：清理过期归档，检查要不要兜底审视
   const daily = () => { for (const p of ctx.pets.values()) p.daily(); };
   setTimeout(daily, 60e3); setInterval(daily, 24 * 3600e3);
   setupTray();
+  require('./app/quiet').setupQuiet();
+  require('./app/drop-watch').setupDropWatch();
   maybeWelcome();
 
-  setInterval(() => ctx.plugins.emit('tick', { idle: powerMonitor.getSystemIdleTime() }), 60e3);
+  setInterval(() => ctx.plugins.emit('tick', { idle: powerMonitor.getSystemIdleTime(), quiet: !!(ctx.isQuiet && ctx.isQuiet()) }), 60e3);
   ctx.plugins.emit('ready', {});
   ctx.settings.on('save-failed', e => { const pet = ctx.main(); try { pet && pet.say('设置没存上（' + redact(e.message, 80) + '）。检查一下磁盘是不是满了', undefined, 10000); } catch {} });
   setTimeout(reportProblems, 5000); setInterval(reportProblems, 60e3);
 } catch (e) { startupFailed(e); } }).catch(startupFailed);
 app.on('window-all-closed', () => {});
-app.on('second-instance', () => { for (const p of ctx.pets.values()) p.win && p.win.show(); });
+// 退出时把还在跑的命令行 AI / harness 子进程一起结束，不留孤儿进程
+app.on('will-quit', () => { try { require('./core/proc').killAll(); } catch {} });
+app.on('second-instance', () => { if (ctx.isQuiet && ctx.isQuiet()) require('./app/quiet').setQuiet(false); for (const p of ctx.pets.values()) p.win && p.win.show(); });

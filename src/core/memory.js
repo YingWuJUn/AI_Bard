@@ -92,6 +92,21 @@ class Memory {
     if (j >= 0) { lines.splice(j, 1); writeAtomic(f, lines.map(x => JSON.stringify(x) + '\n').join('')); }
     this.recount();
   }
+  // 删掉一句话（记忆查看里点的删除）：眼前的对话、日记、归档里时间和内容都对得上的那一条
+  removeEntry({ t, content } = {}) {
+    if (!Number.isFinite(t) || typeof content !== 'string') return 0;
+    let n = 0;
+    const i = this.data.recent.findIndex(m => m.t === t && m.content === content);
+    if (i >= 0) { this.data.recent.splice(i, 1); this.save(); n++; }
+    for (const dir of [this.diaryDir, this.archiveDir]) {
+      const f = path.join(dir, dayOf(t) + '.jsonl'), lines = readLines(f), j = lines.findIndex(x => x.t === t && x.content === content);
+      if (j >= 0) { lines.splice(j, 1); writeAtomic(f, lines.map(x => JSON.stringify(x) + '\n').join('')); n++; }
+    }
+    if (n) { this.gen = (this.gen || 0) + 1; this.recount(); }
+    return n;
+  }
+  // 压缩记忆：用户手动改
+  setCompressed(text) { this.data.compressed = String(text || '').trim().slice(0, 200000); this.save(); }
   appendDiary(m) { fs.appendFileSync(path.join(this.diaryDir, dayOf(m.t) + '.jsonl'), JSON.stringify(m) + '\n'); }
   recent(n = RECENT) { return this.data.recent.slice(-n).map(({ role, content }) => ({ role, content })); }
   diaryDays() { return jsonlIn(this.diaryDir).map(f => f.slice(0, -6)); }

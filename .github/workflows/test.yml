@@ -23,7 +23,7 @@ jobs:
       - name: 装依赖
         run: npm ci --no-audit --no-fund && node node_modules/electron/install.js
       - name: 回归测试（同步、审视、工作室、看应用）
-        run: node scripts/test-sync.js && node scripts/test-sync-host.js && node scripts/test-sync-secure.js && node scripts/test-reflect.js && node scripts/test-misc.js && node scripts/test-plugin-review.js && node scripts/test-packs.js
+        run: node scripts/test-sync.js && node scripts/test-sync-host.js && node scripts/test-sync-secure.js && node scripts/test-reflect.js && node scripts/test-misc.js && node scripts/test-plugin-review.js && node scripts/test-packs.js && node scripts/test-features.js
       - name: 读窗口（原生调用）
         run: ELECTRON_RUN_AS_NODE=1 "$(node -p "require('electron')")" scripts/ci-desktop.js
       - name: 读窗口（开一个窗口看能不能读到）
@@ -48,6 +48,9 @@ jobs:
       - name: 角色工坊（假模型问答、假绘图画整套、存成角色包）
         if: always()
         run: node scripts/e2e-maker.js "$GITHUB_WORKSPACE/e2e-out/maker"
+      - name: 0.1.6 新功能（拖文件、撤回、免打扰、快速提问、填 key、朗读）
+        if: always()
+        run: node scripts/e2e-features.js "$GITHUB_WORKSPACE/e2e-out/features"
       - name: 用量统计（API 预估价）
         if: always()
         run: node scripts/e2e-usage.js "$GITHUB_WORKSPACE/e2e-out/usage"

@@ -10,7 +10,7 @@ const { portableProviders, mergeProviders, isObj, safeKey } = require('../core/s
 const { send } = ctx;
 
 // 这几项只属于这台电脑（屏幕不一样、信任哪个外部插件是这台电脑自己的事），不同步
-const LOCAL_KEYS = ['x', 'y', 'scale', 'alwaysOnTop', 'providers'];
+const LOCAL_KEYS = ['x', 'y', 'scale', 'alwaysOnTop', 'providers', 'hotkeys', 'dnd'];  // 快捷键和免打扰：Mac 和 Windows 的键不一样，各设各的
 const PROFILE_LOCAL = ['x', 'y', 'scale'];
 function reloadPet(pet) { pet.characters.load(pet.characters.current.id); pet.memory.load(pet.characters.current.id); send(pet.win, 'character', pet.characters.view()); }
 
@@ -74,6 +74,9 @@ function setupSync() {
     unpair: wrap(({ id }) => { sync.unpair(id); return sync.status(); }),
     syncNow: wrap(({ id }) => sync.syncNow(id)),
     handover: wrap(({ id }) => sync.handover(id)),
+    // 主机坏了、不在了：这台不再跟着它，自己当主机（发配对码，让其他电脑重新配过来）。两边的数据都留着
+    takeover: wrap(() => { const h = sync.hostPeer(); if (sync.role() !== 'member' || !h) throw new Error('这台不是跟着别的主机同步的'); sync.unpair(h.id); return sync.newCode(); }),
+    openConflicts: wrap(() => { const d = path.join(ctx.UD(), 'sync-conflicts'); require('fs').mkdirSync(d, { recursive: true }); require('electron').shell.openPath(d); return true; }),
   };
 }
 

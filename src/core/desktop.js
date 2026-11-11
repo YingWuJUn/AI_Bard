@@ -15,6 +15,7 @@ try {
       IsIconic: user32.func('bool __stdcall IsIconic(void* hWnd)'),
       IsZoomed: user32.func('bool __stdcall IsZoomed(void* hWnd)'),
       IsWindowVisible: user32.func('bool __stdcall IsWindowVisible(void* hWnd)'),
+      GetAsyncKeyState: user32.func('int16 __stdcall GetAsyncKeyState(int vKey)'),
       GetWindowThreadProcessId: user32.func('uint32 __stdcall GetWindowThreadProcessId(void* hWnd, _Out_ uint32* lpdwProcessId)'),
       OpenProcess: kernel32.func('void* __stdcall OpenProcess(uint32 access, bool inherit, uint32 pid)'),
       CloseHandle: kernel32.func('bool __stdcall CloseHandle(void* h)'),
@@ -75,5 +76,7 @@ function info(hwnd) {
   } catch (e) { return null; }
 }
 
+// 鼠标左键现在是不是按着（拖文件到桌宠身上要用）；读不到返回 null
+function mouseDown() { if (!api) return null; try { return (api.GetAsyncKeyState(0x01) & 0x8000) !== 0; } catch { return null; } }
 if (process.platform === 'darwin') module.exports = require('./desktop-mac');
-else module.exports = { available: () => !!api, foreground, info };
+else module.exports = { available: () => !!api, foreground, info, mouseDown };

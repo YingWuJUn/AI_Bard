@@ -127,6 +127,32 @@ async function t4() {
   check('#4 连接信息里标出了「只能从文件看图」', adapters.get('codex-cli').visionViaFile === true && !adapters.get('claude-api').visionViaFile);
 }
 
+// 档位：各连接把选的档位传给模型；不支持的档位不传（用户 2026-11-11）
+async function tEffort() {
+  const adapters = require('../src/core/adapters'), { ModelHub } = require('../src/core/models');
+  // Claude API：output_config.effort，输出上限放宽
+  const bodies = [];
+  const srv = require('http').createServer((q, res) => { let b = ''; q.on('data', d => (b += d)); q.on('end', () => { bodies.push(JSON.parse(b)); res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ content: [{ type: 'text', text: '好' }], usage: { input_tokens: 1, output_tokens: 1 }, stop_reason: 'end_turn' })); }); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  process.env.TEST_EFFORT_KEY = 'x';
+  const st = { models: { chat: { adapter: 'c', model: 'claude-opus-5-5', effort: 'high' }, idle: { adapter: 'c', model: '', effort: 'bogus' } }, providers: [{ id: 'c', type: 'claude-api', options: { apiKeyEnv: 'TEST_EFFORT_KEY', baseUrl: `http://127.0.0.1:${srv.address().port}` } }] };
+  const hub = new ModelHub({ get: k => st[k] }, ROOT);
+  await hub.llm('chat', { system: 's', messages: [{ role: 'user', content: 'hi' }] });
+  await hub.llm('idle', { system: 's', messages: [{ role: 'user', content: 'hi' }] });
+  srv.close();
+  check('档位：Claude API 传 output_config.effort，放宽输出上限', bodies[0].output_config && bodies[0].output_config.effort === 'high' && bodies[0].max_tokens > 1024);
+  check('档位：不支持的档位不传', !bodies[1].output_config && bodies[1].max_tokens === 1024);
+  // 自定义命令：参数里写了 {effort} 才有档位；Claude Code 旧模板自动加 --effort
+  const echo = path.join(ROOT, 'echo.js'); fs.writeFileSync(echo, 'process.stdout.write(JSON.stringify(process.argv.slice(2)))');
+  const cmd = adapters.get('command');
+  check('档位：自定义命令没写 {effort} 时没有档位', cmd.effortsFor({ args: '{prompt}' }).length === 0 && cmd.effortsFor({ args: '--e {effort} {prompt}' }).includes('high'));
+  const out = JSON.parse(await cmd.chat({ system: 's', messages: [], model: '', effort: 'low', options: { command: process.execPath, args: `"${echo}" --model {model} --e {effort}`, promptVia: 'stdin' } }));
+  check('档位：{effort} 换成选的档位，没选模型时 --model 去掉', JSON.stringify(out) === JSON.stringify(['--e', 'low']) || (console.log(out), false));
+  const cc = adapters.get('cli-claude');
+  const out2 = JSON.parse(await cc.chat({ system: 's', messages: [], model: 'opus', effort: 'max', options: { command: process.execPath, args: `"${echo}" --model {model}` } }));
+  check('档位：Claude Code 旧模板自动加 --effort', JSON.stringify(out2) === JSON.stringify(['--model', 'opus', '--effort', 'max']) || (console.log(out2), false));
+}
+
 (async () => {
   { // Claude API：可以要更长的输出；被长度上限截断时说清楚（角色工坊写角色时 1024 不够）
     const A = require('../src/core/adapters/claude-api'); process.env.TEST_CLAUDE_KEY = 'k';
@@ -181,7 +207,7 @@ async function t4() {
     check('有别的连接时不选本机 Ollama，只有它时才用', plans([...P, O]).every(p => p.models.chat.adapter !== 'o' && p.models.idle.adapter !== 'o') && plans([O])[0].models.chat.adapter === 'o');
     check('没有能聊天的连接时不出方案', !plans([{ id: 'j', type: 'jev', kinds: ['judge'], models: [] }]).some(p => p.models.chat));
   }
-  await t8(); await t3(); await tWho(); await t13(); await t15();
+  await t8(); await t3(); await tWho(); await t13(); await t15(); await tEffort();
   if (process.platform !== 'win32') await t4(); else console.log('跳过 #4（Windows 上假 codex 要另写）');
   fs.rmSync(ROOT, { recursive: true, force: true });
   console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);

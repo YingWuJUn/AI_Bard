@@ -40,8 +40,12 @@ function fixPath() {
   process.env.PATH = [...p.split(':').filter(x => x && !have.has(x)), ...(process.env.PATH || '').split(':')].filter(Boolean).join(':');
 }
 
+// 设置里填过的 key（加密存在本机，见 keystore.js）：同名的先用它
+let keyStore = null;
+function setKeyStore(ks) { keyStore = ks; }
 function getEnv(name, scope = 'auto') {
   if (!name) return undefined;
+  if (keyStore && keyStore.has(name)) { const v = keyStore.get(name); if (v) return v; }
   if (process.platform !== 'win32') return process.env[name] || (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? loginEnv()[name] : undefined);
   if (scope === 'user' || scope === 'system') return fromRegistry(scope, name);
   return process.env[name] || fromRegistry('user', name) || fromRegistry('system', name);
@@ -51,9 +55,9 @@ function clearEnvCache() { cache.clear(); shellCache = null; }
 // 给 API 类连接用的两个通用字段
 const keyFields = defaultEnv => [
   { key: 'apiKeyEnv', label: 'Key 的变量名', default: defaultEnv, env: true,
-    tip: '只填环境变量的名字，不要填 key 本身。key 存在系统里，用的时候才去读，程序不保存。\n设置方法：开始菜单搜"编辑系统环境变量"→ 环境变量 → 在"用户变量"或"系统变量"里新建，名字填这里的变量名，值填 key。\nMac：在 ~/.zshrc 里加一行 export 变量名="key"，保存后重开桌宠。' },
+    tip: '这里只填变量名，不要填 key 本身。key 有两种放法：\n1. 直接在下面的「Key」里填，程序用系统自带的加密存在这台电脑上，不同步、不导出。\n2. 放进环境变量（适合已经设好的人）。设置方法：开始菜单搜"编辑系统环境变量"→ 环境变量 → 在"用户变量"或"系统变量"里新建，名字填这里的变量名，值填 key。\nMac：在 ~/.zshrc 里加一行 export 变量名="key"，保存后重开桌宠。' },
   { key: 'keyScope', label: '变量位置', type: 'select', default: 'auto',
     options: [['auto', '自动'], ['user', '只找用户变量'], ['system', '只找系统变量']],
     tip: '自动：先找用户变量，找不到再找系统变量。\n用户变量只对当前 Windows 账号有效，系统变量对所有账号有效。不确定就选"自动"。Mac 上这一项不起作用。' },
 ];
-module.exports = { getEnv, clearEnvCache, keyFields, fixPath };
+module.exports = { getEnv, clearEnvCache, keyFields, fixPath, setKeyStore };

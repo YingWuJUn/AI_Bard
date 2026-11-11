@@ -1,5 +1,5 @@
 // 子进程工具：Windows 上 npm 装的 CLI 是 .cmd 外壳，直接 spawn 会失败；这里统一处理。
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -64,22 +64,46 @@ function killTree(child) {
   } catch {}
 }
 
+// 还在跑的子进程：程序退出时一起结束，不留下没人管的孤儿进程（命令行 AI、harness 这些）
+const live = new Set();
+function track(child) {
+  if (!child) return child;
+  live.add(child);
+  const drop = () => live.delete(child);
+  child.on('close', drop); child.on('exit', drop); child.on('error', drop);
+  return child;
+}
+function killAll() {
+  for (const child of [...live]) {
+    try {
+      // 退出时要等 taskkill 做完（异步的话程序先退了，它可能来不及跑）
+      if (process.platform === 'win32' && child.pid) spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 3000 });
+      else killTree(child);
+    } catch {}
+    live.delete(child);
+  }
+}
+const running = () => live.size;
+
 const MAX_OUT = 32 * 1024 * 1024;   // 输出最多留这么多，再多说明它在刷屏，直接停掉
 
 // 跑一个命令，等它结束。timeout：最长跑多久；signal：中途喊停；maxOut：输出上限
-function run(cmd, args, { input, cwd, timeout = 180000, env, signal, maxOut = MAX_OUT } = {}) {
+// stallMs：这么久一点输出都没有就当它卡住了（比如在等登录确认、更新提示），停掉。0 = 不查
+function run(cmd, args, { input, cwd, timeout = 180000, env, signal, maxOut = MAX_OUT, stallMs = 0 } = {}) {
   return new Promise((resolve, reject) => {
     if (signal && signal.aborted) return reject(new Error('已停止'));
     const spec = launchSpec(which(cmd) || cmd, args);
     const opts = { cwd, env: { ...process.env, ...env, ...(spec.env || {}) }, windowsHide: true, detached: process.platform !== 'win32', ...spec.options };
-    const child = spawn(spec.file, spec.args, opts);
-    let out = '', err = '', done = false;
-    const finish = (fn, v) => { if (done) return; done = true; clearTimeout(timer); if (signal) signal.removeEventListener('abort', onAbort); fn(v); };
+    const child = track(spawn(spec.file, spec.args, opts));
+    let out = '', err = '', done = false, stall = null;
+    const finish = (fn, v) => { if (done) return; done = true; clearTimeout(timer); clearTimeout(stall); if (signal) signal.removeEventListener('abort', onAbort); fn(v); };
     const stop = why => { killTree(child); finish(reject, new Error(why)); };
     const timer = setTimeout(() => stop(`${cmd} 超时`), timeout);
+    const poke = () => { if (!stallMs || done) return; clearTimeout(stall); stall = setTimeout(() => stop(`${cmd} 已经 ${Math.round(stallMs / 1000)} 秒没有任何输出，可能在等你登录或确认什么，已经停掉。在终端里单独运行一次 ${cmd} 看看`), stallMs); };
+    poke();
     const onAbort = () => stop('已停止');
     if (signal) signal.addEventListener('abort', onAbort, { once: true });
-    const grow = (which, d) => { if (which === 'out') out += d; else err += d; if (out.length + err.length > maxOut) stop(`${cmd} 的输出太多（超过 ${Math.round(maxOut / 1048576)}MB），已经停掉`); };
+    const grow = (which, d) => { poke(); if (which === 'out') out += d; else err += d; if (out.length + err.length > maxOut) stop(`${cmd} 的输出太多（超过 ${Math.round(maxOut / 1048576)}MB），已经停掉`); };
     child.stdout.on('data', d => grow('out', d));
     child.stderr.on('data', d => grow('err', d));
     child.on('error', e => finish(reject, e));
@@ -89,4 +113,4 @@ function run(cmd, args, { input, cwd, timeout = 180000, env, signal, maxOut = MA
   });
 }
 
-module.exports = { which, run, launchSpec, killTree, escapeCmdArg };
+module.exports = { which, run, launchSpec, killTree, escapeCmdArg, track, killAll, running };

@@ -1,4 +1,4 @@
-// 聊天室：几个角色围绕一个话题互相聊（家庭组模式）。规则见 DECISIONS #65-67。
+// 聊天室：几个角色围绕一个话题互相聊。规则见 DECISIONS #65-67。
 const fs = require('fs');
 const { writeAtomic } = require('../../src/core/safe');
 const path = require('path');

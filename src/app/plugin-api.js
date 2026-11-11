@@ -172,6 +172,11 @@ function makePluginApi(p, mgr) {
     handle: (method, fn) => { (mgr.rpc[p.id] = mgr.rpc[p.id] || {})[method] = fn; },
     refreshSettings: ctx.refreshAllSettings,
     idleTime: () => powerMonitor.getSystemIdleTime(),
+    // 免打扰中（用户按了老板键，或者正在全屏玩游戏、放幻灯片）：插件别主动调用模型、别走动、别出声。切换时还会收到 'quiet' 事件 { on, why }
+    quiet: () => !!(ctx.isQuiet && ctx.isQuiet()),
+    // 右键菜单开关（生活方式插件设置）：菜单项写 toggle: 'room'，开关是 false 时不在右键菜单里显示（完整菜单里一直有）
+    setMenuToggles: t => { ctx.menuToggles = t && typeof t === 'object' ? { ...t } : null; },
+    menuToggles: () => ({ ...(ctx.menuToggles || {}) }),
     // 桌面：当前窗口、屏幕工作区、鼠标位置、截某个窗口
     desktop: {
       available: desktop.available,
@@ -204,17 +209,18 @@ function makePluginApi(p, mgr) {
     // 要跟着局域网同步的数据放这里（在记忆文件夹里）
     syncDir: name => path.join(ctx.UD(), 'memory', '_' + String(name).replace(/[^\w-]/g, '')),
     // 插件自己的窗口：page 是插件目录里的 html。返回 { send, bounds, focus, close, isOpen }
-    openWindow: ({ id, page, title, width = 720, height = 640, minWidth = 420, minHeight = 420 }) => {
+    // show: false 开一个看不见的窗口（比如朗读插件用来放声音），不会出现在屏幕和任务栏上
+    openWindow: ({ id, page, title, width = 720, height = 640, minWidth = 420, minHeight = 420, show = true }) => {
       const key = `${p.id}:${id}`;
       if (!inside(p.dir, page)) throw new Error('窗口页面必须在插件目录里');
       let w = pluginWins.get(key);
-      if (w && !w.isDestroyed()) { w.show(); w.focus(); }
+      if (w && !w.isDestroyed()) { if (show) { w.show(); w.focus(); } }
       else {
         // 屏幕放不下就缩到工作区大小，标题栏不能跑到屏幕外面
         const wa = screen.getPrimaryDisplay().workArea;
         width = Math.min(width, wa.width); height = Math.min(height, wa.height); minWidth = Math.min(minWidth, width); minHeight = Math.min(minHeight, height);
-        w = new BrowserWindow({ width, height, minWidth, minHeight, x: wa.x + Math.round((wa.width - width) / 2), y: wa.y + Math.round((wa.height - height) / 3), title: title || p.name, backgroundColor: '#fbf6ef', autoHideMenuBar: true, icon: ctx.icon(),
-          webPreferences: ctx.preload('plugin') });
+        w = new BrowserWindow({ width, height, minWidth, minHeight, x: wa.x + Math.round((wa.width - width) / 2), y: wa.y + Math.round((wa.height - height) / 3), title: title || p.name, backgroundColor: '#fbf6ef', autoHideMenuBar: true, icon: ctx.icon(), show: !!show, skipTaskbar: !show,
+          webPreferences: { ...ctx.preload('plugin'), backgroundThrottling: show } });
         pluginWins.set(key, w);
         // 登记成插件窗口：它只能调自己这个插件的接口，碰不到设置、连接、记忆和别的插件
         const file = path.resolve(p.dir, String(page));

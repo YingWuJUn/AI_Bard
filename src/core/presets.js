@@ -4,10 +4,10 @@
 
 // 档次：3 好 / 2 中 / 1 便宜。按模型名匹配，先匹配到的算
 const TIERS = [
+  [/fable|mythos/i, -1],   // 最强也最贵，不自动选
   [/opus/i, 3], [/sonnet/i, 2], [/haiku/i, 1],
   [/argon-high|gemini-4-argon$/i, 3], [/argon-medium|pro/i, 2], [/argon-low|flash|lite/i, 1],
   [/-mini\b|turbo|nano/i, 1], [/-max\b/i, 3], [/plus/i, 2],
-  [/^gpt-5\.5$/i, 3],
   // Codex CLI（按公开单价排，见 prices.js）：astra 是很贵的审查模型，不自动选
   [/^gpt-6\.1-sol$/i, 3], [/^gpt-6-sol$|^gpt-6\.1-terra$/i, 2], [/^gpt-6-luna$/i, 1], [/astra/i, -1],
 ];

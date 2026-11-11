@@ -41,8 +41,8 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
     });
     await P(() => window.pet.menu()); await sleep(400);
     const menus = await app.evaluate(() => { const ctx = process.mainModule.require(Object.keys(process.mainModule.constructor._cache).find(k => /[\\/]src[\\/]app[\\/]ctx\.js$/.test(k))); ctx.tray.emit('right-click'); return { quick: global.__quick, full: global.__full, act: global.__act }; });
-    check('右键菜单只有常用的几项', JSON.stringify(menus.quick) === JSON.stringify(['聊天…', '让大家聊几句', '动作', '做新角色（角色工坊）', '打开聊天室', '打开工作室', '今日运势', '大小', '总在最前', '设置…']) || (console.log(menus.quick), false));
-    check('「动作」子菜单有说句话、睡觉、别乱跑、回到屏幕中间、藏起来、退出程序', JSON.stringify(menus.act) === JSON.stringify(['说句话', '睡觉 / 醒来', '别乱跑 / 可以走动了', '回到屏幕中间', '藏起来', '退出程序']) || (console.log(menus.act), false));
+    check('右键菜单只有常用的几项（简洁模式不显示聊天室、工作室）', JSON.stringify(menus.quick) === JSON.stringify(['聊天…', '让大家聊几句', '动作', '做新角色（角色工坊）', '今日运势', '大小', '总在最前', '设置…']) || (console.log(menus.quick), false));
+    check('「动作」子菜单有说句话、睡觉、别乱跑、回到屏幕中间、藏起来、免打扰、快速提问、退出程序', JSON.stringify(menus.act) === JSON.stringify(['说句话', '睡觉 / 醒来', '别乱跑 / 可以走动了', '回到屏幕中间', '藏起来', '免打扰（全部藏起来、暂停后台）', '快速提问…', '退出程序']) || (console.log(menus.act), false));
     check('完整菜单在托盘 / 菜单栏图标里', ['说句话', '过来', '开机自启', '退出', '打开聊天室'].every(l => (menus.full || []).includes(l)) || (console.log(menus.full), false));
     // 程序名改成 AI Bard：Fantastic Journey，数据文件夹默认还是 xiaoke-pet（用户 2026-11-11）
     const nm = await app.evaluate(({ app }) => { const ctx = process.mainModule.require(Object.keys(process.mainModule.constructor._cache).find(k => /[\\/]src[\\/]app[\\/]ctx\.js$/.test(k))); return { name: app.getName(), def: ctx.dataLoc.default }; });

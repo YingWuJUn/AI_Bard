@@ -142,6 +142,26 @@
   petEl.addEventListener('dblclick', () => { clearTimeout(clickTimer); window.pet.openChat(); });
   petEl.addEventListener('contextmenu', e => { e.preventDefault(); window.pet.menu(); });
 
+  // 把图片、文件、链接拖到她身上：她看一看说说想法（回答在气泡里，也记进聊天记录）
+  // 窗口平时点穿，拖东西过来时主进程会先发 pet:drag-near（见 app/drop-watch.js）让窗口接住鼠标；2.5 秒内没等到 dragover 就恢复点穿
+  let overDrop = false, dropArm = null;
+  const release = () => { if (!dragging && !ignoring) { ignoring = true; window.pet.setIgnore(true); } };
+  window.pet.on('pet:drag-near', () => {
+    if (dragging) return;
+    if (ignoring) { ignoring = false; window.pet.setIgnore(false); }
+    clearTimeout(dropArm); dropArm = setTimeout(() => { if (!overDrop) release(); }, 2500);
+  });
+  window.addEventListener('dragover', e => { e.preventDefault(); overDrop = true; if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; if (ignoring) { ignoring = false; window.pet.setIgnore(false); } });
+  window.addEventListener('dragleave', e => { if (!e.relatedTarget) { overDrop = false; release(); } });
+  window.addEventListener('drop', async e => {
+    e.preventDefault(); lastInteract = Date.now(); overDrop = false;
+    const onBody = onCharacter(e.clientX, e.clientY);
+    let r; try { r = await Attach.fromDataTransfer(e.dataTransfer); } catch (err) { release(); say('这个我打不开：' + err.message, { ms: 5000 }); return; }
+    if (!onBody) release();   // 读完马上恢复点穿，不等她回答（回答可能要十几秒）
+    if (!r.atts.length && !r.text) return;
+    try { await window.pet.dropOnPet(r.text ? `看看这个：${r.text}` : '看看这个', r.atts); } catch (err) { say('没看成：' + err.message, { ms: 6000 }); }
+  });
+
   window.pet.on('cmd', async c => {
     lastInteract = Date.now();
     if (c === 'talk') { const r = await window.pet.idleTalk({ sysIdle: 0, minutesSinceTalk: 999 }); say(r ? r.say : pick(L().click), r || {}); }

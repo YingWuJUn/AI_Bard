@@ -14,7 +14,7 @@ const plain = { id: 'plain', type: 'command', name: '不按 JSON 回的假模型
 fs.writeFileSync(DATA + '/settings.json', JSON.stringify({ providers: [prov, plain], models: { idle: { adapter: 'fake', model: '' }, chat: { adapter: 'fake', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: '', model: '' } }, moderation: { politics: false, r18: false } }));
 fs.writeFileSync(DATA + '/profiles.json', JSON.stringify([{ id: 'p1', name: '大肥鱼', character: 'dafeiyu', models: { idle: { adapter: 'plain', model: '' } }, scale: null, x: null, y: null, created: Date.now() }]));
 fs.mkdirSync(DATA + '/plugin-data/lifestyle', { recursive: true });
-fs.writeFileSync(DATA + '/plugin-data/lifestyle/config.json', JSON.stringify({ mode: 'simple', nightQuiet: false, awaySeconds: 99999 }));
+fs.writeFileSync(DATA + '/plugin-data/lifestyle/config.json', JSON.stringify({ nightQuiet: false, awaySeconds: 99999 }));
 fs.mkdirSync(DATA + '/plugin-data/multi-pet', { recursive: true });
 fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ perMinute: 60, maxTurns: 12, minTurns: 6 }));
 
@@ -53,7 +53,7 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ per
   let g, rb, pb;
   for (let i = 0; i < 15; i++) { g = await wins(); rb = g.find(w => w.title === '聊天室').b; pb = g.filter(w => w.title !== '聊天室').map(w => w.b); if (inRoom(rb, pb)) break; await sleep(1000); }
   console.log('凑过去之后', JSON.stringify(g));
-  check('聊天室开着（简洁模式也一样）：桌宠站进聊天室窗口里，左右约 20% / 80%', inRoom(rb, pb));
+  check('聊天室开着：桌宠站进聊天室窗口里，左右约 20% / 80%', inRoom(rb, pb));
   check('站在窗口里面（不在框外）', pb.every(b => b.x >= rb.x && b.x + b.width <= rb.x + rb.width && b.y >= rb.y));
   const wa = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea);
   check('聊天室默认 1000×1000（屏幕放不下就贴满）', rb.width === Math.min(1000, wa.width) && (rb.height === 1000 || rb.height >= Math.min(1000, wa.height) - 60));
