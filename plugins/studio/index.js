@@ -75,7 +75,7 @@ module.exports = function activate(api) {
   const history = () => histCache || (histCache = fs.readdirSync(path.join(api.dataDir, 'runs')).filter(f => /^\w+\.json$/.test(f)).sort().reverse().slice(0, 30).map(f => { try { const r = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', f), 'utf8')); return { id: r.id, request: short(r.request, 40), phase: r.phase, started: r.started, projectId: r.projectId }; } catch { return null; } }).filter(Boolean));
   const log = text => { if (!R) return; R.log.push({ t: now(), text }); if (R.log.length > 400) R.log.shift(); push(); };
   const member = id => { const p = pets().find(x => x.id === id); const t = cfg.team[id] || {}; return p && { pet: p, role: t.role || (p.isMain ? '产品经理' : '程序员'), worker: t.worker || 'text', model: t.model || '', effort: t.effort || '', verifier: !!t.verifier && !t.lead && !!t.worker && t.worker !== 'text', lead: !!t.lead }; };
-  // 指挥者：团队里勾了「当指挥者」的那个角色就是调度者本人（用上面选的调度者工具干活），不另外接任务（用户 2026-11-11）
+  // 指挥者：团队里勾了「当指挥者」的那个角色就是调度者本人（用上面选的调度者工具干活）。指挥者和验证员也能接任务、和大家同时做（用户 2026-11-11 晚）
   const lead = () => pets().find(p => (cfg.team[p.id] || {}).lead);
 
   // 没填模型就按这个 harness 的默认模型算价
@@ -135,7 +135,7 @@ module.exports = function activate(api) {
   const push = () => { if (pushT) return; pushT = setTimeout(() => { pushT = null; win().send('studio', view()); }, 50); };
 
   // ---------- 调度者 ----------
-  const teamText = () => pets().filter(p => !member(p.id).lead).map(p => { const m = member(p.id); return `- ${p.name}：工作角色「${m.role}」${R && R.collab === 'swarm' && m.verifier ? '（验证员：不接任务，自动检查别人的改动）' : ''}，${m.worker === 'text' ? '只能输出文字（方案、文案、评审意见），不能改文件' : `可以在项目里改文件、写代码（用 ${H.HARNESSES[m.worker].name}）`}`; }).join('\n');
+  const teamText = () => pets().filter(p => !member(p.id).lead).map(p => { const m = member(p.id); return `- ${p.name}：工作角色「${m.role}」${R && R.collab === 'swarm' && m.verifier ? '（也是验证员：别人改完文件会自动交给它检查；它也能接普通任务）' : ''}，${m.worker === 'text' ? '只能输出文字（方案、文案、评审意见），不能改文件' : `可以在项目里改文件、写代码（用 ${H.HARNESSES[m.worker].name}）`}`; }).join('\n');
   // 有的 harness（DeepSeek Harness）没法从这里限制权限：用到只读或要确认的档位时明说，别让人以为它一定不会改文件
   const warned = new Set();
   function warnPerm(id, perm) {
@@ -157,21 +157,18 @@ module.exports = function activate(api) {
   }
   const MAX_ROUNDS = 8;   // 调度者最多加几轮任务：验收一直不满意也不会无限做下去（Carbon #3）
   const PLAN_FORMAT = '最后只输出一个 JSON，不要别的文字：{"tasks":[{"id":"t1","assignee":"名字","title":"十几个字的标题","detail":"具体要做什么、做完的标准","deps":[],"files":["会改的文件或文件夹，只出文字的任务留空"]}],"notes":"给用户的一句话说明"}';
-  const SWARM_RULES = '\n\n这一轮用「蜂群模式」：大家在一块公屏上用 @名字 说话，被 @ 到的人会接着干；每个任务开工时，它的任务书会贴在公屏上。你只负责拆活、看结果、汇报，不亲自做任务（assignee 不能写「调度者」，也不要分给验证员）。没有依赖关系（deps）的任务会同时开工，所以：后面的任务要用前面的结果，就写进 deps；会改同一个文件的任务也要用 deps 排先后；每个改文件的任务都在 files 里写清它负责哪些文件，别的文件它不该碰；detail 里写清做到什么算完。';
+  const SWARM_RULES = '\n\n这一轮用「蜂群模式」：大家在一块公屏上用 @名字 说话，被 @ 到的人会接着干；每个任务开工时，它的任务书会贴在公屏上。你负责拆活、看结果、汇报，也可以自己接任务（assignee 写「调度者」），但别把活都揽在自己身上；验证员也能接普通任务，不过它还要检查别人的改动，别给它分太多。没有依赖关系（deps）的任务会同时开工，所以：后面的任务要用前面的结果，就写进 deps；会改同一个文件的任务也要用 deps 排先后；每个改文件的任务都在 files 里写清它负责哪些文件，别的文件它不该碰；detail 里写清做到什么算完。';
   // 调度者后来加的任务 id 可能和已有的重复：重名的换个新 id，deps 跟着换
   function toTasks(list, offset = 0) {
     const byName = new Map(pets().map(p => [p.name, p.id]));
-    // 蜂群模式：调度者不亲自干活、验证员不接任务。分错了就交给手上任务最少的工人
     const L = lead(); if (L) byName.set(L.name, 'dispatcher');   // 分给指挥者的就是调度者自己
-    const swarm = R && R.collab === 'swarm', workers = pets().filter(p => !member(p.id).verifier && !member(p.id).lead).map(p => p.id);
-    const fix = id => { if (!swarm || !workers.length || (id !== 'dispatcher' && workers.includes(id))) return id; const load = w => (R.tasks || []).filter(t => t.assignee === w && t.status !== 'done').length; return workers.slice().sort((a, b) => load(a) - load(b))[0]; };
     const used = new Set((R && R.tasks || []).map(t => t.id)), rename = new Map();
     const items = (list || []).slice(0, 30).map((t, i) => {
       let id = String(t.id || `t${offset + i + 1}`);
       if (used.has(id)) { let n = offset + i + 1; while (used.has(`t${n}`)) n++; rename.set(id, `t${n}`); id = `t${n}`; }
       used.add(id);
       return {
-        id, assignee: fix(byName.get(String(t.assignee || '').trim()) || 'dispatcher'), kind: 'task',
+        id, assignee: byName.get(String(t.assignee || '').trim()) || 'dispatcher', kind: 'task',
         title: short(t.title || '未命名任务', 40), detail: String(t.detail || ''), deps: Array.isArray(t.deps) ? t.deps.map(String) : [],
         files: Array.isArray(t.files) ? t.files.map(String).filter(Boolean).slice(0, 40) : [],
         status: 'todo', output: '', input: 0, output_tokens: 0,
@@ -478,7 +475,7 @@ module.exports = function activate(api) {
     if (W) ctx += W.note;
     if (t.assignee === 'dispatcher') {
       t.who = nameOf('dispatcher'); log(`${t.who}（调度者）在做：${t.title}`);
-      const r = await dispatcher(`你是这个团队的调度者，现在亲自做一个任务。\n\n用户的需求：${R.request}\n\n你的任务：${t.title}\n${t.detail}${ctx}\n\n做完后用几句话说明做了什么、改了哪些文件。`, permOverride || p.permission, allow, W && W.dir);
+      const r = await dispatcher(`你是这个团队的调度者，现在亲自做一个任务。\n\n用户的需求：${R.request}\n\n你的任务：${t.title}\n${t.detail}${ctx}\n\n做完后用几句话说明做了什么、改了哪些文件。${swarm ? SWARM_TALK : ''}`, permOverride || p.permission, allow, W && W.dir);
       if (W) r.text += await commitWt(t, r.text);
       return finishTask(t, r);
     }
@@ -565,7 +562,7 @@ module.exports = function activate(api) {
   // ---------- 蜂群模式（照 Antigravity /swarm 的做法，DECISIONS #101）----------
   // 公屏帖子：{ n, t, from: 桌宠 id | 'dispatcher' | 'user', name, to: ['名字' | '全体' | '调度者'], text, task }
   // 大家在公屏上用 @名字 说话，被 @ 到的人醒来接着干（没被 @ 的不调用、不花钱）；调度者只拆活、看结果、汇报。
-  // 验证员（团队分工里勾上的）不接任务：工人改完文件，产出自动交给验证员看改动、跑测试，有问题 @ 写的人返工。
+  // 验证员（团队分工里勾上的）也能接普通任务；另外，别人改完文件，产出自动交给验证员看改动、跑测试，有问题 @ 写的人返工。
   const VERIFIER = '你是验证员：只检查，不改任何文件。看这次的改动（git diff）、运行项目的测试；发现问题就单独一行写「@写代码的人 问题是什么、怎么复现」；全部没问题就写「验证通过」，不要 @ 任何人。';
   const SWARM_TALK = '\n\n你的回复会贴到公屏上。要找别人（问问题、请人返工、交代后续），就单独一行写「@名字 要说的话」，对方会被叫醒；找调度者写 @调度者。没有要找的人就不用 @。';
   const MAX_WAKES = 8;   // 每个人每轮最多被 @ 醒几次，防止两个 AI 互相 @ 停不下来
@@ -588,8 +585,8 @@ module.exports = function activate(api) {
     R.board.push(b);
     if (R.board.length > 300) R.board.splice(0, R.board.length - 300);
     for (const nm of b.to) {
-      // @全体：叫醒所有干活的人（不含发帖的人、指挥者和验证员）
-      const ids = nm === '全体' ? pets().filter(p => { const m = member(p.id); return m && !m.lead && !m.verifier; }).map(p => p.id) : [idOf(nm)];
+      // @全体：叫醒团队里所有人（不含发帖的人；指挥者就是调度者，它会在看公屏时看到）
+      const ids = nm === '全体' ? pets().filter(p => { const m = member(p.id); return m && !m.lead; }).map(p => p.id) : [idOf(nm)];
       for (const id of ids) if (id && id !== from) wakeMember(id, b);
     }
     wake(); push();
@@ -621,17 +618,20 @@ module.exports = function activate(api) {
     return c;
   }
   // 验证员：选手上活最少的那个
-  const verifierFor = () => { const vs = pets().filter(p => member(p.id).verifier).map(p => p.id); if (!vs.length) return null; const load = v => R.tasks.filter(t => t.assignee === v && t.status !== 'done').length; return vs.sort((a, b) => load(a) - load(b))[0]; };
+  // 验证员醒来检查别人改动的那种回应任务（只读）；验证员自己接的普通任务照常改文件
+  const isReview = t => t.kind === 'reply' && t.assignee !== 'dispatcher' && !!(member(t.assignee) || {}).verifier;
+  const verifierFor = (not) => { const vs = pets().filter(p => member(p.id).verifier && p.id !== not).map(p => p.id); if (!vs.length) return null; const load = v => R.tasks.filter(t => t.assignee === v && t.status !== 'done').length; return vs.sort((a, b) => load(a) - load(b))[0]; };
   // 做完一个任务：贴到公屏。写了 @ 的发给那些人；没写的：改了文件的交给验证员，验证员的结论和其他的交给调度者
   function swarmDone(t, text) {
     const m = t.assignee !== 'dispatcher' && member(t.assignee);
     let to = mentions(text);
     if (!to.length) {
-      const editing = m && m.worker !== 'text' && !m.verifier && project().permission !== 'plan';
-      const v = editing && verifierFor();
-      // 返工完（是验证员叫醒的）交回给那个验证员；其他改了文件的交给手上活最少的验证员
-      const back = t.kind === 'reply' && t.from && t.from !== 'user' && t.from !== 'dispatcher' && member(t.from) && member(t.from).verifier ? t.from : null;
-      to = editing && (back || v) ? [nameOf(back || v)] : ['调度者'];
+      // 改了文件的（调度者、验证员自己接的普通任务也算）交给验证员，不交给自己；验证员检查完的结论交给调度者
+      const editing = !isReview(t) && (t.assignee === 'dispatcher' || (m && m.worker !== 'text')) && project().permission !== 'plan';
+      // 返工完（是验证员叫醒的）交回给那个验证员；其他的交给手上活最少的另一个验证员
+      const back = t.kind === 'reply' && t.from && t.from !== 'user' && t.from !== 'dispatcher' && t.from !== t.assignee && member(t.from) && member(t.from).verifier ? t.from : null;
+      const v = editing && (back || verifierFor(t.assignee));
+      to = v ? [nameOf(v)] : ['调度者'];
     }
     post(t.assignee, to, text || '（没有产出）', t.id);
     if (m) m.pet.say('做完了，贴到公屏上了', undefined, 3000);
@@ -653,9 +653,9 @@ module.exports = function activate(api) {
     const nm = x => x.to.length ? `${x.name} → ${x.to.join('、')}` : x.name;
     const table = R.tasks.map(x => `- ${x.id}（${x.who || nameOf(x.assignee)}）${x.title}：${({ todo: '等着做', doing: '在做', done: '做完了', waiting: '等用户确认', skipped: '跳过', failed: '失败了' })[x.status] || x.status}`).join('\n');
     log(idle ? '监工：大家都没动静了，叫醒调度者看看是不是做完了…' : `调度者在看公屏上的 ${fresh.length} 条新帖子…`);
-    const r = await dispatcher(`你是一个小团队的调度者，大家在一块「公屏」上用 @名字 协作（蜂群模式）。你只负责拆活、看结果、汇报，不亲自做任务。被 @ 到的人会被叫醒接着干，没被 @ 的人在待命、不花钱。\n\n用户的需求：\n${R.request}\n\n团队成员：\n${teamText()}\n\n任务表：\n${table}\n\n${older.length ? `之前的帖子（你已经看过）：\n${older.map(x => `- ${nm(x)}：${short(x.text, 300)}`).join('\n')}\n\n` : ''}公屏上新的帖子${dropped ? `（更早的 ${dropped} 条太长没列出）` : ''}：\n${fresh.length ? fresh.map(x => `- [${x.n}] ${nm(x)}${x.task ? `（${x.task}）` : ''}：${short(x.text, 4000)}`).join('\n') : '（没有）'}\n\n` +
+    const r = await dispatcher(`你是一个小团队的调度者，大家在一块「公屏」上用 @名字 协作（蜂群模式）。你负责拆活、看结果、汇报，也可以给自己加任务（assignee 写「调度者」）。被 @ 到的人会被叫醒接着干，没被 @ 的人在待命、不花钱。\n\n用户的需求：\n${R.request}\n\n团队成员：\n${teamText()}\n\n任务表：\n${table}\n\n${older.length ? `之前的帖子（你已经看过）：\n${older.map(x => `- ${nm(x)}：${short(x.text, 300)}`).join('\n')}\n\n` : ''}公屏上新的帖子${dropped ? `（更早的 ${dropped} 条太长没列出）` : ''}：\n${fresh.length ? fresh.map(x => `- [${x.n}] ${nm(x)}${x.task ? `（${x.task}）` : ''}：${short(x.text, 4000)}`).join('\n') : '（没有）'}\n\n` +
       `${stats ? stats + '\n\n' : ''}${idle ? `现在没有人在做事，也没有等着做的任务。请检查${R.wt ? '各人子文件夹（各自的分支）' : '项目文件夹'}里的实际改动，判断需求是否完成：完成了（或者需要用户决定才能继续）就写总结报告；没完成就 @ 人或者加任务。` : '还有人在做事，不用等他们。只处理新帖子：需要的话 @ 相关的人（交代、追问、请人返工），或者加新任务。没什么要做的就都留空。'}\n` +
-      `@ 人：posts 里写 {"to":["名字"或"全体"],"text":"要说的话"}，被 @ 的人会被叫醒、看到这条。加任务：tasks 用和之前一样的格式（assignee、title、detail、deps、files），不能分给调度者和验证员。\n` +
+      `@ 人：posts 里写 {"to":["名字"或"全体"],"text":"要说的话"}，被 @ 的人会被叫醒、看到这条。加任务：tasks 用和之前一样的格式（assignee、title、detail、deps、files），可以分给任何人，包括调度者自己和验证员。\n` +
       `只输出一个 JSON，不要别的文字：{"posts":[],"tasks":[],"done":false,"report":""}。done 为 true 时 report 写给用户的总结报告（Markdown：做了什么、改了哪些文件、每个人做了什么、验证结果、还剩什么问题或需要用户决定的事）。`, 'plan');
     live(me);
     R.seen = Math.max(R.seen, upto);   // 它想的时候新来的帖子还没看，下次再看
@@ -703,7 +703,7 @@ module.exports = function activate(api) {
     const norm = f => String(f).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '').toLowerCase();
     const overlap = (a, b) => a.some(x => b.some(y => { x = norm(x); y = norm(y); return x === y || x.startsWith(y + '/') || y.startsWith(x + '/'); }));
     // 同一个人一次只做一件事；验证员只读，不和别人抢文件
-    const reads = t => isText(t) || project().permission === 'plan' || (member(t.assignee) || {}).verifier;
+    const reads = t => isText(t) || project().permission === 'plan' || isReview(t);
     const clash = t => { for (const id of running.keys()) if ((R.tasks.find(x => x.id === id) || {}).assignee === t.assignee) return true; if (reads(t)) return false; for (const id of running.keys()) { const o = R.tasks.find(x => x.id === id); if (!o || reads(o)) continue; if (!t.files.length || !o.files.length || overlap(t.files, o.files)) return true; } return false; };
     const launch = t => {
       // 任务书贴到公屏上（回应别人的不用）
@@ -764,7 +764,7 @@ module.exports = function activate(api) {
     const last = id => { const b = (R.board || []).filter(x => x.from === id).pop(); return b ? b.n : null; };
     const d = cfg.dispatcher;
     const L = lead();
-    return [{ id: 'dispatcher', name: nameOf('dispatcher'), avatar: L ? L.avatar() : '', role: L ? '指挥者' : '总指挥', state: ['planning', 'reporting'].includes(R.phase) ? 'active' : 'waiting', model: `${(H.HARNESSES[d.harness] || {}).name || d.harness}${d.model ? ' · ' + d.model : ''}`, last: last('dispatcher') },
+    return [{ id: 'dispatcher', name: nameOf('dispatcher'), avatar: L ? L.avatar() : '', role: L ? '指挥者' : '总指挥', state: ['planning', 'reporting'].includes(R.phase) || busy.has('dispatcher') ? 'active' : 'waiting', model: `${(H.HARNESSES[d.harness] || {}).name || d.harness}${d.model ? ' · ' + d.model : ''}`, last: last('dispatcher') },
       ...pets().filter(p => !member(p.id).lead).map(p => { const m = member(p.id); return { id: p.id, name: p.name, avatar: p.avatar(), role: m.verifier ? '验证员' : m.role, state: busy.has(p.id) ? 'active' : 'waiting', model: m.worker === 'text' ? '她自己的语言模型' : `${H.HARNESSES[m.worker].name}${m.model ? ' · ' + m.model : ''}`, last: last(p.id) }; })];
   }
 
