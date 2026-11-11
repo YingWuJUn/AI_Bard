@@ -1,6 +1,6 @@
 {
   "name": "xiaoke-pet",
-  "version": "0.1.5-beta",
+  "version": "0.1.6-beta",
   "description": "AI Bard：Fantastic Journey（小克的奇幻之旅）：吟游诗人小克的桌宠",
   "main": "src/main.js",
   "private": true,

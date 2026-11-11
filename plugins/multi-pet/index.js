@@ -39,7 +39,7 @@ module.exports = function activate(api) {
     try {
       for (let i = 0; i < cfg.turns; i++) {
         const me = i % 2 ? b : a, other = i % 2 ? a : b;
-        if (!me.alive || me.busy) break;
+        if (!me.alive || me.busy || (api.quiet && api.quiet())) break;   // 聊到一半进了免打扰就停
         let r = null;
         try { r = await me.peerTalk({ partner: other.name, history: hist[me.id] }); } catch (e) { api.log('闲聊失败', e.message); }
         if (!r) { api.log('闲聊：', me.name, '没说出话（待机模型不可用或被审核拦下）'); break; }
@@ -74,12 +74,13 @@ module.exports = function activate(api) {
   api.on('ready', () => { api.pets.startAll(); schedule(); });
   api.on('tick', ({ idle }) => {
     if (!next || Date.now() < next || talking || busyRoom()) return;
+    if (api.quiet && api.quiet()) { schedule(); return; }   // 免打扰：不闲聊
     if (cfg.pauseWhenAway && idle > 600) { schedule(); return; }  // 没人看就不聊，省点额度
     converse().then(r => api.log('闲聊结果', r.text)).catch(e => api.log(e.message));
   });
-  // ---------- 聊天室（家庭组模式） ----------
+  // ---------- 聊天室 ----------
   const room = makeRoom(api);
-  api.addMenuItem({ label: '打开聊天室', place: 'quick', order: 2, click: () => room.open() });
+  api.addMenuItem({ label: '打开聊天室', place: 'quick', order: 2, toggle: 'room', click: () => room.open() });   // 「生活方式」页打开「右键显示聊天室」才在右键菜单里（用户 2026-11-11）
   api.handle('room.open', () => { room.open(); return true; });
   api.handle('room.state', () => room.view());
   api.handle('room.say', ({ text }) => room.userSay(text));

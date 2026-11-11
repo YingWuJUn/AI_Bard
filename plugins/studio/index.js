@@ -607,7 +607,7 @@ module.exports = function activate(api) {
 
   // ---------- 桌面 / 设置 ----------
   const open = () => { api.openWindow({ id: 'main', page: 'studio.html', title: '工作室', width: 980, height: 720, minWidth: 640 }); setTimeout(push, 300); };
-  api.addMenuItem({ label: '打开工作室', place: 'quick', order: 3, click: open });
+  api.addMenuItem({ label: '打开工作室', place: 'quick', order: 3, toggle: 'studio', click: open });   // 「生活方式」页打开「右键显示工作室」才在右键菜单里（用户 2026-11-11）
   api.addSettingsPage({ id: 'studio', title: '工作室', icon: 'desk', script: 'page.js' });
   api.handle('open', () => { open(); return true; });
   api.handle('state', () => view());

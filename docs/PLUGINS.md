@@ -60,8 +60,8 @@ module.exports = function activate(api) {
 |---|---|
 | `api.say(text, mood?, ms?)` | 让主角色说一句话，可指定表情名和显示毫秒数 |
 | `api.addMenuItem({ label, click, mainOnly?, place?, order? })` | 加一个菜单项。默认只出现在完整菜单（托盘 / Mac 菜单栏图标）里；`place: 'quick'` 时也出现在右键她的菜单里，`place: 'top'` 放在右键菜单最上面一组，`place: 'action'` 放进右键菜单的「动作」子菜单；`order` 数字小的排前面（不写算 100）。`click(pet)` 会收到点菜单的那个桌宠（见下面「桌宠句柄」）；`mainOnly: true` 时只在主角色的菜单里出现 |
-| `api.on(event, fn)` | 监听事件：`ready`、`chat`（用户发消息）、`reply`（角色回复）、`tick`（每分钟，带 `idle` 秒数）、`dragged`（用户拖了某个桌宠，带 `pet`）、`peer-talk`（AI大家族开始/结束聊天，带 `state`、`pets`）、`usage`（每次调用模型后，带 `pet`、`petName`、`role`、`provider`、`providerName`、`type`、`model`、`input`、`output`、`total`、`estimated`、`onlyTotal`、`failed`） |
-| `api.models.llm(role, { system, messages, schema?, images?, use?, label? })` | 调用主角色设置里的模型，`role` 是 `chat` / `idle` / `judge`；给了 `schema` 就返回解析好的 JSON。`images: [{ mime, data(base64) }]` 发图（连接要支持看图：Claude、OpenAI、Gemini、Ollama、Codex）；`use: { adapter: 连接id, model }` 临时换一个连接；`label` 是用量统计里显示的用途名 |
+| `api.on(event, fn)` | 监听事件：`ready`、`chat`（用户发消息）、`reply`（角色回复）、`tick`（每分钟，带 `idle` 秒数和 `quiet`）、`said`（桌宠冒了一句气泡，带 `pet`、`text`；`system` 为 true 的是程序提示，`idle` 为 true 的是自言自语）、`quiet`（进入 / 退出免打扰，带 `on`、`why`：`manual` 或 `fullscreen`）、`dragged`（用户拖了某个桌宠，带 `pet`）、`peer-talk`（AI大家族开始/结束聊天，带 `state`、`pets`）、`usage`（每次调用模型后，带 `pet`、`petName`、`role`、`provider`、`providerName`、`type`、`model`、`input`、`output`、`total`、`estimated`、`onlyTotal`、`failed`） |
+| `api.models.llm(role, { system, messages, schema?, images?, use?, label? })` | 调用主角色设置里的模型，`role` 是 `chat` / `idle` / `judge`；给了 `schema` 就返回解析好的 JSON。`images: [{ mime, data(base64) }]` 发图（连接要支持看图：Claude、OpenAI、Gemini、Ollama、Codex）；`use: { adapter: 连接id, model, effort? }` 临时换一个连接（`effort` 是档位 low / medium / high / xhigh / max，连接不支持的不传）；`label` 是用量统计里显示的用途名 |
 | `api.models.judge(state, questions)` | 调用判断模型，返回概率（没设判断模型时用待机模型，待机也没设才用语言模型）；`api.models.canJudge()` 看现在有没有能判断的模型 |
 | `api.models.image({ prompt, refImages, outPath })` | 调用绘图模型 |
 | `api.registerAdapter(adapter)` | 注册新的 AI 适配器（格式见 `src/core/adapters/` 里的例子） |
@@ -75,6 +75,8 @@ module.exports = function activate(api) {
 | `api.dataDir` | 这个插件可以用来存东西的文件夹 |
 | `api.workshop` | 工坊（还没上线，先留接口）：`enabled()` 设置里填了投稿页地址才为 `true`；`submit({ kind: 'character' \| 'plugin', id, name, description, version, file })` 打开预填好的投稿页，并打开 `file` 所在文件夹让用户拖 zip |
 | `api.charactersDir` | 用户自己的角色包文件夹，放进 `<id>/` 的角色包会出现在列表里（角色工坊就存在这里） |
+| `api.menuToggles()` | 右键菜单开关（生活方式页设的，比如 `{ room: false, studio: true }`）。`addMenuItem` 的菜单项写 `toggle: 'room'`，这个开关关着时就不在右键菜单里出现（完整菜单里一直有）。插件一般不用管 |
+| `api.quiet()` | 现在是不是免打扰（用户按了老板键，或者正在全屏）。免打扰时插件别主动调用模型、别走动、别出声 |
 | `api.emit(event, data)` | 发事件给所有插件（插件之间打招呼） |
 | `api.desktop` | 读桌面（目前只有 Windows），见下面 |
 | `api.log(...)` | 打日志 |
@@ -120,7 +122,8 @@ const win = api.openWindow({ id: 'room', page: 'room.html', title: '聊天室', 
 win.send('room', data);          // 窗口里 window.pet.on('plugin:room', d => …) 收到
 win.isOpen; win.bounds(); win.focus(); win.close();
 api.window('room')               // 之后随时拿到这个窗口
-api.on('window', ({ plugin, id, event, bounds }) => {});  // event：open / moved / close（所有插件的窗口都会广播，生活方式靠它让桌宠凑过去）
+api.on('window', ({ plugin, id, event, bounds }) => {});
+api.openWindow({ id: 'player', page: 'player.html', show: false })  // 看不见的窗口（比如放声音），不出现在屏幕和任务栏上  // event：open / moved / close（所有插件的窗口都会广播，生活方式靠它让桌宠凑过去）
 ```
 
 页面必须在插件目录里，窗口里用 `window.pet.plugin.call(插件id, 方法, 参数)` 调插件的 `api.handle`。

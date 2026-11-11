@@ -43,10 +43,18 @@ process.stdin.on('end', () => {
     else console.log(JSON.stringify({ text: '# 重写过的\n按要求改好了' }));
     return;
   }
+  // 聊天时带了文件：回一句看到了什么（e2e-features 检查附件有没有送到模型）
+  if (s.includes('【文件：')) {
+    const name = (s.match(/【文件：([^】]+)】/) || [])[1], first = ((s.split('【文件：')[1] || '').split('\n')[1] || '').trim();
+    console.log(JSON.stringify({ say: [`看到文件了：${name}，第一行是「${first}」`], mood: '', new_mood_desc: '', settings: [], remember: [], forget: '' }));
+    return;
+  }
   // 其他调用：按 required 字段随便填
   const m = s.match(/JSON Schema[^{]*(\{[\s\S]*\})\s*$/);
   let schema = {}; try { schema = JSON.parse(m[1]); } catch {}
   const out = {};
   for (const [k, v] of Object.entries(schema.properties || {})) out[k] = v.type === 'boolean' ? false : v.type === 'number' ? 0.1 : v.type === 'array' ? [] : v.type === 'object' ? {} : '嗯';
+  // 聊天：不要让她"忘掉"什么、不要新表情（填了"嗯"会被当成要忘掉"嗯"）
+  if ('forget' in out) { out.forget = ''; out.new_mood_desc = ''; out.say = ['嗯，' + (Date.now() % 1000)]; }
   console.log(schema.properties ? JSON.stringify(out) : '你好呀');
 });

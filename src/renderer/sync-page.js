@@ -44,6 +44,17 @@ window.registerSettingsPage('core-sync:main', async ({ h, btn, field, info, call
     p.tooBig && p.tooBig.length ? h('div', { class: 'help' }, `这些文件这次没有同步（超过 20 MB，或者等对方升级）：${p.tooBig.join('、')}`) : null))
     : [h('div', { class: 'empty' }, '还没有配对的电脑。')];
 
+  // 主机坏了 / 不用了：这台自己当主机（member 才有）
+  const takeover = S.role === 'member' ? h('div', { class: 'controls', style: 'margin-top:6px' }, btn('quiet', '主机不在了，让这台当主机', async e => {
+    if (!confirm(`「${S.host}」坏了或者不用了？\n\n这台会不再跟着它同步，自己当主机，并显示一个配对码。其他电脑要在各自的同步页「取消配对」后，用这个码重新配过来（选「用对方的」）。两边的数据都会留着。`)) return;
+    const b = e.currentTarget; b.disabled = true; const r = await call('takeover'); b.disabled = false;
+    if (r.error) return say('没改成：' + r.error, true);
+    say('这台现在是主机了，配对码在下面'); redraw();
+  }, 'sync'), info('换主机最好用主机上的「让它当主机」（要所有电脑都开着）。主机已经打不开了，才用这个。')) : null;
+  const conflicts = (S.conflicts || []).length ? h('div', { class: 'item' }, h('div', { class: 'help', style: 'margin:0 0 6px' }, '最近有两台电脑同时改了同一个文件，用了后改的那份，另一份另存了（保留 30 天）：'),
+    h('ul', { class: 'lines' }, S.conflicts.slice(0, 5).map(c => h('li', {}, `${c.path}（${c.who}的那份，${ago(c.t)}）`))),
+    btn('quiet', '打开另存的文件夹', () => call('openConflicts'), 'folder')) : null;
+
   // 这台的位置
   const roleBox = h('div', { class: 'item' }, h('div', { class: 'controls' },
     h('b', {}, S.role === 'host' ? '这台是主机' : S.role === 'member' ? `这台跟着「${S.host}」同步` : '还没和别的电脑配对'),
@@ -79,8 +90,8 @@ window.registerSettingsPage('core-sync:main', async ({ h, btn, field, info, call
 
   return [h('h1', {}, '同步'), intro,
     h('div', { class: 'list' }, onoff),
-    h('h2', {}, S.role === 'member' ? '主机' : '已配对的电脑'), h('div', { class: 'list' }, roleBox, ...peers),
+    h('h2', {}, S.role === 'member' ? '主机' : '已配对的电脑'), h('div', { class: 'list' }, roleBox, ...peers, takeover, conflicts),
     h('h2', {}, '添加一台电脑', info('两台电脑都要打开同步。先在主机上生成配对码，再到新电脑上输入。')), h('div', { class: 'list' }, codeBox, pairBox),
     !pairBox ? h('div', { class: 'controls' }, out) : null,
-    h('p', { class: 'help' }, '每分钟自动同步一次。几台电脑同时改了同一份日记，大家新写的都会留下；其他文件听后改的那份。同步不花额度。')];
+    h('p', { class: 'help' }, '每分钟自动同步一次。几台电脑同时改了同一份日记，大家新写的都会留下；重点记忆也会合在一起（各自新记的都留下）；其他文件听后改的那份，另一份另存在「sync-conflicts」文件夹里。同步不花额度。')];
 });

@@ -26,7 +26,7 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'studio', 'config.json'), JSON.s
   projects: [{ id: 'px', name: '测试项目', type: 'local', path: PROJ, permission: 'edit' }], active: 'px',
 }));
 fs.mkdirSync(path.join(DATA, 'plugin-data', 'lifestyle'), { recursive: true });
-fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSON.stringify({ mode: 'studio', nightQuiet: false, awaySeconds: 99999 }));
+fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSON.stringify({ mode: 'studio', nightQuiet: false, awaySeconds: 99999 }));   // 旧配置：工作室模式会换成「干活时走到工位旁」等开关（下面检查桌宠走到工位旁）
 
 (async () => {
   const app = await electron.launch({ executablePath: require('electron'), args: [APP, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, XIAOKE_PET_DATA: DATA }, cwd: APP });
@@ -73,7 +73,7 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSO
   check('花费按人民币显示', /¥/.test(s.run.costText || ''));
   const g2 = (await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(x => ({ t: x.getTitle(), b: x.getBounds() }))));
   const sb = g2.find(x => x.t === '工作室').b, pb = g2.filter(x => x.t !== '工作室').map(x => x.b);
-  check('工作室模式：桌宠走到工作室窗口旁边', pb.every(b => b.x + b.width > sb.x - 260 && b.x < sb.x + sb.width + 260));
+  check('旧的工作室模式换成了「干活时走到工位旁」：桌宠走到工作室窗口旁边', pb.every(b => b.x + b.width > sb.x - 260 && b.x < sb.x + sb.width + 260));
   await sleep(500); await w.screenshot({ path: path.join(OUT, 'studio-done.png') });
 
   // 额度预警：把预警额度设成刚好比已经花的多一点，下一轮调度者拆任务时就会超

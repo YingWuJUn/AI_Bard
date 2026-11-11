@@ -3,6 +3,10 @@ const path = require('path');
 const { EventEmitter } = require('events');
 const { est } = require('./memory');
 const adapters = require('./adapters');
+const { tags } = require('./model-catalog');
+// 档位（思考的努力程度）：只传这个连接支持的；不支持或没选就不传，用模型自己的默认
+const effortsOf = (a, o) => (a.effortsFor ? a.effortsFor(o) : a.efforts) || [];
+const effortOf = (a, o, e) => (e && effortsOf(a, o).includes(e) ? e : '');
 const ROLE_NAMES = { chat: '语言模型', idle: '待机模型', judge: '判断模型', image: '绘图模型' };
 
 function parseJSON(text) {
@@ -50,13 +54,15 @@ class ModelHub extends EventEmitter {
     const base = a.modelsFor ? a.modelsFor(options) : (a.models || []);
     let live = [];
     if (a.listModels) { try { live = await a.listModels(options); } catch {} }
-    return { suggested: base, live: live.filter(m => !base.includes(m)) };
+    live = live.filter(m => !base.includes(m));
+    // tags：每个模型是最新的（latest）、旧的（old）还是认不出是哪家的（other），设置页按「显示旧模型」开关过滤
+    return { suggested: base, live, tags: tags([...base, ...live]) };
   }
   // images: [{ mime, data(base64) }] 附在最后一条用户消息上（看图）；use: { adapter, model } 临时换成指定的连接和模型；label：用量统计里记成什么用途
   // allowDisk：看图时允许连接把图片临时存成文件（Codex 命令行只能这样看图）；默认不允许
   async llm(role, { system, messages = [], schema, images, use, label, allowDisk = false, maxTokens }) {
     let a, c, options, provider;
-    if (use && use.adapter) { ({ a, options, provider } = this.resolve(use.adapter)); c = { adapter: use.adapter, model: use.model || '' }; }
+    if (use && use.adapter) { ({ a, options, provider } = this.resolve(use.adapter)); c = { adapter: use.adapter, model: use.model || '', effort: use.effort || '' }; }
     else ({ a, c, options, provider } = this.adapter(role));
     if (!a.chat) throw new Error(`${a.name} 不能用来聊天`);
     if (images && images.length && !a.vision) throw new Error(`${provider.name} 不能看图，换一个支持看图的连接`);
@@ -64,7 +70,7 @@ class ModelHub extends EventEmitter {
     const tr = this.track(label || role, a, c, provider, system + messages.map(m => m.content).join('') + (schema ? JSON.stringify(schema) : ''));
     if (images && images.length) tr.extraInput = images.length * 1500;
     let text;
-    try { text = await a.chat({ system, messages, schema, images, maxTokens, model: c.model, options, workDir: path.join(this.workDir, role), onUsage: tr.onUsage }); }
+    try { text = await a.chat({ system, messages, schema, images, maxTokens, model: c.model, effort: effortOf(a, options, c.effort), options, workDir: path.join(this.workDir, role), onUsage: tr.onUsage }); }
     catch (e) { tr.done('', true); throw e; }
     tr.done(text);
     return schema ? parseJSON(text) : text;
@@ -112,4 +118,4 @@ class ModelHub extends EventEmitter {
 }
 
 const bestChoice = obj => Object.entries(obj || {}).sort((a, b) => b[1] - a[1])[0] || [null, 0];
-module.exports = { ModelHub, parseJSON, bestChoice };
+module.exports = { ModelHub, parseJSON, bestChoice, effortsOf };

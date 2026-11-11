@@ -2,7 +2,7 @@
 <html lang="zh">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data:; style-src 'self' 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: blob:; style-src 'self' 'unsafe-inline'">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -11,6 +11,7 @@
   <div id="zzz" class="hidden"><span>z</span><span>z</span><span>Z</span></div>
   <div id="pet"><img id="sprite" alt="" draggable="false"></div>
 </div>
+<script src="attach.js"></script>
 <script src="pet.js"></script>
 </body>
 </html>
