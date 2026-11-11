@@ -168,6 +168,13 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/config.json', JSON.stringify({ t
       o = await judgeOpts();
       check('打开「显示旧模型」后旧的也列出来', o.includes('gpt-5.5') && o.includes('anthropic/claude-opus-4.5') && o.includes('gemini-2.5-pro') || (console.log(o), false));
       await sw2.screenshot({ path: OUT + '/settings-models-old.png', fullPage: true });
+      // 档位：这个连接支持就有下拉，选了存进 models.judge.effort
+      const effOpts = await sw2.evaluate(() => { const e = document.querySelector('select[aria-label="判断模型的档位"]'); return e ? [...e.options].map(o => o.value) : null; });
+      check('判断模型旁边有档位可选', JSON.stringify(effOpts) === JSON.stringify(['', 'low', 'medium', 'high', 'xhigh']) || (console.log(effOpts), false));
+      await sw2.selectOption('select[aria-label="判断模型的档位"]', 'high'); await sleep(800);
+      const st = (await P(() => window.pet.settings.get())).settings;
+      check('选的档位存下来了', st.models.judge.effort === 'high' && st.models.judge.adapter === agg.id || (console.log(JSON.stringify(st.models.judge)), false));
+      check('假模型（自定义命令，参数里没写 {effort}）没有档位', await sw2.evaluate(() => !document.querySelector('select[aria-label="语言模型的档位"]')));
     } else check('设置窗还开着', false);
     await P(() => window.pet.settings.set({ showOldModels: false, 'models.judge': { adapter: '', model: '' } }));
     srv.close();

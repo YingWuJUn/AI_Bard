@@ -154,6 +154,16 @@
         h('b', {}, p.label), h('small', {}, p.desc), h('span', { class: 'pv' }, desc(p.models).join('\n'))))));
   }
 
+  // 档位（思考的努力程度）：连接支持才显示。空 = 模型自己的默认（用户 2026-11-11）
+  const EFF = { low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' };
+  function effortPicker(role, name, cfg, conn) {
+    const es = (conn && conn.efforts) || [];
+    if (role === 'image' || !es.length) return null;
+    const cur = es.includes(cfg.effort) ? cfg.effort : '';
+    return h('select', { class: 'effort-pick', 'aria-label': name + '的档位', 'data-tip': '档位越高想得越久、回答越仔细，也越慢、越费 token（想的部分按输出算钱）。「默认」就是模型自己的默认档位。', onchange: e => set({ [`models.${role}.effort`]: e.target.value }) },
+      h('option', { value: '', selected: !cur }, '默认档位'), es.map(x => h('option', { value: x, selected: x === cur }, `${EFF[x] || x}（${x}）`)));
+  }
+
   // 各家最新模型 +「显示旧模型」开关（用户 2026-11-11：OpenCode 这类聚合站一拉几十上百个模型，新旧混在一起）
   function latestBox() {
     const c = D.modelCatalog; if (!c) return null;
@@ -184,7 +194,7 @@
             h('option', { value: '', selected: !follows && !conn }, role === 'judge' ? `未选择（用${judgeBy}）` : '未选择'),
             conns.map(o => h('option', { value: o.id, selected: !follows && o.id === cfg.adapter }, `${o.name}${o.available ? '' : ' · 还不能用'}`)));
           const test = btn('secondary', '测试', async e => { const b = e.currentTarget; b.disabled = true; out.className = 'result'; out.textContent = '测试中…'; const r = await S.test(role); out.textContent = r.text; out.className = 'result ' + (r.ok ? 'ok' : 'bad'); b.disabled = false; }, 'play', { disabled: !conn });
-          ctl = [sel, follows ? h('span', { class: 'muted' }, '改成别的连接就能单独选模型') : modelPicker(role, name, cfg, conn), test];
+          ctl = [sel, follows ? h('span', { class: 'muted' }, '改成别的连接就能单独选模型') : h('div', { class: 'model-eff' }, modelPicker(role, name, cfg, conn), effortPicker(role, name, cfg, conn)), test];
         }
         list.append(h('div', { class: 'item' }, h('div', { class: 'role' + (conns.length ? '' : ' empty-role') }, h('div', { class: 'name' }, name, info(tip)), ctl, out)));
       }

@@ -23,8 +23,9 @@ module.exports = {
   fields: [],
   models: ['gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-astra'],
   available: () => !!which('codex'),
+  efforts: ['low', 'medium', 'high', 'xhigh'],   // 档位：codex 的 model_reasoning_effort
 
-  async chat({ system, messages, schema, images, model, workDir, onUsage }) {
+  async chat({ system, messages, schema, images, model, effort, workDir, onUsage }) {
     fs.mkdirSync(workDir, { recursive: true });
     // 上次程序被强制关掉时可能没删掉的临时图片，先清掉
     try { for (const f of fs.readdirSync(workDir)) if (/^img-/.test(f) && Date.now() - fs.statSync(path.join(workDir, f)).mtimeMs > 600e3) fs.rmSync(path.join(workDir, f), { force: true }); } catch {}
@@ -32,6 +33,7 @@ module.exports = {
     const outFile = path.join(workDir, `out-${id}.txt`);
     const args = ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '-o', outFile];
     if (model) args.push('-m', model);
+    if (effort) args.push('-c', `model_reasoning_effort=${effort}`);
     const imgFiles = (images || []).map((x, i) => { const f = path.join(workDir, `img-${id}-${i}.${x.mime.includes('jpeg') ? 'jpg' : 'png'}`); fs.writeFileSync(f, Buffer.from(x.data, 'base64')); args.push('-i', f); return f; });
     let sf = null;
     if (schema) { sf = path.join(workDir, `schema-${id}.json`); fs.writeFileSync(sf, JSON.stringify(schema)); args.push('--output-schema', sf); }

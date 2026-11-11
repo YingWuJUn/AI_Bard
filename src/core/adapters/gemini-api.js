@@ -26,6 +26,8 @@ module.exports = {
     { key: 'imageModel', label: '画图模型', default: 'gemini-3.1-flash-image-preview', tip: '当绘图模型时用的模型名。不画图可以不管。' },
   ],
   available: o => !!getEnv(o.apiKeyEnv, o.keyScope),
+  // 档位：thinkingConfig.thinkingLevel（Gemini 3 以后的模型）。旧模型不认的话去掉再发一次
+  efforts: ['low', 'medium', 'high'],
 
   async listModels(o) {
     const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) return [];
@@ -33,7 +35,7 @@ module.exports = {
     return res.ok ? ((await res.json()).models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, '')) : [];
   },
 
-  async chat({ system, messages, schema, images, model, options: o, onUsage }) {
+  async chat({ system, messages, schema, images, model, effort, options: o, onUsage }) {
     const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     const body = {
       systemInstruction: { parts: [{ text: system }] },
@@ -41,7 +43,12 @@ module.exports = {
     };
     if (images && images.length) { const last = [...body.contents].reverse().find(c => c.role === 'user'); if (last) last.parts.unshift(...images.map(x => ({ inlineData: { mimeType: x.mime, data: x.data } }))); }
     if (schema) body.generationConfig = { responseMimeType: 'application/json' }, body.systemInstruction.parts[0].text += `\n\n只输出符合这个 JSON Schema 的 JSON：${JSON.stringify(schema)}`;
-    return (await call(model || this.models[0], key, body, onUsage)).map(p => p.text || '').join('').trim();
+    if (effort) {
+      const withLevel = { ...body, generationConfig: { ...(body.generationConfig || {}), thinkingConfig: { thinkingLevel: effort } } };
+      try { return (await call(model || this.models[0], key, withLevel, onUsage)).filter(p => !p.thought).map(p => p.text || '').join('').trim(); }
+      catch (e) { if (!/ 400: .*(thinking|level)/i.test(e.message)) throw e; }
+    }
+    return (await call(model || this.models[0], key, body, onUsage)).filter(p => !p.thought).map(p => p.text || '').join('').trim();
   },
 
   async generateImage({ prompt, refImages = [], outPath, model, options: o }) {

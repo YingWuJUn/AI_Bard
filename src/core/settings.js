@@ -17,9 +17,10 @@ const DEFAULTS = {
   workshop: { submitUrl: '' },  // 工坊投稿页地址（决策 #82）；空着就不显示投稿按钮  // 用户补充的模型单价：{ 模型名: [输入, 输出] }（美元/百万 token）
   models: {
     // adapter 填「连接」里添加的连接 id。默认都为空，用户自己添加连接后再选。
-    idle:  { adapter: '', model: '' },  // 待机模型：自言自语、打招呼
-    chat:  { adapter: '', model: '' },  // 语言模型：认真聊天
-    judge: { adapter: '', model: '' },  // 判断模型：要不要说话、表情对不对得上（没设时用待机模型代替）
+    // effort：档位（思考的努力程度 low / medium / high / xhigh / max），空 = 模型自己的默认；连接不支持的档位不会传
+    idle:  { adapter: '', model: '', effort: '' },  // 待机模型：自言自语、打招呼
+    chat:  { adapter: '', model: '', effort: '' },  // 语言模型：认真聊天
+    judge: { adapter: '', model: '', effort: '' },  // 判断模型：要不要说话、表情对不对得上（没设时用待机模型代替）
     image: { adapter: '', model: '' },  // 绘图模型
   },
   // 自动画差分默认关、每天 5 张、先进待审核（用户 2026-11-11，0.1.5）

@@ -1,5 +1,5 @@
 // 命令行工具适配器：Claude Code、Gemini CLI、opencode、Command Code，以及完全自定义的命令。
-// args 用空格分隔，{prompt} 和 {model} 会被替换；模型为空时，{model} 和它前面的开关一起去掉。
+// args 用空格分隔，{prompt}、{model}、{effort} 会被替换；模型或档位为空时，它和前面的开关一起去掉。
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -27,10 +27,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function splitArgs(s) { return (s || '').match(/"[^"]*"|\S+/g)?.map(a => a.replace(/^"|"$/g, '')) || []; }
 
-function buildArgs(template, prompt, model, promptVia) {
-  const out = [];
+function buildArgs(template, prompt, model, promptVia, effort = '') {
+  const out = [], vals = { model, effort };
   for (const t of splitArgs(template)) {
-    if (t.includes('{model}')) { if (!model) { if (out.length && out.at(-1).startsWith('-')) out.pop(); continue; } out.push(t.replace('{model}', model)); continue; }
+    const k = ['model', 'effort'].find(k => t.includes(`{${k}}`));
+    if (k) { if (!vals[k]) { if (out.length && out.at(-1).startsWith('-')) out.pop(); continue; } out.push(t.replace(`{${k}}`, vals[k])); continue; }
     if (t === '{prompt}') { if (promptVia === 'arg') out.push(prompt); continue; }
     out.push(t);
   }
@@ -38,18 +39,24 @@ function buildArgs(template, prompt, model, promptVia) {
 }
 
 const CMD_TIP = '终端里启动这个工具时敲的名字。一般不用改；装在别处时可以填完整路径，比如 C:\\tools\\claude.exe。';
-const ARGS_TIP = '启动时跟在命令后面的参数，用空格隔开。\n{prompt} 会换成发给模型的话，{model} 会换成「模型」页选的模型名。\n一般不用改。';
+const ARGS_TIP = '启动时跟在命令后面的参数，用空格隔开。\n{prompt} 会换成发给模型的话，{model} 会换成「模型」页选的模型名，{effort} 会换成「模型」页选的档位（写了它，「模型」页才有档位可选）。\n一般不用改。';
+// 档位（思考的努力程度）：从低到高
+const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', models = [], env, imageModels, generateImage }) {
+// efforts：这个工具支持的档位；effortArgs：参数模板里没写 {effort} 时，怎么把档位加到命令后面（以前添加的连接存的是旧模板）
+function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', models = [], env, imageModels, generateImage, efforts = [], effortArgs }) {
   return {
     id, name, description, setup, group: '命令行工具（用账号登录）', kinds: generateImage ? ['llm', 'image'] : ['llm'], models,
     ...(generateImage ? { imageModels, generateImage } : {}),
     fields: [{ key: 'command', label: '命令', default: command, tip: CMD_TIP }, { key: 'args', label: '参数', default: args, tip: ARGS_TIP }],
     available: o => !!which(o.command || command),
-    async chat({ system, messages, schema, model, options: o }) {
+    effortsFor: o => (efforts.length ? efforts : String(o.args || args || '').includes('{effort}') ? ALL_EFFORTS : []),
+    async chat({ system, messages, schema, model, effort, options: o }) {
       const prompt = [system, ...messages.map(m => `${m.role === 'user' ? '用户' : '你'}：${m.content}`),
         schema ? `只输出一个符合这个 JSON Schema 的 JSON 对象，不要其他文字：${JSON.stringify(schema)}` : ''].join('\n\n');
-      const { out } = await run(o.command || command, buildArgs(o.args || args, prompt, model, promptVia), { input: promptVia === 'stdin' ? prompt : null, timeout: 180000, env });
+      const tpl = o.args || args, argv = buildArgs(tpl, prompt, model, promptVia, effort);
+      if (effort && !tpl.includes('{effort}') && effortArgs) argv.push(...effortArgs(effort));
+      const { out } = await run(o.command || command, argv, { input: promptVia === 'stdin' ? prompt : null, timeout: 180000, env });
       return out.trim();
     },
   };
@@ -58,7 +65,8 @@ function makeCli({ id, name, description, setup, command, args, promptVia = 'arg
 const presets = [
   makeCli({ id: 'cli-claude', name: 'Claude Code', description: 'Anthropic 的 claude 命令行，用 Claude 订阅（Pro/Max）登录，不需要 API key。',
     setup: ['安装：终端运行 npm install -g @anthropic-ai/claude-code', '登录：终端运行 claude，按提示用 Claude 账号登录，然后输入 /exit 退出', '回到这里点"测试连接"'],
-    command: 'claude', args: '-p {prompt} --model {model}', models: ['sonnet', 'haiku', 'opus'] }),
+    command: 'claude', args: '-p {prompt} --model {model}', models: ['sonnet', 'haiku', 'opus'],
+    efforts: ALL_EFFORTS, effortArgs: e => ['--effort', e] }),
   makeCli({ id: 'cli-gemini', name: 'Gemini CLI', description: 'Google 的 gemini 命令行。免费个人账号已经不能用（要 Gemini API key 或付费账号），也还不支持 Gemini 4 Argon；想用 Gemini 4 请添加「反重力（Antigravity）」连接。',
     setup: ['安装：终端运行 npm install -g @google/gemini-cli', '免费的个人 Google 账号登录已经停用（会报 IneligibleTierError / free-tier）。去 aistudio.google.com 创建 API key，存成环境变量 GEMINI_API_KEY，它会自动使用', '其实有了 key，直接添加"Gemini API"连接更简单，效果一样；想用 Gemini 4 Argon 请改用「反重力（Antigravity）」连接', '回到这里点"测试连接"'],
     // 2026-11-09 按 gemini-cli 仓库 packages/core/src/config/models.ts 核对；auto / pro / flash / flash-lite 是它自己的别名
@@ -117,10 +125,10 @@ const custom = {
       tip: '这个命令也能画图时才填。{prompt} 换成画面描述，{out} 换成要存的 PNG 路径，{ref} 换成参考图路径（没有参考图时连同前面的开关一起去掉）。命令把图存到 {out} 就算画好。' },
   ],
 };
-custom.chat = async function ({ system, messages, schema, model, options: o }) {
+custom.chat = async function ({ system, messages, schema, model, effort, options: o }) {
   if (!o.command) throw new Error('自定义命令还没填命令');
   const prompt = [system, ...messages.map(m => `${m.role === 'user' ? '用户' : '你'}：${m.content}`), schema ? `只输出一个符合这个 JSON Schema 的 JSON 对象：${JSON.stringify(schema)}` : ''].join('\n\n');
-  const { out } = await run(o.command, buildArgs(o.args, prompt, model, o.promptVia), { input: o.promptVia === 'stdin' ? prompt : null, timeout: 180000 });
+  const { out } = await run(o.command, buildArgs(o.args, prompt, model, o.promptVia, effort), { input: o.promptVia === 'stdin' ? prompt : null, timeout: 180000 });
   return out.trim();
 };
 // 自定义命令画图：填了「画图参数」才能用

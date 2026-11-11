@@ -14,8 +14,10 @@ module.exports = {
     { key: 'workspaceId', label: '工作区 ID', placeholder: '一般留空', tip: '只有"个人 key / 服务账号 key"在创建时没有限定工作区，才需要填。\n在 Console 的 Workspaces 页面 ID 一列能看到，形如 wrkspc_…。\n不填时调用报"must include the anthropic-workspace-id header"就是要填这个。' },
     { key: 'baseUrl', label: '接口地址', default: 'https://api.anthropic.com', tip: '一般不用改。用了中转服务时才填中转商给的地址。' }],
   available: o => !!getEnv(o.apiKeyEnv, o.keyScope),
+  // 档位：output_config.effort（不选就是模型自己的默认，一般是 medium）。高档位会先想一会儿，想的部分也算输出 token
+  efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
 
-  async chat({ system, messages, schema, images, maxTokens, model, options: o, onUsage }) {
+  async chat({ system, messages, schema, images, maxTokens, model, effort, options: o, onUsage }) {
     const key = getEnv(o.apiKeyEnv, o.keyScope);
     if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     const sys = schema ? `${system}\n\n只输出一个 JSON 对象，符合这个 JSON Schema，不要任何其他文字：\n${JSON.stringify(schema)}` : system;
@@ -23,7 +25,8 @@ module.exports = {
     const res = await fetchT(`${o.baseUrl.replace(/\/$/, '')}/v1/messages`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', ...(o.workspaceId ? { 'anthropic-workspace-id': o.workspaceId } : {}) },
-      body: JSON.stringify({ model: model || this.models[0], max_tokens: maxTokens || 1024, system: sys, messages: messages.length ? messages : [{ role: 'user', content: '（开始）' }] }),
+      // 选了档位时把输出上限放宽：先想的部分也占输出上限，不放宽的话高档位容易想到一半就被截断（只按实际用的收费）
+      body: JSON.stringify({ model: model || this.models[0], max_tokens: (maxTokens || 1024) + (effort ? 16000 : 0), system: sys, messages: messages.length ? messages : [{ role: 'user', content: '（开始）' }], ...(effort ? { output_config: { effort } } : {}) }),
     });
     const data = await jsonT(res);
     if (!res.ok) throw new Error(res.status === 401 ? `Claude API 拒绝了这个 key（401）：${o.apiKeyEnv} 的 key 不对或已经作废，去 Console 的 API keys 页面看看它是不是过期、停用或被删除了` : `Claude API ${res.status}: ${data.error?.message || ''}`);

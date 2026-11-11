@@ -28,6 +28,8 @@ function make({ id, name, description, setup, preset, fixed }) {
     modelsFor: o => resolve(o).models || [],
     imageModelsFor: o => { const r = resolve(o); return r.imageModels || (r.imageModel ? [r.imageModel] : []); },
     available: o => !!getEnv(resolve(o).apiKeyEnv, o.keyScope),
+    // 档位：reasoning_effort。中转站转给不支持的模型时会报错，那样就去掉档位再发一次
+    efforts: ['low', 'medium', 'high', 'xhigh'],
     // 从服务商的 GET /models 拉模型列表（拉不到就用内置列表）
     async listModels(options) {
       const o = resolve(options), key = getEnv(o.apiKeyEnv, o.keyScope);
@@ -38,7 +40,7 @@ function make({ id, name, description, setup, preset, fixed }) {
       return (data.data || data.models || []).map(m => m.id || m.name).filter(Boolean);
     },
 
-    async chat({ system, messages, schema, images, model, options, onUsage }) {
+    async chat({ system, messages, schema, images, model, effort, options, onUsage }) {
       const o = resolve(options), key = getEnv(o.apiKeyEnv, o.keyScope);
       if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv || '（变量名没填）'}`);
       if (!o.baseUrl) throw new Error('接口地址没填');
@@ -46,8 +48,9 @@ function make({ id, name, description, setup, preset, fixed }) {
       if (!body.model) throw new Error('模型名没填');
       if (images && images.length) { const i = body.messages.map(m => m.role).lastIndexOf('user'); if (i > 0) body.messages[i] = { role: 'user', content: [...images.map(x => ({ type: 'image_url', image_url: { url: `data:${x.mime};base64,${x.data}` } })), { type: 'text', text: body.messages[i].content }] }; }
       if (schema) body.messages[0].content += `\n\n只输出一个符合这个 JSON Schema 的 JSON 对象，不要其他文字：${JSON.stringify(schema)}`;
-      const res = await fetchT(`${o.baseUrl.replace(/\/$/, '')}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify(body) });
-      const data = await jsonT(res, {});
+      const send = b => fetchT(`${o.baseUrl.replace(/\/$/, '')}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify(b) });
+      let res = await send(effort ? { ...body, reasoning_effort: effort } : body), data = await jsonT(res, {});
+      if (effort && res.status === 400 && /reasoning|effort/i.test(data.error?.message || data.message || '')) { res = await send(body); data = await jsonT(res, {}); }
       if (!res.ok) throw new Error(res.status === 401 ? `${o.label || name} 拒绝了这个 key（401）：${o.apiKeyEnv} 的 key 不对或已经作废` : `${o.label || name} ${res.status}: ${data.error?.message || data.message || ''}`);
       if (onUsage && data.usage) onUsage({ input: data.usage.prompt_tokens || 0, output: data.usage.completion_tokens || 0 });
       return data.choices[0].message.content.trim();

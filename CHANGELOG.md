@@ -2,6 +2,7 @@
 
 ## beta 0.1.6（0.1.6-beta，2026-11-11）
 
+- **模型的档位**：「模型」页的语言、待机、判断模型下面可以选档位（思考的努力程度：低 / 中 / 高 / 很高 / 最高），不选就是模型自己的默认。Claude API 传 output_config.effort，OpenAI 兼容接口传 reasoning_effort（中转站转给不支持的模型时自动去掉再发），Gemini API 传 thinkingLevel，Codex CLI 用 model_reasoning_effort，Claude Code 命令行加 --effort；自定义命令在参数里写 {effort} 才有档位。AI大家族的角色也能单独选
 - **各家最新模型列表和「显示旧模型」开关**：模型下拉默认只列 Claude、GPT、Gemini、DeepSeek 各家最新一代的模型，旧的藏起来；「模型」页打开「显示旧模型」才列。主要给 OpenCode Zen、OpenRouter 这类聚合中转站用，它们一拉就是几十上百个模型。认不出是哪家的模型（Llama、Qwen、本机模型）照常列出；已经选了的旧模型照样能用。列表在 `src/core/model-catalog.js`，发版前和单价一起核对
 - **模型和价格更新到最新**（2026-11-11 核对）：Claude API 和工作室加了 Claude Fable 5.2（$8 / $40，比 5.1 便宜），OpenAI 连接的常用模型换成 GPT-6.1 Sol / 6.1 Terra / 6 Luna / 6 Astra（以前还是 GPT-5.5），补了 Gemini 3.7 Flash、3.5 Flash 和 GPT-6 Sol 的单价；一键套用预设不会自动选 Fable 这种最贵的。以后每次发 beta 版前跑 `node scripts/check-models.js` 检查（见 docs/RELEASE.md）
 - **复核后修的**（Gemini Carbon）：桌宠窗口点穿时也能把文件拖到她身上；退出免打扰不再叫出你自己藏的桌宠；全屏时开快速提问框不会退出免打扰，Alt+Tab、开始菜单、最大化窗口不算全屏；快速提问框点别处不再自己关（好去拖文件），再按一次快捷键收起；重新生成失败时原来的回答还在；从 Word / Excel 复制文字粘贴不再变成图片；朗读不会在免打扰后突然出声；同步合并记忆时被盖掉的压缩记忆另存一份
