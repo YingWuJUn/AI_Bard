@@ -66,6 +66,12 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSO
   check('同意后做完，调度者写了报告', s.run.phase === 'done' && s.run.report.includes('总结'));
   check('文件真的改了', fs.existsSync(path.join(PROJ, 'hello.txt')));
   check('同意后只放行了被拦下的那一项，没有改成全自动', s.run.tasks[1].output.includes('只放行了 npm test'));
+  // 公屏（DECISIONS #101）：做完发公屏，调度者把小克的说明转给大肥鱼，大肥鱼开工时只看到转给它的消息
+  const B = s.run.board || [];
+  check('公屏：两个人做完都把产出发到了公屏', s.run.collab === 'board' && B.filter(b => b.task && b.to.includes('调度者')).length >= 2);
+  check('公屏：调度者把说明转给了大肥鱼', B.some(b => b.from === 'dispatcher' && b.to.includes('大肥鱼') && b.text.includes('说明写好了')));
+  check('公屏：大肥鱼开工时收到了转来的消息', s.run.tasks[1].output.includes('收到了调度者转来的说明'));
+  check('公屏显示在工作室窗口里', (await w.textContent('#board')).includes('转给你：说明写好了'));
   // 还原：这一轮新建的文件删掉，开工前就有、还没提交的改动留着，分支上没有多出提交
   const rs = await w.evaluate(() => window.pet.plugin.call('studio', 'restore'));
   check('还原到开工前：新文件没了，你没提交的改动还在', rs && rs.ok && !fs.existsSync(path.join(PROJ, 'hello.txt')) && fs.readFileSync(path.join(PROJ, 'dirty.txt'), 'utf8') === '没提交的改动\n' && porcelain() === '?? dirty.txt');
@@ -86,6 +92,8 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSO
   await w.click('#saveProject'); await sleep(800);
   s = await state();
   check('项目里存了预警设置', s.cfg.projects[0].budget.amount > 0 && s.cfg.projects[0].budget.notify.join() === 'pet,pause');
+  await w.selectOption('#collab', 'sequential'); await sleep(300);
+  check('可以换回原来的排队方式', (await state()).cfg.collab === 'sequential');
   await w.fill('#req', '再加一个 hello.txt'); await w.click('#plan');
   s = await waitPhase(['review', 'error']);
   check('拆任务时花费超过额度，记了预警', s.budget.over && s.run.log.some(l => l.text.startsWith('额度预警')));
@@ -98,6 +106,22 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSO
   s = await waitPhase(['waiting', 'error', 'done']);
   if (s.run.phase === 'waiting' && s.run.confirm && s.run.confirm.type !== 'budget') { await w.click('#allow'); s = await waitPhase(['waiting', 'error', 'done']); }
   check('点继续后做完，这一轮没再因为额度停', s.run.phase === 'done' && s.run.log.filter(l => l.text.startsWith('额度预警')).length === 1);
+  check('排队方式：这一轮没用公屏', s.run.collab === 'sequential' && !(s.run.board || []).length);
+
+  // 公屏：互不依赖的任务同时做；你在公屏上 @大肥鱼 说的话，它开工时能看到
+  await w.selectOption('#collab', 'board'); await sleep(300);
+  await w.click('#editorTitle'); await sleep(500); await w.fill('#bAmount', '0'); await w.click('#saveProject'); await sleep(800);
+  await w.fill('#req', '同时做两件事'); await w.click('#plan');
+  s = await waitPhase(['review', 'error']);
+  check('公屏：拆好了两个互不依赖的任务', s.run.phase === 'review' && s.run.tasks.length === 2 && s.run.tasks.every(t => !t.deps.length));
+  await w.fill('#say', '@大肥鱼 注意格式'); await w.click('#sayBtn'); await sleep(300);
+  check('你可以在公屏上发言', ((await state()).run.board || []).some(b => b.from === 'user' && b.to.includes('大肥鱼')));
+  await w.click('#start');
+  s = await waitPhase(['done', 'error', 'waiting'], 60);
+  check('公屏：两个任务同时开工', s.run.phase === 'done' && s.run.peak === 2);
+  check('公屏：大肥鱼看到了你在公屏上的提醒', (s.run.tasks.find(t => t.id === 't2') || {}).output.includes('看到了你在公屏上的提醒'));
+  check('公屏：调度者写了报告', s.run.report.includes('总结（公屏）'));
+  await w.screenshot({ path: path.join(OUT, 'studio-board.png') });
   await app.close();
   console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);
 })().catch(e => { console.error('出错', e); process.exit(1); });

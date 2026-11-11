@@ -32,6 +32,14 @@
   details summary { cursor: pointer; font-size: 13px; }
   .err { color: var(--err); font-size: 13px; }
   .over { color: var(--err); font-weight: 600; }
+  #board { display: grid; gap: 8px; max-height: 360px; overflow-y: auto; }
+  .post { display: grid; grid-template-columns: 28px 1fr; gap: 2px 8px; font-size: 13px; }
+  .post .av { width: 28px; height: 28px; grid-row: span 2; }
+  .post .who { color: var(--muted); font-size: 12px; }
+  .post .who b { color: var(--text, inherit); }
+  .post .txt { white-space: pre-wrap; line-height: 1.5; overflow-wrap: anywhere; }
+  .post.p-dispatcher .txt { color: var(--accent); }
+  .post.p-user .txt { font-weight: 600; }
   @media (max-width: 760px) { body { grid-template-columns: 1fr; height: auto; } aside { border-right: 0; border-bottom: 1px solid var(--line); } }
 </style></head>
 <body>
@@ -74,6 +82,10 @@
       <label class="small">花费显示成</label>
       <select id="currency" aria-label="币种"></select>
       <div class="muted" id="fx"></div>
+      <label class="small" for="collab">协作方式</label>
+      <select id="collab"><option value="board">公屏：做完发公屏，调度者转给需要的人，能同时做的一起做</option><option value="sequential">排队：一个接一个做，每人看到前面所有人的结果</option></select>
+      <label class="small" for="parallel" id="parallelLabel">最多几个任务同时做</label>
+      <select id="parallel"></select>
       <label class="small"><input type="checkbox" id="persona"> 带上她们的人设（默认不带）</label>
       <select id="history" aria-label="以前的工作"></select>
     </div>
@@ -88,6 +100,8 @@
   </div>
   <div class="card confirm" id="confirm" hidden></div>
   <div class="card" id="tasksCard" hidden><h2 id="tasksTitle">任务</h2><div class="muted" id="notes"></div><table><thead><tr><th>#</th><th>谁</th><th>任务</th><th>状态</th><th>花费</th></tr></thead><tbody id="tasks"></tbody></table></div>
+  <div class="card" id="boardCard" hidden><h2>公屏</h2><div class="muted">大家做完把产出发到这里，调度者看了再转给需要的人。你也可以说话：写 @名字 会让调度者转给那个人。</div><div id="board"></div>
+    <div class="row" id="sayRow"><input id="say" class="grow" placeholder="在公屏上说点什么，比如：@大肥鱼 注意别改 README" aria-label="在公屏上说话"><button class="secondary" type="button" id="sayBtn">发到公屏</button></div></div>
   <div class="card" id="reportCard" hidden><div class="row"><h2 class="grow" style="margin:0">总结报告</h2><button class="quiet" type="button" id="openReport">用别的程序打开</button></div><div id="report"></div></div>
   <details class="card" id="logCard"><summary>过程记录</summary><div id="log"></div></details>
 </main>
