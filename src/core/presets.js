@@ -8,11 +8,16 @@ const TIERS = [
   [/argon-high|gemini-4-argon$/i, 3], [/argon-medium|pro/i, 2], [/argon-low|flash|lite/i, 1],
   [/-mini\b|turbo|nano/i, 1], [/-max\b/i, 3], [/plus/i, 2],
   [/^gpt-5\.5$/i, 3],
+  // Codex CLI（按公开单价排，见 prices.js）：astra 是很贵的审查模型，不自动选
+  [/^gpt-6\.1-sol$/i, 3], [/^gpt-6-sol$|^gpt-6\.1-terra$/i, 2], [/^gpt-6-luna$/i, 1], [/astra/i, -1],
 ];
 const tierOf = m => { for (const [re, t] of TIERS) if (re.test(m)) return t; return 0; };
-// 花费方式：本机不要钱，命令行走订阅额度，API 按量收费。同档次时先用不另外花钱的
-const COST = { ollama: 0 };
-const costOf = p => (p.type in COST ? COST[p.type] : /^cli-|^codex-cli$|^command$/.test(p.type) ? 1 : 2);
+// 本机模型（Ollama）看不出开没开、也多半较弱：只有没有别的连接时才选
+// 花费方式：命令行走订阅额度，API 按量收费。同档次时先用不另外花钱的
+const costOf = p => (/^cli-|^codex-cli$|^command$/.test(p.type) ? 1 : 2);
+const LOCAL = new Set(['ollama']);
+// 能画图：有画图模型列表的，或者 Codex CLI（用聊天模型画）。只标着能画、却没有画图模型的（千问、智谱这类 OpenAI 兼容服务）不算
+const canDraw = p => (p.imageModels || []).length > 0 || p.type === 'codex-cli';
 
 const PRESETS = {
   save:     { label: '省钱', desc: '聊天用中档，待机和判断都用最便宜的。', chat: 2, idle: 1, judge: 1 },
@@ -24,23 +29,23 @@ function candidates(providers, kind) {
   const out = [];
   for (const p of providers) {
     if (!(p.kinds || []).includes(kind)) continue;
-    if (kind === 'image' && p.type === 'command') continue;  // 自定义命令要自己填画图参数，不自动选
+    if (kind === 'image' && !canDraw(p)) continue;
     const ms = (kind === 'image' ? ((p.imageModels || []).length ? p.imageModels : (p.models || []).slice(0, 1)) : p.models) || [];
-    ms.forEach((m, i) => { let t = tierOf(m); if (!t && i === 0) t = 2; if (t) out.push({ p, model: m, tier: t, cost: costOf(p), avail: p.available !== false ? 0 : 1 }); });
+    ms.forEach((m, i) => { let t = tierOf(m); if (!t && i === 0) t = 2; if (t > 0) out.push({ p, model: m, tier: t, cost: costOf(p), local: LOCAL.has(p.type) ? 1 : 0, avail: p.available !== false ? 0 : 1 }); });
   }
   return out;
 }
-// 选最接近目标档次的；一样近时先选能用的、不另外花钱的、档次高的
+// 选最接近目标档次的；先选能用的、不是本机的，一样近时先选不另外花钱的、档次高的
 function pick(list, want) {
-  return [...list].sort((a, b) => a.avail - b.avail || Math.abs(a.tier - want) - Math.abs(b.tier - want) || a.cost - b.cost || b.tier - a.tier)[0] || null;
+  return [...list].sort((a, b) => a.avail - b.avail || a.local - b.local || Math.abs(a.tier - want) - Math.abs(b.tier - want) || a.cost - b.cost || b.tier - a.tier)[0] || null;
 }
 
 function plan(providers, key) {
   const pr = PRESETS[key]; if (!pr) return null;
   const llm = candidates(providers, 'llm'), out = {};
   for (const role of ['chat', 'idle']) { const c = pick(llm, pr[role]); if (c) out[role] = { adapter: c.p.id, model: c.model }; }
-  // 判断：有 JEV 就用 JEV（只返回概率，最省），没有就挑便宜的语言模型
-  const jev = providers.find(p => (p.kinds || []).includes('judge') && p.available !== false) || providers.find(p => (p.kinds || []).includes('judge'));
+  // 判断：有能用的 JEV 就用 JEV（只返回概率，最省），没有就挑便宜的语言模型。key 没配好的 JEV 不选，不然判断全报错
+  const jev = providers.find(p => (p.kinds || []).includes('judge') && p.available !== false);
   if (jev) out.judge = { adapter: jev.id, model: (jev.models || [])[0] || '' };
   else { const c = pick(llm, pr.judge); if (c) out.judge = { adapter: c.p.id, model: c.model }; }
   // 绘图不分档次：还没选的话选一个能画的（画不画、画几张由「自动生成」页决定）

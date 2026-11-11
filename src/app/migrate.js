@@ -17,17 +17,13 @@ function migrateSettings(settings) {
     patch[`models.${role}.adapter`] = p.id;
   }
   if (Object.keys(patch).length) settings.apply({ providers: provs, ...patch }, { record: false });
-  // 0.1.2（用户 2026-11-10）：每天自动画图默认 5 → 10 张。还停在旧默认值的跟着调，自己改过的不动
-  if ((settings.get('defaultsRev') || 0) < 1) {
-    const p = { defaultsRev: 1 };
-    if (settings.get('autoGen.imagesPerDay') === 5) p['autoGen.imagesPerDay'] = 10;
-    settings.apply(p, { record: false });
-  }
-  // 0.1.5（用户 2026-11-11）：每天自动画图默认 10 → 5 张，新图默认先进待审核。还停在上一版默认值的跟着调；
+  // 默认值调整：还停在当时默认值的跟着调，自己改过的不动。按升级前的版本判断"当时的默认值"是多少：
+  //   rev 0（0.1.1 及以前）每天 5 张；rev 1（0.1.2～0.1.4）每天 10 张；rev 2（0.1.5，用户 2026-11-11）每天 5 张、新图先审核。
   // 自动画图的开关不替老用户关（关掉会让已经在用的功能突然不动），只有新装的默认关
-  if ((settings.get('defaultsRev') || 0) < 2) {
-    const p = { defaultsRev: 2 };
-    if (settings.get('autoGen.imagesPerDay') === 10) p['autoGen.imagesPerDay'] = 5;
+  const rev = settings.get('defaultsRev') || 0;
+  if (rev < 2) {
+    const p = { defaultsRev: 2 }, oldDefault = rev < 1 ? 5 : 10;
+    if (settings.get('autoGen.imagesPerDay') === oldDefault) p['autoGen.imagesPerDay'] = 5;
     if (settings.get('autoGen.reviewImages') === false) p['autoGen.reviewImages'] = true;
     settings.apply(p, { record: false });
   }

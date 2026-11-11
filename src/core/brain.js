@@ -85,7 +85,9 @@ class Brain extends EventEmitter {
       '# 重点记忆', this.memory.coreText(),
       '# 压缩记忆（更早的、不太重要的事）', m.compressed || '（无）',
       '# 现在', `${now.toLocaleString('zh-CN', { hour12: false })}，星期${'日一二三四五六'[now.getDay()]}`,
-      '# 你的表情', `现有表情：${this.characters.moodNames().join('、')}。每次回复选一个最贴切的；如果都对不上此刻的情绪，就起一个新的表情名，并在 new_mood_desc 里用英文描述它，系统会为你画出来。`,
+      '# 你的表情', this.canAutoDraw()
+        ? `现有表情：${this.characters.moodNames().join('、')}。每次回复选一个最贴切的；如果都对不上此刻的情绪，就起一个新的表情名，并在 new_mood_desc 里用英文描述它，系统会为你画出来。`
+        : `现有表情：${this.characters.moodNames().join('、')}。每次回复从里面选一个最贴切的，不要起新的表情名，new_mood_desc 留空。`,
       '# 设置', this.settingsGuide(),
       '# 输出', '按 JSON Schema 输出。say 是你要说的话。',
     ].join('\n\n');
@@ -202,6 +204,12 @@ class Brain extends EventEmitter {
     return best;
   }
 
+  // 现在能不能自动画新表情：开关开着、选了绘图模型、今天还有次数
+  canAutoDraw() {
+    const ag = this.settings.get('autoGen');
+    return !!(ag.images && this.models.isSet('image') && this.imagesToday().n < ag.imagesPerDay);
+  }
+
   imagesToday() {
     const f = path.join(this.char.learnedDir, 'gen-log.json');
     let log = {}; try { log = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {}
@@ -214,6 +222,8 @@ class Brain extends EventEmitter {
     // pending：画好放进待审核还是直接用。没指定就按设置（手动画的直接用）。待审核里的图重画后还放在待审核
     const toPending = pending != null ? !!pending : ag.reviewImages && !manual;
     if (this.generating.has(name)) return { ok: false, error: '正在画这一张' };
+    // 自动画的：同名的图已经在待审核里等你看，就不再画一张（不占次数，也不顶掉还没看的那张）
+    if (!manual && pending == null && this.characters.current.pending && this.characters.current.pending[name]) return { ok: false, error: '这张已经在待审核里了' };
     if (!this.models.isSet('image')) return { ok: false, error: '还没设置绘图模型' };
     if (!manual && (!ag.images || this.imagesToday().n >= ag.imagesPerDay)) return { ok: false, error: '自动画图关着，或今天的次数用完了' };
     this.generating.add(name);

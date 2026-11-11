@@ -5,6 +5,7 @@ const { openChat, openSettings } = require('./windows');
 const { handleOf } = require('./plugin-api');
 const { send } = ctx;
 const { APP_NAME_ZH } = require('../core/appname');
+const { cancelMove } = require('./move');
 
 function loginArgs() { return app.isPackaged ? [] : [ctx.ROOT]; }
 
@@ -30,10 +31,19 @@ function common(pet, { full = false } = {}) {
   ];
 }
 
-// 回到她现在所在屏幕（找不到就主屏）的正中间：拔掉显示器、位置跑到屏幕外时用
-function center(win) {
+// 回到她现在所在屏幕（找不到就主屏）的正中间：拔掉显示器、位置跑到屏幕外时用。
+// 和拖动她一样：先停下正在走的路、告诉插件（生活方式会放开蹲着的窗口、一会儿不乱跑），藏着的先显示出来
+function center(pet) {
+  const win = pet.win; if (!win || win.isDestroyed()) return;
+  cancelMove(pet); ctx.plugins.emit('dragged', { pet: pet.id });
   const b = win.getBounds(), d = screen.getDisplayMatching(b) || screen.getPrimaryDisplay(), wa = d.workArea;
   win.setPosition(Math.round(wa.x + (wa.width - b.width) / 2), Math.round(wa.y + (wa.height - b.height) / 2));
+  if (!win.isVisible()) win.show();
+}
+// 显示 / 隐藏全部：有谁藏着就全部显示，都在就全部藏起来
+function toggleAll() {
+  const pets = [...ctx.pets.values()].filter(p => p.win && !p.win.isDestroyed()), show = pets.some(p => !p.win.isVisible());
+  for (const p of pets) show ? p.win.show() : p.win.hide();
 }
 
 // 「动作」子菜单：让她做点什么（用户 2026-11-11：别乱跑、睡觉、退出这些放回右键里）
@@ -44,10 +54,10 @@ function actions(pet) {
     { label: '睡觉 / 醒来', click: () => send(win, 'cmd', 'toggle-sleep') },
     ...pluginItems(pet, m => m.place === 'action'),
     { type: 'separator' },
-    { label: '回到屏幕中间', click: () => center(win) },
-    { label: '藏起来（点托盘 / 菜单栏图标再出来）', click: () => win.hide() },
+    { label: '回到屏幕中间', click: () => center(pet) },
+    { label: '藏起来', click: () => win.hide() },
     { type: 'separator' },
-    { label: '退出', click: () => app.quit() },
+    { label: '退出程序', click: () => app.quit() },
   ];
 }
 
@@ -74,9 +84,9 @@ function buildFullMenu(pet) {
     { type: 'separator' },
     ...common(pet, { full: true }),
     { type: 'separator' },
-    { label: '回到屏幕中间', click: () => center(win) },
+    { label: '回到屏幕中间', click: () => center(pet) },
     { label: '回到右下角', click: () => { const wa = screen.getPrimaryDisplay().workArea; const [w, h] = win.getSize(); win.setPosition(wa.x + wa.width - w - 40, wa.y + wa.height - h); } },
-    { label: '显示 / 隐藏', click: () => (win.isVisible() ? win.hide() : win.show()) },
+    { label: '显示 / 隐藏全部', click: toggleAll },
     { label: '重新载入', click: () => { pet.characters.load(pet.settings.get('character')); win.reload(); } },
     { label: '退出', click: () => app.quit() },
   ]);
@@ -89,7 +99,7 @@ function setupTray() {
   const full = () => tray.popUpContextMenu(buildFullMenu(ctx.main()));
   // Mac 菜单栏图标习惯点一下就出菜单；Windows 托盘左键显示 / 隐藏，右键出完整菜单
   if (process.platform === 'darwin') tray.on('click', full);
-  else tray.on('click', () => { const show = !ctx.main().win.isVisible(); for (const p of ctx.pets.values()) show ? p.win.show() : p.win.hide(); });
+  else tray.on('click', toggleAll);
   tray.on('right-click', full);
 }
 

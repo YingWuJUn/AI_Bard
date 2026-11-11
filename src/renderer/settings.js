@@ -110,7 +110,8 @@
   function presetBox() {
     const ps = (D.presets || []).filter(p => p.models.chat);
     if (!ps.length) return null;
-    const desc = m => [['chat', '聊天'], ['idle', '待机'], ['judge', '判断'], ['image', '绘图']].filter(([r]) => m[r]).map(([r, n]) => {
+    const keepImage = !!(D.settings.models.image && D.settings.models.image.adapter);  // 绘图已经选了的，套用时不改
+    const desc = m => [['chat', '聊天'], ['idle', '待机'], ['judge', '判断'], ['image', '绘图']].filter(([r]) => m[r] && !(r === 'image' && keepImage)).map(([r, n]) => {
       const c = D.providers.find(p => p.id === m[r].adapter); return `${n}：${c ? c.name : '?'}${m[r].model ? ' / ' + m[r].model : ''}`;
     });
     return h('div', { class: 'presets' }, h('div', { class: 'presets-head' }, h('b', {}, '一键套用预设'), info('按你添加过的连接自动挑模型。只认得常用模型的档次，认不出的按中档算。绘图模型已经选了的不会改。套用后觉得不对，可以点左下角「撤销上一次修改」。')),
@@ -126,16 +127,17 @@
         const cfg = D.settings.models[role], conns = fitConns(kinds), extra = !D.scope.isMain, follows = extra && D.scope.follows[role];
         const conn = conns.find(o => o.id === cfg.adapter);
         const mainCfg = D.scope.mainModels[role], mainConn = D.providers.find(p => p.id === mainCfg.adapter);
-        const followLabel = `跟随${D.scope.mainName}（${mainConn ? mainConn.name + (mainCfg.model ? ' / ' + mainCfg.model : '') : role === 'judge' ? '用待机模型' : '未选择'}）`;
+        const judgeBy = (D.settings.models.idle && D.settings.models.idle.adapter) ? '待机模型' : '语言模型';  // 判断模型没选时实际用的
+        const followLabel = `跟随${D.scope.mainName}（${mainConn ? mainConn.name + (mainCfg.model ? ' / ' + mainCfg.model : '') : role === 'judge' ? '用' + judgeBy : '未选择'}）`;
         const out = h('div', { class: 'result', 'aria-live': 'polite' });
         let ctl;
         if (!conns.length && !extra) {
-          ctl = h('div', { class: 'none' }, h('span', { class: 'muted' }, role === 'judge' ? '没有判断用的连接，现在用待机模型代替' : '还没有能做这件事的连接'),
+          ctl = h('div', { class: 'none' }, h('span', { class: 'muted' }, role === 'judge' ? `没有判断用的连接，现在用${judgeBy}代替` : '还没有能做这件事的连接'),
             btn('secondary', '去添加', () => { page = 'conn'; drawNav(); draw(); }, 'plus'));
         } else {
           const sel = h('select', { 'aria-label': name + '的连接', onchange: e => { const v = e.target.value; if (v === FOLLOW) return set({ [`models.${role}`]: null }); const o = conns.find(x => x.id === v); set({ [`models.${role}`]: o ? { adapter: o.id, model: (role === 'image' && o.imageModels && o.imageModels.length ? o.imageModels : o.models)[0] || '' } : { adapter: '', model: '' } }); } },
             extra ? h('option', { value: FOLLOW, selected: follows }, followLabel) : null,
-            h('option', { value: '', selected: !follows && !conn }, role === 'judge' ? '未选择（用待机模型）' : '未选择'),
+            h('option', { value: '', selected: !follows && !conn }, role === 'judge' ? `未选择（用${judgeBy}）` : '未选择'),
             conns.map(o => h('option', { value: o.id, selected: !follows && o.id === cfg.adapter }, `${o.name}${o.available ? '' : ' · 还不能用'}`)));
           const test = btn('secondary', '测试', async e => { const b = e.currentTarget; b.disabled = true; out.className = 'result'; out.textContent = '测试中…'; const r = await S.test(role); out.textContent = r.text; out.className = 'result ' + (r.ok ? 'ok' : 'bad'); b.disabled = false; }, 'play', { disabled: !conn });
           ctl = [sel, follows ? h('span', { class: 'muted' }, '改成别的连接就能单独选模型') : modelPicker(role, name, cfg, conn), test];

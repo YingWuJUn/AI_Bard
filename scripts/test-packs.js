@@ -123,6 +123,10 @@ const packZip = (id, extra = [], prefix = '') => zip.write([
   check('0.1.2 的默认 10 张降回 5 张', s1.get('autoGen.imagesPerDay') === 5 && s1.get('autoGen.reviewImages') === true);
   const d2 = path.join(T, 'gen2'); fs.mkdirSync(d2);
   const s2 = new Settings(d2).load(); migrateSettings(s2);
+  const d3 = path.join(T, 'gen3'); fs.mkdirSync(d3);
+  fs.writeFileSync(path.join(d3, 'settings.json'), JSON.stringify({ autoGen: { lines: true, images: true, imagesPerDay: 10, reviewImages: false } }));
+  const s3 = new Settings(d3).load(); migrateSettings(s3);
+  check('0.1.1 以前自己改成 10 张的不动', s3.get('autoGen.imagesPerDay') === 10 && s3.get('defaultsRev') === 2);
   check('新装默认：不自动画、5 张、先审核', s2.get('autoGen.images') === false && s2.get('autoGen.imagesPerDay') === 5 && s2.get('autoGen.reviewImages') === true);
   s.apply({ 'autoGen.imagesPerDay': 7 }); migrateSettings(s);
   check('自己改过的不再动', s.get('autoGen.imagesPerDay') === 7);
