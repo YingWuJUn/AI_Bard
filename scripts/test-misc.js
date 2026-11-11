@@ -155,6 +155,13 @@ async function t4() {
     check('判断模型没设时用待机模型', hub({ chat: { adapter: 'a' }, idle: { adapter: 'a' } }).judgeRole() === 'idle');
     check('待机也没设才用语言模型', hub({ chat: { adapter: 'a' } }).judgeRole() === 'chat' && hub({ judge: { adapter: 'a' }, idle: { adapter: 'a' } }).judgeRole() === 'judge');
     check('什么都没设时不能判断', !hub({}).canJudge());
+    { // strong：插件复核、导出检查选了主力模型时用语言模型判断
+      const h1 = hub({ chat: { adapter: 'a', model: 'big' }, idle: { adapter: 'a', model: 'small' } }); const used = [];
+      h1.adapter = role => { used.push(role); return { a: { judge: async () => ({ ok: 1 }) }, c: h1.cfg(role), options: {}, provider: { name: 'x' } }; };
+      h1.track = () => ({ onUsage() {}, done() {} });
+      await h1.judge('s', { ok: { type: 'noul', instructions: '?' } }); await h1.judge('s', { ok: { type: 'noul', instructions: '?' } }, { strong: true });
+      check('平时用待机模型判断，选了主力模型就用语言模型', used.join() === 'idle,chat');
+    }
     const { plans } = require('../src/core/presets');
     const P = [{ id: 'c', type: 'claude-api', kinds: ['llm'], models: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'] },
       { id: 'x', type: 'codex-cli', kinds: ['llm', 'image'], models: ['gpt-6.1-terra', 'gpt-6-luna'], imageModels: [] }];

@@ -121,7 +121,7 @@ function registerSettingsIpc() {
   });
   H('settings:mood-restore', (pet, { name }) => { const m = pet.characters.current.moods[name]; if (m && m.pack && !m.builtin) { pet.characters.removeMood(name); reloadPack(pet.characters.current.id); } return settingsPayload(pet); });
   H('settings:mood-state', (pet, { state, name }) => { pet.characters.setState(String(state), name || null); reloadPack(pet.characters.current.id); return settingsPayload(pet); });
-  H('export:scan', pet => exporter.scan({ characters: pet.characters, models: pet.models, patches: pet.memory.approvedPatches() }));
+  H('export:scan', (pet, o) => exporter.scan({ characters: pet.characters, models: pet.models, patches: pet.memory.approvedPatches(), strong: !!(o && o.strong) }));
   H('export:run', async (pet, { selected, version }) => {
     const r = await dialog.showOpenDialog(pet.settingsWin, { title: '选择导出到哪个文件夹', properties: ['openDirectory', 'createDirectory'] });
     if (r.canceled || !r.filePaths[0]) return null;
@@ -168,8 +168,9 @@ function registerPluginIpc() {
     settings.apply({ 'plugins.disabled': [...d], 'plugins.approved': [...ok] }); return { ok: true, text: '重启后生效' };
   });
   // 让 AI 审查一个外部插件（用主角色的语言模型和判断模型）
-  ctx.handle('plugin:review', async (e, id) => {
-    try { await ctx.plugins.review(id, ctx.main().models); return { ok: true, data: settingsPayload(ctx.petOf(e)) }; }
+  ctx.handle('plugin:review', async (e, arg) => {
+    const { id, strong } = arg && typeof arg === 'object' ? arg : { id: arg };
+    try { await ctx.plugins.review(id, ctx.main().models, { strong: !!strong }); return { ok: true, data: settingsPayload(ctx.petOf(e)) }; }
     catch (err) { return { ok: false, error: err.message }; }
   });
   // 插件设置页调用插件自己的方法

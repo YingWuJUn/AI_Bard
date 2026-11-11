@@ -65,6 +65,15 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
       await sw.evaluate(() => [...document.querySelectorAll('.preset')].find(b => /均衡/.test(b.textContent)).click()); await sleep(800);
       const m = (await P(() => window.pet.settings.get())).settings.models;
       check('套用「均衡」', m.chat.model === 'claude-opus-5-5' && m.idle.model === 'claude-haiku-5-5' && m.judge.model === 'claude-haiku-5-5' || (console.log(m), false));
+      // 导出前先问用不用主力模型复核（判断模型不是语言模型时）；取消就不导出
+      await sw.evaluate(() => { [...document.querySelectorAll('nav button')].find(b => /角色与记忆/.test(b.textContent)).click(); }); await sleep(600);
+      await sw.evaluate(() => { [...document.querySelectorAll('button')].find(b => /导出角色包/.test(b.textContent)).click(); }); await sleep(500);
+      await sw.screenshot({ path: path.join(OUT, 'settings-ask-strong.png') });
+      const ask = await sw.evaluate(() => { const d = document.querySelector('dialog[open]'); return d ? d.textContent : ''; });
+      check('导出前问用不用主力模型复核', /用主力模型复核吗/.test(ask) && /claude-opus-5-5/.test(ask) && /claude-haiku-5-5/.test(ask) || (console.log(ask), false));
+      await sw.evaluate(() => [...document.querySelectorAll('dialog[open] button')].find(b => b.textContent.trim() === '取消').click()); await sleep(400);
+      check('取消后不导出', await sw.evaluate(() => !document.querySelector('dialog[open]')));
+      await sw.evaluate(() => { [...document.querySelectorAll('nav button')].find(b => /模型/.test(b.textContent)).click(); }); await sleep(400);
       await P(id => window.pet.settings.removeProvider(id), pv.providers[0].id);
       await sw.reload(); await sw.waitForLoadState(); await sleep(600);
     }

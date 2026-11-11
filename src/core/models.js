@@ -73,8 +73,9 @@ class ModelHub extends EventEmitter {
   judgeRole() { return this.isSet('judge') ? 'judge' : this.isSet('idle') ? 'idle' : 'chat'; }
   canJudge() { return this.isSet('judge') || this.isSet('idle') || this.isSet('chat'); }
   // questions: { name: { type: 'noul', instructions } | { type: 'choice', instructions, options: [] } }
-  async judge(state, questions) {
-    const role = this.judgeRole();
+  // strong：这次用主力模型（语言模型）来判断，比如插件安全复核、导出前的隐私检查，用户选了更准的（用户 2026-11-11）
+  async judge(state, questions, { strong = false } = {}) {
+    const role = strong && this.isSet('chat') ? 'chat' : this.judgeRole();
     const { a, c, options, provider } = this.adapter(role);
     if (a.judge) {
       const tr = this.track('judge', a, c, provider, (typeof state === 'string' ? state : JSON.stringify(state)) + JSON.stringify(questions));

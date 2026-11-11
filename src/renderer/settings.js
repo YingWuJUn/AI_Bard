@@ -84,12 +84,36 @@
     return wrap;
   }
 
+  // 插件安全复核、导出前的隐私检查：判断模型（或代替它的待机模型）不是主力模型时，先问一句用哪个（用户 2026-11-11）。
+  // 返回 true 用主力模型、false 用判断模型、null 取消；不用问时直接 false
+  function askStrong(what) {
+    const m = D.settings.models, has = r => !!(m[r] && m[r].adapter && D.providers.some(p => p.id === m[r].adapter));
+    const by = has('judge') ? 'judge' : has('idle') ? 'idle' : null;
+    if (!by || !has('chat')) return Promise.resolve(false);
+    const nm = r => { const p = D.providers.find(x => x.id === m[r].adapter); return `${p ? p.name : ''}${m[r].model ? ' / ' + m[r].model : ''}`; };
+    const byName = by === 'judge' ? '判断模型' : '待机模型（没选判断模型时代替它）';
+    return new Promise(res => {
+      const dlg = h('dialog', { class: 'modal' }); document.body.append(dlg);
+      const done = v => { res(v); dlg.close(); };
+      dlg.append(h('h2', { style: 'margin-top:0' }, '用主力模型复核吗？'),
+        h('p', { class: 'help' }, `${what}默认用${byName}：${nm(by)}。`),
+        h('p', { class: 'help' }, `换成主力模型（语言模型：${nm('chat')}）更准，漏掉的少，但会多花一些 token。`),
+        h('div', { class: 'controls', style: 'margin-top:14px;justify-content:flex-end' },
+          btn('quiet', '取消', () => done(null)), btn('secondary', '用' + (by === 'judge' ? '判断模型' : '待机模型'), () => done(false)), btn('primary', '用主力模型', () => done(true))));
+      dlg.addEventListener('cancel', () => res(null));
+      dlg.addEventListener('close', () => dlg.remove());
+      dlg.showModal();
+    });
+  }
+
   // ---------- 导出角色包 ----------
   async function openExport() {
+    const strong = await askStrong('导出前检查台词和表情里有没有你的个人信息，');
+    if (strong === null) return;
     const dlg = h('dialog', { class: 'modal' }); document.body.append(dlg);
     dlg.append(h('h2', { style: 'margin-top:0' }, '导出角色包'), h('p', { class: 'help' }, '正在检查她攒的台词和画的表情里有没有你的称呼或生活细节…'));
     dlg.showModal();
-    const { items, error } = await S.exportScan();
+    const { items, error } = await S.exportScan(strong);
     // 没检查成的（没接模型、模型出错）当成可能有个人信息：默认不勾，让用户自己看过再勾
     const boxes = items.map(x => ({ x, el: h('input', { type: 'checkbox', checked: x.personal === false }) }));
     const label = x => (x.kind === 'mood' ? `表情：${x.name}` : x.kind === 'patch' ? `性格变化：${x.text}` : x.text);
@@ -387,14 +411,17 @@
           list('声明的权限', (rep.declared || []).map(perm)),
           list('没声明却用到的', (rep.undeclared || []).map(perm)),
           list('可疑的地方', [...(rep.suspicious || []).map(x => `${x.file}：${x.why}`), ...(rep.staticNotes || []).map(x => `${x.file} 第 ${x.line} 行：${x.why}`)]),
-          h('div', { class: 'muted', style: 'margin-top:6px' }, `审查于 ${new Date(rep.at).toLocaleString()}` + (rep.judgeDanger != null ? ` · 判断模型给的危险概率 ${Math.round(rep.judgeDanger * 100)}%` : ' · 判断模型没能复核')));
+          h('div', { class: 'muted', style: 'margin-top:6px' }, `审查于 ${new Date(rep.at).toLocaleString()}` + (rep.judgeDanger != null ? ` · ${rep.judgeStrong ? '主力模型' : '判断模型'}复核给的危险概率 ${Math.round(rep.judgeDanger * 100)}%` : ' · 没能复核')));
       };
       const reviewBtn = p => {
         if (p.builtin) return null;
         const st = (p.review || {}).state;
         return btn('secondary', st === 'none' ? '让 AI 审查' : '重新审查', async e => {
-          const el = e.currentTarget; el.disabled = true; el.textContent = '审查中…（会花一点 token）';
-          const r = await S.reviewPlugin(p.id);
+          const el = e.currentTarget;
+          const strong = await askStrong('AI 审完插件代码后，还会单独复核一遍有没有危险行为，这一步');
+          if (strong === null) return;
+          el.disabled = true; el.textContent = '审查中…（会花一点 token）';
+          const r = await S.reviewPlugin(p.id, strong);
           if (!r.ok) { alert(r.error); el.disabled = false; el.textContent = '让 AI 审查'; return; }
           D = r.data; draw();
         }, 'search', { style: 'margin:8px 0 0 24px' });
