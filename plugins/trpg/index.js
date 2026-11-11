@@ -4,7 +4,7 @@ const makeTable = require('./table');
 module.exports = function activate(api) {
   const table = makeTable(api);
 
-  api.addMenuItem({ label: '跑团', place: 'quick', order: 3, click: () => table.open() });
+  api.addMenuItem({ label: '跑团', place: 'quick', order: 3, toggle: 'trpg', click: () => table.open() });   // 托盘 / 菜单栏的完整菜单里一直有；「生活方式」页打开「右键显示跑团」才在右键菜单里（简洁右键菜单）
   api.handle('open', () => { table.open(); return true; });
   api.handle('state', () => table.view());
   api.handle('new', opts => { const r = table.newGame(opts || {}); return r.ok ? table.view() : r; });

@@ -145,6 +145,10 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/config.json', JSON.stringify({ t
     check('只开聊天室：右键有聊天室，没有工作室', top.includes('打开聊天室') && !top.includes('打开工作室') || (console.log(top), false));
     top = await menuWith({ menuRoom: false, menuStudio: true });
     check('只开工作室：右键有工作室，没有聊天室', !top.includes('打开聊天室') && top.includes('打开工作室') || (console.log(top), false));
+    top = await menuWith({ menuStudio: false, menuTrpg: true });
+    check('开「右键显示跑团」：右键有跑团', top.includes('跑团') || (console.log(top), false));
+    top = await menuWith({ menuTrpg: false });
+    check('默认右键没有跑团（简洁菜单）', !top.includes('跑团') || (console.log(top), false));
     const lc = await P(() => window.pet.plugin.call('lifestyle', 'setConfig', { mode: 'studio', menuStudio: false }));
     check('旧的 mode 不再接受', !('mode' in lc) || (console.log(lc), false));
 
