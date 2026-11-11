@@ -53,7 +53,7 @@ class Brain extends EventEmitter {
       '可修改的设置（path = 当前值）：',
       `models.chat = ${JSON.stringify(s.models.chat)}（聊天用的语言模型）`,
       `models.idle = ${JSON.stringify(s.models.idle)}（待机模型：打招呼、自言自语）`,
-      `models.judge = ${JSON.stringify(s.models.judge)}（判断模型，没设时用语言模型代替；适合 JEV 或便宜的小模型）`,
+      `models.judge = ${JSON.stringify(s.models.judge)}（判断模型，没设时用待机模型代替，待机模型也没设才用语言模型；适合 JEV 或便宜的小模型）`,
       `models.image = ${JSON.stringify(s.models.image)}（绘图模型）`,
       `scale = ${s.scale}（大小：0.75 小 / 1 中 / 1.35 大）`,
       `alwaysOnTop = ${s.alwaysOnTop}，hourlyChime = ${s.hourlyChime}（整点报时），sitReminder = ${s.sitReminder}（久坐提醒）`,
@@ -96,7 +96,7 @@ class Brain extends EventEmitter {
     const q = {};
     if (mod.politics) q.politics = { type: 'noul', instructions: '这段话是否涉及敏感政治内容？' };
     if (mod.r18) q.r18 = { type: 'noul', instructions: '这段话是否含有色情或成人内容？' };
-    if (!this.models.isSet('judge') && !this.models.isSet('chat')) return true;  // 没有任何模型可以审核
+    if (!this.models.canJudge()) return true;  // 没有任何模型可以审核
     try { const r = await this.models.judge(texts.join('\n'), q); return Object.values(r).every(p => p < 0.5); }
     catch (e) { console.error('审核失败', e.message); return false; }
   }
@@ -190,7 +190,7 @@ class Brain extends EventEmitter {
     const names = this.characters.moodNames();
     if (!mood || names.includes(mood)) return mood || this.char.states.talk;
     const NONE = '都不合适';
-    if (!this.models.isSet('judge') && !this.models.isSet('chat')) return this.char.states.talk;
+    if (!this.models.canJudge()) return this.char.states.talk;
     let best = this.char.states.talk, p = 0;
     try {
       const r = await this.models.judge(`小克想做出的表情："${mood}"。她说的话："${context}"`, {
@@ -246,7 +246,7 @@ class Brain extends EventEmitter {
     try {
       const now = new Date();
       const state = `现在 ${now.toLocaleString('zh-CN', { hour12: false })}。用户已经 ${Math.round(sysIdle)} 秒没碰键盘鼠标，距离上次和桌宠说话 ${Math.round(minutesSinceTalk)} 分钟。最近聊天：${this.memory.recent(4).map(m => m.content).join(' / ') || '无'}`;
-      const j = (this.models.isSet('judge') || this.models.isSet('chat')) ? await this.models.judge(state, { speak: { type: 'noul', instructions: '桌宠现在主动说一句话合适吗？用户在专心工作或刚离开时不合适。' } }) : { speak: 1 };
+      const j = this.models.canJudge() ? await this.models.judge(state, { speak: { type: 'noul', instructions: '桌宠现在主动说一句话合适吗？用户在专心工作或刚离开时不合适。' } }) : { speak: 1 };
       if (j.speak < 0.5) return null;
       const r = await this.models.llm('idle', {
         system: `${this.persona()}\n\n# 重点记忆\n${this.memory.coreText()}\n\n你现在要在桌面上随口说一句话，像朋友顺嘴一提。可以结合时间、季节、用户的习惯，或者分享一个小脑洞。现有表情：${this.characters.moodNames().join('、')}。`,

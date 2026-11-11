@@ -51,6 +51,14 @@ function registerSettingsIpc() {
   H('settings:get', pet => settingsPayload(pet));
   H('settings:set', (pet, patch) => pet.settings.apply(patch));
   H('settings:undo', pet => pet.settings.undo());
+  // 一键套用预设：重新按现在的连接算一遍再写，绘图模型已经选了的不动
+  H('settings:preset', (pet, key) => {
+    const m = (settingsPayload(pet).presets.find(x => x.key === key) || {}).models; if (!m) return settingsPayload(pet);
+    const patch = {}, cur = pet.settings.get('models');
+    for (const [r, v] of Object.entries(m)) if (r !== 'image' || !(cur.image && cur.image.adapter)) patch[`models.${r}`] = v;
+    if (Object.keys(patch).length) pet.settings.apply(patch);
+    return settingsPayload(pet);
+  });
   H('settings:test', async (pet, role) => { clearEnvCache(); try { return { ok: true, text: await pet.models.test(role) }; } catch (e) { return { ok: false, text: e.message }; } });
   H('providers:add', (pet, type) => {
     const a = adapters.get(type); if (!a) return settingsPayload(pet);

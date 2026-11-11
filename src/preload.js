@@ -22,7 +22,7 @@ else contextBridge.exposeInMainWorld('pet', {
   idleTalk: ctx => inv('idle-talk', ctx),
   chat: { history: () => inv('chat:history'), send: t => inv('chat:send', t), confirm: ok => inv('chat:confirm', ok) },
   settings: {
-    get: () => inv('settings:get'), set: p => inv('settings:set', p), undo: () => inv('settings:undo'), test: r => inv('settings:test', r),
+    get: () => inv('settings:get'), set: p => inv('settings:set', p), undo: () => inv('settings:undo'), preset: k => inv('settings:preset', k), test: r => inv('settings:test', r),
     approve: n => inv('settings:approve', n), removeMood: (name, pending) => inv('settings:remove-mood', { name, pending }),
     removeLine: (category, text) => inv('settings:remove-line', { category, text }), genMood: (name, desc) => inv('settings:gen-mood', { name, desc }),
     mood: { replace: name => inv('settings:mood-replace', { name }), add: name => inv('settings:mood-add', { name }), redraw: (name, hint, pending) => inv('settings:mood-redraw', { name, hint, pending }), restore: name => inv('settings:mood-restore', { name }), state: (state, name) => inv('settings:mood-state', { state, name }) },

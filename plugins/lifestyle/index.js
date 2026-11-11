@@ -227,7 +227,7 @@ module.exports = function activate(api) {
   api.on('peer-talk', ({ state, pets }) => { for (const id of pets || []) state === 'start' ? talking.add(id) : talking.delete(id); });
 
   // 右键菜单
-  api.addMenuItem({ label: '过来', click: async pet => {
+  api.addMenuItem({ label: '过来', place: 'action', order: 1, click: async pet => {
     const c = api.desktop.cursor(), wa = api.desktop.workAreaAt(c.x, c.y), b = pet.bounds(); if (!b) return;
     const s = st(pet.id); s.perch = null; markPerch(pet.id, false); s.holdUntil = Date.now() + 3 * 60e3;
     const floorY = wa.y + wa.height - b.height, x = clamp(c.x - b.width / 2, wa.x, wa.x + wa.width - b.width);
@@ -235,7 +235,7 @@ module.exports = function activate(api) {
     pet.say('来啦', undefined, 2000);
     await pet.moveTo(x, floorY, { style: styleOf(pet), speed: 200 });
   } });
-  api.addMenuItem({ label: '别乱跑 / 可以走动了', click: pet => {
+  api.addMenuItem({ label: '别乱跑 / 可以走动了', place: 'action', order: 2, click: pet => {
     const stop = !cfg.paused[pet.id];
     if (stop) cfg.paused[pet.id] = true; else delete cfg.paused[pet.id];
     save(); api.refreshSettings();
@@ -268,7 +268,7 @@ module.exports = function activate(api) {
   async function look(f, pet, { force = false } = {}) {
     watching = true; lastError = '';
     try {
-      if (!force && (pet.models.isSet('judge') || pet.models.isSet('chat'))) {
+      if (!force && pet.models.canJudge()) {
         lastJudge = Date.now();
         const recent = observations.slice(0, 3).map(o => `${o.app}：${o.observation}`).join(' / ') || '无';
         const j = await pet.models.judge(`用户正在用「${f.process}」，窗口标题「${f.title}」。桌宠最近瞄过的：${recent}`, {

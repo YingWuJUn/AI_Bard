@@ -7,7 +7,7 @@
   const ROLES = [
     ['chat', '语言模型', '双击她聊天时用的模型，决定她说话的水平。用得不算频繁，可以选好一点的。', ['llm']],
     ['idle', '待机模型', '她自己打招呼、隔一会儿自言自语、整理聊天摘要时用。调用频繁，选便宜、快的。', ['llm']],
-    ['judge', '判断模型', '只做是非题和选择题：现在适不适合主动说话、现有表情对不对得上情绪、台词审核。JEV 只返回概率，最省。不选的话用语言模型代替。', ['judge', 'llm']],
+    ['judge', '判断模型', '只做是非题和选择题：现在适不适合主动说话、现有表情对不对得上情绪、台词审核。JEV 只返回概率，最省。不选的话用待机模型代替（待机模型也没选时用语言模型）。', ['judge', 'llm']],
     ['image', '绘图模型', '现有表情都对不上时，参考角色立绘画一张新差分；手动生成也用它。', ['image']],
   ];
   const EXTRA_PAGES = ['models', 'gen', 'char', 'look', 'growth', 'desk'];  // AI大家族的其他角色只有这几页，其余和主角色共用
@@ -106,6 +106,18 @@
     dlg.addEventListener('close', () => dlg.remove());
   }
 
+  // 一键套用预设：按已经添加的连接给四个位置各挑一个模型（用户 2026-11-11）
+  function presetBox() {
+    const ps = (D.presets || []).filter(p => p.models.chat);
+    if (!ps.length) return null;
+    const desc = m => [['chat', '聊天'], ['idle', '待机'], ['judge', '判断'], ['image', '绘图']].filter(([r]) => m[r]).map(([r, n]) => {
+      const c = D.providers.find(p => p.id === m[r].adapter); return `${n}：${c ? c.name : '?'}${m[r].model ? ' / ' + m[r].model : ''}`;
+    });
+    return h('div', { class: 'presets' }, h('div', { class: 'presets-head' }, h('b', {}, '一键套用预设'), info('按你添加过的连接自动挑模型。只认得常用模型的档次，认不出的按中档算。绘图模型已经选了的不会改。套用后觉得不对，可以点左下角「撤销上一次修改」。')),
+      h('div', { class: 'preset-cards' }, ps.map(p => h('button', { type: 'button', class: 'preset', onclick: async () => { D = await S.preset(p.key); draw(); } },
+        h('b', {}, p.label), h('small', {}, p.desc), h('span', { class: 'pv' }, desc(p.models).join('\n'))))));
+  }
+
   // ---------- 各页 ----------
   const pages = {
     models() {
@@ -114,16 +126,16 @@
         const cfg = D.settings.models[role], conns = fitConns(kinds), extra = !D.scope.isMain, follows = extra && D.scope.follows[role];
         const conn = conns.find(o => o.id === cfg.adapter);
         const mainCfg = D.scope.mainModels[role], mainConn = D.providers.find(p => p.id === mainCfg.adapter);
-        const followLabel = `跟随${D.scope.mainName}（${mainConn ? mainConn.name + (mainCfg.model ? ' / ' + mainCfg.model : '') : role === 'judge' ? '用语言模型' : '未选择'}）`;
+        const followLabel = `跟随${D.scope.mainName}（${mainConn ? mainConn.name + (mainCfg.model ? ' / ' + mainCfg.model : '') : role === 'judge' ? '用待机模型' : '未选择'}）`;
         const out = h('div', { class: 'result', 'aria-live': 'polite' });
         let ctl;
         if (!conns.length && !extra) {
-          ctl = h('div', { class: 'none' }, h('span', { class: 'muted' }, role === 'judge' ? '没有判断用的连接，现在用语言模型代替' : '还没有能做这件事的连接'),
+          ctl = h('div', { class: 'none' }, h('span', { class: 'muted' }, role === 'judge' ? '没有判断用的连接，现在用待机模型代替' : '还没有能做这件事的连接'),
             btn('secondary', '去添加', () => { page = 'conn'; drawNav(); draw(); }, 'plus'));
         } else {
           const sel = h('select', { 'aria-label': name + '的连接', onchange: e => { const v = e.target.value; if (v === FOLLOW) return set({ [`models.${role}`]: null }); const o = conns.find(x => x.id === v); set({ [`models.${role}`]: o ? { adapter: o.id, model: (role === 'image' && o.imageModels && o.imageModels.length ? o.imageModels : o.models)[0] || '' } : { adapter: '', model: '' } }); } },
             extra ? h('option', { value: FOLLOW, selected: follows }, followLabel) : null,
-            h('option', { value: '', selected: !follows && !conn }, role === 'judge' ? '未选择（用语言模型）' : '未选择'),
+            h('option', { value: '', selected: !follows && !conn }, role === 'judge' ? '未选择（用待机模型）' : '未选择'),
             conns.map(o => h('option', { value: o.id, selected: !follows && o.id === cfg.adapter }, `${o.name}${o.available ? '' : ' · 还不能用'}`)));
           const test = btn('secondary', '测试', async e => { const b = e.currentTarget; b.disabled = true; out.className = 'result'; out.textContent = '测试中…'; const r = await S.test(role); out.textContent = r.text; out.className = 'result ' + (r.ok ? 'ok' : 'bad'); b.disabled = false; }, 'play', { disabled: !conn });
           ctl = [sel, follows ? h('span', { class: 'muted' }, '改成别的连接就能单独选模型') : modelPicker(role, name, cfg, conn), test];
@@ -132,7 +144,7 @@
       }
       return [h('h1', {}, '模型'), h('p', { class: 'lead' }, D.scope.isMain ? '四件事分别用哪个模型。左边选「连接」里添加过的服务，右边选这个服务的模型。' : `${D.scope.name}用的模型。选「跟随${D.scope.mainName}」就和主角色一样，主角色换了她也跟着换；也可以单独选。连接在主程序设置里添加。`),
         h('div', { class: 'hint' }, icon('info'), h('div', {}, '左边只列出你添加过、能做这件事的连接。右边的「常用」是推荐的模型；能联网查到时，还会列出服务商提供的全部模型。列表里没有的，选最后一项「自己填…」。')),
-        list];
+        presetBox(), list];
     },
 
     conn() {

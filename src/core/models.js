@@ -69,9 +69,12 @@ class ModelHub extends EventEmitter {
     tr.done(text);
     return schema ? parseJSON(text) : text;
   }
+  // 没设判断模型时用待机模型代替，待机模型也没设才用语言模型（用户 2026-11-11：判断很频繁，别默认用贵的）
+  judgeRole() { return this.isSet('judge') ? 'judge' : this.isSet('idle') ? 'idle' : 'chat'; }
+  canJudge() { return this.isSet('judge') || this.isSet('idle') || this.isSet('chat'); }
   // questions: { name: { type: 'noul', instructions } | { type: 'choice', instructions, options: [] } }
   async judge(state, questions) {
-    const role = this.isSet('judge') ? 'judge' : 'chat';  // 没设判断模型时用语言模型代替
+    const role = this.judgeRole();
     const { a, c, options, provider } = this.adapter(role);
     if (a.judge) {
       const tr = this.track('judge', a, c, provider, (typeof state === 'string' ? state : JSON.stringify(state)) + JSON.stringify(questions));
@@ -100,7 +103,7 @@ class ModelHub extends EventEmitter {
     tr.done(''); return out;
   }
   async test(role) {
-    if (role === 'judge' && !this.isSet('judge')) throw new Error('还没设置判断模型（现在用语言模型代替）');
+    if (role === 'judge' && !this.isSet('judge')) throw new Error(`还没设置判断模型（现在用${this.isSet('idle') ? '待机' : '语言'}模型代替）`);
     if (role === 'judge') return JSON.stringify(await this.judge('用户刚说了"早上好"。', { ok: { type: 'noul', instructions: '这是一句问候吗？' } }));
     if (role === 'image') { const { a } = this.adapter('image'); return a.generateImage ? `${a.name} 支持画图（测试画图会消耗额度，请用聊天触发）` : `${a.name} 不支持画图`; }
     return await this.llm(role, { system: '用一句很短的中文打个招呼。', messages: [{ role: 'user', content: '你好' }] });

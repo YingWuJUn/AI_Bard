@@ -149,6 +149,21 @@ async function t4() {
     check('Codex 努力度用 -c model_reasoning_effort', j(H.buildArgs(x, 'P', '', 'xhigh')).includes('"-c","model_reasoning_effort=xhigh"') && !H.buildArgs(x, 'P', '', '').includes('-c'));
     check('各家列出了可选模型', H.detect({}).claude.models.length >= 3 && H.detect({}).codex.efforts.includes('high') && !H.detect({}).agy.efforts.length);
   }
+  { // 0.1.5：判断模型没设时用待机模型，待机也没设才用语言模型；一键套用预设（用户 2026-11-11）
+    const { ModelHub } = require('../src/core/models');
+    const hub = models => new ModelHub({ get: k => (k === 'providers' ? [{ id: 'a', type: 'claude-api' }] : k === 'models' ? models : undefined) }, ROOT);
+    check('判断模型没设时用待机模型', hub({ chat: { adapter: 'a' }, idle: { adapter: 'a' } }).judgeRole() === 'idle');
+    check('待机也没设才用语言模型', hub({ chat: { adapter: 'a' } }).judgeRole() === 'chat' && hub({ judge: { adapter: 'a' }, idle: { adapter: 'a' } }).judgeRole() === 'judge');
+    check('什么都没设时不能判断', !hub({}).canJudge());
+    const { plans } = require('../src/core/presets');
+    const P = [{ id: 'c', type: 'claude-api', kinds: ['llm'], models: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'] },
+      { id: 'x', type: 'codex-cli', kinds: ['llm', 'image'], models: ['gpt-6.1-terra', 'gpt-6-luna'], imageModels: [] }];
+    const by = k => plans(P).find(p => p.key === k).models;
+    check('均衡：聊天 Opus，待机和判断 Haiku', by('balanced').chat.model === 'claude-opus-5-5' && by('balanced').idle.model === 'claude-haiku-5-5' && by('balanced').judge.model === 'claude-haiku-5-5');
+    check('绘图选能画的连接', by('best').image.adapter === 'x');
+    check('有 JEV 时判断用 JEV', plans([...P, { id: 'j', type: 'jev', kinds: ['judge'], models: ['typesafe/jev'] }]).every(p => p.models.judge.adapter === 'j'));
+    check('没有能聊天的连接时不出方案', !plans([{ id: 'j', type: 'jev', kinds: ['judge'], models: [] }]).some(p => p.models.chat));
+  }
   await t8(); await t3(); await tWho(); await t13(); await t15();
   if (process.platform !== 'win32') await t4(); else console.log('跳过 #4（Windows 上假 codex 要另写）');
   fs.rmSync(ROOT, { recursive: true, force: true });

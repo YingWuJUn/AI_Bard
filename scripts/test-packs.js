@@ -116,7 +116,14 @@ const packZip = (id, extra = [], prefix = '') => zip.write([
   const d = path.join(T, 'gen'); fs.mkdirSync(d);
   fs.writeFileSync(path.join(d, 'settings.json'), JSON.stringify({ autoGen: { lines: true, images: true, imagesPerDay: 5, reviewImages: false } }));
   const s = new Settings(d).load(); migrateSettings(s);
-  check('旧的默认 5 张升级成 10 张', s.get('autoGen.imagesPerDay') === 10 && s.get('defaultsRev') === 1);
+  check('旧设置升级到 0.1.5 默认：5 张、先审核，开关不动', s.get('autoGen.imagesPerDay') === 5 && s.get('autoGen.reviewImages') === true && s.get('autoGen.images') === true && s.get('defaultsRev') === 2);
+  const d1 = path.join(T, 'gen1'); fs.mkdirSync(d1);
+  fs.writeFileSync(path.join(d1, 'settings.json'), JSON.stringify({ defaultsRev: 1, autoGen: { lines: true, images: true, imagesPerDay: 10, reviewImages: false } }));
+  const s1 = new Settings(d1).load(); migrateSettings(s1);
+  check('0.1.2 的默认 10 张降回 5 张', s1.get('autoGen.imagesPerDay') === 5 && s1.get('autoGen.reviewImages') === true);
+  const d2 = path.join(T, 'gen2'); fs.mkdirSync(d2);
+  const s2 = new Settings(d2).load(); migrateSettings(s2);
+  check('新装默认：不自动画、5 张、先审核', s2.get('autoGen.images') === false && s2.get('autoGen.imagesPerDay') === 5 && s2.get('autoGen.reviewImages') === true);
   s.apply({ 'autoGen.imagesPerDay': 7 }); migrateSettings(s);
   check('自己改过的不再动', s.get('autoGen.imagesPerDay') === 7);
   const P = new Profiles(d).load(), p = P.add({ name: '甲', character: 'xiaoke' }), sc = new ScopedSettings(s, P, p.id);
