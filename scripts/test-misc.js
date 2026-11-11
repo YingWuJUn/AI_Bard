@@ -149,6 +149,38 @@ async function t4() {
     check('Codex 努力度用 -c model_reasoning_effort', j(H.buildArgs(x, 'P', '', 'xhigh')).includes('"-c","model_reasoning_effort=xhigh"') && !H.buildArgs(x, 'P', '', '').includes('-c'));
     check('各家列出了可选模型', H.detect({}).claude.models.length >= 3 && H.detect({}).codex.efforts.includes('high') && !H.detect({}).agy.efforts.length);
   }
+  { // 0.1.5：判断模型没设时用待机模型，待机也没设才用语言模型；一键套用预设（用户 2026-11-11）
+    const { ModelHub } = require('../src/core/models');
+    const hub = models => new ModelHub({ get: k => (k === 'providers' ? [{ id: 'a', type: 'claude-api' }] : k === 'models' ? models : undefined) }, ROOT);
+    check('判断模型没设时用待机模型', hub({ chat: { adapter: 'a' }, idle: { adapter: 'a' } }).judgeRole() === 'idle');
+    check('待机也没设才用语言模型', hub({ chat: { adapter: 'a' } }).judgeRole() === 'chat' && hub({ judge: { adapter: 'a' }, idle: { adapter: 'a' } }).judgeRole() === 'judge');
+    check('什么都没设时不能判断', !hub({}).canJudge());
+    { // strong：插件复核、导出检查选了主力模型时用语言模型判断
+      const h1 = hub({ chat: { adapter: 'a', model: 'big' }, idle: { adapter: 'a', model: 'small' } }); const used = [];
+      h1.adapter = role => { used.push(role); return { a: { judge: async () => ({ ok: 1 }) }, c: h1.cfg(role), options: {}, provider: { name: 'x' } }; };
+      h1.track = () => ({ onUsage() {}, done() {} });
+      await h1.judge('s', { ok: { type: 'noul', instructions: '?' } }); await h1.judge('s', { ok: { type: 'noul', instructions: '?' } }, { strong: true });
+      check('平时用待机模型判断，选了主力模型就用语言模型', used.join() === 'idle,chat');
+    }
+    const { plans } = require('../src/core/presets');
+    const P = [{ id: 'c', type: 'claude-api', kinds: ['llm'], models: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'] },
+      { id: 'x', type: 'codex-cli', kinds: ['llm', 'image'], models: ['gpt-6.1-terra', 'gpt-6-luna'], imageModels: [] }];
+    const by = k => plans(P).find(p => p.key === k).models;
+    check('均衡：聊天 Opus，待机和判断用便宜的（同档次先用订阅的 Codex luna）', by('balanced').chat.model === 'claude-opus-5-5' && by('balanced').idle.model === 'gpt-6-luna' && by('balanced').judge.model === 'gpt-6-luna');
+    const only = plans([P[0]]).find(p => p.key === 'balanced').models;
+    check('只有 Claude API 时：聊天 Opus，待机和判断 Haiku', only.chat.model === 'claude-opus-5-5' && only.idle.model === 'claude-haiku-5-5' && only.judge.model === 'claude-haiku-5-5');
+    check('绘图选能画的连接', by('best').image.adapter === 'x');
+    check('有 JEV 时判断用 JEV', plans([...P, { id: 'j', type: 'jev', kinds: ['judge'], models: ['typesafe/jev'] }]).every(p => p.models.judge.adapter === 'j'));
+    check('key 没配好的 JEV 不选', plans([...P, { id: 'j', type: 'jev', kinds: ['judge'], models: ['typesafe/jev'], available: false }]).every(p => p.models.judge.adapter !== 'j'));
+    const Q = [{ id: 'q', type: 'openai-api', kinds: ['llm', 'image'], models: ['qwen-plus'], imageModels: [] }];
+    check('没有画图模型的 OpenAI 兼容连接不当绘图模型', !plans(Q)[0].models.image && plans([...Q, { id: 'g', type: 'gemini-api', kinds: ['llm', 'image'], models: ['gemini-3.8-flash'], imageModels: ['gemini-3.1-flash-image-preview'] }])[0].models.image.adapter === 'g');
+    const X = [{ id: 'x', type: 'codex-cli', kinds: ['llm', 'image'], models: ['gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-astra'], imageModels: [] }];
+    const xb = k => plans(X).find(p => p.key === k).models;
+    check('Codex 按档次选，不选 astra', xb('balanced').chat.model === 'gpt-6.1-sol' && xb('balanced').idle.model === 'gpt-6-luna' && xb('save').chat.model === 'gpt-6.1-terra' && !plans(X).some(p => Object.values(p.models).some(m => m.model === 'gpt-6-astra')));
+    const O = { id: 'o', type: 'ollama', kinds: ['llm'], models: ['qwen3:8b', 'llama3.2'] };
+    check('有别的连接时不选本机 Ollama，只有它时才用', plans([...P, O]).every(p => p.models.chat.adapter !== 'o' && p.models.idle.adapter !== 'o') && plans([O])[0].models.chat.adapter === 'o');
+    check('没有能聊天的连接时不出方案', !plans([{ id: 'j', type: 'jev', kinds: ['judge'], models: [] }]).some(p => p.models.chat));
+  }
   await t8(); await t3(); await tWho(); await t13(); await t15();
   if (process.platform !== 'win32') await t4(); else console.log('跳过 #4（Windows 上假 codex 要另写）');
   fs.rmSync(ROOT, { recursive: true, force: true });

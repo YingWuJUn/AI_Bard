@@ -120,6 +120,24 @@ function fakeModels(hooks = {}) {
     const out = await p, B = new Memory(path.join(UD, 'memory')).load('B');
     check(`#11 等回复时换角色（${kind}）：B 的记忆没被 A 的回复改动`, out.say[0] === '好的' && B.data.core.length === 1 && B.data.core[0].text === 'B 的重点' && B.data.recent.length === 1 && B.diaryDays().length === 1);
   }
+  // 0.1.5（Carbon 审查）：自动画图关着时不让模型起新表情名；同名的图还在待审核时不再画一张
+  {
+    const UD = path.join(ROOT, 'gen15'); fs.mkdirSync(UD, { recursive: true });
+    const st = new Settings(UD).load(); st.apply({ moderation: { politics: false, r18: false } }, { record: false });
+    const chars = new Characters(path.join(__dirname, '..', 'characters'), path.join(UD, 'characters'), path.join(UD, 'learned')); chars.load('xiaoke');
+    const mem = new Memory(path.join(UD, 'memory')).load('A');
+    let sys = '', drew = 0;
+    const models = { isSet: () => true, canJudge: () => true, async llm(role, o) { sys = o.system || ''; return { say: ['嗯'], mood: '', new_mood_desc: '', settings: [], remember: [], forget: '' }; }, async judge() { return {}; }, async image() { drew++; } };
+    const b = new Brain({ settings: st, models, characters: chars, memory: mem, dataDir: UD });
+    await b.chat('你好');
+    check('自动画图关着：提示词让她只从现有表情里选', /不要起新的表情名/.test(sys) && !/系统会为你画出来/.test(sys));
+    st.apply({ 'autoGen.images': true }); await b.chat('你好');
+    check('自动画图开着：可以起新表情名', /系统会为你画出来/.test(sys));
+    const dir = path.join(chars.current.learnedDir, 'sprites'); fs.mkdirSync(dir, { recursive: true });
+    const f = path.join(dir, 'x.png'); fs.writeFileSync(f, 'png'); chars.addMood('啃西瓜', f, { pending: true });
+    const r = await b.generateMood('啃西瓜', 'eating watermelon');
+    check('同名的图还在待审核：不再画、不占次数', r.ok === false && drew === 0 && b.imagesToday().n === 0);
+  }
   fs.rmSync(ROOT, { recursive: true, force: true });
   console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);
 })().catch(e => { console.error('出错', e); process.exit(1); });

@@ -8,18 +8,18 @@ const readJSON = (p, d) => { try { return JSON.parse(fs.readFileSync(p, 'utf8'))
 
 // 列出可导出的"她自己攒的"内容，并标出疑似含个人信息的。patches：已批准的性格变化（也可能写着你的事，一条条让用户挑）
 // personal：true 含个人信息 / false 没有 / null 没检查成（没接模型、模型出错）。没检查成的界面上默认不勾选
-async function scan({ characters, models, patches = [] }) {
+async function scan({ characters, models, patches = [], strong = false }) {
   const c = characters.current;
   const lines = Object.entries(c.learnedLines || {}).flatMap(([cat, arr]) => (arr || []).map(text => ({ kind: 'line', cat, text })));
   const moods = Object.entries(readJSON(path.join(c.learnedDir, 'moods.json'), {})).filter(([, f]) => typeof f === 'string' && safeJoin(c.learnedDir, f)).map(([name, file]) => ({ kind: 'mood', name, file, text: name }));
   const pats = patches.map(p => ({ kind: 'patch', pid: p.id, text: `${p.from ? p.from + ' → ' : ''}${p.to}` }));
   const items = [...lines, ...moods, ...pats];
   let flags = {}, error = null;
-  if (items.length && !(models.isSet('judge') || models.isSet('chat'))) error = '还没接模型，没法检查里面有没有个人信息';
+  if (items.length && !models.canJudge()) error = '还没接模型，没法检查里面有没有个人信息';
   else if (items.length) {
     for (let i = 0; i < items.length; i += 50) {
       const q = Object.fromEntries(items.slice(i, i + 50).map((x, j) => [`i${i + j}`, { type: 'noul', instructions: `这段文字"${x.text}"里有没有某个具体用户的称呼、名字或者生活细节（作息、工作、住处、身边的人等）？` }]));
-      try { Object.assign(flags, await models.judge('检查要公开分享的桌宠台词里是否带着个人信息', q)); } catch (e) { error = '检查个人信息时模型出错了'; console.error('导出检查失败', redact(e.message)); }
+      try { Object.assign(flags, await models.judge('检查要公开分享的桌宠台词里是否带着个人信息', q, { strong })); } catch (e) { error = '检查个人信息时模型出错了'; console.error('导出检查失败', redact(e.message)); }
     }
   }
   const num = v => { const n = Number(v); return v == null || !Number.isFinite(n) ? null : n; };

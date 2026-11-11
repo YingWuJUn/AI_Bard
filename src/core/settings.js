@@ -14,10 +14,11 @@ const DEFAULTS = {
     // adapter 填「连接」里添加的连接 id。默认都为空，用户自己添加连接后再选。
     idle:  { adapter: '', model: '' },  // 待机模型：自言自语、打招呼
     chat:  { adapter: '', model: '' },  // 语言模型：认真聊天
-    judge: { adapter: '', model: '' },  // 判断模型：要不要说话、表情对不对得上（没设时用语言模型代替）
+    judge: { adapter: '', model: '' },  // 判断模型：要不要说话、表情对不对得上（没设时用待机模型代替）
     image: { adapter: '', model: '' },  // 绘图模型
   },
-  autoGen: { lines: true, images: true, imagesPerDay: 10, reviewImages: false },
+  // 自动画差分默认关、每天 5 张、先进待审核（用户 2026-11-11，0.1.5）
+  autoGen: { lines: true, images: false, imagesPerDay: 5, reviewImages: true },
   defaultsRev: 0,  // 默认值调整过几次（旧用户还停在旧默认值的，升级时跟着调，见 app/migrate.js）
   moderation: { politics: false, r18: false },
   proactive: { enabled: true, minMinutes: 8, maxMinutes: 15, useModel: true },

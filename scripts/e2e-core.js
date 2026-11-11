@@ -36,12 +36,13 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
     // 右键菜单只放常用的，完整菜单在托盘 / 菜单栏图标里（用户 2026-11-10）
     await app.evaluate(({ Menu, Tray }) => {
       const labels = m => m.items.filter(i => i.type !== 'separator').map(i => i.label);
-      Menu.prototype.popup = function () { global.__quick = labels(this); };
+      Menu.prototype.popup = function () { global.__quick = labels(this); const a = this.items.find(i => i.label === '动作'); global.__act = a && a.submenu ? labels(a.submenu) : null; };
       Tray.prototype.popUpContextMenu = function (m) { global.__full = labels(m); };
     });
     await P(() => window.pet.menu()); await sleep(400);
-    const menus = await app.evaluate(() => { const ctx = process.mainModule.require(Object.keys(process.mainModule.constructor._cache).find(k => /[\\/]src[\\/]app[\\/]ctx\.js$/.test(k))); ctx.tray.emit('right-click'); return { quick: global.__quick, full: global.__full }; });
-    check('右键菜单只有常用的几项', JSON.stringify(menus.quick) === JSON.stringify(['聊天…', '让大家聊几句', '做新角色（角色工坊）', '打开聊天室', '打开工作室', '今日运势', '大小', '总在最前', '设置…']) || (console.log(menus.quick), false));
+    const menus = await app.evaluate(() => { const ctx = process.mainModule.require(Object.keys(process.mainModule.constructor._cache).find(k => /[\\/]src[\\/]app[\\/]ctx\.js$/.test(k))); ctx.tray.emit('right-click'); return { quick: global.__quick, full: global.__full, act: global.__act }; });
+    check('右键菜单只有常用的几项', JSON.stringify(menus.quick) === JSON.stringify(['聊天…', '让大家聊几句', '动作', '做新角色（角色工坊）', '打开聊天室', '打开工作室', '今日运势', '大小', '总在最前', '设置…']) || (console.log(menus.quick), false));
+    check('「动作」子菜单有说句话、睡觉、别乱跑、回到屏幕中间、藏起来、退出程序', JSON.stringify(menus.act) === JSON.stringify(['说句话', '睡觉 / 醒来', '别乱跑 / 可以走动了', '回到屏幕中间', '藏起来', '退出程序']) || (console.log(menus.act), false));
     check('完整菜单在托盘 / 菜单栏图标里', ['说句话', '过来', '开机自启', '退出', '打开聊天室'].every(l => (menus.full || []).includes(l)) || (console.log(menus.full), false));
     // 程序名改成 AI Bard：Fantastic Journey，数据文件夹默认还是 xiaoke-pet（用户 2026-11-11）
     const nm = await app.evaluate(({ app }) => { const ctx = process.mainModule.require(Object.keys(process.mainModule.constructor._cache).find(k => /[\\/]src[\\/]app[\\/]ctx\.js$/.test(k))); return { name: app.getName(), def: ctx.dataLoc.default }; });
@@ -55,6 +56,27 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
     check('设置窗打开', titles.some(t => /设置/.test(t)));
     const sw = app.windows().find(w => /settings\.html/.test(w.url()));
     if (sw) { await sw.waitForLoadState(); await sleep(800); await sw.screenshot({ path: path.join(OUT, 'settings.png') }); check('设置窗渲染出侧栏', await sw.evaluate(() => document.querySelectorAll('nav *, aside *').length > 3)); }
+    // 一键套用预设（用户 2026-11-11）：加个 Claude API 连接，模型页出现三种预设，点「均衡」后聊天 Opus、待机和判断 Haiku
+    if (sw) {
+      const pv = await P(() => window.pet.settings.addProvider('claude-api'));
+      await sw.reload(); await sw.waitForLoadState(); await sleep(1000);
+      check('模型页有三种预设', await sw.evaluate(() => document.querySelectorAll('.preset').length) === 3);
+      await sw.screenshot({ path: path.join(OUT, 'settings-presets.png') });
+      await sw.evaluate(() => [...document.querySelectorAll('.preset')].find(b => /均衡/.test(b.textContent)).click()); await sleep(800);
+      const m = (await P(() => window.pet.settings.get())).settings.models;
+      check('套用「均衡」', m.chat.model === 'claude-opus-5-5' && m.idle.model === 'claude-haiku-5-5' && m.judge.model === 'claude-haiku-5-5' || (console.log(m), false));
+      // 导出前先问用不用主力模型复核（判断模型不是语言模型时）；取消就不导出
+      await sw.evaluate(() => { [...document.querySelectorAll('nav button')].find(b => /角色与记忆/.test(b.textContent)).click(); }); await sleep(600);
+      await sw.evaluate(() => { [...document.querySelectorAll('button')].find(b => /导出角色包/.test(b.textContent)).click(); }); await sleep(500);
+      await sw.screenshot({ path: path.join(OUT, 'settings-ask-strong.png') });
+      const ask = await sw.evaluate(() => { const d = document.querySelector('dialog[open]'); return d ? d.textContent : ''; });
+      check('导出前问用不用主力模型复核', /用主力模型复核吗/.test(ask) && /claude-opus-5-5/.test(ask) && /claude-haiku-5-5/.test(ask) || (console.log(ask), false));
+      await sw.evaluate(() => [...document.querySelectorAll('dialog[open] button')].find(b => b.textContent.trim() === '取消').click()); await sleep(400);
+      check('取消后不导出', await sw.evaluate(() => !document.querySelector('dialog[open]')));
+      await sw.evaluate(() => { [...document.querySelectorAll('nav button')].find(b => /模型/.test(b.textContent)).click(); }); await sleep(400);
+      await P(id => window.pet.settings.removeProvider(id), pv.providers[0].id);
+      await sw.reload(); await sw.waitForLoadState(); await sleep(600);
+    }
     // 她的图片：看所有表情、换图、恢复原图、加图、改状态用哪张（改动只进 learned，角色包不动）
     if (sw) {
       await P(() => window.pet.openSettings('look')); await sleep(1200);

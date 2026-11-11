@@ -235,7 +235,7 @@ module.exports = function activate(api) {
     pet.say('来啦', undefined, 2000);
     await pet.moveTo(x, floorY, { style: styleOf(pet), speed: 200 });
   } });
-  api.addMenuItem({ label: '别乱跑 / 可以走动了', click: pet => {
+  api.addMenuItem({ label: '别乱跑 / 可以走动了', place: 'action', click: pet => {
     const stop = !cfg.paused[pet.id];
     if (stop) cfg.paused[pet.id] = true; else delete cfg.paused[pet.id];
     save(); api.refreshSettings();
@@ -268,7 +268,7 @@ module.exports = function activate(api) {
   async function look(f, pet, { force = false } = {}) {
     watching = true; lastError = '';
     try {
-      if (!force && (pet.models.isSet('judge') || pet.models.isSet('chat'))) {
+      if (!force && pet.models.canJudge()) {
         lastJudge = Date.now();
         const recent = observations.slice(0, 3).map(o => `${o.app}：${o.observation}`).join(' / ') || '无';
         const j = await pet.models.judge(`用户正在用「${f.process}」，窗口标题「${f.title}」。桌宠最近瞄过的：${recent}`, {

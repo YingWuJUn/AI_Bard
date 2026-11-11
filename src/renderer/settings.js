@@ -7,7 +7,7 @@
   const ROLES = [
     ['chat', '语言模型', '双击她聊天时用的模型，决定她说话的水平。用得不算频繁，可以选好一点的。', ['llm']],
     ['idle', '待机模型', '她自己打招呼、隔一会儿自言自语、整理聊天摘要时用。调用频繁，选便宜、快的。', ['llm']],
-    ['judge', '判断模型', '只做是非题和选择题：现在适不适合主动说话、现有表情对不对得上情绪、台词审核。JEV 只返回概率，最省。不选的话用语言模型代替。', ['judge', 'llm']],
+    ['judge', '判断模型', '只做是非题和选择题：现在适不适合主动说话、现有表情对不对得上情绪、台词审核。JEV 只返回概率，最省。不选的话用待机模型代替（待机模型也没选时用语言模型）。', ['judge', 'llm']],
     ['image', '绘图模型', '现有表情都对不上时，参考角色立绘画一张新差分；手动生成也用它。', ['image']],
   ];
   const EXTRA_PAGES = ['models', 'gen', 'char', 'look', 'growth', 'desk'];  // AI大家族的其他角色只有这几页，其余和主角色共用
@@ -84,12 +84,36 @@
     return wrap;
   }
 
+  // 插件安全复核、导出前的隐私检查：判断模型（或代替它的待机模型）不是主力模型时，先问一句用哪个（用户 2026-11-11）。
+  // 返回 true 用主力模型、false 用判断模型、null 取消；不用问时直接 false
+  function askStrong(what) {
+    const m = D.settings.models, has = r => !!(m[r] && m[r].adapter && D.providers.some(p => p.id === m[r].adapter));
+    const by = has('judge') ? 'judge' : has('idle') ? 'idle' : null;
+    if (!by || !has('chat')) return Promise.resolve(false);
+    const nm = r => { const p = D.providers.find(x => x.id === m[r].adapter); return `${p ? p.name : ''}${m[r].model ? ' / ' + m[r].model : ''}`; };
+    const byName = by === 'judge' ? '判断模型' : '待机模型（没选判断模型时代替它）';
+    return new Promise(res => {
+      const dlg = h('dialog', { class: 'modal' }); document.body.append(dlg);
+      const done = v => { res(v); dlg.close(); };
+      dlg.append(h('h2', { style: 'margin-top:0' }, '用主力模型复核吗？'),
+        h('p', { class: 'help' }, `${what}默认用${byName}：${nm(by)}。`),
+        h('p', { class: 'help' }, `换成主力模型（语言模型：${nm('chat')}）更准，漏掉的少，但会多花一些 token。`),
+        h('div', { class: 'controls', style: 'margin-top:14px;justify-content:flex-end' },
+          btn('quiet', '取消', () => done(null)), btn('secondary', '用' + (by === 'judge' ? '判断模型' : '待机模型'), () => done(false)), btn('primary', '用主力模型', () => done(true))));
+      dlg.addEventListener('cancel', () => res(null));
+      dlg.addEventListener('close', () => dlg.remove());
+      dlg.showModal();
+    });
+  }
+
   // ---------- 导出角色包 ----------
   async function openExport() {
+    const strong = await askStrong('导出前检查台词和表情里有没有你的个人信息，');
+    if (strong === null) return;
     const dlg = h('dialog', { class: 'modal' }); document.body.append(dlg);
     dlg.append(h('h2', { style: 'margin-top:0' }, '导出角色包'), h('p', { class: 'help' }, '正在检查她攒的台词和画的表情里有没有你的称呼或生活细节…'));
     dlg.showModal();
-    const { items, error } = await S.exportScan();
+    const { items, error } = await S.exportScan(strong);
     // 没检查成的（没接模型、模型出错）当成可能有个人信息：默认不勾，让用户自己看过再勾
     const boxes = items.map(x => ({ x, el: h('input', { type: 'checkbox', checked: x.personal === false }) }));
     const label = x => (x.kind === 'mood' ? `表情：${x.name}` : x.kind === 'patch' ? `性格变化：${x.text}` : x.text);
@@ -106,6 +130,19 @@
     dlg.addEventListener('close', () => dlg.remove());
   }
 
+  // 一键套用预设：按已经添加的连接给四个位置各挑一个模型（用户 2026-11-11）
+  function presetBox() {
+    const ps = (D.presets || []).filter(p => p.models.chat);
+    if (!ps.length) return null;
+    const keepImage = !!(D.settings.models.image && D.settings.models.image.adapter);  // 绘图已经选了的，套用时不改
+    const desc = m => [['chat', '聊天'], ['idle', '待机'], ['judge', '判断'], ['image', '绘图']].filter(([r]) => m[r] && !(r === 'image' && keepImage)).map(([r, n]) => {
+      const c = D.providers.find(p => p.id === m[r].adapter); return `${n}：${c ? c.name : '?'}${m[r].model ? ' / ' + m[r].model : ''}`;
+    });
+    return h('div', { class: 'presets' }, h('div', { class: 'presets-head' }, h('b', {}, '一键套用预设'), info('按你添加过的连接自动挑模型。只认得常用模型的档次，认不出的按中档算。绘图模型已经选了的不会改。套用后觉得不对，可以点左下角「撤销上一次修改」。')),
+      h('div', { class: 'preset-cards' }, ps.map(p => h('button', { type: 'button', class: 'preset', onclick: async () => { D = await S.preset(p.key); draw(); } },
+        h('b', {}, p.label), h('small', {}, p.desc), h('span', { class: 'pv' }, desc(p.models).join('\n'))))));
+  }
+
   // ---------- 各页 ----------
   const pages = {
     models() {
@@ -114,16 +151,17 @@
         const cfg = D.settings.models[role], conns = fitConns(kinds), extra = !D.scope.isMain, follows = extra && D.scope.follows[role];
         const conn = conns.find(o => o.id === cfg.adapter);
         const mainCfg = D.scope.mainModels[role], mainConn = D.providers.find(p => p.id === mainCfg.adapter);
-        const followLabel = `跟随${D.scope.mainName}（${mainConn ? mainConn.name + (mainCfg.model ? ' / ' + mainCfg.model : '') : role === 'judge' ? '用语言模型' : '未选择'}）`;
+        const judgeBy = (D.settings.models.idle && D.settings.models.idle.adapter) ? '待机模型' : '语言模型';  // 判断模型没选时实际用的
+        const followLabel = `跟随${D.scope.mainName}（${mainConn ? mainConn.name + (mainCfg.model ? ' / ' + mainCfg.model : '') : role === 'judge' ? '用' + judgeBy : '未选择'}）`;
         const out = h('div', { class: 'result', 'aria-live': 'polite' });
         let ctl;
         if (!conns.length && !extra) {
-          ctl = h('div', { class: 'none' }, h('span', { class: 'muted' }, role === 'judge' ? '没有判断用的连接，现在用语言模型代替' : '还没有能做这件事的连接'),
+          ctl = h('div', { class: 'none' }, h('span', { class: 'muted' }, role === 'judge' ? `没有判断用的连接，现在用${judgeBy}代替` : '还没有能做这件事的连接'),
             btn('secondary', '去添加', () => { page = 'conn'; drawNav(); draw(); }, 'plus'));
         } else {
           const sel = h('select', { 'aria-label': name + '的连接', onchange: e => { const v = e.target.value; if (v === FOLLOW) return set({ [`models.${role}`]: null }); const o = conns.find(x => x.id === v); set({ [`models.${role}`]: o ? { adapter: o.id, model: (role === 'image' && o.imageModels && o.imageModels.length ? o.imageModels : o.models)[0] || '' } : { adapter: '', model: '' } }); } },
             extra ? h('option', { value: FOLLOW, selected: follows }, followLabel) : null,
-            h('option', { value: '', selected: !follows && !conn }, role === 'judge' ? '未选择（用语言模型）' : '未选择'),
+            h('option', { value: '', selected: !follows && !conn }, role === 'judge' ? `未选择（用${judgeBy}）` : '未选择'),
             conns.map(o => h('option', { value: o.id, selected: !follows && o.id === cfg.adapter }, `${o.name}${o.available ? '' : ' · 还不能用'}`)));
           const test = btn('secondary', '测试', async e => { const b = e.currentTarget; b.disabled = true; out.className = 'result'; out.textContent = '测试中…'; const r = await S.test(role); out.textContent = r.text; out.className = 'result ' + (r.ok ? 'ok' : 'bad'); b.disabled = false; }, 'play', { disabled: !conn });
           ctl = [sel, follows ? h('span', { class: 'muted' }, '改成别的连接就能单独选模型') : modelPicker(role, name, cfg, conn), test];
@@ -132,7 +170,7 @@
       }
       return [h('h1', {}, '模型'), h('p', { class: 'lead' }, D.scope.isMain ? '四件事分别用哪个模型。左边选「连接」里添加过的服务，右边选这个服务的模型。' : `${D.scope.name}用的模型。选「跟随${D.scope.mainName}」就和主角色一样，主角色换了她也跟着换；也可以单独选。连接在主程序设置里添加。`),
         h('div', { class: 'hint' }, icon('info'), h('div', {}, '左边只列出你添加过、能做这件事的连接。右边的「常用」是推荐的模型；能联网查到时，还会列出服务商提供的全部模型。列表里没有的，选最后一项「自己填…」。')),
-        list];
+        presetBox(), list];
     },
 
     conn() {
@@ -373,14 +411,17 @@
           list('声明的权限', (rep.declared || []).map(perm)),
           list('没声明却用到的', (rep.undeclared || []).map(perm)),
           list('可疑的地方', [...(rep.suspicious || []).map(x => `${x.file}：${x.why}`), ...(rep.staticNotes || []).map(x => `${x.file} 第 ${x.line} 行：${x.why}`)]),
-          h('div', { class: 'muted', style: 'margin-top:6px' }, `审查于 ${new Date(rep.at).toLocaleString()}` + (rep.judgeDanger != null ? ` · 判断模型给的危险概率 ${Math.round(rep.judgeDanger * 100)}%` : ' · 判断模型没能复核')));
+          h('div', { class: 'muted', style: 'margin-top:6px' }, `审查于 ${new Date(rep.at).toLocaleString()}` + (rep.judgeDanger != null ? ` · ${rep.judgeStrong ? '主力模型' : '判断模型'}复核给的危险概率 ${Math.round(rep.judgeDanger * 100)}%` : ' · 没能复核')));
       };
       const reviewBtn = p => {
         if (p.builtin) return null;
         const st = (p.review || {}).state;
         return btn('secondary', st === 'none' ? '让 AI 审查' : '重新审查', async e => {
-          const el = e.currentTarget; el.disabled = true; el.textContent = '审查中…（会花一点 token）';
-          const r = await S.reviewPlugin(p.id);
+          const el = e.currentTarget;
+          const strong = await askStrong('AI 审完插件代码后，还会单独复核一遍有没有危险行为，这一步');
+          if (strong === null) return;
+          el.disabled = true; el.textContent = '审查中…（会花一点 token）';
+          const r = await S.reviewPlugin(p.id, strong);
           if (!r.ok) { alert(r.error); el.disabled = false; el.textContent = '让 AI 审查'; return; }
           D = r.data; draw();
         }, 'search', { style: 'margin:8px 0 0 24px' });
