@@ -59,14 +59,23 @@ const until = async (fn, ms = 20000) => { const t0 = Date.now(); while (Date.now
   // 换成弹幕姬转发
   await t.click('#optBtn');
   await t.selectOption('#source', 'forward');
+  // 人设用自己的设定文件夹（desk-pet.json 指过去）
+  const PACK = path.join(OUT, 'my-persona'); fs.mkdirSync(PACK, { recursive: true });
+  fs.writeFileSync(path.join(PACK, 'p.md'), '你是小克。外部人设测试标记。');
+  fs.writeFileSync(path.join(PACK, 'desk-pet.json'), JSON.stringify({ live: { persona: ['p.md'] } }));
+  await t.fill('#pDir', PACK);
   check('设置里有转发 POST 地址', (await t.textContent('#fwdUrl')).trim() === url + 'danmaku');
   await t.screenshot({ path: OUT + '/live-settings.png' });
+  await t.click('#optOk'); await sleep(300);
+  await t.click('#optBtn');
+  check('设置里显示读上了设定文件夹', await until(async () => (await t.textContent('#pDirOk')).includes('读上了 p.md')));
   await t.click('#optOk'); await sleep(300);
   await t.click('#go');
   check('转发：在播、等弹幕姬', await until(async () => (await t.textContent('#meta')).includes('等弹幕姬转发')));
   const r = await fetch(url + 'danmaku', { method: 'POST', body: JSON.stringify({ cmd: 'DANMU_MSG', info: [[0, 1, 25, 0, Date.now()], '弹幕姬转来的问题是什么', [42, '弹幕姬用户'], [], [], 0, 0, 0] }) });
   check('转发接口收下了', (await r.json()).accepted === 1);
   check('她回了转发来的弹幕', await until(async () => (await t.textContent('#log')).includes('弹幕姬用户说「弹幕姬转来的问题是')));
+  check('回弹幕用的是设定文件夹里的人设', (await t.textContent('#log')).includes('按我的设定：弹幕姬用户'));
   await t.screenshot({ path: OUT + '/live-forward.png' });
   await t.click('#go'); await sleep(500);
 

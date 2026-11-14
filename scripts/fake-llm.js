@@ -40,7 +40,7 @@ process.stdin.on('end', () => {
     const who = (line.match(/^(?:弹幕|SC)，([^，（：]+)/) || [])[1] || '';
     const text = (line.match(/「([^」]*)」/) || [])[1] || '';
     if (line.includes('没有新弹幕')) return out({ say: '我给大家讲讲今天路上遇到的一只猫吧。', mood: '' });
-    return out({ say: `${who}说「${text.slice(0, 12)}」，我听到啦！`, mood: '' });
+    return out({ say: `${s.includes('外部人设测试标记') ? '按我的设定：' : ''}${who}说「${text.slice(0, 12)}」，我听到啦！`, mood: '' });
   }
   // 爬塔：照「现在能做的动作」和手牌、菜单挑一个最直接的做法
   if (s.includes('杀戮尖塔')) {

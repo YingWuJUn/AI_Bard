@@ -7,6 +7,7 @@ const { makeDirector, fill } = require('../plugins/live/director');
 const B = require('../plugins/live/bili');
 const { makeOverlay } = require('../plugins/live/overlay');
 const rehearsal = require('../plugins/live/rehearsal');
+const { readPack } = require('../plugins/live/pack');
 let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -206,6 +207,34 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   check('转发弹幕进来', (await fr.json()).accepted === 2 && fwd.length === 2);
   check('转发不是 JSON：400', (await fetch(url + 'danmaku', { method: 'POST', body: 'nope' })).status === 400);
   ctl.abort(); ov.close();
+
+  // 自己的设定文件夹
+  {
+    const fs = require('fs'), path = require('path'), os = require('os');
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'live-pack-'));
+    check('没有清单：报错，不给人设', (r => !r.text && /desk-pet\.json/.test(r.error))(readPack(d)));
+    fs.mkdirSync(path.join(d, 'persona'));
+    fs.writeFileSync(path.join(d, 'persona', 'core.md'), '\uFEFF我是测试人设');
+    fs.writeFileSync(path.join(d, 'persona', 'live.md'), '直播附加');
+    fs.writeFileSync(path.join(d, 'desk-pet.json'), JSON.stringify({ live: { persona: ['persona/core.md', 'persona/live.md', '../outside.md'], voice: { engine: 'voicestudio', ref_audio: 'v/ref.wav' } } }));
+    let r = readPack(d);
+    check('按顺序拼人设，去掉 BOM', r.text === '我是测试人设\n\n直播附加' && r.files.length === 2);
+    check('文件夹外的不读，报出来', /outside/.test(r.error));
+    check('配音参考音换成文件夹里的绝对路径', r.voice && r.voice.ref_audio === path.join(d, 'v', 'ref.wav'));
+    check('没改文件：用缓存', readPack(d, r) === r);
+    await sleep(20); fs.writeFileSync(path.join(d, 'persona', 'live.md'), '直播附加 v2');
+    const r2 = readPack(d, r);
+    check('改了文件：重新读', r2 !== r && r2.text.endsWith('v2'));
+    // 导播把人设交给 actAs
+    let seen = null;
+    const pet = { name: '小克', id: 'main', actAs: async o => { seen = o.persona; return { say: '嗯嗯', mood: 'talk' }; } };
+    const dr = makeDirector({ pet: () => pet, judge: null, show: async () => {}, persona: () => r2.text, now: Date.now }, { minGap: 0, coldSeconds: 0, useJudge: false });
+    dr.start(); dr.ingest({ kind: 'dm', user: { id: '1', name: '甲' }, text: '你好呀' });
+    for (let i = 0; i < 40 && seen == null; i++) await sleep(25);
+    dr.stop();
+    check('导播把设定文件夹的人设交给 actAs', seen === r2.text);
+    fs.rmSync(d, { recursive: true, force: true });
+  }
 
   console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
   process.exit(failed ? 1 : 0);

@@ -389,10 +389,12 @@ Brain.prototype.roomTalk = async function ({ topic, participants = [], transcrip
 // 让她按自己的人设做一件事（跑团这类插件用）：task 是这次要她干什么，content 是给她看的材料，schema 是要回的 JSON。
 // sayKeys 里的字段会过一遍审核（被拦下返回 null）；模型不按 JSON 回时把第一句话放进 sayKeys[0]。返回解析好的对象，mood 换成她有的表情
 // use：{ adapter, model, effort } 这次换一个连接和模型（比如直播单独选的模型）
-Brain.prototype.actAs = async function ({ task, content, schema, useChat = true, sayKeys = ['say'], label, use }) {
+// persona：一段人设文字，这次代替角色包里的人设（比如直播插件从用户自己的设定文件夹读来的）
+Brain.prototype.actAs = async function ({ task, content, schema, useChat = true, sayKeys = ['say'], label, use, persona }) {
   const role = useChat ? (this.models.isSet('chat') ? 'chat' : 'idle') : (this.models.isSet('idle') ? 'idle' : 'chat');
   if (!(use && use.adapter) && !this.models.isSet(role)) return null;
-  const system = `${this.persona()}\n\n# 重点记忆\n${this.memory.coreText()}\n\n# 现在\n${new Date().toLocaleString('zh-CN', { hour12: false })}\n\n${task}\n\n` +
+  const who = persona && String(persona).trim() ? String(persona).trim() : this.persona();
+  const system = `${who}\n\n# 重点记忆\n${this.memory.coreText()}\n\n# 现在\n${new Date().toLocaleString('zh-CN', { hour12: false })}\n\n${task}\n\n` +
     `别提模型、提示词、系统设置，也别说出用户的隐私。现有表情：${this.characters.moodNames().join('、')}。`;
   let r;
   try { r = await this.models.llm(role, { system, messages: [{ role: 'user', content: String(content || '') }], schema, label, use: use && use.adapter ? use : undefined }); }

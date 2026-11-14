@@ -89,6 +89,10 @@
     $('source').value = c.source; $('topic').value = d.topic || ''; $('voice').value = c.voice; $('bubble').checked = !!c.bubble; $('diary').checked = !!c.diary;
     $('mAdapter').innerHTML = `<option value="">用她自己的语言模型</option>` + S.providers.map(p => `<option value="${esc(p.id)}"${p.id === c.model.adapter ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
     $('mModel').value = c.model.model || ''; $('mEffort').value = c.model.effort || '';
+    $('pDir').value = (c.persona && c.persona.dir) || '';
+    const pk = S.persona || {};
+    $('pDirOk').innerHTML = !pk.dir ? '用角色包里的人设' : pk.error ? `<span class="bad">${esc(pk.error)}</span>` + (pk.files.length ? `，读上了 ${esc(pk.files.join('、'))}` : '')
+      : `<span class="ok">读上了</span> ${esc(pk.files.join('、'))}（${pk.chars} 字）${pk.voice ? '，有配音参数' : ''}`;
     $('appId').value = c.bili.appId || ''; $('code').value = c.bili.code || '';
     $('keyIdOk').innerHTML = S.keys.id ? '<span class="ok">已存</span>' : '没填';
     $('secretOk').innerHTML = S.keys.secret ? '<span class="ok">已存</span>' : '没填';
@@ -110,6 +114,7 @@
       bili: { appId: $('appId').value.trim(), code: $('code').value.trim() },
       forward: { ws: $('fwdWs').value.trim() },
       model: { adapter: $('mAdapter').value, model: $('mModel').value.trim(), effort: $('mEffort').value },
+      persona: { dir: $('pDir').value.trim() },
       director: {
         topic: $('topic').value.trim().slice(0, 40),
         minGap: num('minGap', d.minGap), perMinute: Math.max(1, num('perMinute', d.perMinute)), costCap: num('costCap', d.costCap), coldSeconds: num('coldSeconds', d.coldSeconds), maxAge: Math.max(10, num('maxAge', d.maxAge)),

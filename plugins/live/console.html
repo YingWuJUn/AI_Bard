@@ -93,6 +93,7 @@
     <span>弹幕从哪来</span><select id="source"><option value="forward">弹幕姬 / OBS 插件转发过来</option><option value="rehearsal">彩排（自己打弹幕）</option><option value="bili">B 站直播开放平台</option></select>
     <span>这场在干什么</span><input type="text" id="topic" placeholder="比如：陪聊、听歌、爬塔">
     <span>回弹幕的模型</span><div class="row"><select id="mAdapter" style="flex:1"></select><input type="text" id="mModel" placeholder="模型名，比如 gpt-6.1-sol" style="flex:1"><select id="mEffort"><option value="">默认档位</option><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option><option>ultra</option></select></div>
+    <span>人设文件夹</span><div><input type="text" id="pDir" placeholder="空 = 用角色包里的人设；填自己的设定文件夹（里面要有 desk-pet.json）" style="width:100%"><div class="hint" id="pDirOk"></div></div>
     <span>声音</span><select id="voice"><option value="tts">用「朗读」里选的语音</option><option value="off">不出声，只出字幕</option></select>
     <span></span><label class="check"><input type="checkbox" id="bubble">桌面上的她也冒气泡</label>
     <span></span><label class="check"><input type="checkbox" id="diary">下播后写一篇直播日记（彩排不写）</label>
