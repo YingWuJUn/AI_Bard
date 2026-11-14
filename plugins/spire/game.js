@@ -218,7 +218,10 @@ module.exports = function makeGame(api) {
     if (s.state_type === 'game_over' && overFp !== curFp && running) { overFp = curFp; return gameOver(s); }
     if (!running) { status = conn.ok ? '' : conn.text; return; }
     if (busy) return;
-    if (api.quiet && api.quiet()) { status = '免打扰中，先停着'; return; }
+    // 全屏玩游戏时桌宠会自动进免打扰（真游戏 2026-11-14：塔2 全屏一开，她就停住了）。爬塔本来就是要她在游戏里玩，
+    // 所以全屏自动的免打扰不算；只有你自己按的免打扰（老板键、菜单）才停
+    if (api.quiet && api.quiet() && !(api.quietWhy && api.quietWhy() === 'fullscreen')) { status = '免打扰中，先停着'; return; }
+    if (cfg.indicator && api.quietWhy && api.quietWhy() === 'fullscreen') { const p = pet(); if (p && !p.visible && p.show) p.show(); }   // 让她站在游戏上面，状态牌看得见
     const w = S.waiting(s); if (w) { status = w; return; }
     // 画面刚变（真游戏切画面时会先读到旧画面或半截画面）：连着两次读到一样的才动手，免得照着旧画面做
     if (curFp !== lastFp) { status = '画面在变，等它停下'; return 'unsettled'; }
@@ -285,7 +288,7 @@ module.exports = function makeGame(api) {
     let md = ''; try { md = await client.state({ markdown: true }); } catch {}
     const { task, content } = promptFor(s, md, advise);
     status = `${p.name}在想…`; push();
-    const r = await ask(p, { task, content, schema: DECIDE_SCHEMA, sayKeys: ['say', 'plan'] });
+    const r = await ask(p, { task, content, schema: DECIDE_SCHEMA, sayKeys: ['say', 'plan'], lite: true });   // 每一步只带人设，不带她的重点记忆（省 token）；复盘时带全
     decidedFp = fp; const note = userNote; userNote = '';
     if (!r) { lastFail = ''; status = `${p.name}没回出来（模型没设好，或者被审核拦下）`; if (note) userNote = note; return; }
     const say = String(r.say || '').trim(), plan = String(r.plan || '').trim();

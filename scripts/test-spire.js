@@ -69,6 +69,21 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
 
 (async () => {
   {
+    // 全屏玩游戏时自动进的免打扰不挡她爬塔，你自己按的免打扰才挡
+    const srv = await fake.start();
+    for (const why of ['fullscreen', 'manual']) {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), fa = fakeApi(tmp, [], []);
+      let shown = 0; fa.quiet = () => true; fa.quietWhy = () => why; Object.assign(fa.pets.list()[0], { visible: false, show: () => { shown++; } });
+      const game = require('../plugins/spire/game')(fa);
+      game.setCfg({ url: srv.url, delay: 0, perMinute: 60 }); game.start();
+      const moved = await runUntil(game, v => v.log.some(e => e.kind === 'act'), 4000);
+      game.stop();
+      if (why === 'fullscreen') check('全屏自动免打扰：照样爬塔，还把她叫出来站在游戏上面', moved && shown > 0);
+      else check('你按的免打扰：停着不动', !moved);
+    }
+    srv.close();
+  }
+  {
     const srv = await fake.start();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), said = [], notes = [];
     const game = require('../plugins/spire/game')(fakeApi(tmp, said, notes));
@@ -269,6 +284,12 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('Claude Code 联网：来源从回答里拿，只要 http 的', src && src.length === 1 && src[0].title === 'Wiki');
     const plain = JSON.parse(await cli.chat({ system: 's', messages: [{ role: 'user', content: 'q' }], options: { command: process.execPath, args: `"${fakeCli}" {prompt}` } }));
     check('Claude Code 不联网时不放行任何工具', !plain.argv.includes('--allowedTools'));
+    // 精简模式（用户 2026-11-14：一步 32K，大多是 Claude Code 自己的系统提示、工具和 MCP）
+    const pa = plain.argv, ti = pa.indexOf('--tools');
+    check('Claude Code 精简：用我们的系统提示、不加载工具和 MCP', pa[pa.indexOf('--system-prompt') + 1] === 's' && ti > 0 && pa[ti + 1] === '' && pa.includes('--strict-mcp-config') && !pa.some(x => /^s\n/.test(x)));
+    check('Claude Code 精简：联网时只加载 WebSearch、WebFetch', out.argv[out.argv.indexOf('--tools') + 1] === 'WebSearch,WebFetch');
+    const old = JSON.parse(await cli.chat({ system: 's', messages: [{ role: 'user', content: 'q' }], options: { command: process.execPath, args: `"${fakeCli}" --system-prompt x {prompt}` } }));
+    check('Claude Code 精简：参数里自己写了 --system-prompt 就不再加', old.argv.filter(x => x === '--system-prompt').length === 1 && !old.argv.includes('--strict-mcp-config'));
   }
   {
     // 真游戏读到的画面（2026-11-14 Mac 实测）

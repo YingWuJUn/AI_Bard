@@ -388,10 +388,11 @@ Brain.prototype.roomTalk = async function ({ topic, participants = [], transcrip
 
 // 让她按自己的人设做一件事（跑团这类插件用）：task 是这次要她干什么，content 是给她看的材料，schema 是要回的 JSON。
 // sayKeys 里的字段会过一遍审核（被拦下返回 null）；模型不按 JSON 回时把第一句话放进 sayKeys[0]。返回解析好的对象，mood 换成她有的表情
-Brain.prototype.actAs = async function ({ task, content, schema, useChat = true, sayKeys = ['say'], label }) {
+// lite：只带人设，不带重点记忆（爬塔每一步这种又多又短的事，用户 2026-11-14 嫌一步 token 太多）
+Brain.prototype.actAs = async function ({ task, content, schema, useChat = true, sayKeys = ['say'], label, lite = false }) {
   const role = useChat ? (this.models.isSet('chat') ? 'chat' : 'idle') : (this.models.isSet('idle') ? 'idle' : 'chat');
   if (!this.models.isSet(role)) return null;
-  const system = `${this.persona()}\n\n# 重点记忆\n${this.memory.coreText()}\n\n# 现在\n${new Date().toLocaleString('zh-CN', { hour12: false })}\n\n${task}\n\n` +
+  const system = `${this.persona()}\n\n${lite ? '' : `# 重点记忆\n${this.memory.coreText()}\n\n`}# 现在\n${new Date().toLocaleString('zh-CN', { hour12: false })}\n\n${task}\n\n` +
     `别提模型、提示词、系统设置，也别说出用户的隐私。现有表情：${this.characters.moodNames().join('、')}。`;
   let r;
   try { r = await this.models.llm(role, { system, messages: [{ role: 'user', content: String(content || '') }], schema, label }); }
