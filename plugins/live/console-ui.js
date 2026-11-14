@@ -98,6 +98,9 @@
     $('secretOk').innerHTML = S.keys.secret ? '<span class="ok">已存</span>' : '没填';
     for (const k of ['minGap', 'perMinute', 'costCap', 'coldSeconds', 'maxAge']) $(k).value = d[k];
     for (const k of ['useJudge', 'thanks', 'thankFree', 'welcome']) $(k).checked = !!d[k];
+    $('warmup').checked = !!d.warmup; $('warmMinutes').value = d.warmMinutes; $('warmCold').value = d.warmCold; $('warmTopics').value = (d.warmTopics || []).join('\n');
+    $('spireOn').checked = !!(c.spire && c.spire.on); $('spireSay').checked = !!(c.spire && c.spire.say);
+    $('gameNow').textContent = S.game ? '现在：' + S.game : '现在没开爬塔（或者还没读到画面）';
     $('tGift').value = d.templates.gift; $('tSc').value = d.templates.sc; $('tGuard').value = d.templates.guard;
     $('blockWords').value = (d.blockWords || []).join('\n');
     $('biliBox').hidden = c.source !== 'bili'; $('fwdBox').hidden = c.source !== 'forward';
@@ -115,9 +118,11 @@
       forward: { ws: $('fwdWs').value.trim() },
       model: { adapter: $('mAdapter').value, model: $('mModel').value.trim(), effort: $('mEffort').value },
       persona: { dir: $('pDir').value.trim() },
+      spire: { on: $('spireOn').checked, say: $('spireSay').checked },
       director: {
         topic: $('topic').value.trim().slice(0, 40),
         minGap: num('minGap', d.minGap), perMinute: Math.max(1, num('perMinute', d.perMinute)), costCap: num('costCap', d.costCap), coldSeconds: num('coldSeconds', d.coldSeconds), maxAge: Math.max(10, num('maxAge', d.maxAge)),
+        warmup: $('warmup').checked, warmMinutes: num('warmMinutes', d.warmMinutes), warmCold: num('warmCold', d.warmCold), warmTopics: $('warmTopics').value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 50),
         useJudge: $('useJudge').checked, thanks: $('thanks').checked, thankFree: $('thankFree').checked, welcome: $('welcome').checked,
         templates: { gift: $('tGift').value, sc: $('tSc').value, guard: $('tGuard').value },
         blockWords: $('blockWords').value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 200),

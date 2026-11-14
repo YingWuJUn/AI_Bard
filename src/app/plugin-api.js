@@ -51,6 +51,8 @@ function handleOf(pet) {
     avatar: () => { try { const c = pet.characters.current; return pet.characters.view().moods[c.states.idle]; } catch { return null; } },
     // 转身：'left' / 'right'，停下后也保持这个朝向
     face: dir => send(pet.win, 'pet:face', dir),
+    // 在她身上挂一个状态牌（比如爬塔时「思考中」）：{ title, state, text, sub, lights: [{ key, label, on }] }；null 收起来
+    activity: a => send(pet.win, 'pet:activity', a || null),
     // 藏起来 / 叫出来（不抢焦点），比如聊天室最小化时站在里面的她们一起藏
     hide: () => { if (pet.win && !pet.win.isDestroyed()) pet.win.hide(); },
     show: () => { if (pet.win && !pet.win.isDestroyed() && !pet.win.isVisible()) pet.win.showInactive(); },
@@ -179,6 +181,8 @@ function makePluginApi(p, mgr) {
     idleTime: () => powerMonitor.getSystemIdleTime(),
     // 免打扰中（用户按了老板键，或者正在全屏玩游戏、放幻灯片）：插件别主动调用模型、别走动、别出声。切换时还会收到 'quiet' 事件 { on, why }
     quiet: () => !!(ctx.isQuiet && ctx.isQuiet()),
+    // 免打扰是怎么来的：'manual'（你按的）/ 'fullscreen'（全屏时自动）/ null（没开）
+    quietWhy: () => (ctx.isQuiet && ctx.isQuiet() && ctx.quietState ? ctx.quietState().why : null),
     // 右键菜单开关（生活方式插件设置）：菜单项写 toggle: 'room'，开关是 false 时不在右键菜单里显示（完整菜单里一直有）
     setMenuToggles: t => { ctx.menuToggles = t && typeof t === 'object' ? { ...t } : null; },
     menuToggles: () => ({ ...(ctx.menuToggles || {}) }),

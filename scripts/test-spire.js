@@ -36,9 +36,10 @@ function fakeApi(tmp, said, notes, { judge, prompts, search } = {}) {
   const pet = {
     models: { isSet: r => r === 'judge' && !!judge, judge: async (state, q) => { if (judge === 'broken') throw new Error('401'); judge.calls.push({ state, q }); const o = q.pick.options, best = o.find(x => !/^跳过/.test(x)) || o[0]; return { pick: Object.fromEntries(o.map(x => [x, x === best ? 0.7 : 0.3 / Math.max(1, o.length - 1)])) }; } },
     id: 'main', name: '早苗', isMain: true, alive: true, avatar: () => null,
-    say: t => said.push(t), noteRoom: e => notes.push(e),
-    actAs: async ({ task, content, schema }) => {
+    say: t => said.push(t), noteRoom: e => notes.push(e), activity: a => { (pet.acts = pet.acts || []).push(a); },
+    actAs: async ({ task, content, schema, history }) => {
       if (prompts) prompts.push(content);
+      (pet.histories = pet.histories || []).push({ n: (history || []).length, floor: (content.match(/第 \d+ 幕 · 第 (\d+) 层/) || [])[1] || '' });
       const out = execFileSync(process.execPath, [path.join(__dirname, 'fake-llm.js')], { input: `${task}\n\n${content}\n\nJSON Schema：${JSON.stringify(schema)}` }).toString();
       return { mood: '开心', ...JSON.parse(out) };
     },
@@ -68,6 +69,21 @@ function fakeApi(tmp, said, notes, { judge, prompts, search } = {}) {
 async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (ok(game.view())) return true; await sleep(100); } return false; }
 
 (async () => {
+  {
+    // 全屏玩游戏时自动进的免打扰不挡她爬塔，你自己按的免打扰才挡
+    const srv = await fake.start();
+    for (const why of ['fullscreen', 'manual']) {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), fa = fakeApi(tmp, [], []);
+      let shown = 0; fa.quiet = () => true; fa.quietWhy = () => why; Object.assign(fa.pets.list()[0], { visible: false, show: () => { shown++; } });
+      const game = require('../plugins/spire/game')(fa);
+      game.setCfg({ url: srv.url, delay: 0, perMinute: 60 }); game.start();
+      const moved = await runUntil(game, v => v.log.some(e => e.kind === 'act'), 4000);
+      game.stop();
+      if (why === 'fullscreen') check('全屏自动免打扰：照样爬塔，还把她叫出来站在游戏上面', moved && shown > 0);
+      else check('你按的免打扰：停着不动', !moved);
+    }
+    srv.close();
+  }
   {
     const srv = await fake.start();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), said = [], notes = [];
@@ -130,7 +146,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     // 选择题交给判断模型 + 打完复盘改心得、调说明
     const srv = await fake.start();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), said = [], notes = [], judge = { calls: [] }, prompts = [];
-    const game = require('../plugins/spire/game')(fakeApi(tmp, said, notes, { judge, prompts }));
+    const fa = fakeApi(tmp, said, notes, { judge, prompts }), game = require('../plugins/spire/game')(fa);
     game.setCfg({ url: srv.url, delay: 0, perMinute: 60, jev: true, learn: true });
     game.start();
     let ok = await runUntil(game, v => v.history.length === 1 && !v.running);
@@ -167,6 +183,13 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('她写的工具：好的收下并自动启用，坏的（用 require）不收', tl.length === 1 && tl[0].name === '画面计数' && tl[0].status === 'on' && v.log.some(e => e.kind === 'err' && /坏工具.*require/.test(e.text)) || (console.log(tl, v.log.filter(e => /工具/.test(e.text))), false));
     check('她写的工具：第二局每次画面变了在后台跑，结果放进她想的提示里', /这局看过 \d+ 个画面/.test(tl[0].last) && tl[0].runs > 3 && prompts.some(c => /你的工具算出来的：\n- 画面计数：这局看过 \d+ 个画面/.test(c)));
     check('她写的工具：窗口里能停用', game.toolStatus({ name: '画面计数', status: 'off' }).tools[0].status === 'off');
+    const shown = fa.pets.list()[0].acts || [];
+    check('状态牌：在她身上挂过思考中、出手中、等画面、复盘中，带层数和血量', shown.some(a => a && a.state === 'think' && a.text === '思考中') && shown.some(a => a && a.state === 'act' && a.text === '出手中') && shown.some(a => a && a.state === 'wait') && shown.some(a => a && a.state === 'review' && a.text === '复盘中') && shown.some(a => a && /第 1 幕/.test(a.place) && Array.isArray(a.hp) && a.hp[1] > 0) && shown.every(a => !a || !a.lights) || (console.log(shown.slice(0, 5)), false));
+    {
+      const hs = fa.pets.list()[0].histories || [], same = hs.filter((h, i) => i && h.floor && h.floor === hs[i - 1].floor), fresh = hs.filter((h, i) => i && h.floor && hs[i - 1].floor && h.floor !== hs[i - 1].floor);
+      check('同一层接着一段对话，新一局重开', same.some(h => h.n >= 2) && fresh.every(h => h.n === 0) && hs.filter(h => h.floor && h.n === 0).length >= 2 || (console.log(hs), false));
+    }
+    check('状态牌：停下后收起来', shown[shown.length - 1] === null);
     check('第二局复盘：旧心得保留，第 2 版', game.view().notes.rev === 2 && game.view().notes.lessons.length >= 1);
     // 手动改、退回、清空
     let n = game.editNotes({ lessons: ['手动加的'], jev: { map: '多走篝火' } });
@@ -266,6 +289,12 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('Claude Code 联网：来源从回答里拿，只要 http 的', src && src.length === 1 && src[0].title === 'Wiki');
     const plain = JSON.parse(await cli.chat({ system: 's', messages: [{ role: 'user', content: 'q' }], options: { command: process.execPath, args: `"${fakeCli}" {prompt}` } }));
     check('Claude Code 不联网时不放行任何工具', !plain.argv.includes('--allowedTools'));
+    // 精简模式（用户 2026-11-14：一步 32K，大多是 Claude Code 自己的系统提示、工具和 MCP）
+    const pa = plain.argv, ti = pa.indexOf('--tools');
+    check('Claude Code 精简：用我们的系统提示、不加载工具和 MCP', pa[pa.indexOf('--system-prompt') + 1] === 's' && ti > 0 && pa[ti + 1] === '' && pa.includes('--strict-mcp-config') && !pa.some(x => /^s\n/.test(x)));
+    check('Claude Code 精简：联网时只加载 WebSearch、WebFetch', out.argv[out.argv.indexOf('--tools') + 1] === 'WebSearch,WebFetch');
+    const old = JSON.parse(await cli.chat({ system: 's', messages: [{ role: 'user', content: 'q' }], options: { command: process.execPath, args: `"${fakeCli}" --system-prompt x {prompt}` } }));
+    check('Claude Code 精简：参数里自己写了 --system-prompt 就不再加', old.argv.filter(x => x === '--system-prompt').length === 1 && !old.argv.includes('--strict-mcp-config'));
   }
   {
     // 真游戏读到的画面（2026-11-14 Mac 实测）

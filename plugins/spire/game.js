@@ -28,7 +28,7 @@ const makeBestiary = require('./bestiary');
 const makeTools = require('./tools');
 const L = require('./lessons');
 
-const DEFAULTS = { url: S.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto' };
+const DEFAULTS = { url: S.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true };
 const LOG_MAX = 300;
 const KEY_TYPES = new Set(['card_reward', 'map', 'shop', 'fake_merchant', 'event', 'rest_site', 'relic_select', 'treasure', 'card_select', 'bundle_select', 'elite', 'boss']);
 const ALL_ACTIONS = [...new Set([...Object.values(S.BY_STATE).flat(), 'undo_end_turn'])];
@@ -107,12 +107,21 @@ module.exports = function makeGame(api) {
   const client = S.makeClient(cfg.url);
 
   let running = false, timer = null, busy = false, calling = null, cur = null, curFp = '', lastFp = '', actFp = '', actAt = 0, decidedFp = '', prevType = '', prevRound = 0;
+  // 同一层接着一段对话（用户 2026-11-14：「每打完一局或每一层再开新对话」）：这一层里前几步的局面（简版）和她的回答带上，换层、换局重开
+  let convo = { key: '', turns: [] };
+  const CONVO_MAX = 10;   // 最多带前面几步
+  let phase = '';   // 她在干什么：think（语言模型在想）/ judge（判断模型在挑）/ act（照着做）/ review（复盘）；空 = 等着
   let conn = { ok: false, text: '还没连', hello: '' }, status = '', proposal = null, failStreak = 0, lastFail = '', userNote = '', overFp = '', runInfo = null;
   const log = [], aiTimes = [], usage = { input: 0, output: 0, cost: 0, unknown: false, searches: 0 };
   const win = () => api.window('spire');
   const pets = () => api.pets.list().filter(p => p.alive);
   const pet = () => pets().find(p => p.id === cfg.pet) || pets().find(p => p.isMain) || pets()[0] || null;
-  const add = (kind, text, extra) => { log.push({ t: Date.now(), kind, text: String(text || ''), ...extra }); if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX); };
+  // 她在游戏里说的话也广播出去（直播插件开着「联动爬塔」时会念给观众听）
+  const emit = (ev, data) => { try { if (api.emit) api.emit(ev, data); } catch {} };
+  const add = (kind, text, extra) => {
+    log.push({ t: Date.now(), kind, text: String(text || ''), ...extra }); if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
+    if (kind === 'say') { const p = pet(); emit('spire:say', { pet: p ? p.id : '', text: String(text || ''), mood: (extra && extra.mood) || '' }); }
+  };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   const research = makeResearch({
@@ -134,7 +143,7 @@ module.exports = function makeGame(api) {
   function view() {
     const p = pet();
     return {
-      cfg, running, busy, status, conn: { ...conn, mp: client.mp, url: client.url }, proposal, usage, userNote,
+      cfg, running, busy, status, indicator: indicator(), conn: { ...conn, mp: client.mp, url: client.url }, proposal, usage, userNote,
       calling: calling && (pets().find(x => x.id === calling) || {}).name,
       pet: p ? { id: p.id, name: p.name, avatar: p.avatar() } : null,
       pets: pets().map(x => ({ id: x.id, name: x.name, avatar: x.avatar() })),
@@ -157,7 +166,34 @@ module.exports = function makeGame(api) {
       waiting: S.waiting(s),
     };
   }
-  const push = () => { const w = win(); if (w) w.send('spire', view()); };
+  // 状态牌（用户 2026-11-14："爬塔模式下，在屏幕上显示正在爬塔的AI，把她的当前状态用几个状态指示来表示出来，例如思考中之类的"）
+  // 几盏灯：想（语言 / 判断模型）、出手（照着做）、等（等画面 / 等队友 / 歇一下）、查攻略（后台）、复盘；再加一句现在的状态和这局的进度
+  function indicator() {
+    const recentErr = log.length && log[log.length - 1].kind === 'err' && Date.now() - log[log.length - 1].t < 8000;
+    const st = phase === 'judge' ? 'think' : phase || (!running ? (cfg.mode === 'advise' && windowOpen() ? 'idle' : 'off') : recentErr ? 'error' : 'wait');
+    if (st === 'off') return null;
+    const TEXT = { think: '思考中', judge: '判断模型在挑', act: '出手中', review: '复盘中' };
+    const text = TEXT[phase] || (st === 'error' ? '刚才没做成' : status || (cfg.mode === 'advise' ? '在看你玩' : '等画面'));
+    const g = cur ? summary(cur) : null, b = cur && cur.battle, inFight = !!(cur && S.isCombat(cur));
+    const place = g && g.floor ? `第 ${g.act || '?'} 幕 · ${g.floor} 层` : '';
+    const stats = g && g.floor ? [g.gold != null ? `💰 ${g.gold}` : '', inFight && b && b.round ? `回合 ${b.round}` : '', inFight && g.energy != null ? `⚡ ${g.energy}` : ''].filter(Boolean) : [];
+    return {
+      title: cfg.mode === 'advise' ? '看你爬塔' : client.mp ? '双排爬塔' : '爬塔', state: st, text, place,
+      hp: g && g.maxHp ? [g.hp || 0, g.maxHp] : null, stats,
+      tags: research.busy ? ['查攻略'] : [],
+      sub: [place, g && g.maxHp ? `❤ ${g.hp}/${g.maxHp}` : '', ...stats].filter(Boolean).join(' · '),
+    };
+  }
+  let shownOn = null, shownKey = '';
+  function showIndicator() {
+    const p = pet(), ind = cfg.indicator ? indicator() : null, key = JSON.stringify(ind) + (p ? p.id : '');
+    if (key === shownKey) return;
+    shownKey = key;
+    if (shownOn && (!p || shownOn.id !== p.id) && shownOn.activity) { try { shownOn.activity(null); } catch {} }
+    shownOn = p;
+    if (p && p.activity) { try { p.activity(ind); } catch {} }
+  }
+  const push = () => { const w = win(); if (w) w.send('spire', view()); showIndicator(); };
   const schedule = ms => { clearTimeout(timer); timer = setTimeout(tick, ms); };
   const windowOpen = () => { const w = win(); return !!(w && w.isOpen); };
 
@@ -168,6 +204,7 @@ module.exports = function makeGame(api) {
       const s = await client.state();
       if (!conn.ok) { conn = { ok: true, text: '连上了', hello: await client.hello().catch(() => '') }; }
       cur = s; lastFp = curFp; curFp = S.fingerprint(s);
+      if (curFp !== lastFp) { const p = pet(); emit('spire:state', { pet: p ? p.id : '', running, mode: cfg.mode, game: summary(s) }); }
       try { bestiary.observe(s, S.isCombat(s)); } catch (e) { api.log('图鉴没记上', e.message); }
     } catch (e) {
       const was = conn.ok; conn = { ok: false, text: friendly(e), hello: '' };
@@ -190,7 +227,10 @@ module.exports = function makeGame(api) {
     if (s.state_type === 'game_over' && overFp !== curFp && running) { overFp = curFp; return gameOver(s); }
     if (!running) { status = conn.ok ? '' : conn.text; return; }
     if (busy) return;
-    if (api.quiet && api.quiet()) { status = '免打扰中，先停着'; return; }
+    // 全屏玩游戏时桌宠会自动进免打扰（真游戏 2026-11-14：塔2 全屏一开，她就停住了）。爬塔本来就是要她在游戏里玩，
+    // 所以全屏自动的免打扰不算；只有你自己按的免打扰（老板键、菜单）才停
+    if (api.quiet && api.quiet() && !(api.quietWhy && api.quietWhy() === 'fullscreen')) { status = '免打扰中，先停着'; return; }
+    if (cfg.indicator && api.quietWhy && api.quietWhy() === 'fullscreen') { const p = pet(); if (p && !p.visible && p.show) p.show(); }   // 让她站在游戏上面，状态牌看得见
     const w = S.waiting(s); if (w) { status = w; return; }
     // 画面刚变（真游戏切画面时会先读到旧画面或半截画面）：连着两次读到一样的才动手，免得照着旧画面做
     if (curFp !== lastFp) { status = '画面在变，等它停下'; return 'unsettled'; }
@@ -238,11 +278,11 @@ module.exports = function makeGame(api) {
     return { task, content, p };
   }
 
-  async function ask(p, opts) {
-    busy = true; calling = p.id; push();
+  async function ask(p, opts, ph = 'think') {
+    busy = true; calling = p.id; phase = ph; push();
     try { const r = await p.actAs({ useChat: cfg.model !== 'idle', label: 'spire', ...opts }); aiTimes.push(Date.now()); return r; }
     catch (e) { add('err', `${p.name}：${e.message}`); aiTimes.push(Date.now()); return null; }
-    finally { busy = false; calling = null; }
+    finally { busy = false; calling = null; phase = ''; }
   }
 
   async function decide(s, fp, { advise = false, manual = false } = {}) {
@@ -256,14 +296,19 @@ module.exports = function makeGame(api) {
     if (ch && cfg.jev && !manual && await byJudge(p, s, fp, ch, advise)) return;
     let md = ''; try { md = await client.state({ markdown: true }); } catch {}
     const { task, content } = promptFor(s, md, advise);
+    const ckey = s.run ? `${s.run.act}-${s.run.floor}` : '';
+    if (!ckey || ckey !== convo.key) convo = { key: ckey, turns: [] };
+    const history = convo.turns.flatMap(t => [{ role: 'user', content: t.q }, { role: 'assistant', content: t.a }]);
     status = `${p.name}在想…`; push();
-    const r = await ask(p, { task, content, schema: DECIDE_SCHEMA, sayKeys: ['say', 'plan'] });
+    const r = await ask(p, { task, content, schema: DECIDE_SCHEMA, sayKeys: ['say', 'plan'], lite: true, history });   // 每一步只带人设，不带她的重点记忆（省 token）；复盘时带全
+    // 记进这一层的对话：局面只留简版（完整画面太长），回答留打算和做了什么
+    if (r && ckey) { convo.turns.push({ q: `（之前的局面）\n${S.brief(s, client.mp)}`, a: JSON.stringify({ plan: r.plan || '', say: r.say || '', actions: (Array.isArray(r.actions) ? r.actions : []).slice(0, 12).map(a => describe(a, s)) }) }); if (convo.turns.length > CONVO_MAX) convo.turns.shift(); }
     decidedFp = fp; const note = userNote; userNote = '';
     if (!r) { lastFail = ''; status = `${p.name}没回出来（模型没设好，或者被审核拦下）`; if (note) userNote = note; return; }
     const say = String(r.say || '').trim(), plan = String(r.plan || '').trim();
     if (String(r.question || '').trim()) research.ask(r.question, S.brief(s, client.mp));   // 后台去查，这次照常做
     const actions = Array.isArray(r.actions) ? r.actions.slice(0, 12) : [];
-    if (say) { add('say', say, { name: p.name, avatar: p.avatar() }); if (cfg.bubble) p.say(say, r.mood); }
+    if (say) { add('say', say, { name: p.name, avatar: p.avatar(), mood: r.mood }); if (cfg.bubble) p.say(say, r.mood); }
     if (advise) {
       proposal = actions.length || plan ? { fp, plan, actions, text: actions.map(a => describe(a, s)).join(' → '), manual } : null;
       if (plan) add('plan', plan, { name: p.name, advice: true });
@@ -278,11 +323,11 @@ module.exports = function makeGame(api) {
   async function byJudge(p, s, fp, ch, advise) {
     const state = [S.brief(s, client.mp), (s.player && (s.player.relics || []).length) ? '遗物：' + s.player.relics.map(r => r.name).join('、') : '',
       L.pick(notes.lessons, L.catsForChoice(ch.type)).length ? '经验：\n' + L.pick(notes.lessons, L.catsForChoice(ch.type)).map(x => '- ' + x).join('\n') : '', userNote ? '用户说：' + userNote : ''].filter(Boolean).join('\n');
-    status = `${p.name}在用判断模型挑…`; busy = true; calling = p.id; push();
+    status = `${p.name}在用判断模型挑…`; busy = true; calling = p.id; phase = 'judge'; push();
     let ans = null;
     try { ans = await p.models.judge(state, { pick: { type: 'choice', instructions: instrOf(ch.type), options: ch.options.map(o => o.label) } }); }
     catch (e) { add('err', `判断模型：${e.message}（这次改用语言模型）`); }
-    finally { busy = false; calling = null; aiTimes.push(Date.now()); }
+    finally { busy = false; calling = null; phase = ''; aiTimes.push(Date.now()); }
     const r = ans && C.pick(ch, ans.pick);
     if (!r) { if (ans) add('err', '判断模型的回答对不上选项（这次改用语言模型）'); return false; }
     decidedFp = fp;
@@ -298,6 +343,10 @@ module.exports = function makeGame(api) {
 
   // 照顺序做；画面换了就停（战斗里出牌不算换）
   async function execute(actions, s0) {
+    phase = 'act'; push();
+    try { return await runSteps(actions, s0); } finally { phase = ''; push(); }
+  }
+  async function runSteps(actions, s0) {
     if (!actions.length) { add('sys', '她没说要做什么'); return fail('没给动作'); }
     let s = s0, done = 0;
     const hand0 = ((s0.player || {}).hand) || [];
@@ -380,8 +429,8 @@ module.exports = function makeGame(api) {
             `\n\n现在的心得：\n${notes.lessons.map(x => '- ' + x).join('\n') || '（还没有）'}` +
             `\n\n现在给判断模型的说明：\n${C.TYPES.map(t => `- ${t}：${instrOf(t)}`).join('\n')}` +
             `\n\n你写的工具（可以改、可以新写，最多 8 个；出错的看错误改）：\n${tools.review() || '（还没有）'}` +
-            (bestiary.hint(null, bestiary.recentKeys()) ? `\n\n怪物图鉴（最近遇到的敌人）：\n${bestiary.hint(null, bestiary.recentKeys())}` : ''), schema: REVIEW_SCHEMA, sayKeys: ['say', 'diary', 'changes'] })
-        : await ask(p, { task: `${who}说一句感想，再写一句记进日记。`, content: base, schema: END_SCHEMA, sayKeys: ['say', 'diary'] });
+            (bestiary.hint(null, bestiary.recentKeys()) ? `\n\n怪物图鉴（最近遇到的敌人）：\n${bestiary.hint(null, bestiary.recentKeys())}` : ''), schema: REVIEW_SCHEMA, sayKeys: ['say', 'diary', 'changes'] }, 'review')
+        : await ask(p, { task: `${who}说一句感想，再写一句记进日记。`, content: base, schema: END_SCHEMA, sayKeys: ['say', 'diary'] }, 'review');
         if (learn && r && Array.isArray(r.enemy_notes)) for (const x of r.enemy_notes.slice(0, 6)) if (x && bestiary.learn(x.enemy, x)) add('learn', `图鉴：${x.enemy}${x.pattern ? ` 规律「${String(x.pattern).slice(0, 40)}」` : ''}${x.mechanic ? ` 机制「${String(x.mechanic).slice(0, 40)}」` : ''}${x.note ? ` 打法「${String(x.note).slice(0, 40)}」` : ''}`);
         if (learn && cfg.tools && r && Array.isArray(r.tools)) for (const x of r.tools.slice(0, 2)) { const res = await tools.propose(x || {}, s); add(res.ok ? 'learn' : 'err', res.text); }
         if (learn && r && Array.isArray(r.lessons)) {
@@ -392,13 +441,13 @@ module.exports = function makeGame(api) {
         }
         return r;
       });
-      if (r && r.say) { add('say', r.say, { name: p.name, avatar: p.avatar() }); if (cfg.bubble) p.say(r.say, r.mood); }
+      if (r && r.say) { add('say', r.say, { name: p.name, avatar: p.avatar(), mood: r.mood }); if (cfg.bubble) p.say(r.say, r.mood); }
       jevLog = [];
       // 输了：在后台查查怎么改进（不挡回主菜单、开下一局）
       if (died && learn) research.ask(`${info.character || '这个角色'}在第 ${info.act || '?'} 幕第 ${info.floor || '?'} 层倒下了，这种情况下怎么打得更好`, base.slice(0, 2500), { cooldown: false });
       try { p.noteRoom({ topic: '爬塔', content: `${cfg.mode === 'advise' ? '看用户玩' : client.mp ? '和用户双排' : '自己玩'}《杀戮尖塔2》：${result}。${r && r.diary ? r.diary : ''}`, summary: true }); } catch {}
     }
-    research.newRun();
+    research.newRun(); convo = { key: '', turns: [] };
     const h = history(); h.push({ t: Date.now(), pet: p ? p.name : '', mode: cfg.mode, mp: client.mp, character: info.character || '', act: info.act || 0, floor: info.floor || 0, died: !!died });
     try { writeAtomic(histFile, JSON.stringify(h.slice(-200), null, 1)); } catch {}
     if (cfg.mode === 'play') {
@@ -450,7 +499,7 @@ module.exports = function makeGame(api) {
       if ('perMinute' in p) cfg.perMinute = Math.max(1, Math.min(60, Math.round(Number(p.perMinute) || DEFAULTS.perMinute)));
       if ('delay' in p) cfg.delay = Math.max(0, Math.min(10000, Math.round(Number(p.delay) || 0)));
       if ('toolApproval' in p) cfg.toolApproval = p.toolApproval === 'ask' ? 'ask' : 'auto';
-      for (const k of ['bubble', 'keepGoing', 'jev', 'learn', 'tools']) if (k in p) cfg[k] = !!p[k];
+      for (const k of ['bubble', 'keepGoing', 'jev', 'learn', 'tools', 'indicator']) if (k in p) cfg[k] = !!p[k];
       if ('search' in p) { const x = p.search || {}; cfg.search = { adapter: String(x.adapter || '').slice(0, 80), model: String(x.model || '').trim().slice(0, 80) }; }
       if ('searchAuto' in p) cfg.searchAuto = !!p.searchAuto;
       if ('searchPerRun' in p) cfg.searchPerRun = Math.max(0, Math.min(10, Math.round(Number(p.searchPerRun) || 0)));

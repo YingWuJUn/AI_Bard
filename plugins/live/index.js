@@ -24,6 +24,7 @@ const DEFAULTS = {
   bili: { appId: '', code: '', keyEnv: 'BILI_ACCESS_KEY_ID', secretEnv: 'BILI_ACCESS_KEY_SECRET', base: bili.BASE },
   auto: { on: false, every: 8 },// 彩排时自动冒假弹幕，几秒一条
   model: { adapter: '', model: '', effort: '' },   // 直播回弹幕用的模型（空 = 用她自己的语言模型；冷场找话题也用它）
+  spire: { on: true, say: true },   // 联动爬塔：开着爬塔时，她知道游戏里的情况（回弹幕时带上），say 把她在游戏里说的话也念给观众
   persona: { dir: '' },         // 自己的设定文件夹（比如私人的人设仓库）：里面的 desk-pet.json 写直播用哪些人设文件、配音参数；空 = 用角色包里的人设
   director: {},
 };
@@ -32,7 +33,7 @@ module.exports = function activate(api) {
   fs.mkdirSync(api.dataDir, { recursive: true });
   const file = path.join(api.dataDir, 'config.json');
   let cfg = JSON.parse(JSON.stringify(DEFAULTS));
-  try { const s = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...s, bili: { ...cfg.bili, ...(s.bili || {}) }, forward: { ...cfg.forward, ...(s.forward || {}) }, model: { ...cfg.model, ...(s.model || {}) }, persona: { ...cfg.persona, ...(s.persona || {}) }, auto: { ...cfg.auto, ...(s.auto || {}) }, director: { ...(s.director || {}) } }; } catch {}
+  try { const s = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...s, bili: { ...cfg.bili, ...(s.bili || {}) }, forward: { ...cfg.forward, ...(s.forward || {}) }, model: { ...cfg.model, ...(s.model || {}) }, persona: { ...cfg.persona, ...(s.persona || {}) }, spire: { ...cfg.spire, ...(s.spire || {}) }, auto: { ...cfg.auto, ...(s.auto || {}) }, director: { ...(s.director || {}) } }; } catch {}
   if (!cfg.token) cfg.token = require('crypto').randomBytes(9).toString('base64url');
   const save = () => { try { writeAtomic(file, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('直播设置没存上', e.message); } };
   save();
@@ -91,6 +92,25 @@ module.exports = function activate(api) {
     return packCache;
   };
 
+  // ---------- 联动爬塔 ----------
+  // 爬塔插件每次画面变了发 spire:state、她说话时发 spire:say。只认当前主播这只的
+  let game = null;   // { t, running, mode, game }
+  const mine = d => { const p = pet(); return d && (!d.pet || !p || d.pet === p.id); };
+  function gameContext() {
+    if (!cfg.spire.on || !game || Date.now() - game.t > 120e3 || !game.game) return '';
+    const g = game.game;
+    if (!g.floor) return game.running ? '你开着《杀戮尖塔2》，现在在菜单里。' : '';
+    const who = game.mode === 'advise' ? '用户在玩《杀戮尖塔2》，你在旁边看着出主意' : '你在玩《杀戮尖塔2》';
+    const parts = [`${who}：${g.character || ''} 第 ${g.act || '?'} 幕第 ${g.floor} 层`, g.hp != null ? `血 ${g.hp}/${g.maxHp}` : ''];
+    if (g.enemies && g.enemies.length) parts.push('正在打 ' + g.enemies.map(e => `${e.name}（${e.hp}/${e.maxHp}${e.intent ? '，意图 ' + e.intent : ''}）`).join('、'));
+    else if (g.type) parts.push(`画面：${g.type}`);
+    return parts.filter(Boolean).join('，') + '。观众问游戏的事就照这个说，别编没发生的。';
+  }
+  if (api.on) {
+    api.on('spire:state', d => { if (mine(d)) game = { t: Date.now(), running: !!d.running, mode: d.mode || '', game: d.game || null }; });
+    api.on('spire:say', d => { if (mine(d) && cfg.spire.on && cfg.spire.say && director.view().onAir && d.text) director.ingest({ kind: 'game', text: d.text, mood: d.mood }); });
+  }
+
   // ---------- 导播 ----------
   const director = makeDirector({
     pet,
@@ -103,6 +123,7 @@ module.exports = function activate(api) {
     show,
     use: () => (cfg.model && cfg.model.adapter ? { adapter: cfg.model.adapter, model: cfg.model.model || '', effort: cfg.model.effort || '' } : null),
     persona: () => pack().text,
+    context: () => gameContext(),
     cost: u => (api.costOf ? api.costOf(u.model, u.input, u.output) : null),
   }, cfg.director);
   // actAs 用 label 'live'：用量事件里 role 是 'live' 的就是直播花的；判断模型记成 judge，在直播的时候也算进来
@@ -199,6 +220,7 @@ module.exports = function activate(api) {
       overlay: { url: overlay.url(), clients: overlay.clients, error: listenErr },
       forward: { url: overlay.url() ? overlay.url() + 'danmaku' : '', seen: forwardSeen, last: forwardLast, ws: !!wsConn },
       tts: { engine: t.engine },
+      game: gameContext(),
       persona: (() => { const k = pack(); return { dir: k.dir, files: k.files, chars: k.text.length, voice: !!k.voice, error: k.error }; })(),
       keys: { id: !!getEnv(b.keyEnv), secret: !!getEnv(b.secretEnv) },
       pets: api.pets.list().map(p => ({ id: p.id, name: p.name })),
@@ -227,7 +249,7 @@ module.exports = function activate(api) {
   api.handle('cfg', (patch = {}) => {
     for (const [k, v] of Object.entries(patch)) {
       if (k === 'director') director.setCfg(v);
-      else if (k === 'bili' || k === 'auto' || k === 'forward' || k === 'model' || k === 'persona') cfg[k] = { ...cfg[k], ...(v || {}) };
+      else if (k === 'bili' || k === 'auto' || k === 'forward' || k === 'model' || k === 'persona' || k === 'spire') cfg[k] = { ...cfg[k], ...(v || {}) };
       else if (k in DEFAULTS && k !== 'token') cfg[k] = v;
     }
     cfg.director = { ...director.cfg };
