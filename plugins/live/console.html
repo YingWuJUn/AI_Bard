@@ -123,7 +123,7 @@
     <span>两句之间</span><div class="row">至少隔 <input type="number" class="num" id="minGap" min="0" max="60"> 秒</div>
     <span>每分钟</span><div class="row">最多说 <input type="number" class="num" id="perMinute" min="1" max="30"> 句（答谢不算）</div>
     <span>花费上限</span><div class="row">一小时 $<input type="number" class="num" id="costCap" min="0" step="0.1">，到了只答谢不聊天（0 = 不限）</div>
-    <span>冷场</span><div class="row"><input type="number" class="num" id="coldSeconds" min="0"> 秒没动静就自己找话题（0 = 不找）</div>
+    <span>冷场</span><div class="row"><input type="number" class="num" id="coldSeconds" min="0"> 秒没新弹幕（从上一句说完算起）就自己想个话题（0 = 不找）</div>
     <span>暖场</span><div><label class="check"><input type="checkbox" id="warmup">一开播先打招呼；开播后 <input type="number" class="num" id="warmMinutes" min="0"> 分钟内，<input type="number" class="num" id="warmCold" min="0"> 秒没动静就找话题</label></div>
     <span>暖场话题</span><textarea id="warmTopics" rows="3" placeholder="一行一个，按顺序聊（比如：今天想爬到第几层），聊完了她自己想"></textarea>
     <span>联动爬塔</span><div><label class="check"><input type="checkbox" id="spireOn">开着「爬塔」时，她知道游戏里的情况（回弹幕时带上）</label><br><label class="check"><input type="checkbox" id="spireSay">她在游戏里说的话也念给观众</label><div class="hint" id="gameNow"></div></div>
