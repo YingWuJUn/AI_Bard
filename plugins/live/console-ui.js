@@ -1,0 +1,136 @@
+// 直播控制台：左边是弹幕和她说的话，右边是 OBS 地址、正在说的、排队的弹幕和这场的统计；下面打彩排弹幕。
+(() => {
+  const $ = id => document.getElementById(id);
+  const call = (m, a) => window.pet.plugin.call('live', m, a);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const showErr = r => { $('err').textContent = r && r.ok === false ? r.text : ''; return r; };
+  let S = null, stick = true;
+  const usd = v => (v > 0 ? `$${v < 0.01 ? v.toFixed(4) : v.toFixed(2)}` : '$0');
+
+  function render() {
+    if (!S) return;
+    const src = S.source, on = S.onAir;
+    const dot = on ? (S.paused ? 'wait' : 'on') : src.status === 'connecting' || src.status === 'retry' ? 'wait' : '';
+    const where = S.cfg.source === 'bili' ? (src.anchor && src.anchor.name ? `B 站：${src.anchor.name}的直播间` : 'B 站开放平台') : S.cfg.source === 'forward' ? `弹幕姬转发${src.text ? '（' + src.text + '）' : ''}` : '彩排';
+    const text = !on
+      ? (src.status === 'error' ? `没连上：${src.text}` : src.status === 'connecting' ? '正在连 B 站…' : `没在播 · ${where} · ${S.petName}`)
+      : `${S.paused ? '暂停中' : '在播'} · ${where}${src.status === 'retry' ? ` · ${src.text}` : ''}${S.overBudget ? ' · 这小时花到上限了，只答谢' : ''}`;
+    $('meta').innerHTML = `<span class="dot ${dot}"></span>${esc(text)}`;
+    $('go').textContent = on ? '停止' : '开始';
+    $('go').className = on ? 'secondary' : 'primary';
+    $('pause').textContent = S.paused ? '继续' : '暂停';
+    $('pause').disabled = !on;
+    $('inject').hidden = !on && S.cfg.source !== 'rehearsal';
+    $('autoOn').checked = !!S.cfg.auto.on;
+
+    // 记录
+    const log = $('log');
+    if (!S.log.length && !on) {
+      log.innerHTML = `<div class="empty"><b>怎么用</b><ol>
+        <li>在 OBS 里加一个「浏览器源」，地址填右边那串，宽 1920、高 1080。她的立绘和字幕会出现在画面里，背景是透明的。</li>
+        <li>声音：「朗读」里选 OpenAI 或本机语音服务时，声音在浏览器源里，勾上 OBS 的「通过 OBS 控制音频」就能单独调音量；选系统语音时声音从电脑扬声器出来，OBS 收「桌面音频」。</li>
+        <li>弹幕：在设置里把弹幕姬 / OBS 插件转发的地址接上。想先试试就选「彩排」，点开始后在下面打几条假弹幕。</li>
+        <li>开播、关播还是你自己在直播姬或 OBS 里点，这里只管她说话。</li></ol></div>`;
+    } else {
+      log.innerHTML = S.log.map(e => {
+        if (e.kind === 'dm') return `<div class="e dm${e.guard ? ' g' : ''}"><b>${esc(e.who)}</b>${esc(e.text)}</div>`;
+        if (e.kind === 'sc') return `<div class="e sc"><b>SC ¥${esc(e.yuan)} ${esc(e.who)}</b>${esc(e.text)}</div>`;
+        if (e.kind === 'gift' || e.kind === 'guard') return `<div class="e gift"><b>${esc(e.who)}</b>${e.kind === 'guard' ? '上舰 ' : '送了 '}${esc(e.text)}</div>`;
+        if (e.kind === 'say') return `<div class="e say">${e.reply && e.reply.name ? `<div class="re">回 ${esc(e.reply.name)}：${esc(e.reply.text)}</div>` : ''}${esc(e.text)}</div>`;
+        return `<div class="e ${esc(e.kind)}">${esc(e.text)}</div>`;
+      }).join('');
+      if (stick) log.scrollTop = log.scrollHeight;
+    }
+
+    // OBS
+    const o = S.overlay;
+    $('obs').innerHTML = o.url
+      ? `<div class="sub">OBS 里加「浏览器源」，地址：</div><div class="url" id="url">${esc(o.url)}</div>
+         <div class="row"><button class="secondary" type="button" id="copy">复制地址</button><span class="sub">${o.clients ? `<span class="ok">● 画面连着（${o.clients}）</span>` : '画面还没连上'}</span></div>
+         <div class="sub">地址后面加 <code>?side=left</code> 立绘放左边，<code>?h=60</code> 立绘高度占六成，<code>?ai=0</code> 去掉角落的「AI 主播」。</div>`
+      : `<span class="bad">画面网页没开起来：${esc(o.error || '端口被占了')}</span>`;
+    const cp = $('copy'); if (cp) cp.onclick = () => { navigator.clipboard.writeText(o.url).then(() => { cp.textContent = '复制好了'; }).catch(() => {}); };
+
+    $('now').innerHTML = S.current ? `${S.current.reply && S.current.reply.name ? `<div class="sub">回 ${esc(S.current.reply.name)}</div>` : ''}${esc(S.current.text)}` : `<span class="sub">${S.busy ? '在想…' : '没在说话'}</span>`;
+    $('queue').innerHTML = S.queue.length
+      ? S.queue.slice(0, 12).map(q => `<div class="q"><span class="k">${esc(q.kindName)}</span><span class="t" title="${esc(q.text)}"><b>${esc(q.who)}</b> ${esc(q.text)}</span><span class="sub">${q.age}s</span><button class="quiet" type="button" data-skip="${q.seq}" title="不回这条">跳过</button></div>`).join('') + (S.queue.length > 12 ? `<div class="sub">还有 ${S.queue.length - 12} 条</div>` : '')
+      : '<span class="sub">没有</span>';
+    for (const b of $('queue').querySelectorAll('[data-skip]')) b.onclick = () => call('skip', { seq: Number(b.dataset.skip) }).then(v => { S = v; render(); });
+    const st = S.stats;
+    $('stats').innerHTML = [
+      ['弹幕', st.dm], ['回了', st.replied], ['答谢', st.thanked], ['找话题', st.topics], ['没回', st.skipped + st.filtered], ['点赞', st.likes],
+      ['礼物 / SC', `¥${(st.yuan || 0).toFixed(1)}`], ['模型花费', `${usd(st.usd)}${st.unknownCost ? '+' : ''}`], ['这一小时', `${usd(st.hourUsd)} / ${S.cfg.director.costCap ? '$' + S.cfg.director.costCap : '不限'}`],
+    ].map(([k, v]) => `<span class="sub">${k}</span><span>${esc(v)}</span>`).join('');
+  }
+
+  $('log').addEventListener('scroll', () => { const l = $('log'); stick = l.scrollHeight - l.scrollTop - l.clientHeight < 40; });
+  $('go').onclick = async () => {
+    $('go').disabled = true;
+    try { const r = await call(S && S.onAir ? 'stop' : 'start'); showErr(r); S = await call('state'); }
+    finally { $('go').disabled = false; render(); }
+  };
+  $('pause').onclick = async () => { S = await call('pause', { on: !S.paused }); render(); };
+  $('panic').onclick = async () => { S = await call('panic'); render(); };
+  $('inject').onsubmit = async e => {
+    e.preventDefault();
+    const kind = $('kind').value, text = $('text').value.trim();
+    if (kind === 'dm' && !text) return;
+    const r = await call('inject', { kind, name: $('name').value.trim(), text });
+    showErr(r);
+    if (r && r.ok !== false) { S = r; $('text').value = ''; render(); }
+  };
+  $('autoOn').onchange = async e => { S = await call('cfg', { auto: { on: e.target.checked } }); render(); };
+
+  // 设置
+  const D = () => S.cfg.director;
+  function fillOpt() {
+    const c = S.cfg, d = D();
+    $('pet').innerHTML = S.pets.map(p => `<option value="${esc(p.id)}"${p.id === c.pet ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
+    $('source').value = c.source; $('topic').value = d.topic || ''; $('voice').value = c.voice; $('bubble').checked = !!c.bubble; $('diary').checked = !!c.diary;
+    $('appId').value = c.bili.appId || ''; $('code').value = c.bili.code || '';
+    $('keyIdOk').innerHTML = S.keys.id ? '<span class="ok">已存</span>' : '没填';
+    $('secretOk').innerHTML = S.keys.secret ? '<span class="ok">已存</span>' : '没填';
+    for (const k of ['minGap', 'perMinute', 'costCap', 'coldSeconds', 'maxAge']) $(k).value = d[k];
+    for (const k of ['useJudge', 'thanks', 'thankFree', 'welcome']) $(k).checked = !!d[k];
+    $('tGift').value = d.templates.gift; $('tSc').value = d.templates.sc; $('tGuard').value = d.templates.guard;
+    $('blockWords').value = (d.blockWords || []).join('\n');
+    $('biliBox').hidden = c.source !== 'bili'; $('fwdBox').hidden = c.source !== 'forward';
+    $('fwdUrl').textContent = S.forward.url || '（画面网页没开起来）'; $('fwdWs').value = c.forward.ws || '';
+    $('fwdSeen').textContent = S.forward.seen ? `${S.forward.seen} 条，最近一条在 ${new Date(S.forward.last).toLocaleTimeString()}` : '还没收到过';
+  }
+  $('optBtn').onclick = () => { fillOpt(); $('opt').hidden = false; };
+  $('source').onchange = () => { $('biliBox').hidden = $('source').value !== 'bili'; $('fwdBox').hidden = $('source').value !== 'forward'; };
+  async function saveOpt() {
+    const num = (id, d) => { const v = Number($(id).value); return Number.isFinite(v) && v >= 0 ? v : d; };
+    const d = D();
+    const patch = {
+      pet: $('pet').value, source: $('source').value, voice: $('voice').value, bubble: $('bubble').checked, diary: $('diary').checked,
+      bili: { appId: $('appId').value.trim(), code: $('code').value.trim() },
+      forward: { ws: $('fwdWs').value.trim() },
+      director: {
+        topic: $('topic').value.trim().slice(0, 40),
+        minGap: num('minGap', d.minGap), perMinute: Math.max(1, num('perMinute', d.perMinute)), costCap: num('costCap', d.costCap), coldSeconds: num('coldSeconds', d.coldSeconds), maxAge: Math.max(10, num('maxAge', d.maxAge)),
+        useJudge: $('useJudge').checked, thanks: $('thanks').checked, thankFree: $('thankFree').checked, welcome: $('welcome').checked,
+        templates: { gift: $('tGift').value, sc: $('tSc').value, guard: $('tGuard').value },
+        blockWords: $('blockWords').value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 200),
+      },
+    };
+    if (S.onAir && patch.source !== S.cfg.source) { $('err').textContent = '正在播，先停下再换弹幕来源'; patch.source = S.cfg.source; }
+    for (const [id, which] of [['keyId', 'id'], ['secret', 'secret']]) {
+      const v = $(id).value.trim();
+      if (v) { const r = await call('setKey', { which, value: v }); showErr(r); $(id).value = ''; }
+    }
+    S = await call('cfg', patch);
+  }
+  $('optOk').onclick = async () => { await saveOpt(); $('opt').hidden = true; render(); };
+  $('testBtn').onclick = async () => {
+    $('testOut').textContent = '在连…'; await saveOpt(); fillOpt();
+    const r = await call('testBili');
+    $('testOut').innerHTML = `<span class="${r.ok ? 'ok' : 'bad'}">${esc(r.text)}</span>`;
+  };
+  $('opt').addEventListener('click', e => { if (e.target === $('opt')) $('optOk').click(); });
+
+  window.pet.on('plugin:live', v => { S = v; render(); });
+  call('state').then(v => { S = v; render(); });
+  setInterval(() => { if (S && S.onAir) call('state').then(v => { S = v; render(); }).catch(() => {}); }, 3000);
+})();

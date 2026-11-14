@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>直播画面</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; font-family: "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  body.preview { background: repeating-conic-gradient(#d9d3cc 0% 25%, #f1ece6 0% 50%) 0 0 / 32px 32px; }
+  #stage { position: absolute; inset: 0; }
+  #pet { position: absolute; bottom: 0; height: var(--h, 72vh); right: 3vw; transform-origin: 50% 100%; transition: filter .3s; filter: drop-shadow(0 6px 14px rgba(60, 35, 15, .25)); }
+  body.left #pet { right: auto; left: 3vw; }
+  #pet.talk { animation: bob .42s ease-in-out infinite alternate; }
+  @keyframes bob { from { transform: translateY(0) scaleY(1); } to { transform: translateY(-1.2vh) scaleY(1.012); } }
+  #box { position: absolute; left: 4vw; right: calc(var(--w, 34vh) + 8vw); bottom: 5vh; display: flex; flex-direction: column; gap: 1.2vh; align-items: flex-start; opacity: 0; transform: translateY(2vh); transition: opacity .35s, transform .35s; }
+  body.left #box { left: calc(var(--w, 34vh) + 8vw); right: 4vw; }
+  #box.on { opacity: 1; transform: none; }
+  #reply { max-width: 80%; font-size: 2.3vh; color: #5a4636; background: rgba(255, 250, 243, .92); border-radius: 1.4vh; padding: .9vh 1.6vh; border-left: .6vh solid #e08a3c; box-shadow: 0 .4vh 1.2vh rgba(60, 35, 15, .18); }
+  #reply:empty { display: none; }
+  #reply b { color: #c46a1f; margin-right: .6em; }
+  #reply.sc { border-left-color: #e0503c; background: rgba(255, 238, 230, .95); }
+  #say { font-size: 4.2vh; line-height: 1.45; color: #fff; font-weight: 700; padding: 1.6vh 2.6vh; border-radius: 2vh; background: rgba(70, 42, 22, .78); box-shadow: 0 .6vh 2vh rgba(40, 20, 8, .3); letter-spacing: .02em; max-width: 100%; }
+  #name { font-size: 2vh; color: #ffd9a8; font-weight: 600; display: block; margin-bottom: .4vh; letter-spacing: .1em; }
+  #ai { position: absolute; top: 2vh; right: 2vw; font-size: 1.7vh; color: rgba(255, 255, 255, .85); background: rgba(70, 42, 22, .55); padding: .4vh 1.2vh; border-radius: 1vh; }
+  #unmute { position: absolute; top: 2vh; left: 2vw; font: inherit; font-size: 1.8vh; padding: .6vh 1.4vh; border-radius: 1vh; border: 0; background: #e08a3c; color: #fff; cursor: pointer; }
+</style></head>
+<body>
+<div id="stage">
+  <img id="pet" alt="">
+  <div id="box"><div id="reply"></div><div id="say"><span id="name"></span><span id="text"></span></div></div>
+  <div id="ai" hidden>AI 主播</div>
+  <button id="unmute" hidden>点一下开声音</button>
+</div>
+<script src="page.js"></script>
+</body></html>

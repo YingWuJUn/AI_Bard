@@ -1,0 +1,8 @@
+{
+  "id": "live",
+  "name": "直播",
+  "version": "0.1.0",
+  "description": "她在 B 站当主播：读弹幕挑着回、答谢礼物和 SC、冷场了自己找话题。画面给 OBS 当浏览器源（立绘、字幕、语音）。可以先彩排，不连 B 站。开播、关播还是你自己点。",
+  "main": "index.js",
+  "permissions": ["pets", "windows", "network", "models"]
+}
