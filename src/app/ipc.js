@@ -85,7 +85,10 @@ function registerSettingsIpc() {
     if (a.kinds.includes('llm')) for (const r of ['chat', 'idle']) if (!has(r)) patch[`models.${r}`] = mdl;
     const imgs = a.imageModelsFor ? a.imageModelsFor(options) : a.imageModels || [];
     if (a.kinds.includes('image') && !has('image')) patch['models.image'] = { adapter: id, model: imgs[0] || '' };
-    if (a.kinds.includes('judge') && !has('judge')) patch['models.judge'] = mdl;
+    // 判断模型：加了 JEV 这种专门的判断连接，就默认用它（用户 2026-11-14：「判断模型的下拉框应该默认选用判断模型」）；
+    // 原来判断模型选的是能聊天的大模型（贵）也换成它，原来已经是专门的判断连接就不动
+    const judgeOnly = id2 => { const p = list.find(x => x.id === id2), x = p && adapters.get(p.type); return !!(x && x.kinds.includes('judge') && !x.kinds.includes('llm')); };
+    if (a.kinds.includes('judge') && (!has('judge') || (!a.kinds.includes('llm') && !judgeOnly(cur.judge.adapter)))) patch['models.judge'] = mdl;
     settings.apply(patch);
     return settingsPayload(pet);
   });

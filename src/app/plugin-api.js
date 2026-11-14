@@ -245,8 +245,9 @@ function makePluginApi(p, mgr) {
       return winHandle(key);
     },
     window: id => winHandle(`${p.id}:${id}`),
-    // 按模型单价估算花费（美元）；不知道单价返回 null
-    costOf: (model, input, output, t) => prices().costOf(model, input, output, settings.get('prices') || {}, t),
+    // 按模型单价估算花费（美元）；不知道单价返回 null。cache：{ read, write }，input 里有多少是从缓存读的、写进缓存的
+    //   （读按输入价的 1/10，写按 2 倍：Claude Code 写的是 1 小时缓存）
+    costOf: (model, input, output, t, cache) => prices().costOf(model, cacheIn(input, cache), output, settings.get('prices') || {}, t),
     // 单价表：list() 列出所有模型的价格和来源；set(模型, [输入, 输出]) 改价，set(模型, null) 恢复默认
     prices: {
       list: () => prices().list(settings.get('prices') || {}),
@@ -270,4 +271,5 @@ function makePluginApi(p, mgr) {
   };
 }
 
+const cacheIn = (input, c) => { const r = (c && c.read) || 0, w = (c && c.write) || 0; return Math.max(0, (input || 0) - r - w) + r * 0.1 + w * 2; };
 module.exports = { handleOf, petsApi, makePluginApi };

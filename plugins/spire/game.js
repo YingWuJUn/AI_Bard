@@ -28,7 +28,7 @@ const makeBestiary = require('./bestiary');
 const makeTools = require('./tools');
 const L = require('./lessons');
 
-const DEFAULTS = { url: S.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true };
+const DEFAULTS = { url: S.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true, ascension: '' };
 const LOG_MAX = 300;
 const KEY_TYPES = new Set(['card_reward', 'map', 'shop', 'fake_merchant', 'event', 'rest_site', 'relic_select', 'treasure', 'card_select', 'bundle_select', 'elite', 'boss']);
 const ALL_ACTIONS = [...new Set([...Object.values(S.BY_STATE).flat(), 'undo_end_turn'])];
@@ -108,11 +108,23 @@ module.exports = function makeGame(api) {
 
   let running = false, timer = null, busy = false, calling = null, cur = null, curFp = '', lastFp = '', actFp = '', actAt = 0, decidedFp = '', prevType = '', prevRound = 0;
   // 同一层接着一段对话（用户 2026-11-14：「每打完一局或每一层再开新对话」）：这一层里前几步的局面（简版）和她的回答带上，换层、换局重开
-  let convo = { key: '', turns: [] };
+  // 每一层一段对话（用户 2026-11-14：每层打完压缩一次）。Claude Code 精简模式下同一层接着同一段对话（session），
+  // 前面的话都在缓存里，只发新的画面；换层时把上一层压成一两句（她每步写的打算 + 做了什么），记进 past，下一层开新对话时带上。
+  // 别的连接没有 session，就照旧把这一层前面几步（简版）当成对话记录带上。
+  let convo = { key: '', turns: [], steps: 0, session: { id: '' } }, past = [];
   const CONVO_MAX = 10;   // 最多带前面几步
+  const PAST_MAX = 8;     // 压缩后的前几层，最多带几层
+  const squeeze = c => {
+    if (!c.turns.length) return '';
+    const plans = [...new Set(c.turns.map(t => t.plan).filter(Boolean))], acts = c.turns.flatMap(t => t.acts || []);
+    const [act, floor] = c.key.split('-');
+    return `第 ${act} 幕第 ${floor} 层：${plans.join('；').slice(0, 220)}${acts.length ? `（做了：${acts.slice(-6).join('、').slice(0, 160)}）` : ''}`;
+  };
+  const newFloor = key => { const line = squeeze(convo); if (line) { past.push(line); if (past.length > PAST_MAX) past.shift(); } convo = { key, turns: [], steps: 0, session: { id: '' } }; };
+  let ascFp = '', ascWarned = false;   // 开局设进阶：同一个画面只设一次；模组不支持只提醒一次
   let phase = '';   // 她在干什么：think（语言模型在想）/ judge（判断模型在挑）/ act（照着做）/ review（复盘）；空 = 等着
   let conn = { ok: false, text: '还没连', hello: '' }, status = '', proposal = null, failStreak = 0, lastFail = '', userNote = '', overFp = '', runInfo = null;
-  const log = [], aiTimes = [], usage = { input: 0, output: 0, cost: 0, unknown: false, searches: 0 };
+  const log = [], aiTimes = [], usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0, cost: 0, unknown: false, searches: 0 };
   const win = () => api.window('spire');
   const pets = () => api.pets.list().filter(p => p.alive);
   const pet = () => pets().find(p => p.id === cfg.pet) || pets().find(p => p.isMain) || pets()[0] || null;
@@ -128,8 +140,8 @@ module.exports = function makeGame(api) {
 
   api.on('usage', u => {
     if (!(u.role === 'spire-search' || (calling && u.pet === calling))) return;
-    usage.input += u.input || 0; usage.output += u.output || 0;
-    const c = api.costOf(u.model, u.input || 0, u.output || 0);
+    usage.input += u.input || 0; usage.output += u.output || 0; usage.cacheRead += u.cacheRead || 0; usage.cacheWrite += u.cacheWrite || 0; usage.calls++;
+    const c = api.costOf(u.model, u.input || 0, u.output || 0, undefined, { read: u.cacheRead, write: u.cacheWrite });
     if (c == null) usage.unknown = true; else usage.cost += c;
   });
 
@@ -232,6 +244,19 @@ module.exports = function makeGame(api) {
     if (curFp === actFp && Date.now() - actAt < 6000) { status = '等游戏反应'; return 'unsettled'; }
     // 等了 6 秒画面还是没变：模组说做了，其实没做成（比如药水栏满了还领药水），算一次失败，换个做法
     if (curFp === actFp && actAt) { actFp = ''; actAt = 0; add('err', '做了但游戏没反应（画面没变）'); fail('上一步游戏说做了，但画面没变，可能没做成'); return; }
+    // 开局设进阶（用户 2026-11-14：「我可以在小克那里选择进阶吗」）：要新编译的模组（加了 set_ascension 动作，选角色画面带 ascension / max_ascension）
+    if (cfg.mode === 'play' && cfg.ascension !== '' && s.state_type === 'menu' && s.menu_screen === 'character_select') {
+      if (!Number.isFinite(Number(s.ascension))) { if (!ascWarned) { ascWarned = true; add('sys', '这个模组还不能设进阶（要用加了 set_ascension 的新模组），这局用游戏里上次选的进阶'); } }
+      else {
+        const want = Math.max(0, Math.min(Number(cfg.ascension), Number.isFinite(Number(s.max_ascension)) ? Number(s.max_ascension) : Number(cfg.ascension)));
+        if (Number(s.ascension) !== want && ascFp !== curFp) {
+          ascFp = curFp;
+          const res = await client.act({ action: 'set_ascension', ascension: want }).catch(e => ({ ok: false, text: friendly(e) }));
+          add(res.ok ? 'act' : 'err', res.ok ? `进阶设成 ${want}` : `进阶没设成：${res.text}`);
+          actFp = curFp; actAt = Date.now(); return;
+        }
+      }
+    }
     if (curFp === decidedFp) { status = cfg.mode === 'advise' ? '在看你玩' : '等画面变化'; return; }
     if (cfg.mode === 'advise' && !shouldAdvise(s)) { decidedFp = curFp; status = '在看你玩'; if (proposal && proposal.fp !== curFp) proposal = null; return; }
     const now = Date.now(); while (aiTimes.length && now - aiTimes[0] > 60000) aiTimes.shift();
@@ -291,12 +316,19 @@ module.exports = function makeGame(api) {
     let md = ''; try { md = await client.state({ markdown: true }); } catch {}
     const { task, content } = promptFor(s, md, advise);
     const ckey = s.run ? `${s.run.act}-${s.run.floor}` : '';
-    if (!ckey || ckey !== convo.key) convo = { key: ckey, turns: [] };
-    const history = convo.turns.flatMap(t => [{ role: 'user', content: t.q }, { role: 'assistant', content: t.a }]);
+    if (!ckey || ckey !== convo.key) newFloor(ckey);
+    const history = [...(past.length ? [{ role: 'user', content: `（这一局前面几层，压缩过的）\n${past.join('\n')}` }, { role: 'assistant', content: '{"plan":"记住了"}' }] : []),
+      ...convo.turns.flatMap(t => [{ role: 'user', content: t.q }, { role: 'assistant', content: t.a }])];
     status = `${p.name}在想…`; push();
-    const r = await ask(p, { task, content, schema: DECIDE_SCHEMA, sayKeys: ['say', 'plan'], lite: true, history });   // 每一步只带人设，不带她的重点记忆（省 token）；复盘时带全
+    const r = await ask(p, { task, content, schema: DECIDE_SCHEMA, sayKeys: ['say', 'plan'], lite: true, history, session: ckey ? convo.session : undefined });   // 每一步只带人设，不带她的重点记忆（省 token）；复盘时带全
     // 记进这一层的对话：局面只留简版（完整画面太长），回答留打算和做了什么
-    if (r && ckey) { convo.turns.push({ q: `（之前的局面）\n${S.brief(s, client.mp)}`, a: JSON.stringify({ plan: r.plan || '', say: r.say || '', actions: (Array.isArray(r.actions) ? r.actions : []).slice(0, 12).map(a => describe(a, s)) }) }); if (convo.turns.length > CONVO_MAX) convo.turns.shift(); }
+    if (r && ckey) {
+      const acts = (Array.isArray(r.actions) ? r.actions : []).slice(0, 12).map(a => describe(a, s));
+      convo.turns.push({ q: `（之前的局面）\n${S.brief(s, client.mp)}`, a: JSON.stringify({ plan: r.plan || '', say: r.say || '', actions: acts }), plan: String(r.plan || '').trim(), acts });
+      if (convo.turns.length > CONVO_MAX) convo.turns.shift();
+      // 一层里走了很多步（长的精英、Boss 战）：对话太长每步读缓存也不少，每 10 步重开一次，带上简版的前 10 步
+      if (++convo.steps % CONVO_MAX === 0) convo.session = { id: '' };
+    }
     decidedFp = fp; const note = userNote; userNote = '';
     if (!r) { lastFail = ''; status = `${p.name}没回出来（模型没设好，或者被审核拦下）`; if (note) userNote = note; return; }
     const say = String(r.say || '').trim(), plan = String(r.plan || '').trim();
@@ -441,7 +473,7 @@ module.exports = function makeGame(api) {
       if (died && learn) research.ask(`${info.character || '这个角色'}在第 ${info.act || '?'} 幕第 ${info.floor || '?'} 层倒下了，这种情况下怎么打得更好`, base.slice(0, 2500), { cooldown: false });
       try { p.noteRoom({ topic: '爬塔', content: `${cfg.mode === 'advise' ? '看用户玩' : client.mp ? '和用户双排' : '自己玩'}《杀戮尖塔2》：${result}。${r && r.diary ? r.diary : ''}`, summary: true }); } catch {}
     }
-    research.newRun(); convo = { key: '', turns: [] };
+    research.newRun(); convo = { key: '', turns: [], steps: 0, session: { id: '' } }; past = [];
     const h = history(); h.push({ t: Date.now(), pet: p ? p.name : '', mode: cfg.mode, mp: client.mp, character: info.character || '', act: info.act || 0, floor: info.floor || 0, died: !!died });
     try { writeAtomic(histFile, JSON.stringify(h.slice(-200), null, 1)); } catch {}
     if (cfg.mode === 'play') {
@@ -498,6 +530,7 @@ module.exports = function makeGame(api) {
       if ('searchAuto' in p) cfg.searchAuto = !!p.searchAuto;
       if ('searchPerRun' in p) cfg.searchPerRun = Math.max(0, Math.min(10, Math.round(Number(p.searchPerRun) || 0)));
       if ('character' in p) cfg.character = String(p.character || '').trim().slice(0, 40);
+      if ('ascension' in p) { const n = String(p.ascension ?? '').trim(); cfg.ascension = n === '' || !Number.isFinite(Number(n)) ? '' : Math.max(0, Math.min(20, Math.round(Number(n)))); ascWarned = false; }
       saveCfg(); if (!timer) schedule(50); push(); return view();
     },
     test: async () => { try { const h = await client.hello(); const s = await client.state(); conn = { ok: true, text: '连上了', hello: h }; cur = s; curFp = S.fingerprint(s); push(); return { ok: true, text: `${h}（${client.mp ? '多人联机局' : '单人'}，现在在 ${s.state_type}）` }; } catch (e) { conn = { ok: false, text: friendly(e), hello: '' }; push(); return { ok: false, text: conn.text }; } },

@@ -151,6 +151,22 @@ async function tEffort() {
   const cc = adapters.get('cli-claude');
   const out2 = JSON.parse(await cc.chat({ system: 's', messages: [], model: 'opus', effort: 'max', options: { command: process.execPath, args: `"${echo}" --model {model}` } }));
   check('档位：Claude Code 旧模板自动加 --effort', JSON.stringify(out2.slice(0, 4)) === JSON.stringify(['--model', 'opus', '--effort', 'max']) && out2.includes('--strict-mcp-config') || (console.log(out2), false));
+  // 精简模式：要 JSON 结果拿真实用量（含缓存）；有 session 时接着同一段对话（--resume），只发最后一句；接不上就开新的
+  const fakeCC = path.join(ROOT, 'fake-cc.js');
+  fs.writeFileSync(fakeCC, `const a = process.argv.slice(2), i = a.indexOf('--resume'), sid = i >= 0 ? a[i + 1] : '';
+if (sid === 'gone') { process.stdout.write(JSON.stringify({ type: 'result', is_error: true, result: 'No conversation found' })); process.exit(0); }
+process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: JSON.stringify({ argv: a }), session_id: sid || 'new-1', usage: { input_tokens: 5, cache_creation_input_tokens: 100, cache_read_input_tokens: 900, output_tokens: 20 } }));`);
+  const ccOpt = { command: process.execPath, args: `"${fakeCC}" -p {prompt} --model {model}` };
+  const sess = { id: '' }, used = [];
+  const msgs = [{ role: 'user', content: '上一步' }, { role: 'assistant', content: '{}' }, { role: 'user', content: '这一步' }];
+  const r1 = JSON.parse(await cc.chat({ system: 's', messages: msgs, model: 'opus', options: ccOpt, session: sess, onUsage: u => used.push(u) }));
+  check('精简模式：带 --output-format json，开新对话，记下对话 id', r1.argv.includes('json') && !r1.argv.includes('--resume') && sess.id === 'new-1' && r1.argv[1].includes('上一步'));
+  check('精简模式：用量含缓存读写', used[0] && used[0].input === 1005 && used[0].cacheRead === 900 && used[0].cacheWrite === 100 && used[0].output === 20 || (console.log(used), false));
+  const r2 = JSON.parse(await cc.chat({ system: 's', messages: msgs, model: 'opus', options: ccOpt, session: sess }));
+  check('精简模式：同一层接着那段对话，只发最后一句', r2.argv.includes('--resume') && r2.argv.includes('new-1') && r2.argv[1] === '这一步' || (console.log(r2.argv), false));
+  const gone = { id: 'gone' };
+  const r3 = JSON.parse(await cc.chat({ system: 's', messages: msgs, model: 'opus', options: ccOpt, session: gone }));
+  check('精简模式：对话接不上时开新的，把前面的话带上', !r3.argv.includes('--resume') && gone.id === 'new-1' && r3.argv[1].includes('上一步'));
 }
 
 (async () => {

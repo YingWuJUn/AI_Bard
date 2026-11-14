@@ -7,8 +7,10 @@
   const money = u => {
     if (!u) return '';
     const tok = u.input + u.output, k = tok >= 1000 ? (tok / 1000).toFixed(1) + 'K' : String(tok);
-    if (u.cost > 0) return `约 $${u.cost < 0.01 ? u.cost.toFixed(4) : u.cost.toFixed(2)}${u.unknown ? '+' : ''} · ${k} token`;
-    return tok ? `${k} token` : '';
+    // 缓存：输入里有多少是从缓存读的（Claude Code、Claude API 才知道）
+    const hit = u.input && u.cacheRead ? ` · 缓存 ${Math.round(u.cacheRead / u.input * 100)}%` : '';
+    if (u.cost > 0) return `约 $${u.cost < 0.01 ? u.cost.toFixed(4) : u.cost.toFixed(2)}${u.unknown ? '+' : ''} · ${k} token${hit}`;
+    return tok ? `${k} token${hit}` : '';
   };
   // 来源只显示网站名（窗口里点链接会把这个窗口带走）
   const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
@@ -152,7 +154,7 @@
   $('notesUndo').onclick = async () => { showErr(await call('undoNotes')); await refresh(); openNotes(); };
   $('notesReset').onclick = async () => { if (!confirm('清空所有心得、判断模型的说明恢复默认？（可以退回上一版）')) return; await call('resetNotes'); await refresh(); openNotes(); };
 
-  const fields = ['url', 'advise', 'model', 'perMinute', 'delay', 'character'];
+  const fields = ['url', 'advise', 'model', 'perMinute', 'delay', 'character', 'ascension'];
   $('optBtn').onclick = () => {
     const c = S.cfg;
     for (const k of fields) $(k).value = c[k];
