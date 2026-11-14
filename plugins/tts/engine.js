@@ -33,7 +33,14 @@ async function fetchAudio(cfg, text) {
     return { mime: r.headers.get('content-type') || 'audio/wav', data: buf.toString('base64') };
   }
   if (cfg.engine === 'voicestudio') {
-    const v = cfg.voicestudio || {};
+    let v = cfg.voicestudio || {};
+    // dir：人设文件夹，音色用里面 desk-pet.json 的 live.voice；这里自己填了的（参考音、instruct、seed）优先
+    if (v.dir) {
+      const k = require('../live/pack').readPack(v.dir);
+      if (!k.voice) throw new Error(`人设文件夹里没有配音参数（${k.error || 'desk-pet.json 的 live.voice'}）`);
+      const own = Object.fromEntries(Object.entries(v).filter(([key, x]) => key !== 'dir' && x !== '' && x != null));
+      v = { ...k.voice, ...own };
+    }
     const base = String(v.url || 'http://127.0.0.1:3900').replace(/\/+$/, '').replace(/\/generate$/, '');
     // 只连本机：参考音是自己的声音，不往外发
     if (!/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(base)) throw new Error('VoiceStudio 只能连本机（http://127.0.0.1:端口）');

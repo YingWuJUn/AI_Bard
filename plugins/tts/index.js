@@ -16,6 +16,7 @@ const DEFAULTS = {
   voices: {},                // 桌宠 id → 系统语音名（空 = 系统默认的中文语音）
   openai: { base: 'https://api.openai.com/v1', keyEnv: 'OPENAI_API_KEY', model: 'gpt-4o-mini-tts', voice: 'alloy' },
   http: { url: 'http://127.0.0.1:9880/?text={text}&text_language=zh' },
+  voicestudio: { url: 'http://127.0.0.1:3900', dir: '', ref_audio: '', instruct: '', seed: '' },
 };
 const MAX_CHARS = 400;   // 一次最多读这么多字，太长的截掉（省钱，也免得一直念）
 
@@ -23,7 +24,7 @@ module.exports = function activate(api) {
   fs.mkdirSync(api.dataDir, { recursive: true });
   const file = path.join(api.dataDir, 'config.json');
   let cfg = JSON.parse(JSON.stringify(DEFAULTS));
-  try { const saved = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...saved, openai: { ...cfg.openai, ...(saved.openai || {}) }, http: { ...cfg.http, ...(saved.http || {}) }, voices: { ...(saved.voices || {}) } }; } catch {}
+  try { const saved = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...saved, openai: { ...cfg.openai, ...(saved.openai || {}) }, http: { ...cfg.http, ...(saved.http || {}) }, voicestudio: { ...cfg.voicestudio, ...(saved.voicestudio || {}) }, voices: { ...(saved.voices || {}) } }; } catch {}
   const save = () => { try { writeAtomic(file, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
   let voices = [], lastError = '', player = null, ready = false;
 
@@ -77,7 +78,7 @@ module.exports = function activate(api) {
   api.handle('setConfig', patch => {
     for (const [k, v] of Object.entries(patch || {})) {
       if (!(k in DEFAULTS)) continue;
-      if (k === 'openai' || k === 'http' || k === 'voices') cfg[k] = { ...cfg[k], ...(v || {}) };
+      if (k === 'openai' || k === 'http' || k === 'voices' || k === 'voicestudio') cfg[k] = { ...cfg[k], ...(v || {}) };
       else cfg[k] = v;
     }
     save(); return cfg;

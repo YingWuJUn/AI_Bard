@@ -241,7 +241,8 @@ module.exports = function makeGame(api) {
     if (busy) return;
     // 全屏玩游戏时桌宠会自动进免打扰（真游戏 2026-11-14：塔2 全屏一开，她就停住了）。爬塔本来就是要她在游戏里玩，
     // 所以全屏自动的免打扰不算；只有你自己按的免打扰（老板键、菜单）才停
-    if (api.quiet && api.quiet() && !(api.quietWhy && api.quietWhy() === 'fullscreen')) { status = '免打扰中，先停着'; return; }
+    // 直播这类插件开的免打扰（why 是 plugin:…）也不算：直播时她照样爬塔
+    if (api.quiet && api.quiet() && !(api.quietWhy && /^(fullscreen|plugin:)/.test(String(api.quietWhy() || '')))) { status = '免打扰中，先停着'; return; }
     if (cfg.indicator && api.quietWhy && api.quietWhy() === 'fullscreen') { const p = pet(); if (p && !p.visible && p.show) p.show(); }   // 让她站在游戏上面，状态牌看得见
     const w = S.waiting(s); if (w) { status = w; return; }
     // 画面刚变（真游戏切画面时会先读到旧画面或半截画面）：连着两次读到一样的才动手，免得照着旧画面做

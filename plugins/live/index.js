@@ -20,6 +20,7 @@ const DEFAULTS = {
   token: '',                    // 画面网页地址里的口令（第一次生成后不变，OBS 里填一次就行）
   voice: 'tts',                 // tts 用「朗读」插件选的语音 / pack 用人设文件夹 desk-pet.json 里的音色（VoiceStudio）/ off 只出字幕
   bubble: false,                // 桌面上的她也冒气泡
+  quietPet: true,               // 开播时桌面上的角色先藏起来，朗读、自言自语、闲聊这些都停（免打扰），下播恢复
   diary: true,                  // 下播后写一篇直播日记
   bili: { appId: '', code: '', keyEnv: 'BILI_ACCESS_KEY_ID', secretEnv: 'BILI_ACCESS_KEY_SECRET', base: bili.BASE },
   auto: { on: false, every: 8 },// 彩排时自动冒假弹幕，几秒一条
@@ -146,6 +147,7 @@ module.exports = function activate(api) {
     } else if (cfg.source === 'forward') { setStatus('live', null); srcText = cfg.forward.ws ? '在连转发工具…' : '等弹幕姬转发过来'; }
     else { setStatus('live', null); srcText = '彩排中（弹幕是你自己打的）'; }
     hello(); startedAt = Date.now();
+    if (cfg.quietPet && api.setQuiet) api.setQuiet(true);
     director.start(); restartAuto(); connectWs(); push();
     return view();
   }
@@ -155,6 +157,7 @@ module.exports = function activate(api) {
     for (const r of waits.values()) r(); waits.clear();
     if (session) { const s = session; session = null; await s.stop(); }
     setStatus('idle', '');
+    if (api.setQuiet) api.setQuiet(false);   // 只会关掉直播自己开的
     if (wasOn) writeDiary().catch(e => api.log('直播日记没写成', e.message));
     return view();
   }

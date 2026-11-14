@@ -181,8 +181,15 @@ function makePluginApi(p, mgr) {
     idleTime: () => powerMonitor.getSystemIdleTime(),
     // 免打扰中（用户按了老板键，或者正在全屏玩游戏、放幻灯片）：插件别主动调用模型、别走动、别出声。切换时还会收到 'quiet' 事件 { on, why }
     quiet: () => !!(ctx.isQuiet && ctx.isQuiet()),
-    // 免打扰是怎么来的：'manual'（你按的）/ 'fullscreen'（全屏时自动）/ null（没开）
+    // 免打扰是怎么来的：'manual'（你按的）/ 'fullscreen'（全屏时自动）/ 'plugin:插件id'（插件开的）/ null（没开）
     quietWhy: () => (ctx.isQuiet && ctx.isQuiet() && ctx.quietState ? ctx.quietState().why : null),
+    // 插件自己开免打扰（比如直播时把桌宠藏起来、停掉朗读和她自己的闲聊）：why 写插件 id。
+    // 只能关掉自己开的：别人开的（你按的、全屏自动的）不动
+    setQuiet: on => {
+      const q = require('./quiet'), why = `plugin:${p.id}`, cur = ctx.isQuiet && ctx.isQuiet() ? ctx.quietState().why : null;
+      if (on) { if (!cur) q.setQuiet(true, why); return true; }
+      if (cur === why) q.setQuiet(false); return true;
+    },
     // 右键菜单开关（生活方式插件设置）：菜单项写 toggle: 'room'，开关是 false 时不在右键菜单里显示（完整菜单里一直有）
     setMenuToggles: t => { ctx.menuToggles = t && typeof t === 'object' ? { ...t } : null; },
     menuToggles: () => ({ ...(ctx.menuToggles || {}) }),

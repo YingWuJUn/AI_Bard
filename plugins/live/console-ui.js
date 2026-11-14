@@ -86,7 +86,7 @@
   function fillOpt() {
     const c = S.cfg, d = D();
     $('pet').innerHTML = S.pets.map(p => `<option value="${esc(p.id)}"${p.id === c.pet ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
-    $('source').value = c.source; $('topic').value = d.topic || ''; $('voice').value = c.voice; $('bubble').checked = !!c.bubble; $('diary').checked = !!c.diary;
+    $('source').value = c.source; $('topic').value = d.topic || ''; $('voice').value = c.voice; $('bubble').checked = !!c.bubble; $('quietPet').checked = c.quietPet !== false; $('diary').checked = !!c.diary;
     $('mAdapter').innerHTML = `<option value="">用她自己的语言模型</option>` + S.providers.map(p => `<option value="${esc(p.id)}"${p.id === c.model.adapter ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
     $('mModel').value = c.model.model || ''; $('mEffort').value = c.model.effort || '';
     $('pDir').value = (c.persona && c.persona.dir) || '';
@@ -113,7 +113,7 @@
     const num = (id, d) => { const v = Number($(id).value); return Number.isFinite(v) && v >= 0 ? v : d; };
     const d = D();
     const patch = {
-      pet: $('pet').value, source: $('source').value, voice: $('voice').value, bubble: $('bubble').checked, diary: $('diary').checked,
+      pet: $('pet').value, source: $('source').value, voice: $('voice').value, bubble: $('bubble').checked, quietPet: $('quietPet').checked, diary: $('diary').checked,
       bili: { appId: $('appId').value.trim(), code: $('code').value.trim() },
       forward: { ws: $('fwdWs').value.trim() },
       model: { adapter: $('mAdapter').value, model: $('mModel').value.trim(), effort: $('mEffort').value },

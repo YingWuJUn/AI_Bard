@@ -38,6 +38,8 @@ const until = async (fn, ms = 20000) => { const t0 = Date.now(); while (Date.now
   // 彩排
   await t.click('#go');
   check('开始：在播', await until(async () => (await t.textContent('#meta')).includes('在播')));
+  const petShown = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter(w => w.webContents.getURL().includes('index.html')).some(w => w.isVisible()));
+  check('开播：桌面上的角色藏起来了（免打扰）', await until(async () => !(await petShown())));
   await t.fill('#name', '咸鱼'); await t.fill('#text', '晚上好小克，今天弹什么？'); await t.press('#text', 'Enter');
   check('她回了这条弹幕', await until(async () => (await t.textContent('#log')).includes('咸鱼说「晚上好小克，今天弹什么')));
   check('画面上出了她说的话和她在回的弹幕', await until(async () => (await ov.textContent('#text')).includes('我听到啦') && (await ov.textContent('#reply')).includes('咸鱼')));
@@ -53,6 +55,7 @@ const until = async (fn, ms = 20000) => { const t0 = Date.now(); while (Date.now
   check('急停', await until(async () => (await t.textContent('#meta')).includes('暂停中')));
   await t.click('#go');
   check('停止', await until(async () => (await t.textContent('#go')) === '开始'));
+  check('下播：角色回来了', await until(async () => await petShown()));
   const sessions = fs.readdirSync(path.join(DATA, 'plugin-data', 'live', 'sessions'));
   check('这场的记录存在本机（彩排）', sessions.some(f => f.includes('彩排')));
 
