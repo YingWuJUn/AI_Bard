@@ -20,7 +20,7 @@
         h('select', { 'aria-label': '币种', onchange: async e => { await call('setCurrency', { currency: e.target.value }); redraw(); } }, S.currencies.map(c => h('option', c === S.currency ? { selected: true } : {}, c))))),
       h('div', { class: 'help' }, S.fxInfo),
       h('div', { class: 'list', style: 'margin-top:14px' }, h('div', { class: 'item' }, h('div', { class: 'stat' },
-        h('div', {}, h('small', {}, '合计'), h('b', {}, k(A.total))), h('div', {}, h('small', {}, '输入'), h('b', {}, k(A.input))), h('div', {}, h('small', {}, '输出'), h('b', {}, k(A.output))), h('div', {}, h('small', {}, '调用次数'), h('b', {}, A.calls)), h('div', {}, h('small', {}, 'API 预估价'), h('b', {}, A.cost || '—'))),
+        h('div', {}, h('small', {}, '合计'), h('b', {}, k(A.total))), h('div', {}, h('small', {}, '输入'), h('b', {}, k(A.input))), ...(A.cacheRead ? [h('div', { title: '输入里从缓存读的部分，按十分之一的价钱算' }, h('small', {}, '其中缓存'), h('b', {}, k(A.cacheRead)))] : []), h('div', {}, h('small', {}, '输出'), h('b', {}, k(A.output))), h('div', {}, h('small', {}, '调用次数'), h('b', {}, A.calls)), h('div', {}, h('small', {}, 'API 预估价'), h('b', {}, A.cost || '—'))),
         note(A) ? h('div', { class: 'help' }, note(A) + '。') : null)),
       bars,
       table('按连接', S.provider, '"连接"就是你在连接页添加的服务。'),

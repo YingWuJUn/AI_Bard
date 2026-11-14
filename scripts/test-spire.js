@@ -70,6 +70,17 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
 
 (async () => {
   {
+    // 开局设进阶（新编译的模组加了 set_ascension）
+    const srv = await fake.start();
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), game = require('../plugins/spire/game')(fakeApi(tmp, [], []));
+    game.setCfg({ url: srv.url, delay: 0, perMinute: 60, ascension: 7 }); game.start();
+    const ok = await runUntil(game, v => v.game && v.game.ascension === 7, 15000);
+    game.stop();
+    check('开局设进阶：在选角色画面设成 7，开出来的局是进阶 7', ok && srv.actions.filter(a => a.action === 'set_ascension').length === 1 && game.view().log.some(e => /进阶设成 7/.test(e.text)) || (console.log(srv.actions.slice(0, 8)), false));
+    check('进阶：不填就不改', game.setCfg({ ascension: '' }).cfg.ascension === '' && game.setCfg({ ascension: '25' }).cfg.ascension === 20);
+    srv.close();
+  }
+  {
     // 全屏玩游戏时自动进的免打扰不挡她爬塔，你自己按的免打扰才挡
     const srv = await fake.start();
     for (const why of ['fullscreen', 'manual']) {

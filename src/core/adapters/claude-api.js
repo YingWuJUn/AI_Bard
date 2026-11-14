@@ -39,7 +39,7 @@ module.exports = {
     model = model || this.models[0];
     const tools = webSearch ? [{ type: searchType(model), name: 'web_search', max_uses: Math.max(1, Math.min(10, Number(webSearch.maxUses) || 5)) }] : null;
     let msgs = messages.length ? messages : [{ role: 'user', content: '（开始）' }];
-    const used = { input: 0, output: 0, searches: 0 };
+    const used = { input: 0, output: 0, searches: 0, cacheRead: 0, cacheWrite: 0 };
     let data, blocks = [];
     // 联网搜索时服务端可能中途停下（pause_turn），把它已经说的原样带回去让它接着做，最多接 4 次
     for (let round = 0; round < 5; round++) {
@@ -53,12 +53,13 @@ module.exports = {
       if (!res.ok) throw new Error(res.status === 401 ? `Claude API 拒绝了这个 key（401）：${o.apiKeyEnv} 的 key 不对或已经作废，去 Console 的 API keys 页面看看它是不是过期、停用或被删除了` : `Claude API ${res.status}: ${data.error?.message || ''}`);
       const u = data.usage || {};
       used.input += (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0); used.output += u.output_tokens || 0;
+      used.cacheRead += u.cache_read_input_tokens || 0; used.cacheWrite += u.cache_creation_input_tokens || 0;
       used.searches += (u.server_tool_use && u.server_tool_use.web_search_requests) || 0;
       blocks = blocks.concat(data.content || []);
       if (data.stop_reason !== 'pause_turn') break;
       msgs = [...msgs.filter((m, i) => !(i === msgs.length - 1 && m.role === 'assistant')), { role: 'assistant', content: blocks }];
     }
-    if (onUsage) onUsage({ input: used.input, output: used.output, searches: used.searches });
+    if (onUsage) onUsage({ input: used.input, output: used.output, searches: used.searches, cacheRead: used.cacheRead, cacheWrite: used.cacheWrite });
     if (onSources && tools) onSources(sourcesOf(blocks), used.searches);
     // 搜索前后它可能各说几句：只要最后一次搜索结果之后的文字（JSON 在那里）
     const last = blocks.map(b => b.type).lastIndexOf('web_search_tool_result');

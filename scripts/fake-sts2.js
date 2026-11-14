@@ -16,9 +16,9 @@ function makeGame({ mp = false } = {}) {
     if (g.type === 'menu') {
       const opts = { main: ['continue', 'singleplayer', 'multiplayer', 'compendium', 'timeline', 'settings', 'quit'], singleplayer: ['standard', 'daily', 'custom', 'back'] }[g.screen]
         || [{ name: 'IRONCLAD', enabled: true }, { name: 'SILENT', enabled: true }, { name: 'embark', enabled: !!g.picked }, { name: 'back', enabled: true }];
-      return { state_type: 'menu', menu_screen: g.screen === 'chars' ? 'character_select' : g.screen, message: '', options: opts };
+      return { state_type: 'menu', menu_screen: g.screen === 'chars' ? 'character_select' : g.screen, message: '', options: opts, ...(g.screen === 'chars' ? { ascension: g.asc || 0, max_ascension: 10 } : {}) };
     }
-    const base = { state_type: g.type, run: { act: 1, floor: g.floor, ascension: 0 }, player: player() };
+    const base = { state_type: g.type, run: { act: 1, floor: g.floor, ascension: g.asc || 0 }, player: player() };
     if (mp) Object.assign(base, { game_mode: 'multiplayer', net_type: 'SteamMultiplayer', player_count: 2, local_player_slot: 0, players: [{ character: 'The Ironclad', hp: g.hp, max_hp: 80, gold: g.gold, is_alive: true, is_local: true, is_ready_to_end_turn: g.voted || false }, { character: 'The Silent', hp: 66, max_hp: 70, gold: 80, is_alive: true, is_local: false, is_ready_to_end_turn: g.mateReady }] });
     if (g.type === 'map') base.map = { current_position: { col: 3, row: g.floor, type: 'Monster' }, next_options: g.floor === 0 ? [{ index: 0, col: 3, row: 1, type: 'Monster', leads_to: [] }] : [{ index: 0, col: 3, row: 2, type: 'Event', leads_to: [] }, { index: 1, col: 4, row: 2, type: 'Elite', leads_to: [] }], boss: { col: 3, row: 15, id: 'ENCOUNTER.VANTOM_BOSS', name: 'Vantom' } };
     if (g.type === 'monster') base.battle = { round: g.round, turn: 'player', is_play_phase: true, enemies: g.enemy ? [{ entity_id: 'JAW_WORM_0', combat_id: 1, name: 'Jaw Worm', hp: g.enemy.hp, max_hp: 20, block: 0, status: [], intents: [{ type: 'Attack', label: '5', title: 'Attack', description: 'Deals 5 damage.' }] }] : [] };
@@ -40,6 +40,8 @@ function makeGame({ mp = false } = {}) {
   function act(b) {
     const a = b.action;
     if (g.type === 'menu') {
+      // 小克自己编译的模组加的动作（2026-11-14）：选角色画面设进阶
+      if (a === 'set_ascension' && g.screen === 'chars') { g.asc = Math.max(0, Math.min(10, Number(b.ascension) || 0)); return ok('Ascension ' + g.asc); }
       if (a !== 'menu_select') return bad('Only menu_select in menu');
       const o = String(b.option || '').toLowerCase();
       if (g.screen === 'main' && o === 'singleplayer') { g.screen = 'singleplayer'; return ok('Opened singleplayer'); }
