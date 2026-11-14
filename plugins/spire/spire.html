@@ -59,6 +59,8 @@
   .acts { display: flex; justify-content: flex-end; gap: 8px; }
   input.num { width: 70px; }
   .jev { font-size: 13px; padding: 3px 12px; border-radius: 8px; border: 1px dashed #5a6fb3; white-space: pre-wrap; }
+  .src { font-size: 11.5px; color: var(--muted); }
+  #rq { flex: 1; min-width: 0; }
   .learn { font-size: 13px; padding: 6px 12px; border-radius: 8px; background: var(--accent-weak); white-space: pre-wrap; }
   #notesSheet textarea { width: 100%; min-height: 64px; resize: vertical; }
   #notesSheet .big { min-height: 150px; }
@@ -85,6 +87,9 @@
     <div id="prop"></div>
     <h2>游戏</h2>
     <div id="game"></div>
+    <h2>找思路</h2>
+    <div class="card"><div id="research" style="display:grid;gap:6px"></div>
+      <form class="row" id="rform"><input id="rq" placeholder="想查什么，比如：静默猎手怎么组毒流" aria-label="要查的问题"><button class="secondary" type="submit" id="rgo">找思路</button></form></div>
     <h2>心得</h2>
     <div id="notes"></div>
     <h2>往期</h2>
@@ -116,6 +121,9 @@
     <span>判断模型</span><label class="row"><input type="checkbox" id="jev"> 选择题交给判断模型（比如 Jev）：选牌、走地图、篝火、事件、选遗物</label>
     <span></span><div class="hint" id="jevHint">用她自己「模型」页里设的判断模型。Jev 只给每个选项打分、不写理由，很便宜；战斗、商店、战利品还是交给语言模型。</div>
     <span>复盘</span><label class="row"><input type="checkbox" id="learn"> 打完一局她自己复盘：更新心得，调整给判断模型的说明</label>
+    <span>找思路用</span><div class="row"><select id="searchConn" aria-label="找思路用哪个连接" style="flex:1"></select><input id="searchModel" list="searchModels" placeholder="模型（留空用默认）" aria-label="找思路用的模型" style="width:11em"><datalist id="searchModels"></datalist></div>
+    <span></span><label class="row"><input type="checkbox" id="searchAuto"> 她拿不准、或者输了的时候，自己在后台联网查（每局最多 <input class="num" type="number" min="0" max="10" id="searchPerRun" aria-label="每局最多查几次"> 次）</label>
+    <span></span><div class="hint">用能联网搜索的连接（Gemini API 用 Google 搜索；Claude API 也行）去查攻略，查到的在后台合并进心得，不耽误她玩。联网搜索可能另收一点费用（Gemini 有免费额度）。</div>
   </div>
   <div class="hint">
     先在游戏里装 <b>STS2MCP</b> 模组：从 github.com/Gennadiyev/STS2MCP 的 Release 下载 <code>STS2_MCP.dll</code> 和 <code>STS2_MCP.json</code>，放进 <code>&lt;游戏目录&gt;/mods/</code>，进游戏设置打开模组。模组在本机开一个接口（默认 http://127.0.0.1:15526），只有这台电脑能连。<br>

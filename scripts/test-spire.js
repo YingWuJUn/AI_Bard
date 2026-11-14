@@ -31,7 +31,7 @@ check('地址：补 http、只留到端口', S.normalize('127.0.0.1:15526/api') 
 let threw = false; try { S.normalize('file:///etc/passwd'); } catch { threw = true; } check('地址：不是 http 不行', threw);
 
 // ---- 用假游戏 + 假模型跑一局 ----
-function fakeApi(tmp, said, notes, { judge, prompts } = {}) {
+function fakeApi(tmp, said, notes, { judge, prompts, search } = {}) {
   const handlers = {};
   const pet = {
     models: { isSet: r => r === 'judge' && !!judge, judge: async (state, q) => { if (judge === 'broken') throw new Error('401'); judge.calls.push({ state, q }); const o = q.pick.options, best = o.find(x => !/^跳过/.test(x)) || o[0]; return { pick: Object.fromEntries(o.map(x => [x, x === best ? 0.7 : 0.3 / Math.max(1, o.length - 1)])) }; } },
@@ -43,6 +43,23 @@ function fakeApi(tmp, said, notes, { judge, prompts } = {}) {
       return { mood: '开心', ...JSON.parse(out) };
     },
   };
+  if (search) Object.assign(pet.models, {
+    searchConnections: () => [{ id: 'g1', name: 'Gemini', type: 'gemini-api', models: ['gemini-4-argon'] }],
+    llm: async (role, o) => {
+      search.calls.push(o);
+      if (o.webSearch) {
+        search.started.push(search.actions());
+        await sleep(search.delay || 0);
+        o.onSources([{ url: 'https://sts2.example/guide', title: 'STS2 攻略' }], 2);
+        search.ended.push(search.actions());
+        return { answer: '第一幕先补伤害。', tips: ['第一幕优先拿高伤害攻击牌'] };
+      }
+      const had = ((o.messages[0].content.match(/现在的心得：\n((?:- .+\n?)*)/) || [])[1] || '').split('\n').map(x => x.replace(/^- /, '').trim()).filter(Boolean);
+      const tips = ((o.messages[0].content.match(/新查到的[^\n]*\n((?:- .+\n?)*)/) || [])[1] || '').split('\n').map(x => x.replace(/^- /, '').trim()).filter(Boolean);
+      await sleep(300);
+      return { lessons: [...had, ...tips], changes: '加了一条选牌的' };
+    },
+  });
   return {
     dataDir: path.join(tmp, 'data'), syncDir: n => path.join(tmp, 'mem', '_' + n), window: () => null, openWindow: () => null,
     pets: { list: () => [pet] }, on: (e, f) => { handlers[e] = f; }, log: () => {}, costOf: () => 0, quiet: () => false,
@@ -151,6 +168,70 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('判断模型出错时改用语言模型，照样打完', ok && game.view().log.some(e => e.kind === 'err' && /判断模型：401/.test(e.text)));
     check('不复盘时心得不动', game.view().notes.rev === 0);
     srv.close();
+  }
+  {
+    // 找思路：她拿不准时在后台用 Gemini 查，查到的在后台合并进心得，不挡她玩
+    const srv = await fake.start();
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), search = { calls: [], started: [], ended: [], delay: 1500, actions: () => srv.actions.length };
+    const game = require('../plugins/spire/game')(fakeApi(tmp, [], [], { search }));
+    game.setCfg({ url: srv.url, delay: 0, perMinute: 60, learn: true });
+    check('找思路：默认用 Gemini 连接', game.view().research.conn && game.view().research.conn.id === 'g1');
+    game.start();
+    let ok = await runUntil(game, v => v.history.length === 1 && !v.running && !v.research.running && !v.research.queue.length, 40000);
+    await sleep(800);
+    const v = game.view(), web = search.calls.filter(c => c.webSearch);
+    check('找思路：选牌时她拿不准，在后台联网查（用 Gemini 连接）', ok && web.some(c => /选牌该优先/.test(c.messages[0].content) && c.use.adapter === 'g1') || (console.log(search.calls.length, v.log.map(e => e.kind + ' ' + e.text)), false));
+    check('找思路：输了之后也去查怎么改进', web.some(c => /倒下了/.test(c.messages[0].content)));
+    check('找思路：查的时候她照样在玩（不挡游戏）', search.ended[0] > search.started[0] || (console.log(search.started, search.ended), false));
+    check('找思路：记录里有查到的和来源', v.log.some(e => e.kind === 'learn' && /查到了/.test(e.text) && e.sources && e.sources[0].title === 'STS2 攻略'));
+    check('找思路：合并进心得，和复盘的心得都在', v.notes.lessons.includes('第一幕优先拿高伤害攻击牌') && v.notes.lessons.some(x => /血量不到一半/.test(x)) || (console.log(v.notes), false));
+    check('找思路：合并在后台（不联网）、记一版', search.calls.some(c => !c.webSearch && /合并/.test(c.system)) && v.notes.rev >= 2 && /查攻略/.test(fs.readFileSync(path.join(tmp, 'mem', '_spire', 'notes.json'), 'utf8')) || /查攻略/.test(JSON.stringify(JSON.parse(fs.readFileSync(path.join(tmp, 'mem', '_spire', 'notes-history.json'), 'utf8')))));
+    check('找思路：每局最多查 3 次', web.length <= 3);
+    // 手动点「找思路」
+    const n0 = web.length;
+    const r = game.research('静默猎手怎么组毒流');
+    check('手动找思路：去查了', r && r.research && (r.research.running === '静默猎手怎么组毒流' || r.research.queue.includes('静默猎手怎么组毒流')));
+    await runUntil(game, x => (x.research.recent[0] || {}).q === '静默猎手怎么组毒流', 10000);
+    check('手动找思路：查完了，下次想的时候带上', search.calls.filter(c => c.webSearch).length === n0 + 1 && game.view().research.recent[0].q === '静默猎手怎么组毒流');
+    game.setCfg({ search: { adapter: 'off', model: '' } });
+    check('找思路设成「不用」：不查', game.research('随便查查').ok === false);
+    srv.close();
+  }
+  {
+    // 没有能联网的连接：她想查也不会报错卡住
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-'));
+    const game = require('../plugins/spire/game')(fakeApi(tmp, [], []));
+    check('没有能联网的连接：点找思路说清楚', /Gemini/.test(game.research('怎么打').text || '') && !game.view().research.conn);
+  }
+  {
+    // 适配器：Claude API 联网搜索（中途 pause_turn 接着做、只取搜索之后的 JSON、来源取引用的）；Gemini 搜索接地的来源
+    const realFetch = global.fetch, bodies = [];
+    let n = 0;
+    global.fetch = async (url, o) => {
+      bodies.push({ url, body: JSON.parse(o.body) });
+      const j = /anthropic|claude/.test(url) || url.includes('/v1/messages')
+        ? (n++ === 0 ? { stop_reason: 'pause_turn', usage: { input_tokens: 10, output_tokens: 5, server_tool_use: { web_search_requests: 1 } }, content: [{ type: 'text', text: '我先搜一下' }, { type: 'server_tool_use', id: 's1', name: 'web_search', input: { query: 'sts2' } }, { type: 'web_search_tool_result', tool_use_id: 's1', content: [{ type: 'web_search_result', url: 'https://a.example/1', title: 'A' }] }] }
+          : { stop_reason: 'end_turn', usage: { input_tokens: 20, output_tokens: 8, server_tool_use: { web_search_requests: 1 } }, content: [{ type: 'web_search_tool_result', tool_use_id: 's2', content: [{ type: 'web_search_result', url: 'https://b.example/2', title: 'B' }] }, { type: 'text', text: '{"answer":"好",', citations: [{ type: 'web_search_result_location', url: 'https://b.example/2', title: 'B 攻略' }] }, { type: 'text', text: '"tips":[]}' }] })
+        : { candidates: [{ content: { parts: [{ text: '{"answer":"g","tips":[]}' }] }, groundingMetadata: { webSearchQueries: ['q1'], groundingChunks: [{ web: { uri: 'https://g.example', title: 'g.example' } }] } }], usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2 } };
+      return new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    try {
+      process.env.FAKE_KEY_SPIRE = 'k';
+      const claude = require('../src/core/adapters/claude-api'), gem = require('../src/core/adapters/gemini-api');
+      let src = null, used = null;
+      const t = await claude.chat({ system: 's', messages: [{ role: 'user', content: 'q' }], schema: { type: 'object' }, model: 'claude-sonnet-5-5', options: { apiKeyEnv: 'FAKE_KEY_SPIRE', keyScope: 'env', baseUrl: 'https://api.anthropic.com' }, webSearch: { maxUses: 3 }, onSources: (s, k) => { src = { s, k }; }, onUsage: u => { used = u; } });
+      check('Claude 联网：带 web_search 工具（新模型用 20260209 版）', bodies[0].body.tools[0].type === 'web_search_20260209' && bodies[0].body.tools[0].max_uses === 3);
+      check('Claude 联网：pause_turn 时把已说的带回去接着做', bodies.length === 2 && bodies[1].body.messages.at(-1).role === 'assistant' && bodies[1].body.messages.at(-1).content.length === 3);
+      check('Claude 联网：只取最后一次搜索之后的文字', JSON.parse(t).answer === '好' || (console.log(t), false));
+      check('Claude 联网：来源用引用的、搜索次数和用量加起来', src && src.s[0].title === 'B 攻略' && src.k === 2 && used.input === 30 && used.output === 13);
+      bodies.length = 0;
+      const g = await gem.chat({ system: 's', messages: [{ role: 'user', content: 'q' }], schema: { type: 'object' }, model: 'gemini-4-argon', options: { apiKeyEnv: 'FAKE_KEY_SPIRE', keyScope: 'env' }, webSearch: { maxUses: 3 }, onSources: (s, k) => { src = { s, k }; } });
+      check('Gemini 联网：带 google_search、不开 JSON 模式', bodies[0].body.tools[0].google_search && !(bodies[0].body.generationConfig || {}).responseMimeType);
+      check('Gemini 联网：来源从搜索接地里拿', JSON.parse(g).answer === 'g' && src.s[0].url === 'https://g.example' && src.k === 1);
+      bodies.length = 0;
+      await gem.chat({ system: 's', messages: [{ role: 'user', content: 'q' }], schema: { type: 'object' }, options: { apiKeyEnv: 'FAKE_KEY_SPIRE', keyScope: 'env' } });
+      check('Gemini 不联网时照旧（JSON 模式、没有工具）', !bodies[0].body.tools && bodies[0].body.generationConfig.responseMimeType === 'application/json');
+    } finally { global.fetch = realFetch; }
   }
   // 只有一个能选的不问模型
   const C = require('../plugins/spire/choice');

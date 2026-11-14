@@ -2,6 +2,17 @@
 const { getEnv, keyFields } = require('../env');
 const { fetchT, jsonT, IMAGE_MS } = require('../net');
 
+// 新一些的模型用带「动态过滤」的版本（2026-02-09），其余用基础版
+const searchType = m => (/^claude-(fable|mythos|opus-5|sonnet-5|opus-4-[678]|sonnet-4-6)/.test(String(m || '')) ? 'web_search_20260209' : 'web_search_20250305');
+// 来源：回答里引用到的网页优先，没引用就取搜索结果的前几条
+function sourcesOf(blocks) {
+  const out = [], seen = new Set();
+  const add = (url, title) => { if (url && !seen.has(url) && /^https?:\/\//.test(url)) { seen.add(url); out.push({ url, title: String(title || url).slice(0, 120) }); } };
+  for (const b of blocks) if (b.type === 'text') for (const c of b.citations || []) add(c.url, c.title);
+  if (!out.length) for (const b of blocks) if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) for (const r of b.content.slice(0, 5)) add(r.url, r.title);
+  return out.slice(0, 12);
+}
+
 module.exports = {
   id: 'claude-api',
   name: 'Claude API',
@@ -17,21 +28,41 @@ module.exports = {
   // 档位：output_config.effort（不选就是模型自己的默认，一般是 medium）。高档位会先想一会儿，想的部分也算输出 token
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
 
-  async chat({ system, messages, schema, images, maxTokens, model, effort, options: o, onUsage }) {
+  // 联网搜索（Anthropic 的 web_search 服务端工具）：每搜一次另收费（约 1 美分），搜到的网页按普通输入 token 计
+  webSearch: true,
+
+  async chat({ system, messages, schema, images, maxTokens, model, effort, options: o, onUsage, webSearch, onSources }) {
     const key = getEnv(o.apiKeyEnv, o.keyScope);
     if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     const sys = schema ? `${system}\n\n只输出一个 JSON 对象，符合这个 JSON Schema，不要任何其他文字：\n${JSON.stringify(schema)}` : system;
     if (images && images.length) { messages = [...messages]; const i = messages.map(m => m.role).lastIndexOf('user'); if (i >= 0) messages[i] = { role: 'user', content: [...images.map(x => ({ type: 'image', source: { type: 'base64', media_type: x.mime, data: x.data } })), { type: 'text', text: messages[i].content }] }; }
-    const res = await fetchT(`${o.baseUrl.replace(/\/$/, '')}/v1/messages`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', ...(o.workspaceId ? { 'anthropic-workspace-id': o.workspaceId } : {}) },
-      // 选了档位时把输出上限放宽：先想的部分也占输出上限，不放宽的话高档位容易想到一半就被截断（只按实际用的收费）
-      body: JSON.stringify({ model: model || this.models[0], max_tokens: (maxTokens || 1024) + (effort ? 16000 : 0), system: sys, messages: messages.length ? messages : [{ role: 'user', content: '（开始）' }], ...(effort ? { output_config: { effort } } : {}) }),
-    });
-    const data = await jsonT(res);
-    if (!res.ok) throw new Error(res.status === 401 ? `Claude API 拒绝了这个 key（401）：${o.apiKeyEnv} 的 key 不对或已经作废，去 Console 的 API keys 页面看看它是不是过期、停用或被删除了` : `Claude API ${res.status}: ${data.error?.message || ''}`);
-    if (onUsage && data.usage) onUsage({ input: (data.usage.input_tokens || 0) + (data.usage.cache_read_input_tokens || 0) + (data.usage.cache_creation_input_tokens || 0), output: data.usage.output_tokens || 0 });
-    const text = data.content.filter(b => b.type === 'text').map(b => b.text).join('').trim();
+    model = model || this.models[0];
+    const tools = webSearch ? [{ type: searchType(model), name: 'web_search', max_uses: Math.max(1, Math.min(10, Number(webSearch.maxUses) || 5)) }] : null;
+    let msgs = messages.length ? messages : [{ role: 'user', content: '（开始）' }];
+    const used = { input: 0, output: 0, searches: 0 };
+    let data, blocks = [];
+    // 联网搜索时服务端可能中途停下（pause_turn），把它已经说的原样带回去让它接着做，最多接 4 次
+    for (let round = 0; round < 5; round++) {
+      const res = await fetchT(`${o.baseUrl.replace(/\/$/, '')}/v1/messages`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', ...(o.workspaceId ? { 'anthropic-workspace-id': o.workspaceId } : {}) },
+        // 选了档位时把输出上限放宽：先想的部分也占输出上限，不放宽的话高档位容易想到一半就被截断（只按实际用的收费）
+        body: JSON.stringify({ model, max_tokens: (maxTokens || 1024) + (effort ? 16000 : 0), system: sys, messages: msgs, ...(effort ? { output_config: { effort } } : {}), ...(tools ? { tools } : {}) }),
+      }, tools ? IMAGE_MS : undefined);
+      data = await jsonT(res);
+      if (!res.ok) throw new Error(res.status === 401 ? `Claude API 拒绝了这个 key（401）：${o.apiKeyEnv} 的 key 不对或已经作废，去 Console 的 API keys 页面看看它是不是过期、停用或被删除了` : `Claude API ${res.status}: ${data.error?.message || ''}`);
+      const u = data.usage || {};
+      used.input += (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0); used.output += u.output_tokens || 0;
+      used.searches += (u.server_tool_use && u.server_tool_use.web_search_requests) || 0;
+      blocks = blocks.concat(data.content || []);
+      if (data.stop_reason !== 'pause_turn') break;
+      msgs = [...msgs.filter((m, i) => !(i === msgs.length - 1 && m.role === 'assistant')), { role: 'assistant', content: blocks }];
+    }
+    if (onUsage) onUsage({ input: used.input, output: used.output, searches: used.searches });
+    if (onSources && tools) onSources(sourcesOf(blocks), used.searches);
+    // 搜索前后它可能各说几句：只要最后一次搜索结果之后的文字（JSON 在那里）
+    const last = blocks.map(b => b.type).lastIndexOf('web_search_tool_result');
+    const text = blocks.slice(last + 1).filter(b => b.type === 'text').map(b => b.text).join('').trim();
     // 写到一半被长度上限截断：JSON 肯定不完整，直接说清楚，别让后面报「不是有效的 JSON」
     if (data.stop_reason === 'max_tokens' && schema) throw new Error(`模型的回答太长，写到 ${data.usage?.output_tokens || maxTokens || 1024} token 被截断了，再试一次或者换个模型`);
     return text;

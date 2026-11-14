@@ -50,7 +50,7 @@ process.stdin.on('end', () => {
     if (s.includes('"diary"')) return out({ say: '下次换条路走！', mood: '', diary: '和鹦鹉玩杀戮尖塔，在事件里倒下了' });
     const can = ((s.match(/现在能做的动作：([^\n]+)/) || [])[1] || '').split(/,\s*/);
     const step = (action, index = -1, extra = {}) => ({ action, index, target: '', option: '', ...extra });
-    let actions = [], say = '', plan = '';
+    let actions = [], say = '', plan = '', question = '';
     if (can.includes('menu_select')) {
       const opts = ((s.match(/能点：([^\n]+)/) || [])[1] || '').split('、');
       if (s.includes('state_type": "game_over') || opts.length === 0 || /# game_over/.test(s)) actions = [step('menu_select', -1, { option: 'main_menu' })];
@@ -64,11 +64,11 @@ process.stdin.on('end', () => {
       actions = [...pick.map(m => step('play_card', Number(m[1]), { target: m[2] === 'Strike' ? enemy : '' })), step('end_turn')];
       say = s.includes('第 1 层') && !s.includes('出 Strike') ? '看我的！' : ''; plan = '先打三张，能打就打';
     } else if (can.includes('claim_reward')) actions = s.includes('上一次没做成') ? [step('proceed')] : [step('claim_reward', 0), step('claim_reward', 0)];
-    else if (can.includes('select_card_reward')) { actions = [step('select_card_reward', 0)]; plan = '拿 Uppercut，伤害高还带易伤'; }
+    else if (can.includes('select_card_reward')) { actions = [step('select_card_reward', 0)]; plan = '拿 Uppercut，伤害高还带易伤'; question = '铁甲战士第一幕选牌该优先拿什么'; }
     else if (can.includes('choose_map_node')) actions = [step('choose_map_node', 0)];
     else if (can.includes('choose_event_option')) { actions = [step('choose_event_option', 0)]; say = '这本书看起来好有意思'; }
     else actions = [step(can[0] || 'proceed', 0)];
-    return out({ say, mood: '', plan: plan || '就这么办', actions });
+    return out({ say, mood: '', plan: plan || '就这么办', actions, question });
   }
   if (s.includes('"end"')) {
     const mustEnd = s.includes('必须收尾'), canEnd = s.includes('可以收尾'), open = s.includes('先开个场') || s.includes('自己出一个');

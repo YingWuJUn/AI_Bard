@@ -10,6 +10,9 @@
     if (u.cost > 0) return `约 $${u.cost < 0.01 ? u.cost.toFixed(4) : u.cost.toFixed(2)}${u.unknown ? '+' : ''} · ${k} token`;
     return tok ? `${k} token` : '';
   };
+  // 来源只显示网站名（窗口里点链接会把这个窗口带走）
+  const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+  const srcs = list => (list && list.length ? `<div class="src">来源：${list.slice(0, 4).map(x => esc(x.title && !/^https?:/.test(x.title) ? x.title : host(x.url))).join('；')}</div>` : '');
   const showErr = r => { $('err').textContent = r && r.ok === false ? r.text : ''; return r; };
   const TYPE = { menu: '主菜单', monster: '战斗', elite: '精英战', boss: 'Boss 战', hand_select: '选手牌', rewards: '战利品', card_reward: '选一张牌', map: '地图', event: '事件', rest_site: '篝火', shop: '商店', fake_merchant: '商人', treasure: '宝箱', card_select: '选牌', bundle_select: '选卡包', relic_select: '选遗物', crystal_sphere: '水晶球', game_over: '结算', overlay: '弹窗', unknown: '？' };
 
@@ -41,7 +44,7 @@
         if (e.kind === 'act') return `<div class="e act">▸ ${esc(e.text)}</div>`;
         if (e.kind === 'err') return `<div class="e err">✕ ${esc(e.text)}</div>`;
         if (e.kind === 'jev') return `<div class="e jev">⚖ ${esc(e.text)}</div>`;
-        if (e.kind === 'learn') return `<div class="e learn">✎ ${esc(e.text)}</div>`;
+        if (e.kind === 'learn') return `<div class="e learn">✎ ${esc(e.text)}${srcs(e.sources)}</div>`;
         if (e.kind === 'user') return `<div class="e user">你：${esc(e.text)}</div>`;
         return `<div class="e sys">${esc(e.text)}</div>`;
       }).join('') + (S.busy ? `<div class="e typing">${esc(S.calling || '她')}在想…</div>` : '');
@@ -73,6 +76,11 @@
     const N = S.notes;
     $('notes').innerHTML = `<div class="card"><div>${N.lessons.length ? `${N.lessons.length} 条 · 第 ${N.rev} 版` : '还没有'}${c.jev ? ' · 选择题交给判断模型' : ''}</div>${N.changes ? `<div class="sub">上次：${esc(N.changes)}</div>` : ''}${c.jev && !S.judgeSet ? '<div class="sub bad">她还没设判断模型，现在用待机模型代替（「模型」页里选 Jev）</div>' : ''}<div class="row"><button class="secondary" type="button" id="notesBtn">看心得</button></div></div>`;
     $('notesBtn').onclick = openNotes;
+    const R = S.research || {};
+    $('research').innerHTML = `${R.conn ? `<div class="sub">用「${esc(R.conn.name)}」联网查，查到的在后台合并进心得</div>` : '<div class="sub bad">还没有能联网搜索的连接：在设置的「连接」里加一个 Gemini API</div>'}
+      ${R.running ? `<div>正在查：${esc(R.running)}</div>` : ''}${(R.queue || []).length ? `<div class="sub">排队：${esc(R.queue.join('；'))}</div>` : ''}
+      ${(R.recent || []).slice(0, 3).map(x => `<div><b>${esc(x.q)}</b><div class="sub">${esc(x.answer)}</div>${x.merged ? `<div class="sub">心得：${esc(x.merged)}</div>` : ''}${srcs(x.sources)}</div>`).join('')}`;
+    $('rgo').disabled = !R.conn;
     $('status').textContent = S.status || (S.running ? '' : '没在玩');
   }
 
@@ -83,6 +91,7 @@
   $('askBtn').onclick = async () => { $('askBtn').disabled = true; try { showErr(await call('ask')); } finally { $('askBtn').disabled = false; } refresh(); };
   $('pet').onchange = e => call('cfg', { pet: e.target.value });
   $('mode').onchange = e => call('cfg', { mode: e.target.value });
+  $('rform').onsubmit = async e => { e.preventDefault(); const q = $('rq').value.trim(); if (!q) return; $('rq').value = ''; showErr(await call('research', { question: q })); refresh(); };
   $('form').onsubmit = async e => { e.preventDefault(); const t = $('input').value.trim(); if (!t) return; $('input').value = ''; await call('say', { text: t }); refresh(); };
 
   const TNAME = { card_reward: '选牌奖励', map: '地图', rest_site: '篝火', event: '事件', relic_select: '选遗物' };
@@ -107,10 +116,17 @@
   $('optBtn').onclick = () => {
     const c = S.cfg;
     for (const k of fields) $(k).value = c[k];
+    const R = S.research || {}, sc = $('searchConn');
+    sc.innerHTML = `<option value="">自动（优先 Gemini API）</option>${(R.conns || []).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}<option value="off">不用（不联网查）</option>`;
+    sc.value = (c.search || {}).adapter || ''; $('searchModel').value = (c.search || {}).model || '';
+    const fillModels = () => { const x = (R.conns || []).find(y => y.id === sc.value) || R.conn && (R.conns || []).find(y => y.id === R.conn.id); $('searchModels').innerHTML = ((x && x.models) || []).map(m => `<option value="${esc(m)}">`).join(''); };
+    sc.onchange = fillModels; fillModels();
+    $('searchAuto').checked = !!c.searchAuto; $('searchPerRun').value = c.searchPerRun;
     $('bubble').checked = !!c.bubble; $('keepGoing').checked = !!c.keepGoing; $('jev').checked = !!c.jev; $('learn').checked = !!c.learn; $('testOut').textContent = '';
     $('optSheet').hidden = false;
   };
-  const collect = () => { const p = {}; for (const k of fields) p[k] = $(k).value; p.bubble = $('bubble').checked; p.keepGoing = $('keepGoing').checked; p.jev = $('jev').checked; p.learn = $('learn').checked; return p; };
+  const collect = () => { const p = {}; for (const k of fields) p[k] = $(k).value; p.bubble = $('bubble').checked; p.keepGoing = $('keepGoing').checked; p.jev = $('jev').checked; p.learn = $('learn').checked;
+    p.search = { adapter: $('searchConn').value, model: $('searchModel').value }; p.searchAuto = $('searchAuto').checked; p.searchPerRun = $('searchPerRun').value; return p; };
   $('testBtn').onclick = async () => {
     $('testOut').textContent = '连接中…';
     const r0 = await call('cfg', { url: $('url').value }); if (r0 && r0.ok === false) { $('testOut').textContent = r0.text; return; }
