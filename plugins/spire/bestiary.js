@@ -8,6 +8,14 @@ const fs = require('fs');
 const { writeAtomic } = require('../../src/core/safe');
 
 const MAX_FIGHTS = 6, MAX_NOTES = 6, MAX_ROUNDS = 12;
+// 出招规律（自动统计）：把几场里每个回合的意图放在一起看，哪几回合每次都一样（用户 2026-11-14："跨回合的出招规律和怪物机制也记录下来"）
+function autoPattern(e) {
+  const fs_ = (e.fights || []).map(f => Object.fromEntries(String(f.seq).split(' → ').map(x => { const i = x.indexOf(':'); return [Number(x.slice(0, i)), x.slice(i + 1)]; })));
+  if (!fs_.length) return '';
+  const rounds = [...new Set(fs_.flatMap(f => Object.keys(f).map(Number)))].sort((a, b) => a - b).slice(0, 8);
+  const parts = rounds.map(r => { const seen = [...new Set(fs_.map(f => f[r]).filter(Boolean))]; return seen.length === 1 ? `${r}:${seen[0]}` : `${r}:${seen.slice(0, 3).join('/')}（不固定）`; });
+  return `${parts.join(' → ')}（${fs_.length} 场）`;
+}
 const keyOf = e => String(e.entity_id || e.name || '').replace(/_\d+$/, '').toUpperCase() || String(e.name || '?');
 const intentText = e => (e.intents || []).map(i => `${i.title || i.type || ''}${i.label ? ' ' + i.label : ''}`.trim()).filter(Boolean).join('+') || '？';
 
@@ -15,7 +23,7 @@ module.exports = function makeBestiary(file) {
   let db = {}; try { db = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch {}
   let fight = null;   // 这场战斗：{ floor, act, rounds: { key: { round: intent } }, names, last }
   const save = () => { try { writeAtomic(file, JSON.stringify(db, null, 1)); } catch {} };
-  const entry = (key, name) => (db[key] = db[key] || { name, seen: 0, hp: [0, 0], statuses: {}, fights: [], notes: [], t: 0 });
+  const entry = (key, name) => (db[key] = db[key] || { name, seen: 0, hp: [0, 0], statuses: {}, fights: [], notes: [], pattern: '', mechanics: [], t: 0 });
 
   // 每次读到画面都调一下；战斗结束（画面不再是战斗）时把这场记下来
   function observe(s, inCombat) {
@@ -65,7 +73,9 @@ module.exports = function makeBestiary(file) {
       const sts = Object.values(e.statuses || {}).slice(0, 4).map(x => `${x.name}（${x.description}）`).join('；');
       return `- ${e.name}（见过 ${e.seen} 次${e.hp[1] ? `，血量 ${e.hp[0] === e.hp[1] ? e.hp[0] : e.hp[0] + '~' + e.hp[1]}` : ''}）` +
         (sts ? `\n  特性：${sts}` : '') +
-        ((e.fights || []).length ? `\n  以前每回合的意图：${e.fights.slice(-3).map(f => f.seq).join(' ｜ ')}` : '') +
+        ((e.fights || []).length ? `\n  出招统计：${autoPattern(e)}` : '') +
+        (e.pattern ? `\n  你总结的出招规律：${e.pattern}` : '') +
+        ((e.mechanics || []).length ? `\n  机制：${e.mechanics.join('；')}` : '') +
         ((e.notes || []).length ? `\n  打法笔记：${e.notes.join('；')}` : '');
     }).join('\n').slice(0, 2400);
   }
@@ -75,12 +85,27 @@ module.exports = function makeBestiary(file) {
     const k = find(name); const t = String(note || '').trim().slice(0, 120); if (!k || !t) return false;
     const e = db[k]; e.notes = [...(e.notes || []).filter(x => x !== t), t].slice(-MAX_NOTES); e.t = Date.now(); save(); return true;
   }
+  // 复盘时她总结的：出招规律（一句话，覆盖旧的）、机制（追加，最多 6 条）
+  function learn(name, { pattern, mechanic, note } = {}) {
+    const k = find(name); if (!k) return false;
+    const e = db[k]; let ch = false;
+    const p = String(pattern || '').trim().slice(0, 160); if (p && p !== e.pattern) { e.pattern = p; ch = true; }
+    const m = String(mechanic || '').trim().slice(0, 120); if (m && !(e.mechanics || []).includes(m)) { e.mechanics = [...(e.mechanics || []), m].slice(-MAX_NOTES); ch = true; }
+    const n = String(note || '').trim().slice(0, 120); if (n && !(e.notes || []).includes(n)) { e.notes = [...(e.notes || []), n].slice(-MAX_NOTES); ch = true; }
+    if (ch) { e.t = Date.now(); save(); }
+    return ch;
+  }
   return {
-    observe, commit, hint, find, addNote,
+    observe, commit, hint, find, addNote, learn, autoPattern,
     // 这次战斗里出现过的敌人（复盘时给她看图鉴用）
     recentKeys: () => Object.keys(db).sort((a, b) => (db[b].t || 0) - (db[a].t || 0)).slice(0, 8),
-    list: () => Object.entries(db).sort((a, b) => (b[1].t || 0) - (a[1].t || 0)).map(([key, e]) => ({ key, ...e })),
-    setNotes: (key, notes) => { if (!db[key]) return false; db[key].notes = (notes || []).map(x => String(x).trim().slice(0, 120)).filter(Boolean).slice(0, MAX_NOTES); save(); return true; },
+    list: () => Object.entries(db).sort((a, b) => (b[1].t || 0) - (a[1].t || 0)).map(([key, e]) => ({ key, ...e, auto: autoPattern(e) })),
+    // 窗口里手动改：notes / mechanics 一行一条，pattern 一句
+    setNotes: (key, notes, extra = {}) => {
+      if (!db[key]) return false; const clean = a => (a || []).map(x => String(x).trim().slice(0, 120)).filter(Boolean).slice(0, MAX_NOTES);
+      db[key].notes = clean(notes); if (Array.isArray(extra.mechanics)) db[key].mechanics = clean(extra.mechanics); if (typeof extra.pattern === 'string') db[key].pattern = extra.pattern.trim().slice(0, 160);
+      save(); return true;
+    },
     remove: key => { if (!db[key]) return false; delete db[key]; save(); return true; },
     names: () => Object.values(db).map(e => e.name),
   };

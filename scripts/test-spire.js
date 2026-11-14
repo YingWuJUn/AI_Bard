@@ -150,8 +150,9 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('第二局：判断模型和语言模型都看到心得', judge.calls.every(c => /血量不到一半/.test(c.state)) && prompts.some(c => /你以前打出来的心得/.test(c)));
     const best = JSON.parse(fs.readFileSync(path.join(tmp, 'mem', '_spire', 'bestiary.json'), 'utf8'));
     check('怪物图鉴：记下 Jaw Worm 每回合的意图和血量', best.JAW_WORM && best.JAW_WORM.seen >= 2 && /1:Attack 5/.test(best.JAW_WORM.fights[0].seq) && best.JAW_WORM.hp[1] === 20 || (console.log(JSON.stringify(best)), false));
-    check('怪物图鉴：复盘补了打法笔记', best.JAW_WORM.notes.some(n => /先出防御/.test(n)));
-    check('怪物图鉴：第二局打 Jaw Worm 时带给她', prompts.some(c => /怪物图鉴/.test(c) && /Jaw Worm（见过/.test(c) && /先出防御/.test(c)));
+    check('怪物图鉴：复盘补了打法笔记和出招规律', best.JAW_WORM.notes.some(n => /先出防御/.test(n)) && best.JAW_WORM.pattern === '每回合都攻击 5');
+    check('怪物图鉴：自动统计跨回合的出招（几场都一样的回合）', /^1:Attack 5 → 2:Attack 5.*（\d 场）$/.test(game.view().bestiary[0].auto) || (console.log(game.view().bestiary[0].auto), false));
+    check('怪物图鉴：第二局打 Jaw Worm 时带给她', prompts.some(c => /怪物图鉴/.test(c) && /Jaw Worm（见过/.test(c) && /先出防御/.test(c) && /出招统计/.test(c)));
     check('怪物图鉴：不是战斗时不带', prompts.filter(c => /现在能做的动作/.test(c) && /怪物图鉴/.test(c)).every(c => /手牌/.test(c)) && prompts.some(c => /现在能做的动作/.test(c) && !/手牌/.test(c) && !/怪物图鉴/.test(c)));
     check('怪物图鉴：窗口里看得到、能改笔记', game.view().bestiary[0].key === 'JAW_WORM' && game.enemyNotes({ key: 'JAW_WORM', notes: ['手动写的'] }).bestiary[0].notes[0] === '手动写的');
     check('第二局复盘：旧心得保留，第 2 版', game.view().notes.rev === 2 && game.view().notes.lessons.length >= 1);
@@ -273,6 +274,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
       B.observe(m, true); B.observe(m, true); B.observe(r2, true); B.observe(R.monster_transition, true); B.observe(R.rewards, false);
       const e = B.list()[0];
       check('图鉴（真画面）：两只同名敌人按 A/B 分开记，过渡画面不算结束', e.key === 'CORPSE_SLUG' && /1:A:策略，B:攻势 3×2 → 2:A:攻势 3×2/.test(e.fights[0].seq) || (console.log(JSON.stringify(B.list())), false));
+      check('图鉴（真画面）：机制记下来、想的时候带上', B.learn('噬尸蛞蝓', { mechanic: '死了一只，另一只加 4 力量' }) && /机制：死了一只/.test(B.hint(m)));
       check('图鉴（真画面）：血量范围、按名字加笔记', e.hp[0] === 27 && e.hp[1] === 29 && B.addNote('噬尸蛞蝓', '两只一起压血') && /两只一起压血/.test(B.hint(m)));
     }
     check('真画面：奖励领完了只能继续', C.build({ state_type: 'rewards', rewards: { items: [], can_proceed: true } }).direct.action === 'proceed' && !S.allowedActions({ state_type: 'rewards', rewards: { items: [] } }).includes('claim_reward'));

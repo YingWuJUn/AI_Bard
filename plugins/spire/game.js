@@ -65,7 +65,11 @@ const REVIEW_SCHEMA = {
     lessons: { type: 'array', maxItems: NOTES_MAX, items: { type: 'string' }, description: `更新后的完整心得（最多 ${NOTES_MAX} 条，每条一句话、具体可用，比如「血量低于 40% 别走精英」）。保留还有用的旧心得，合并重复的，删掉被这局证明不对的；没什么新东西就照抄旧的` },
     jev: { type: 'object', additionalProperties: false, required: C.TYPES, description: '每种画面给判断模型的新说明（它只看这段说明和局面给选项打分）。觉得它这局在这种画面选得不好就改写得更具体；不用改的留空字符串', properties: Object.fromEntries(C.TYPES.map(t => [t, { type: 'string' }])) },
     changes: { type: 'string', description: '这次改了什么、为什么（给用户看，80 字内）；什么都没改写「没改」' },
-    enemy_notes: { type: 'array', maxItems: 6, description: '给怪物图鉴补的打法笔记：这局遇到的敌人里，有值得记住的打法或危险机制就写（比如「两只一起压血，别先打死一只」）；没有就空数组', items: { type: 'object', additionalProperties: false, required: ['enemy', 'note'], properties: { enemy: { type: 'string', description: '敌人名字（照图鉴里的写）' }, note: { type: 'string', description: '一句话' } } } },
+    enemy_notes: { type: 'array', maxItems: 6, description: '更新怪物图鉴：这局遇到的敌人里值得记的。看图鉴里的「出招统计」总结它跨回合的出招规律，写下机制和打法；没有就空数组', items: { type: 'object', additionalProperties: false, required: ['enemy', 'pattern', 'mechanic', 'note'], properties: {
+      enemy: { type: 'string', description: '敌人名字（照图鉴里的写）' },
+      pattern: { type: 'string', description: '跨回合的出招规律，一句话（比如「第 1 回合上负面，之后攻击 3×2 和重击交替」）；看不出来留空' },
+      mechanic: { type: 'string', description: '要注意的机制（比如「死了一只，另一只吃尸体加 4 力量」）；没有留空' },
+      note: { type: 'string', description: '打法（比如「两只一起压血，别先打死一只」）；没有留空' } } } },
   },
 };
 
@@ -360,7 +364,7 @@ module.exports = function makeGame(api) {
             `\n\n现在给判断模型的说明：\n${C.TYPES.map(t => `- ${t}：${instrOf(t)}`).join('\n')}` +
             (bestiary.hint(null, bestiary.recentKeys()) ? `\n\n怪物图鉴（最近遇到的敌人）：\n${bestiary.hint(null, bestiary.recentKeys())}` : ''), schema: REVIEW_SCHEMA, sayKeys: ['say', 'diary', 'changes'] })
         : await ask(p, { task: `${who}说一句感想，再写一句记进日记。`, content: base, schema: END_SCHEMA, sayKeys: ['say', 'diary'] });
-        if (learn && r && Array.isArray(r.enemy_notes)) for (const x of r.enemy_notes.slice(0, 6)) if (x && bestiary.addNote(x.enemy, x.note)) add('learn', `图鉴：${x.enemy} 记了一条——${String(x.note).slice(0, 60)}`);
+        if (learn && r && Array.isArray(r.enemy_notes)) for (const x of r.enemy_notes.slice(0, 6)) if (x && bestiary.learn(x.enemy, x)) add('learn', `图鉴：${x.enemy}${x.pattern ? ` 规律「${String(x.pattern).slice(0, 40)}」` : ''}${x.mechanic ? ` 机制「${String(x.mechanic).slice(0, 40)}」` : ''}${x.note ? ` 打法「${String(x.note).slice(0, 40)}」` : ''}`);
         if (learn && r && Array.isArray(r.lessons)) {
           const jev = { ...notes.jev }; for (const t of C.TYPES) { const v = String((r.jev || {})[t] || '').trim(); if (v) jev[t] = v; }
           const changes = String(r.changes || '').trim() || '没改';
@@ -446,7 +450,7 @@ module.exports = function makeGame(api) {
     // 找思路：你在窗口里点的（不受自动查的次数限制）
     research: question => { const r = research.ask(question, cur ? S.brief(cur, client.mp) : '', { auto: false }); push(); return r.ok ? view() : r; },
     // 怪物图鉴：改打法笔记、删一条
-    enemyNotes: ({ key, notes: n } = {}) => { if (!bestiary.setNotes(String(key), Array.isArray(n) ? n : [])) return { ok: false, text: '图鉴里没有这个敌人' }; push(); return view(); },
+    enemyNotes: ({ key, notes: n, mechanics, pattern } = {}) => { if (!bestiary.setNotes(String(key), Array.isArray(n) ? n : [], { mechanics, pattern })) return { ok: false, text: '图鉴里没有这个敌人' }; push(); return view(); },
     removeEnemy: key => { bestiary.remove(String(key)); push(); return view(); },
     get active() { return running; },
   };

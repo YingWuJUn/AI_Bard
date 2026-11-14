@@ -111,11 +111,14 @@
     const B = S.bestiary || [];
     $('bestList').innerHTML = B.map(e => `<div class="enemy" data-k="${esc(e.key)}"><div><b>${esc(e.name)}</b> <span class="sub">见过 ${e.seen} 次${e.hp && e.hp[1] ? ` · 血量 ${e.hp[0] === e.hp[1] ? e.hp[0] : e.hp[0] + '~' + e.hp[1]}` : ''}</span></div>
       ${Object.values(e.statuses || {}).map(x => `<div class="sub">${esc(x.name)}：${esc(x.description)}</div>`).join('')}
+      ${e.auto ? `<div class="seq">出招统计：${esc(e.auto)}</div>` : ''}
       ${(e.fights || []).slice(-3).map(f => `<div class="seq">第 ${f.act || '?'} 幕第 ${f.floor || '?'} 层：${esc(f.seq)}${f.outcome ? `（${esc(f.outcome)}）` : ''}</div>`).join('')}
-      <textarea aria-label="打法笔记" placeholder="打法笔记，一行一条">${esc((e.notes || []).join('\n'))}</textarea>
+      <input data-pattern aria-label="出招规律" placeholder="出招规律（她复盘时总结，一句话）" value="${esc(e.pattern || '')}">
+      <textarea data-mech aria-label="机制" placeholder="机制，一行一条">${esc((e.mechanics || []).join('\n'))}</textarea>
+      <textarea data-notes aria-label="打法笔记" placeholder="打法笔记，一行一条">${esc((e.notes || []).join('\n'))}</textarea>
       <div class="row"><button class="secondary" type="button" data-save>保存笔记</button><button class="quiet danger" type="button" data-del>删掉这条</button></div></div>`).join('') || '<div class="sub">还没有</div>';
     for (const el of document.querySelectorAll('#bestList .enemy')) {
-      el.querySelector('[data-save]').onclick = async () => { S = await call('enemyNotes', { key: el.dataset.k, notes: el.querySelector('textarea').value.split('\n') }); render(); };
+      el.querySelector('[data-save]').onclick = async () => { S = await call('enemyNotes', { key: el.dataset.k, notes: el.querySelector('[data-notes]').value.split('\n'), mechanics: el.querySelector('[data-mech]').value.split('\n'), pattern: el.querySelector('[data-pattern]').value }); render(); };
       el.querySelector('[data-del]').onclick = async () => { if (!confirm('从图鉴里删掉这个敌人？')) return; S = await call('removeEnemy', { key: el.dataset.k }); render(); openBest(); };
     }
     $('bestSheet').hidden = false;
