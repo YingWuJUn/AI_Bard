@@ -182,6 +182,9 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
       check('心得分类：按画面挑（战斗 / 地图 / 选牌 / 篝火）', L.pick(ls, L.catsFor({ state_type: 'monster', battle: {} })).join('|') === '战斗：先打会叠力量的|【战斗】：药水留给 Boss|多看看画面' &&
         L.pick(ls, L.catsFor({ state_type: 'map' })).length === 2 && L.pick(ls, L.catsFor({ state_type: 'card_reward' }))[0] === '构筑：前期多拿攻击牌' && L.pick(ls, L.catsFor({ state_type: 'rest_site' })).length === 3);
       check('心得分类：统一写法、数量', L.norm(' 【战斗】：药水留给 Boss ') === '战斗：药水留给 Boss' && L.norm('路线:多走篝火') === '路线：多走篝火' && L.norm('通用：别急') === '别急' && JSON.stringify(L.count(ls)) === '{"构筑":1,"战斗":2,"路线":1,"通用":1}');
+      const many = [...Array(25)].map((_, i) => `构筑：第${i}条`).concat([...Array(16)].map((_, i) => `战斗：第${i}条`));
+      const capped = L.cap(many);
+      check('心得上限按类算：构筑留前 20 条，战斗 16 条一条不丢', capped.length === 36 && capped.filter(x => x.startsWith('构筑')).length === 20 && capped[19] === '构筑：第19条' && capped.filter(x => x.startsWith('战斗')).length === 16);
     }
     const best = JSON.parse(fs.readFileSync(path.join(tmp, 'mem', '_spire', 'bestiary.json'), 'utf8'));
     check('怪物图鉴：记下 Jaw Worm 每回合的意图和血量', best.JAW_WORM && best.JAW_WORM.seen >= 2 && /1:Attack 5/.test(best.JAW_WORM.fights[0].seq) && best.JAW_WORM.hp[1] === 20 || (console.log(JSON.stringify(best)), false));
