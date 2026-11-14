@@ -28,7 +28,7 @@ const makeBestiary = require('./bestiary');
 const makeTools = require('./tools');
 const L = require('./lessons');
 
-const DEFAULTS = { url: S.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true };
+const DEFAULTS = { url: S.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true, ascension: '' };
 const LOG_MAX = 300;
 const KEY_TYPES = new Set(['card_reward', 'map', 'shop', 'fake_merchant', 'event', 'rest_site', 'relic_select', 'treasure', 'card_select', 'bundle_select', 'elite', 'boss']);
 const ALL_ACTIONS = [...new Set([...Object.values(S.BY_STATE).flat(), 'undo_end_turn'])];
@@ -110,6 +110,7 @@ module.exports = function makeGame(api) {
   // 同一层接着一段对话（用户 2026-11-14：「每打完一局或每一层再开新对话」）：这一层里前几步的局面（简版）和她的回答带上，换层、换局重开
   let convo = { key: '', turns: [] };
   const CONVO_MAX = 10;   // 最多带前面几步
+  let ascFp = '', ascWarned = false;   // 开局设进阶：同一个画面只设一次；模组不支持只提醒一次
   let phase = '';   // 她在干什么：think（语言模型在想）/ judge（判断模型在挑）/ act（照着做）/ review（复盘）；空 = 等着
   let conn = { ok: false, text: '还没连', hello: '' }, status = '', proposal = null, failStreak = 0, lastFail = '', userNote = '', overFp = '', runInfo = null;
   const log = [], aiTimes = [], usage = { input: 0, output: 0, cost: 0, unknown: false, searches: 0 };
@@ -232,6 +233,19 @@ module.exports = function makeGame(api) {
     if (curFp === actFp && Date.now() - actAt < 6000) { status = '等游戏反应'; return 'unsettled'; }
     // 等了 6 秒画面还是没变：模组说做了，其实没做成（比如药水栏满了还领药水），算一次失败，换个做法
     if (curFp === actFp && actAt) { actFp = ''; actAt = 0; add('err', '做了但游戏没反应（画面没变）'); fail('上一步游戏说做了，但画面没变，可能没做成'); return; }
+    // 开局设进阶（用户 2026-11-14：「我可以在小克那里选择进阶吗」）：要新编译的模组（加了 set_ascension 动作，选角色画面带 ascension / max_ascension）
+    if (cfg.mode === 'play' && cfg.ascension !== '' && s.state_type === 'menu' && s.menu_screen === 'character_select') {
+      if (!Number.isFinite(Number(s.ascension))) { if (!ascWarned) { ascWarned = true; add('sys', '这个模组还不能设进阶（要用加了 set_ascension 的新模组），这局用游戏里上次选的进阶'); } }
+      else {
+        const want = Math.max(0, Math.min(Number(cfg.ascension), Number.isFinite(Number(s.max_ascension)) ? Number(s.max_ascension) : Number(cfg.ascension)));
+        if (Number(s.ascension) !== want && ascFp !== curFp) {
+          ascFp = curFp;
+          const res = await client.act({ action: 'set_ascension', ascension: want }).catch(e => ({ ok: false, text: friendly(e) }));
+          add(res.ok ? 'act' : 'err', res.ok ? `进阶设成 ${want}` : `进阶没设成：${res.text}`);
+          actFp = curFp; actAt = Date.now(); return;
+        }
+      }
+    }
     if (curFp === decidedFp) { status = cfg.mode === 'advise' ? '在看你玩' : '等画面变化'; return; }
     if (cfg.mode === 'advise' && !shouldAdvise(s)) { decidedFp = curFp; status = '在看你玩'; if (proposal && proposal.fp !== curFp) proposal = null; return; }
     const now = Date.now(); while (aiTimes.length && now - aiTimes[0] > 60000) aiTimes.shift();
@@ -498,6 +512,7 @@ module.exports = function makeGame(api) {
       if ('searchAuto' in p) cfg.searchAuto = !!p.searchAuto;
       if ('searchPerRun' in p) cfg.searchPerRun = Math.max(0, Math.min(10, Math.round(Number(p.searchPerRun) || 0)));
       if ('character' in p) cfg.character = String(p.character || '').trim().slice(0, 40);
+      if ('ascension' in p) { const n = String(p.ascension ?? '').trim(); cfg.ascension = n === '' || !Number.isFinite(Number(n)) ? '' : Math.max(0, Math.min(20, Math.round(Number(n)))); ascWarned = false; }
       saveCfg(); if (!timer) schedule(50); push(); return view();
     },
     test: async () => { try { const h = await client.hello(); const s = await client.state(); conn = { ok: true, text: '连上了', hello: h }; cur = s; curFp = S.fingerprint(s); push(); return { ok: true, text: `${h}（${client.mp ? '多人联机局' : '单人'}，现在在 ${s.state_type}）` }; } catch (e) { conn = { ok: false, text: friendly(e), hello: '' }; push(); return { ok: false, text: conn.text }; } },

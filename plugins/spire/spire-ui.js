@@ -152,7 +152,7 @@
   $('notesUndo').onclick = async () => { showErr(await call('undoNotes')); await refresh(); openNotes(); };
   $('notesReset').onclick = async () => { if (!confirm('清空所有心得、判断模型的说明恢复默认？（可以退回上一版）')) return; await call('resetNotes'); await refresh(); openNotes(); };
 
-  const fields = ['url', 'advise', 'model', 'perMinute', 'delay', 'character'];
+  const fields = ['url', 'advise', 'model', 'perMinute', 'delay', 'character', 'ascension'];
   $('optBtn').onclick = () => {
     const c = S.cfg;
     for (const k of fields) $(k).value = c[k];
