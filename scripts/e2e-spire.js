@@ -10,7 +10,9 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 require('./out-dir').prepare(OUT); fs.mkdirSync(DATA, { recursive: true });
 const prov = { id: 'fake', type: 'command', name: '假模型', options: { command: process.execPath, args: `"${FAKE}"`, promptVia: 'stdin' } };
-fs.writeFileSync(DATA + '/settings.json', JSON.stringify({ providers: [prov], models: { idle: { adapter: 'fake', model: '' }, chat: { adapter: 'fake', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: '', model: '' } }, moderation: { politics: false, r18: false } }));
+// 一个 Gemini 连接（没有 key）：找思路会用它，查不成也不能挡着她玩
+const gem = { id: 'gem', type: 'gemini-api', name: 'Gemini', options: { apiKeyEnv: 'NO_SUCH_KEY_FOR_E2E' } };
+fs.writeFileSync(DATA + '/settings.json', JSON.stringify({ providers: [prov, gem], models: { idle: { adapter: 'fake', model: '' }, chat: { adapter: 'fake', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: '', model: '' } }, moderation: { politics: false, r18: false } }));
 fs.writeFileSync(DATA + '/profiles.json', JSON.stringify([{ id: 'p2', name: '早苗', character: 'xiaoke', models: {}, scale: null, x: 200, y: null, created: Date.now() }]));
 for (const [id, c] of [['lifestyle', { nightQuiet: false, awaySeconds: 99999 }], ['multi-pet', { talkEvery: 0, rev: 1 }]]) {
   fs.mkdirSync(`${DATA}/plugin-data/${id}`, { recursive: true }); fs.writeFileSync(`${DATA}/plugin-data/${id}/config.json`, JSON.stringify(c));
@@ -36,6 +38,9 @@ for (const [id, c] of [['lifestyle', { nightQuiet: false, awaySeconds: 99999 }],
   check('设置里有游戏地址', (await t.inputValue('#url')) === srv.url);
   await t.click('#testBtn'); await sleep(800);
   check('测试连接：说清楚连上了', (await t.textContent('#testOut')).includes('Hello from STS2 MCP'));
+  check('设置里有「选择题交给判断模型」和「复盘」（复盘默认开）', !(await t.isChecked('#jev')) && await t.isChecked('#learn'));
+  check('设置里能选找思路用哪个连接（Gemini）、自动查默认开', (await t.$eval('#searchConn', s => [...s.options].map(o => o.textContent).join())).includes('Gemini') && await t.isChecked('#searchAuto'));
+  await t.check('#jev');
   await t.screenshot({ path: OUT + '/spire-settings.png' });
   await t.click('#optOk');
   await t.screenshot({ path: OUT + '/spire-empty.png' });
@@ -57,7 +62,27 @@ for (const [id, c] of [['lifestyle', { nightQuiet: false, awaySeconds: 99999 }],
   check('记录里有她说的话、打算和出牌', log.includes('看我的！') && log.includes('打算') && log.includes('出 Strike → Jaw Worm'));
   check('战斗时右边显示手牌和敌人', shot);
   check('往期里有这一局', (await t.textContent('#hist')).includes('The Ironclad'));
+  check('选择题交给了判断模型（没设时用待机模型代替）', /判断模型选了/.test(log) && (await t.textContent('#notes')).includes('还没设判断模型'));
+  check('打完复盘：心得第 1 版', /复盘（心得第 1 版/.test(log) && (await t.textContent('#notes')).includes('第 1 版'));
+  check('找思路：她拿不准时去查，查不成（没 key）只记一笔，照样打完', /去查：/.test(log) && /找思路没成/.test(log));
+  check('右边有「找思路」卡片，用的是 Gemini', (await t.textContent('#research')).includes('Gemini'));
+  check('怪物图鉴：打过一场就记下了 Jaw Worm', (await t.textContent('#bestiary')).includes('Jaw Worm'));
+  await t.click('#bestBtn'); await sleep(300);
+  check('图鉴页：每回合的意图', (await t.textContent('#bestList')).includes('Attack 5'));
+  await t.screenshot({ path: OUT + '/spire-bestiary.png' });
+  await t.click('#bestClose');
+  check('她的工具：复盘时写了一个，自动启用', (await t.textContent('#tools')).includes('画面计数（启用）'));
+  await t.click('#toolBtn'); await sleep(300);
+  check('工具页：看得到代码', (await t.textContent('#toolList')).includes('memory.n'));
+  await t.screenshot({ path: OUT + '/spire-tools.png' });
+  await t.click('#toolClose');
   await t.screenshot({ path: OUT + '/spire-done.png' });
+  await t.click('#notesBtn'); await sleep(300);
+  check('心得页：她写的心得和改过的选牌说明', (await t.inputValue('#lessons')).includes('血量不到一半') && (await t.inputValue('#jevInstr textarea[data-t="card_reward"]')).includes('易伤'));
+  await t.fill('#lessons', (await t.inputValue('#lessons')) + '\n手动加一条：Boss 前留药水');
+  await t.screenshot({ path: OUT + '/spire-notes.png' });
+  await t.click('#notesSave'); await sleep(300);
+  check('手动改心得保存成第 2 版', (await t.textContent('#notes')).includes('2 条（路线 1、通用 1）· 第 2 版'));
 
   // 你玩她看
   await t.selectOption('#mode', 'advise'); await sleep(300);

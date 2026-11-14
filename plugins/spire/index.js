@@ -15,4 +15,13 @@ module.exports = function activate(api) {
   api.handle('say', ({ text } = {}) => game.say(text));
   api.handle('cfg', patch => game.setCfg(patch || {}));
   api.handle('test', () => game.test());
+  api.handle('notes', () => game.notes());
+  api.handle('editNotes', patch => game.editNotes(patch));
+  api.handle('undoNotes', () => game.undoNotes());
+  api.handle('resetNotes', () => game.resetNotes());
+  api.handle('enemyNotes', o => game.enemyNotes(o || {}));
+  api.handle('removeEnemy', ({ key } = {}) => game.removeEnemy(key));
+  api.handle('toolStatus', o => game.toolStatus(o || {}));
+  api.handle('toolRemove', ({ name } = {}) => game.toolRemove(name));
+  api.handle('research', ({ question } = {}) => game.research(question));
 };

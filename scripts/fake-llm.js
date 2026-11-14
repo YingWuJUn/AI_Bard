@@ -35,10 +35,22 @@ process.stdin.on('end', () => {
   // 爬塔：照「现在能做的动作」和手牌、菜单挑一个最直接的做法
   if (s.includes('杀戮尖塔')) {
     const out = o => console.log(JSON.stringify(o));
+    // 判断模型（没有专门的判断接口时用语言模型代替）：挑第一个不是「跳过」的选项
+    if (s.includes('你是判断器')) {
+      const m = s.match(/JSON Schema[^{]*(\{[\s\S]*\})\s*$/); let sc = {}; try { sc = JSON.parse(m[1]); } catch {}
+      const opts = ((sc.properties || {}).pick || {}).enum || [];
+      return out({ pick: opts.find(o => !/^跳过/.test(o)) || opts[0] || '' });
+    }
+    // 复盘：加一条心得、改写选牌的说明
+    if (s.includes('"lessons"')) {
+      const had = (s.match(/现在的心得：\n((?:- .+\n?)*)/) || [])[1] || '';
+      return out({ say: '下次换条路走！', mood: '', diary: '和鹦鹉玩杀戮尖塔，在事件里倒下了', lessons: [...had.split('\n').map(x => x.replace(/^- /, '').trim()).filter(Boolean), '路线：事件里扣血多的选项，血量不到一半时别选'].slice(-20),
+        jev: { card_reward: '优先拿能同时打伤害和上易伤的攻击牌', map: '', rest_site: '', event: '', relic_select: '' }, changes: '加了一条事件的心得，选牌说明改得更具体', tools: s.includes('画面计数') ? [] : [{ name: '画面计数', purpose: '数这局看过几个画面', code: "memory.n = (memory.n || 0) + 1; return { text: '这局看过 ' + memory.n + ' 个画面，现在在 ' + state.state_type, memory };" }, { name: '坏工具', purpose: '想读文件', code: "return require('fs')" }], enemy_notes: s.includes('Jaw Worm') ? [{ enemy: 'Jaw Worm', pattern: '每回合都攻击 5', mechanic: '', note: '它每回合打 5，先出防御再打' }] : [] });
+    }
     if (s.includes('"diary"')) return out({ say: '下次换条路走！', mood: '', diary: '和鹦鹉玩杀戮尖塔，在事件里倒下了' });
     const can = ((s.match(/现在能做的动作：([^\n]+)/) || [])[1] || '').split(/,\s*/);
     const step = (action, index = -1, extra = {}) => ({ action, index, target: '', option: '', ...extra });
-    let actions = [], say = '', plan = '';
+    let actions = [], say = '', plan = '', question = '';
     if (can.includes('menu_select')) {
       const opts = ((s.match(/能点：([^\n]+)/) || [])[1] || '').split('、');
       if (s.includes('state_type": "game_over') || opts.length === 0 || /# game_over/.test(s)) actions = [step('menu_select', -1, { option: 'main_menu' })];
@@ -46,17 +58,19 @@ process.stdin.on('end', () => {
       else actions = [step('menu_select', -1, { option: ['singleplayer', 'standard', 'main_menu'].find(o => opts.includes(o)) || opts[0] })];
       plan = '开一局';
     } else if (can.includes('play_card')) {
-      const hand = [...((s.match(/手牌（编号 名字 费用）：([^\n]+)/) || [])[1] || '').matchAll(/\[(\d+)\] (\S+?)\+? (\d)费(（现在出不了）)?/g)].filter(m => !m[4]);
+      // 真游戏是中文牌名（打击），按「（要选目标）」决定写不写 target
+      const hand = [...((s.match(/手牌（编号 名字 费用）：([^\n]+)/) || [])[1] || '').matchAll(/\[(\d+)\] (\S+?)\+? (\d)费(（现在出不了）)?(（要选目标）)?/g)].filter(m => !m[4]);
       const enemy = (s.match(/敌人（target 写 entity_id）：(\S+)/) || [])[1] || '';
-      const pick = [...hand.filter(m => m[2] === 'Strike'), ...hand.filter(m => m[2] !== 'Strike')].slice(0, 3);
-      actions = [...pick.map(m => step('play_card', Number(m[1]), { target: m[2] === 'Strike' ? enemy : '' })), step('end_turn')];
+      const atk = m => !!m[5] || /^(Strike|打击)$/.test(m[2]);
+      const pick = [...hand.filter(atk), ...hand.filter(m => !atk(m))].slice(0, 3);
+      actions = [...pick.map(m => step('play_card', Number(m[1]), { target: m[5] ? enemy : '' })), step('end_turn')];
       say = s.includes('第 1 层') && !s.includes('出 Strike') ? '看我的！' : ''; plan = '先打三张，能打就打';
     } else if (can.includes('claim_reward')) actions = s.includes('上一次没做成') ? [step('proceed')] : [step('claim_reward', 0), step('claim_reward', 0)];
-    else if (can.includes('select_card_reward')) { actions = [step('select_card_reward', 0)]; plan = '拿 Uppercut，伤害高还带易伤'; }
+    else if (can.includes('select_card_reward')) { actions = [step('select_card_reward', 0)]; plan = '拿 Uppercut，伤害高还带易伤'; question = '铁甲战士第一幕选牌该优先拿什么'; }
     else if (can.includes('choose_map_node')) actions = [step('choose_map_node', 0)];
     else if (can.includes('choose_event_option')) { actions = [step('choose_event_option', 0)]; say = '这本书看起来好有意思'; }
     else actions = [step(can[0] || 'proceed', 0)];
-    return out({ say, mood: '', plan: plan || '就这么办', actions });
+    return out({ say, mood: '', plan: plan || '就这么办', actions, question });
   }
   if (s.includes('"end"')) {
     const mustEnd = s.includes('必须收尾'), canEnd = s.includes('可以收尾'), open = s.includes('先开个场') || s.includes('自己出一个');

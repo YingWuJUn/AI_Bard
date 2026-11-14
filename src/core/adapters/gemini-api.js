@@ -8,8 +8,16 @@ async function call(model, key, body, onUsage, ms) {
   const res = await fetchT(`${BASE}/models/${model}:generateContent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body) }, ms);
   const data = await jsonT(res);
   if (!res.ok) throw new Error(`Gemini ${res.status}: ${data.error?.message || ''}`);
-  const u = data.usageMetadata; if (onUsage && u) onUsage({ input: u.promptTokenCount || 0, output: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) });
-  return data.candidates?.[0]?.content?.parts || [];
+  const u = data.usageMetadata; if (onUsage && u) onUsage({ input: (u.promptTokenCount || 0) + (u.toolUsePromptTokenCount || 0), output: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) });
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  parts.meta = data.candidates?.[0]?.groundingMetadata || null;
+  return parts;
+}
+// 联网搜索（Google 搜索接地）找到的网页
+function sourcesOf(meta) {
+  const out = [], seen = new Set();
+  for (const c of (meta && meta.groundingChunks) || []) { const w = c.web || {}; if (w.uri && !seen.has(w.uri)) { seen.add(w.uri); out.push({ url: w.uri, title: String(w.title || w.uri).slice(0, 120) }); } }
+  return out.slice(0, 12);
 }
 
 module.exports = {
@@ -35,20 +43,27 @@ module.exports = {
     return res.ok ? ((await res.json()).models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, '')) : [];
   },
 
-  async chat({ system, messages, schema, images, model, effort, options: o, onUsage }) {
+  // 联网搜索：Google 搜索接地（google_search 工具）。搜索可能另收费，AI Studio 有免费额度
+  webSearch: true,
+
+  async chat({ system, messages, schema, images, model, effort, options: o, onUsage, webSearch, onSources }) {
     const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     const body = {
       systemInstruction: { parts: [{ text: system }] },
       contents: (messages.length ? messages : [{ role: 'user', content: '（开始）' }]).map(m => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.content }] })),
     };
     if (images && images.length) { const last = [...body.contents].reverse().find(c => c.role === 'user'); if (last) last.parts.unshift(...images.map(x => ({ inlineData: { mimeType: x.mime, data: x.data } }))); }
-    if (schema) body.generationConfig = { responseMimeType: 'application/json' }, body.systemInstruction.parts[0].text += `\n\n只输出符合这个 JSON Schema 的 JSON：${JSON.stringify(schema)}`;
+    // 搜索时不开 JSON 模式（有的模型不能同时用），靠提示词要 JSON，解析时会从文字里找出 JSON
+    if (schema) { if (!webSearch) body.generationConfig = { responseMimeType: 'application/json' }; body.systemInstruction.parts[0].text += `\n\n只输出符合这个 JSON Schema 的 JSON：${JSON.stringify(schema)}`; }
+    if (webSearch) body.tools = [{ google_search: {} }];
+    const done = parts => { if (onSources && webSearch) onSources(sourcesOf(parts.meta), ((parts.meta && parts.meta.webSearchQueries) || []).length); return parts.filter(p => !p.thought).map(p => p.text || '').join('').trim(); };
+    const ms = webSearch ? IMAGE_MS : undefined;
     if (effort) {
       const withLevel = { ...body, generationConfig: { ...(body.generationConfig || {}), thinkingConfig: { thinkingLevel: effort } } };
-      try { return (await call(model || this.models[0], key, withLevel, onUsage)).filter(p => !p.thought).map(p => p.text || '').join('').trim(); }
+      try { return done(await call(model || this.models[0], key, withLevel, onUsage, ms)); }
       catch (e) { if (!/ 400: .*(thinking|level)/i.test(e.message)) throw e; }
     }
-    return (await call(model || this.models[0], key, body, onUsage)).filter(p => !p.thought).map(p => p.text || '').join('').trim();
+    return done(await call(model || this.models[0], key, body, onUsage, ms));
   },
 
   async generateImage({ prompt, refImages = [], outPath, model, options: o }) {

@@ -44,19 +44,29 @@ const ARGS_TIP = '启动时跟在命令后面的参数，用空格隔开。\n{pr
 const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 // efforts：这个工具支持的档位；effortArgs：参数模板里没写 {effort} 时，怎么把档位加到命令后面（以前添加的连接存的是旧模板）
-function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', models = [], env, imageModels, generateImage, efforts = [], effortArgs }) {
+// webSearchArgs：联网搜索时加在命令后面的参数（Claude Code 打开它自带的 WebSearch / WebFetch 工具）；有它才算能联网搜
+function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', models = [], env, imageModels, generateImage, efforts = [], effortArgs, webSearchArgs }) {
   return {
     id, name, description, setup, group: '命令行工具（用账号登录）', kinds: generateImage ? ['llm', 'image'] : ['llm'], models,
     ...(generateImage ? { imageModels, generateImage } : {}),
+    ...(webSearchArgs ? { webSearch: true } : {}),
     fields: [{ key: 'command', label: '命令', default: command, tip: CMD_TIP }, { key: 'args', label: '参数', default: args, tip: ARGS_TIP }],
     available: o => !!which(o.command || command),
     effortsFor: o => (efforts.length ? efforts : String(o.args || args || '').includes('{effort}') ? ALL_EFFORTS : []),
-    async chat({ system, messages, schema, model, effort, options: o }) {
+    async chat({ system, messages, schema, model, effort, options: o, webSearch, onSources }) {
+      const web = !!(webSearch && webSearchArgs);
       const prompt = [system, ...messages.map(m => `${m.role === 'user' ? '用户' : '你'}：${m.content}`),
-        schema ? `只输出一个符合这个 JSON Schema 的 JSON 对象，不要其他文字：${JSON.stringify(schema)}` : ''].join('\n\n');
+        web ? `先用 WebSearch 联网搜索（最多 ${Math.max(1, Math.min(10, Number(webSearch.maxUses) || 5))} 次），需要时用 WebFetch 打开网页细看，再回答。JSON 里另外加一个 "sources" 字段：用到的网页 [{"title": "...", "url": "https://..."}]。` : '',
+        schema ? `只输出一个符合这个 JSON Schema 的 JSON 对象，不要其他文字：${JSON.stringify(schema)}` : ''].filter(Boolean).join('\n\n');
       const tpl = o.args || args, argv = buildArgs(tpl, prompt, model, promptVia, effort);
       if (effort && !tpl.includes('{effort}') && effortArgs) argv.push(...effortArgs(effort));
-      const { out } = await run(o.command || command, argv, { input: promptVia === 'stdin' ? prompt : null, timeout: 180000, env });
+      if (web) argv.push(...webSearchArgs);
+      const { out } = await run(o.command || command, argv, { input: promptVia === 'stdin' ? prompt : null, timeout: web ? 360000 : 180000, env });
+      if (web && onSources) {
+        let list = [];
+        try { const m = out.match(/\{[\s\S]*\}/); list = (JSON.parse(m[0]).sources || []); } catch {}
+        onSources((Array.isArray(list) ? list : []).filter(x => x && /^https?:\/\//.test(String(x.url))).slice(0, 12).map(x => ({ url: String(x.url), title: String(x.title || x.url).slice(0, 120) })), 0);
+      }
       return out.trim();
     },
   };
@@ -65,7 +75,9 @@ function makeCli({ id, name, description, setup, command, args, promptVia = 'arg
 const presets = [
   makeCli({ id: 'cli-claude', name: 'Claude Code', description: 'Anthropic 的 claude 命令行，用 Claude 订阅（Pro/Max）登录，不需要 API key。',
     setup: ['安装：终端运行 npm install -g @anthropic-ai/claude-code', '登录：终端运行 claude，按提示用 Claude 账号登录，然后输入 /exit 退出', '回到这里点"测试连接"'],
-    command: 'claude', args: '-p {prompt} --model {model}', models: ['sonnet', 'haiku', 'opus'],
+    command: 'claude', args: '-p {prompt} --model {model}',
+    // 联网：只放行 Claude Code 自带的 WebSearch 和 WebFetch（不放行读写文件、运行命令），用的是 Claude 订阅的额度
+    webSearchArgs: ['--allowedTools', 'WebSearch,WebFetch'], models: ['sonnet', 'haiku', 'opus'],
     efforts: ALL_EFFORTS, effortArgs: e => ['--effort', e] }),
   makeCli({ id: 'cli-gemini', name: 'Gemini CLI', description: 'Google 的 gemini 命令行。免费个人账号已经不能用（要 Gemini API key 或付费账号），也还不支持 Gemini 4 Argon；想用 Gemini 4 请添加「反重力（Antigravity）」连接。',
     setup: ['安装：终端运行 npm install -g @google/gemini-cli', '免费的个人 Google 账号登录已经停用（会报 IneligibleTierError / free-tier）。去 aistudio.google.com 创建 API key，存成环境变量 GEMINI_API_KEY，它会自动使用', '其实有了 key，直接添加"Gemini API"连接更简单，效果一样；想用 Gemini 4 Argon 请改用「反重力（Antigravity）」连接', '回到这里点"测试连接"'],

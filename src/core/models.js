@@ -60,20 +60,27 @@ class ModelHub extends EventEmitter {
   }
   // images: [{ mime, data(base64) }] 附在最后一条用户消息上（看图）；use: { adapter, model } 临时换成指定的连接和模型；label：用量统计里记成什么用途
   // allowDisk：看图时允许连接把图片临时存成文件（Codex 命令行只能这样看图）；默认不允许
-  async llm(role, { system, messages = [], schema, images, use, label, allowDisk = false, maxTokens }) {
+  // webSearch: { maxUses }：让模型先联网搜（只有支持的连接：Claude Code、Gemini API、Claude API）；onSources(list, searches) 拿到搜到的网页
+  async llm(role, { system, messages = [], schema, images, use, label, allowDisk = false, maxTokens, webSearch, onSources }) {
     let a, c, options, provider;
     if (use && use.adapter) { ({ a, options, provider } = this.resolve(use.adapter)); c = { adapter: use.adapter, model: use.model || '', effort: use.effort || '' }; }
     else ({ a, c, options, provider } = this.adapter(role));
     if (!a.chat) throw new Error(`${a.name} 不能用来聊天`);
+    if (webSearch && !a.webSearch) throw new Error(`「${provider.name}」不能联网搜索，换一个 Claude Code、Gemini API 或 Claude API 连接`);
     if (images && images.length && !a.vision) throw new Error(`${provider.name} 不能看图，换一个支持看图的连接`);
     if (images && images.length && a.visionViaFile && !allowDisk) throw Object.assign(new Error(`「${provider.name}」看图要先把截图存成临时文件，你没允许，所以没看。可以在「生活方式」里允许，或者换一个能直接传图的连接`), { code: 'disk' });
     const tr = this.track(label || role, a, c, provider, system + messages.map(m => m.content).join('') + (schema ? JSON.stringify(schema) : ''));
     if (images && images.length) tr.extraInput = images.length * 1500;
     let text;
-    try { text = await a.chat({ system, messages, schema, images, maxTokens, model: c.model, effort: effortOf(a, options, c.effort), options, workDir: path.join(this.workDir, role), onUsage: tr.onUsage }); }
+    try { text = await a.chat({ system, messages, schema, images, maxTokens, ...(webSearch ? { webSearch, onSources } : {}), model: c.model, effort: effortOf(a, options, c.effort), options, workDir: path.join(this.workDir, role), onUsage: tr.onUsage }); }
     catch (e) { tr.done('', true); throw e; }
     tr.done(text);
     return schema ? parseJSON(text) : text;
+  }
+  // 能联网搜索的连接（爬塔「找思路」用）
+  searchConnections() {
+    return (this.settings.get('providers') || []).map(p => ({ p, a: adapters.get(p.type) })).filter(x => x.a && x.a.webSearch && x.a.chat)
+      .map(({ p, a }) => ({ id: p.id, name: p.name, type: p.type, models: a.models || [] }));
   }
   // 没设判断模型时用待机模型代替，待机模型也没设才用语言模型（用户 2026-11-11：判断很频繁，别默认用贵的）
   judgeRole() { return this.isSet('judge') ? 'judge' : this.isSet('idle') ? 'idle' : 'chat'; }
