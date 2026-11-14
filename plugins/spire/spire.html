@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; img-src 'self' file: data:; style-src 'self' file: 'unsafe-inline'; script-src 'self' file:">
+<title>爬塔</title>
+<link rel="stylesheet" href="../../src/renderer/common.css">
+<style>
+  [hidden] { display: none !important; }
+  body { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; overflow: hidden; }
+  header { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--panel); min-width: 0; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 16px; }
+  header .meta { font-size: 12px; color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  main { display: grid; grid-template-columns: 1fr 290px; min-height: 0; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } aside { display: none; } }
+
+  #log { overflow-y: auto; padding: 14px 16px 20px; display: flex; flex-direction: column; gap: 8px; }
+  .e { max-width: 720px; width: 100%; align-self: center; }
+  .say { display: flex; gap: 10px; align-items: flex-start; }
+  .av { width: 36px; height: 36px; border-radius: 50%; flex: none; background: var(--side) center 8% / 190% auto no-repeat; border: 2px solid var(--panel); box-shadow: 0 1px 3px rgba(60, 35, 15, .2); }
+  .say .text { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; padding: 7px 12px; white-space: pre-wrap; flex: 1; }
+  .who { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+  .plan { font-size: 13px; color: var(--muted); padding: 0 12px 0 46px; white-space: pre-wrap; }
+  .plan b { color: var(--accent); font-weight: 600; }
+  .act { font-size: 13px; padding: 3px 12px; border-radius: 8px; border: 1px dashed var(--line-strong); font-variant-numeric: tabular-nums; }
+  .err { font-size: 13px; padding: 3px 12px; border-radius: 8px; border: 1px dashed color-mix(in srgb, var(--err) 55%, transparent); color: var(--err); }
+  .sys { font-size: 12.5px; color: var(--muted); text-align: center; white-space: pre-wrap; }
+  .user { font-size: 13px; text-align: right; color: var(--accent); }
+  .typing { color: var(--muted); font-size: 12px; text-align: center; }
+  .empty { margin: auto; max-width: 500px; color: var(--muted); line-height: 1.8; font-size: 13.5px; }
+  .empty ol { padding-left: 1.3em; margin: 6px 0; }
+  .empty code { font-size: 12px; }
+
+  aside { border-left: 1px solid var(--line); background: var(--side); overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  aside h2 { font-size: 13px; margin: 4px 2px 0; color: var(--muted); font-weight: 600; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13px; display: grid; gap: 6px; }
+  .card .name { font-weight: 600; font-size: 14px; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .bar { height: 6px; border-radius: 6px; background: var(--line); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--err); }
+  .tags { display: flex; flex-wrap: wrap; gap: 4px; }
+  .tags span { font-size: 11.5px; padding: 1px 7px; border-radius: 10px; background: var(--accent-weak); }
+  .tags span.off { opacity: .5; }
+  .prop { border-color: var(--accent); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .ok { color: var(--ok); } .bad { color: var(--err); }
+  select { max-width: 100%; }
+
+  footer { border-top: 1px solid var(--line); background: var(--panel); padding: 8px 14px 10px; display: grid; gap: 6px; }
+  #status { font-size: 13px; color: var(--muted); }
+  form { display: flex; gap: 8px; }
+  #input { flex: 1; }
+  #err { color: var(--err); font-size: 12.5px; }
+  #err:empty { display: none; }
+
+  .sheet { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: rgba(30, 20, 12, .35); padding: 16px; }
+  .sheet > div { background: var(--panel); border-radius: 14px; box-shadow: var(--shadow); padding: 18px 20px; width: min(560px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; display: grid; gap: 12px; }
+  .sheet h2 { margin: 0; font-size: 16px; }
+  .grid { display: grid; grid-template-columns: 7.5em 1fr; gap: 10px 12px; align-items: center; font-size: 13px; }
+  .hint { font-size: 12px; color: var(--muted); line-height: 1.6; }
+  .acts { display: flex; justify-content: flex-end; gap: 8px; }
+  input.num { width: 70px; }
+</style></head>
+<body>
+<header>
+  <h1>爬塔</h1><span class="meta" id="meta"></span>
+  <button class="primary" type="button" id="go">开始</button>
+  <button class="secondary" type="button" id="askBtn" title="现在就让她看看局面、出个主意">问她</button>
+  <button class="quiet" type="button" id="optBtn">设置</button>
+</header>
+<main>
+  <div id="log" aria-live="polite"></div>
+  <aside id="side">
+    <h2>谁来</h2>
+    <div class="card">
+      <select id="pet" aria-label="让谁来"></select>
+      <select id="mode" aria-label="玩法">
+        <option value="play">她来玩（单人她自己爬，联机时当你的队友）</option>
+        <option value="advise">你玩她看（出主意，你点了才照做）</option>
+      </select>
+      <div class="sub" id="modeHelp"></div>
+    </div>
+    <div id="prop"></div>
+    <h2>游戏</h2>
+    <div id="game"></div>
+    <h2>往期</h2>
+    <div id="hist"></div>
+  </aside>
+</main>
+<footer>
+  <div id="status"></div>
+  <form id="form"><input id="input" placeholder="对她说点什么，比如：这把我坦，你负责输出。她下次想的时候会看到" aria-label="对她说"><button class="primary" type="submit">发送</button></form>
+  <div id="err" role="alert"></div>
+</footer>
+
+<div class="sheet" id="optSheet" hidden><div>
+  <h2>爬塔设置</h2>
+  <div class="grid">
+    <span>游戏地址</span><div class="row"><input id="url" aria-label="游戏地址" style="flex:1"><button class="secondary" type="button" id="testBtn">测试连接</button></div>
+    <span></span><div class="hint" id="testOut"></div>
+    <span>出主意</span><select id="advise" aria-label="多久出一次主意">
+      <option value="key">关键时候（选牌、走地图、商店、事件、篝火、精英和 Boss）</option>
+      <option value="all">关键时候 + 每个战斗回合</option>
+      <option value="off">不主动说，点「问她」才说</option>
+    </select>
+    <span>用哪个模型</span><select id="model" aria-label="用哪个模型"><option value="chat">她的语言模型（推荐，打牌要动脑）</option><option value="idle">她的待机模型（便宜）</option></select>
+    <span>每分钟最多</span><span><input class="num" type="number" min="1" max="60" id="perMinute" aria-label="每分钟最多想几次"> 次（战斗里一回合想一次）</span>
+    <span>每步间隔</span><span><input class="num" type="number" min="0" max="10000" step="100" id="delay" aria-label="每步间隔毫秒"> 毫秒（慢一点你看得清她怎么出牌）</span>
+    <span>开新局选</span><input id="character" placeholder="不写就让她自己挑，比如 IRONCLAD" aria-label="开新局选哪个角色">
+    <span></span><label class="row"><input type="checkbox" id="bubble"> 她说的话也在桌面上冒气泡</label>
+    <span></span><label class="row"><input type="checkbox" id="keepGoing"> 一局打完接着开下一局（不勾就停下）</label>
+  </div>
+  <div class="hint">
+    先在游戏里装 <b>STS2MCP</b> 模组：从 github.com/Gennadiyev/STS2MCP 的 Release 下载 <code>STS2_MCP.dll</code> 和 <code>STS2_MCP.json</code>，放进 <code>&lt;游戏目录&gt;/mods/</code>，进游戏设置打开模组。模组在本机开一个接口（默认 http://127.0.0.1:15526），只有这台电脑能连。<br>
+    双排：游戏的多人联机要两个游戏客户端。她操作的是装了模组、这里填的那个游戏；你在另一个客户端（另一台电脑 / 另一个 Steam 账号）里玩，大家进同一个联机房间就行。<br>
+    模组作者提醒：这个接口能读写你的游戏，最好拿不心疼的存档玩。她不会点退出游戏、放弃存档、切换存档槽。
+  </div>
+  <div class="acts"><button class="primary" type="button" id="optOk">好</button></div>
+</div></div>
+<script src="../../src/renderer/icons.js"></script>
+<script src="spire-ui.js"></script>
+</body></html>

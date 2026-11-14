@@ -1,0 +1,90 @@
+// 端到端测试：开爬塔窗口，连假游戏（scripts/fake-sts2.js），假模型（scripts/fake-llm.js）当早苗打完一局；再换成「你玩她看」出主意、照做。
+// npm i --no-save playwright-core && node scripts/e2e-spire.js [输出文件夹]
+const { _electron: electron } = require('playwright-core');
+const fs = require('fs'), path = require('path');
+const os = require('os');
+const fake = require('./fake-sts2');
+const APP = path.join(__dirname, '..'), OUT = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'xiaoke-spire')), DATA = path.join(OUT, 'data');
+const FAKE = path.join(__dirname, 'fake-llm.js');
+let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+require('./out-dir').prepare(OUT); fs.mkdirSync(DATA, { recursive: true });
+const prov = { id: 'fake', type: 'command', name: '假模型', options: { command: process.execPath, args: `"${FAKE}"`, promptVia: 'stdin' } };
+fs.writeFileSync(DATA + '/settings.json', JSON.stringify({ providers: [prov], models: { idle: { adapter: 'fake', model: '' }, chat: { adapter: 'fake', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: '', model: '' } }, moderation: { politics: false, r18: false } }));
+fs.writeFileSync(DATA + '/profiles.json', JSON.stringify([{ id: 'p2', name: '早苗', character: 'xiaoke', models: {}, scale: null, x: 200, y: null, created: Date.now() }]));
+for (const [id, c] of [['lifestyle', { nightQuiet: false, awaySeconds: 99999 }], ['multi-pet', { talkEvery: 0, rev: 1 }]]) {
+  fs.mkdirSync(`${DATA}/plugin-data/${id}`, { recursive: true }); fs.writeFileSync(`${DATA}/plugin-data/${id}/config.json`, JSON.stringify(c));
+}
+
+(async () => {
+  const srv = await fake.start();
+  fs.mkdirSync(DATA + '/plugin-data/spire', { recursive: true });
+  fs.writeFileSync(DATA + '/plugin-data/spire/config.json', JSON.stringify({ url: srv.url, delay: 150, perMinute: 60, pet: 'p2' }));
+  const app = await electron.launch({ executablePath: require('electron'), args: [APP, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, XIAOKE_PET_DATA: DATA }, cwd: APP });
+  app.process().stderr.on('data', d => fs.appendFileSync(OUT + '/app.log', d)); app.process().stdout.on('data', d => fs.appendFileSync(OUT + '/app.log', d));
+  let pet = await app.firstWindow(); await sleep(4000);
+  for (const w of app.windows()) { if (!w.url().includes('index.html')) continue; const sc = await w.evaluate(() => window.pet.settings.get().then(d => d.scope)).catch(() => null); if (sc && sc.isMain) pet = w; }
+  await pet.evaluate(() => window.pet.plugin.call('spire', 'open'));
+  await sleep(2500);
+  const t = app.windows().find(w => w.url().includes('spire.html'));
+  check('爬塔窗口打开了', !!t);
+  await t.setViewportSize({ width: 1000, height: 760 }).catch(() => {});
+  check('第一次打开：写着怎么装模组', (await t.textContent('#log')).includes('STS2_MCP.dll'));
+  check('自动连上假游戏', (await t.textContent('#meta')).includes('连上了'));
+  check('右边能选谁来（早苗）', (await t.$eval('#pet', s => [...s.options].map(o => o.textContent).join())).includes('早苗') && await t.inputValue('#pet') === 'p2');
+  await t.click('#optBtn');
+  check('设置里有游戏地址', (await t.inputValue('#url')) === srv.url);
+  await t.click('#testBtn'); await sleep(800);
+  check('测试连接：说清楚连上了', (await t.textContent('#testOut')).includes('Hello from STS2 MCP'));
+  await t.screenshot({ path: OUT + '/spire-settings.png' });
+  await t.click('#optOk');
+  await t.screenshot({ path: OUT + '/spire-empty.png' });
+
+  // 她来玩：从主菜单一直打到结算
+  await t.fill('#input', '这把你先走小怪练练手');
+  await t.press('#input', 'Enter'); await sleep(300);
+  check('对她说的话进了记录', (await t.textContent('#log')).includes('你：这把你先走小怪练练手'));
+  await t.click('#go');
+  let ok = false, shot = false;
+  for (let i = 0; i < 90 && !ok; i++) {
+    await sleep(1000);
+    const log = await t.textContent('#log');
+    if (!shot && /Jaw Worm/.test(await t.textContent('#game'))) { await t.screenshot({ path: OUT + '/spire-fight.png' }); shot = true; }
+    ok = log.includes('停下了。想再来一局');
+  }
+  const log = await t.textContent('#log');
+  check('她来玩：开局、打怪、领奖、走地图、打到结算后停下', ok || (console.log(log), false));
+  check('记录里有她说的话、打算和出牌', log.includes('看我的！') && log.includes('打算') && log.includes('出 Strike → Jaw Worm'));
+  check('战斗时右边显示手牌和敌人', shot);
+  check('往期里有这一局', (await t.textContent('#hist')).includes('The Ironclad'));
+  await t.screenshot({ path: OUT + '/spire-done.png' });
+
+  // 你玩她看
+  await t.selectOption('#mode', 'advise'); await sleep(300);
+  check('换成你玩她看：按钮变成「开始看」', (await t.textContent('#go')) === '开始看');
+  for (const b of [{ action: 'menu_select', option: 'singleplayer' }, { action: 'menu_select', option: 'standard' }, { action: 'menu_select', option: 'SILENT' }, { action: 'menu_select', option: 'embark' }]) srv.game.act(b);
+  const n0 = srv.actions.length;
+  await t.click('#go');
+  ok = false;
+  for (let i = 0; i < 30 && !ok; i++) { await sleep(500); ok = await t.isVisible('#follow'); }
+  check('到地图时出主意，有「照做」按钮', ok);
+  check('出主意时她不动手', srv.actions.length === n0);
+  await t.screenshot({ path: OUT + '/spire-advise.png' });
+  await t.click('#follow'); await sleep(800);
+  check('点「照做」替你走了一步', srv.actions.length === n0 + 1 && srv.game.raw.type === 'monster');
+  await t.click('#askBtn');
+  ok = false;
+  for (let i = 0; i < 30 && !ok; i++) { await sleep(500); ok = await t.isVisible('#follow'); }
+  check('「问她」随时出主意', ok && (await t.textContent('#prop')).includes('出 Strike'));
+  await t.click('#go');
+  check('停下', (await t.textContent('#go')) === '开始看');
+
+  // 右键菜单：默认没有爬塔，生活方式页打开开关才有
+  await app.evaluate(({ Menu }) => { Menu.prototype.popup = function () { global.__top = this.items.map(i => i.label); }; });
+  const menuWith = async patch => { await pet.evaluate(p => window.pet.plugin.call('lifestyle', 'setConfig', p), patch); await pet.evaluate(() => window.pet.menu()); await sleep(200); return app.evaluate(() => global.__top); };
+  check('默认右键没有爬塔（简洁菜单）', !(await menuWith({})).includes('爬塔'));
+  check('开「右键显示爬塔」：右键有爬塔', (await menuWith({ menuSpire: true })).includes('爬塔'));
+  await app.close(); srv.close();
+  console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
+  process.exit(failed ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });

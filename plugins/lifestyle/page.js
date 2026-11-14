@@ -15,6 +15,7 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
     chk('menuRoom', '右键菜单里显示「打开聊天室」', '聊天室开着的时候，她们会走进聊天室窗口里，站在左右两边听大家聊（这个一直会）。'),
     chk('menuStudio', '右键菜单里显示「打开工作室」'),
     chk('menuTrpg', '右键菜单里显示「跑团」'),
+    chk('menuSpire', '右键菜单里显示「爬塔」', '和她一起玩《杀戮尖塔2》（要在游戏里装 STS2MCP 模组）。'),
     chk('studioGather', '干活时走到工位旁', '工作室开着的时候，她们走到工作室窗口旁边；谁在干活，头顶会冒出在做什么。'),
     h('div', { class: 'item' }, h('div', { class: 'help', style: 'margin:0 0 6px' }, '托盘 / 菜单栏图标的完整菜单里一直都有这几个。'),
       h('div', { class: 'controls' },

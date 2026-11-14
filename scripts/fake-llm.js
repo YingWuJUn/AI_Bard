@@ -32,6 +32,32 @@ process.stdin.on('end', () => {
         roll: fight ? { skill: '射击(手枪)', difficulty: '普通', weapon: '.38 左轮', reason: '打鳞片手' } : { skill: '侦查', difficulty: '普通', weapon: '', reason: '看脚印' }, push: false });
     }
   }
+  // 爬塔：照「现在能做的动作」和手牌、菜单挑一个最直接的做法
+  if (s.includes('杀戮尖塔')) {
+    const out = o => console.log(JSON.stringify(o));
+    if (s.includes('"diary"')) return out({ say: '下次换条路走！', mood: '', diary: '和鹦鹉玩杀戮尖塔，在事件里倒下了' });
+    const can = ((s.match(/现在能做的动作：([^\n]+)/) || [])[1] || '').split(/,\s*/);
+    const step = (action, index = -1, extra = {}) => ({ action, index, target: '', option: '', ...extra });
+    let actions = [], say = '', plan = '';
+    if (can.includes('menu_select')) {
+      const opts = ((s.match(/能点：([^\n]+)/) || [])[1] || '').split('、');
+      if (s.includes('state_type": "game_over') || opts.length === 0 || /# game_over/.test(s)) actions = [step('menu_select', -1, { option: 'main_menu' })];
+      else if (opts.includes('IRONCLAD')) { actions = [step('menu_select', -1, { option: 'IRONCLAD' }), step('menu_select', -1, { option: 'embark' })]; say = '我选铁甲战士！'; }
+      else actions = [step('menu_select', -1, { option: ['singleplayer', 'standard', 'main_menu'].find(o => opts.includes(o)) || opts[0] })];
+      plan = '开一局';
+    } else if (can.includes('play_card')) {
+      const hand = [...((s.match(/手牌（编号 名字 费用）：([^\n]+)/) || [])[1] || '').matchAll(/\[(\d+)\] (\S+?)\+? (\d)费(（现在出不了）)?/g)].filter(m => !m[4]);
+      const enemy = (s.match(/敌人（target 写 entity_id）：(\S+)/) || [])[1] || '';
+      const pick = [...hand.filter(m => m[2] === 'Strike'), ...hand.filter(m => m[2] !== 'Strike')].slice(0, 3);
+      actions = [...pick.map(m => step('play_card', Number(m[1]), { target: m[2] === 'Strike' ? enemy : '' })), step('end_turn')];
+      say = s.includes('第 1 层') && !s.includes('出 Strike') ? '看我的！' : ''; plan = '先打三张，能打就打';
+    } else if (can.includes('claim_reward')) actions = s.includes('上一次没做成') ? [step('proceed')] : [step('claim_reward', 0), step('claim_reward', 0)];
+    else if (can.includes('select_card_reward')) { actions = [step('select_card_reward', 0)]; plan = '拿 Uppercut，伤害高还带易伤'; }
+    else if (can.includes('choose_map_node')) actions = [step('choose_map_node', 0)];
+    else if (can.includes('choose_event_option')) { actions = [step('choose_event_option', 0)]; say = '这本书看起来好有意思'; }
+    else actions = [step(can[0] || 'proceed', 0)];
+    return out({ say, mood: '', plan: plan || '就这么办', actions });
+  }
   if (s.includes('"end"')) {
     const mustEnd = s.includes('必须收尾'), canEnd = s.includes('可以收尾'), open = s.includes('先开个场') || s.includes('自己出一个');
     const lines = ['我觉得周末去公园野餐挺好的，带上三明治！', '可是天气预报说周六要下雨诶', '那就周日去嘛，顺便放风筝', '我负责做饭团，鹦鹉负责搬垫子', '野餐垫要大一点，不然坐不下', '要不要带上桌游？', '好主意，我想玩谁是卧底', '那就这么定了，周日上午十点出发'];
