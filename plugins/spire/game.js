@@ -90,7 +90,7 @@ module.exports = function makeGame(api) {
   const saveCfg = () => { try { writeAtomic(cfgFile, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
   const client = S.makeClient(cfg.url);
 
-  let running = false, timer = null, busy = false, calling = null, cur = null, curFp = '', decidedFp = '', prevType = '', prevRound = 0;
+  let running = false, timer = null, busy = false, calling = null, cur = null, curFp = '', lastFp = '', decidedFp = '', prevType = '', prevRound = 0;
   let conn = { ok: false, text: '还没连', hello: '' }, status = '', proposal = null, failStreak = 0, lastFail = '', userNote = '', overFp = '', runInfo = null;
   const log = [], aiTimes = [], usage = { input: 0, output: 0, cost: 0, unknown: false, searches: 0 };
   const win = () => api.window('spire');
@@ -147,15 +147,17 @@ module.exports = function makeGame(api) {
     try {
       const s = await client.state();
       if (!conn.ok) { conn = { ok: true, text: '连上了', hello: await client.hello().catch(() => '') }; }
-      cur = s; curFp = S.fingerprint(s);
+      cur = s; lastFp = curFp; curFp = S.fingerprint(s);
     } catch (e) {
       const was = conn.ok; conn = { ok: false, text: friendly(e), hello: '' };
       if (was) add('sys', `和游戏断开了：${conn.text}`);
       push(); return schedule(running ? 3000 : 5000);
     }
-    try { await step(); } catch (e) { add('err', e.message); api.log('爬塔出错', e.stack || e.message); }
-    prevType = cur ? cur.state_type : prevType;
-    if (cur && S.isCombat(cur)) prevRound = (cur.battle || {}).round || 0; else prevRound = 0;
+    let r; try { r = await step(); } catch (e) { add('err', e.message); api.log('爬塔出错', e.stack || e.message); }
+    if (r !== 'unsettled') {   // 画面还在变时不记「上一个画面」，不然「你玩她看」会错过刚换到的关键画面
+      prevType = cur ? cur.state_type : prevType;
+      if (cur && S.isCombat(cur)) prevRound = (cur.battle || {}).round || 0; else prevRound = 0;
+    }
     push(); schedule(running ? 1000 : 2500);
   }
 
@@ -167,6 +169,8 @@ module.exports = function makeGame(api) {
     if (busy) return;
     if (api.quiet && api.quiet()) { status = '免打扰中，先停着'; return; }
     const w = S.waiting(s); if (w) { status = w; return; }
+    // 画面刚变（真游戏切画面时会先读到旧画面或半截画面）：连着两次读到一样的才动手，免得照着旧画面做
+    if (curFp !== lastFp) { status = '画面在变，等它停下'; return 'unsettled'; }
     if (curFp === decidedFp) { status = cfg.mode === 'advise' ? '在看你玩' : '等画面变化'; return; }
     if (cfg.mode === 'advise' && !shouldAdvise(s)) { decidedFp = curFp; status = '在看你玩'; if (proposal && proposal.fp !== curFp) proposal = null; return; }
     const now = Date.now(); while (aiTimes.length && now - aiTimes[0] > 60000) aiTimes.shift();
@@ -365,6 +369,8 @@ module.exports = function makeGame(api) {
     const m = String(e && (e.cause && e.cause.code || e.message) || e);
     if (/ECONNREFUSED|fetch failed/i.test(m)) return '连不上游戏：游戏开着吗？STS2MCP 模组装好、在游戏设置里打开了吗？';
     if (/timeout|aborted/i.test(m)) return '游戏没回话（超时）';
+    // 2026-11-14 在 Mac 上实测：STS2MCP 0.4.0 + 游戏 v0.107.1，进战斗后模组读画面报 MissingMethodException（游戏更新了，模组还没跟上）
+    if (/MissingMethodException|Method not found|MissingFieldException|TypeLoadException/i.test(m)) return 'STS2MCP 模组和这个游戏版本对不上（读画面时模组自己出错了），要等模组作者更新；游戏本身没事，你可以自己接着玩';
     return m;
   }
 

@@ -247,6 +247,17 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     const plain = JSON.parse(await cli.chat({ system: 's', messages: [{ role: 'user', content: 'q' }], options: { command: process.execPath, args: `"${fakeCli}" {prompt}` } }));
     check('Claude Code 不联网时不放行任何工具', !plain.argv.includes('--allowedTools'));
   }
+  {
+    // 真游戏读到的画面（2026-11-14 Mac 实测）
+    const R = require('./fixtures/sts2-real-2026-11-14.json'), C = require('../plugins/spire/choice');
+    check('真画面：选角色能点 IRONCLAD 和 embark', S.menuOptions(R.character_select).includes('IRONCLAD') && S.toRequest({ action: 'menu_select', option: 'embark' }, R.character_select).body);
+    check('真画面：开局读到 unknown 时等着', !!S.waiting(R.unknown));
+    check('真画面：选牌奖励三张加跳过，中文名带上', C.build(R.card_reward).options.length === 4 && /剑柄打击/.test(C.build(R.card_reward).options[0].label));
+    check('真画面：涅奥只有「继续」时直接点', C.build(R.event).direct && C.build(R.event).direct.action === 'choose_event_option');
+    check('真画面：地图三条路，带后面的节点', C.build(R.map).options.length === 3 && /Unknown/.test(C.build(R.map).options[1].label));
+    check('真画面：领药水奖励', S.toRequest({ action: 'claim_reward', index: 0 }, R.rewards).body.index === 0);
+    check('真画面：简报里有药水 slot', /力量药水/.test(S.brief(R.card_reward, false)));
+  }
   // 只有一个能选的不问模型
   const C = require('../plugins/spire/choice');
   check('事件对话中：直接点过，不问模型', C.build({ state_type: 'event', event: { in_dialogue: true } }).direct.action === 'advance_dialogue');
