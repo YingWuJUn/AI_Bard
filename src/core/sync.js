@@ -26,6 +26,7 @@ const dgram = require('dgram');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const safe = require('./safe');
+const schema = require('./sync-schema');   // 收到的包先过格式检查（白名单、长度和数量上限、时间戳）
 
 const PORT = 47319, DISC_PORT = 47318, MAGIC = 'xiaoke-sync-1';
 const DIRS = ['memory', 'characters', 'learned'];
@@ -34,6 +35,7 @@ const BATCH = 16 * 1024 * 1024;        // 一次请求里文件内容加起来�
 const MAX_BODY = 64 * 1024 * 1024;     // 认证过的请求最大多大（一个 20 MiB 的文件两层 base64 之后约 36 MiB）
 const MAX_SMALL = 64 * 1024;           // 没认证的请求（配对、旧版之外）最大多大
 const MAX_INFLIGHT = 6;                // 同时处理几个请求
+const MAX_IVS = 20000;                 // 防重放：最多记住多少个最近用过的 iv（3 分钟内）
 // 这一版能做的事，放在 /manifest 的回复里（键名不是合法路径，旧版会自动忽略）。
 // big：清单里会列出超限文件（不列的旧版，缺项不能当成删除）；expect：/put 会核对接收端当前版本、逐个回报写成功的文件
 const CAPS_KEY = '@caps', CAPS = { big: true, expect: true };
@@ -217,10 +219,11 @@ class Sync extends EventEmitter {
     for (const b of this.broadcasts()) this.udp.send(msg, DISC_PORT, b, () => {});
   }
   onAnnounce(buf, rinfo) {
-    let m; try { m = JSON.parse(buf.toString('utf8')); } catch { return; }
-    if (!m || m.xk !== MAGIC || !m.id || m.id === this.cfg.id || !Number.isInteger(m.port)) return;
+    const m = schema.announce(buf);   // 大小、字段类型都不对的广播直接丢
+    if (!m || m.xk !== MAGIC || m.id === this.cfg.id) return;
     const fresh = !this.seen.has(m.id);
-    this.seen.set(m.id, { id: m.id, name: String(m.name || '').slice(0, 40), host: rinfo.address, port: m.port, t: now() });
+    if (!this.seen.has(m.id) && this.seen.size >= 256) this.seen.delete(this.seen.keys().next().value);   // 有人狂发假广播也撑不爆
+    this.seen.set(m.id, { id: m.id, name: m.name, host: rinfo.address, port: m.port, t: now() });
     const p = this.peer(m.id);
     // 广播谁都能发，里面的地址不能直接信：让对方用密钥答一句话，答对了才把已配对电脑的地址改过去
     if (p && (p.host !== rinfo.address || p.port !== m.port)) this.verifyAddress(p, rinfo.address, m.port);
@@ -357,7 +360,9 @@ class Sync extends EventEmitter {
   async rekey(peer) {
     const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519');
     const r = await this.call(peer, '/rekey', { pub: publicKey.export({ type: 'spki', format: 'der' }).toString('base64') });
+    if (!schema.body('/rekey', r)) throw new Error('对方的新密钥格式不对');
     const theirs = crypto.createPublicKey({ key: Buffer.from(String(r.pub || ''), 'base64'), type: 'spki', format: 'der' });
+    if (theirs.asymmetricKeyType !== 'x25519') throw new Error('密钥类型不对');
     peer.secret = rekeyed(crypto.diffieHellman({ privateKey, publicKey: theirs }), peer.secret, peer.id, this.cfg.id);
     delete peer.rekey; this.save();
     await this.call(peer, '/ping', {});   // 用新密钥说一句话，新主机收到后旧密钥就作废了
@@ -387,11 +392,12 @@ class Sync extends EventEmitter {
     const res = await this.raw(peer.host, peer.port, route, { from: this.cfg.id, box: seal(key, { route, ts: now(), body, rid, to: peer.id }) }, 60000,
       len => { const ts = now(); return { 'x-xk-from': this.cfg.id, 'x-xk-auth': `${ts}:${headerAuth(key, ts, route, len)}` }; });
     if (res.error) throw new Error(res.error);
-    let r; try { r = unseal(key, res.box); } catch { throw new Error('对方的回复解不开'); }
-    if (!isObj(r)) throw new Error('对方的回复不对');
-    if (Math.abs(r.ts - now()) > 120e3) throw new Error('两台电脑的时间差太多（超过 2 分钟），先校准系统时间');
+    if (!schema.envelope(res, { needFrom: false })) throw new Error('对方的回复格式不对');
+    let r; try { r = schema.reply(unseal(key, res.box)); } catch { throw new Error('对方的回复解不开'); }
+    if (!r) throw new Error('对方的回复不对');
+    if (!schema.freshTs(r.ts)) throw new Error('两台电脑的时间差太多（超过 2 分钟），先校准系统时间');
     if (r.re !== undefined || peer.v2) {
-      if (r.re !== rid || r.route !== undefined) throw new Error('对方的回复对不上这次请求');
+      if (r.re !== rid) throw new Error('对方的回复对不上这次请求');
       if (!peer.v2) { peer.v2 = true; this.save(); }
     }
     return r;
@@ -400,7 +406,7 @@ class Sync extends EventEmitter {
   async call(peer, route, body) {
     const r = await this.callInner(peer, route, body), b = r.body;
     // 旧主机告诉我们：主机已经换了（上次没通知到）。只听自己现在的主机说的
-    if (isObj(b) && b.moved && this.role() === 'member' && this.hostPeer() && this.hostPeer().id === peer.id) { this.applyNewHost(peer, b.moved); throw Object.assign(new Error('主机换了，正在连新主机'), { remote: true }); }
+    if (isObj(b) && b.moved && schema.body('/new-host', b.moved) && this.role() === 'member' && this.hostPeer() && this.hostPeer().id === peer.id) { this.applyNewHost(peer, b.moved); throw Object.assign(new Error('主机换了，正在连新主机'), { remote: true }); }
     if (isObj(b) && b.error) throw Object.assign(new Error(String(b.error)), { remote: true });
     return b;
   }
@@ -437,9 +443,13 @@ class Sync extends EventEmitter {
       const host = String(q.socket.remoteAddress || '').replace(/^::ffff:/, '');
       if (q.url === '/pair2/start') return reply(isObj(msg) ? this.onPairStart(msg) : { error: '请求格式不对' });
       if (q.url === '/pair2/finish') return reply(isObj(msg) && isObj(msg.box) ? this.onPairFinish(msg, host) : { error: '请求格式不对' });
-      if (!isObj(msg) || !isObj(msg.box) || (q.url !== '/pair' && typeof msg.from !== 'string')) return reply({ error: '请求格式不对' });
+      if (!isObj(msg) || !isObj(msg.box)) return reply({ error: '请求格式不对' });
       // 旧版的配对方式（配对码直接当密钥）能被离线猜码，不再接受
       if (q.url === '/pair') return reply({ error: this.role() === 'member' ? '这台不是主机。请在主机上生成配对码' : '那台电脑的版本太旧，配对方式不安全。两台电脑都更新到最新版再配对' });
+      // 信封：from 是正常的编号，iv / tag / 密文都是长度对的 base64；不认识的路由不用去解密
+      if (!schema.routes.includes(q.url)) return reply({ error: '不认识的请求' });
+      msg = schema.envelope(msg);
+      if (!msg) return reply({ error: '请求格式不对' });
       const peer = this.peer(msg.from), moved = peer ? null : (this.cfg.moved || []).find(m => m.id === msg.from);
       if (!peer && !moved) return reply({ error: '还没配对' });
       const who = peer || moved;
@@ -451,18 +461,25 @@ class Sync extends EventEmitter {
         key = keyOf(who.next);
         try { inner = unseal(key, msg.box); usedNext = true; } catch { return reply({ error: '解不开，可能需要重新配对' }); }
       }
-      if (!isObj(inner)) return reply({ error: '请求格式不对' });
-      if (inner.route !== q.url || Math.abs(inner.ts - now()) > 120e3) return reply({ error: '请求过期了，检查两台电脑的系统时间' });
+      inner = schema.inner(inner);
+      if (!inner) return reply({ error: '请求格式不对' });
+      // 时间戳必须是数字、而且在前后 2 分钟内（以前少了 ts 时 NaN 比较会放过去）
+      if (inner.route !== q.url || !schema.freshTs(inner.ts)) return reply({ error: '请求过期了，检查两台电脑的系统时间' });
       if (inner.to !== undefined && inner.to !== this.cfg.id) return reply({ error: '这个请求不是发给这台电脑的' });
       if (this.ivs.has(msg.box.iv)) return reply({ error: '重复的请求' });
-      this.ivs.set(msg.box.iv, now()); for (const [k, t] of this.ivs) if (now() - t > 180e3) this.ivs.delete(k);
+      for (const [k, t] of this.ivs) if (now() - t > 180e3) this.ivs.delete(k);
+      if (this.ivs.size >= MAX_IVS) return reply({ error: '请求太多了，等一会儿' });   // 记不下就不收，免得重放检查失效
+      this.ivs.set(msg.box.iv, now());
       // 回复带上请求的编号（re），发起方靠它确认这个回复是答这次请求的
       const answer = body => reply({ box: seal(key, { ts: now(), body, ...(inner.rid !== undefined ? { re: inner.rid } : {}) }) });
       if (moved) return answer({ moved: moved.to });
       if (usedNext) { peer.secret = peer.next; delete peer.next; delete peer.rekey; }
       if (inner.rid !== undefined && !peer.v2) peer.v2 = true;
       if (peer.host !== host || usedNext) { peer.host = host; this.save(); }
-      try { answer(await this.serve(peer, q.url, isObj(inner.body) ? inner.body : {})); }
+      // 每种请求的内容按白名单清理：类型、数量、路径格式不对的整个拒绝，多出来的字段丢掉
+      const body = schema.body(q.url, inner.body);
+      if (!body) return answer({ error: '请求内容格式不对' });
+      try { answer(await this.serve(peer, q.url, body)); }
       catch (e) { answer({ error: e.message }); }
     }
   }
@@ -490,7 +507,7 @@ class Sync extends EventEmitter {
     if (!p || now() > p.until || p.from !== msg.from) return { error: '这次配对已经过期了，再点一次「配对」' };
     this.pairing.delete(msg.sid);   // 一次交换只能用来试一次
     let r; try { r = unseal(p.key, msg.box); } catch { return { error: c.tries >= 5 ? '配对码不对。试错太多次，请重新生成配对码' : '配对码不对' }; }
-    if (!isObj(r) || typeof r.secret !== 'string' || !r.secret || r.id !== p.from || Math.abs(r.ts - now()) > 120e3) return { error: '配对信息不完整' };
+    if (!isObj(r) || !schema.secret(r.secret) || r.id !== p.from || !schema.freshTs(r.ts) || (r.port !== undefined && !schema.port(r.port))) return { error: '配对信息不完整' };
     this.code = null; this.pairing.clear();
     this.addPeer({ id: r.id, name: String(r.name || '').slice(0, 40), host, port: Number(r.port) || PORT, secret: r.secret, v2: true, winner: r.prefer === 'me' ? r.id : this.cfg.id });
     this.cfg.role = 'host'; this.save(); this.emit('status');
