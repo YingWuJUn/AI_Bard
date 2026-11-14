@@ -31,7 +31,9 @@ module.exports = {
   // 联网搜索（Anthropic 的 web_search 服务端工具）：每搜一次另收费（约 1 美分），搜到的网页按普通输入 token 计
   webSearch: true,
 
-  async chat({ system, messages, schema, images, maxTokens, model, effort, options: o, onUsage, webSearch, onSources }) {
+  // session：调用方想要提示缓存（爬塔每步都带同样的系统提示和这一层越来越长的对话记录，用户 2026-11-15 实测一局 62 次 0 缓存）。
+  //   在系统提示末尾和「最后一句之前」那条消息上打缓存标记：下一步的前缀正好包含这一步写进去的部分，前面的都从缓存读
+  async chat({ system, messages, schema, images, maxTokens, model, effort, options: o, onUsage, webSearch, onSources, session }) {
     const key = getEnv(o.apiKeyEnv, o.keyScope);
     if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     const sys = schema ? `${system}\n\n只输出一个 JSON 对象，符合这个 JSON Schema，不要任何其他文字：\n${JSON.stringify(schema)}` : system;
@@ -39,6 +41,12 @@ module.exports = {
     model = model || this.models[0];
     const tools = webSearch ? [{ type: searchType(model), name: 'web_search', max_uses: Math.max(1, Math.min(10, Number(webSearch.maxUses) || 5)) }] : null;
     let msgs = messages.length ? messages : [{ role: 'user', content: '（开始）' }];
+    const cc = { type: 'ephemeral' }, cache = !!session;
+    if (cache && msgs.length >= 2) {
+      const i = msgs.length - 2, m = msgs[i];
+      msgs = [...msgs]; msgs[i] = { role: m.role, content: typeof m.content === 'string' ? [{ type: 'text', text: m.content, cache_control: cc }] : m.content };
+    }
+    const sysBody = cache ? [{ type: 'text', text: sys, cache_control: cc }] : sys;
     const used = { input: 0, output: 0, searches: 0, cacheRead: 0, cacheWrite: 0 };
     let data, blocks = [];
     // 联网搜索时服务端可能中途停下（pause_turn），把它已经说的原样带回去让它接着做，最多接 4 次
@@ -47,7 +55,7 @@ module.exports = {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', ...(o.workspaceId ? { 'anthropic-workspace-id': o.workspaceId } : {}) },
         // 选了档位时把输出上限放宽：先想的部分也占输出上限，不放宽的话高档位容易想到一半就被截断（只按实际用的收费）
-        body: JSON.stringify({ model, max_tokens: (maxTokens || 1024) + (effort ? 16000 : 0), system: sys, messages: msgs, ...(effort ? { output_config: { effort } } : {}), ...(tools ? { tools } : {}) }),
+        body: JSON.stringify({ model, max_tokens: (maxTokens || 1024) + (effort ? 16000 : 0), system: sysBody, messages: msgs, ...(effort ? { output_config: { effort } } : {}), ...(tools ? { tools } : {}) }),
       }, tools ? IMAGE_MS : undefined);
       data = await jsonT(res);
       if (!res.ok) throw new Error(res.status === 401 ? `Claude API 拒绝了这个 key（401）：${o.apiKeyEnv} 的 key 不对或已经作废，去 Console 的 API keys 页面看看它是不是过期、停用或被删除了` : `Claude API ${res.status}: ${data.error?.message || ''}`);

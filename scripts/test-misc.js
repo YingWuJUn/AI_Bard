@@ -180,6 +180,13 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: J
     check('被截断时报「回答太长」，不是「不是有效的 JSON」', /太长.*截断/.test(err));
     await A.chat({ system: 's', messages: [{ role: 'user', content: 'x' }], options: o }).catch(() => {});
     check('不指定时还是 1024', sent.max_tokens === 1024);
+    check('没要缓存时不打缓存标记', typeof sent.system === 'string' && !JSON.stringify(sent).includes('cache_control'));
+    // 爬塔传 session：系统提示和「最后一句之前」那条消息打缓存标记；用量分出缓存读写
+    global.fetch = async (u, r) => { sent = JSON.parse(r.body); return { ok: true, json: async () => ({ content: [{ type: 'text', text: '{}' }], stop_reason: 'end_turn', usage: { input_tokens: 10, cache_read_input_tokens: 800, cache_creation_input_tokens: 90, output_tokens: 5 } }) }; };
+    let u2 = null;
+    await A.chat({ system: 's', messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }, { role: 'user', content: 'c' }], options: o, session: {}, onUsage: u => { u2 = u; } });
+    check('要缓存时：系统提示和上一条消息打缓存标记，最后一句不打', sent.system[0].cache_control && sent.messages[1].content[0].cache_control && typeof sent.messages[2].content === 'string' && typeof sent.messages[0].content === 'string');
+    check('Claude API 用量分出缓存读写', u2 && u2.input === 900 && u2.cacheRead === 800 && u2.cacheWrite === 90);
     global.fetch = realFetch;
   }
   { // 调度者的模型和努力度：空的连同前面的开关一起去掉
