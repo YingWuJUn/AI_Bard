@@ -13,6 +13,8 @@ function parseJSON(text) {
   try { return JSON.parse(text); } catch {}
   const m = text && text.match(/\{[\s\S]*\}/);
   if (m) { try { return JSON.parse(m[0]); } catch {} }
+  // 前面先说了几句带花括号的话（比如 Claude Code 精简模式偶尔先写一段思路）：从后往前找能解析的那段
+  if (text) { const end = text.lastIndexOf('}'); for (let i = text.lastIndexOf('{', end); i >= 0 && end > 0; i = text.lastIndexOf('{', i - 1)) { try { const v = JSON.parse(text.slice(i, end + 1)); if (v && typeof v === 'object') return v; } catch {} if (i === 0) break; } }
   // 带上原文：有的地方（比如聊天室）模型直接回了一句话，也能拿来用
   // 错误信息里不带模型原文（原文可能复述了屏幕上或聊天里的内容，错误信息会进日志、进记忆文件）；要用原文的地方读 e.raw
   throw Object.assign(new Error(`模型没有返回有效的 JSON（回了 ${String(text || '').length} 个字）`), { code: 'json', raw: String(text || '') });

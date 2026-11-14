@@ -89,6 +89,9 @@
       ${(R.recent || []).slice(0, 3).map(x => `<div><b>${esc(x.q)}</b><div class="sub">${esc(x.answer)}</div>${x.merged ? `<div class="sub">心得：${esc(x.merged)}</div>` : ''}${srcs(x.sources)}</div>`).join('')}`;
     $('rgo').disabled = !R.conn;
     $('status').textContent = S.status || (S.running ? '' : '没在玩');
+    // 状态灯（和她脚边的状态牌一样）
+    const I = S.indicator;
+    $('ind').innerHTML = I ? `<i class="dot ${esc(I.state)}"></i><b>${esc(I.text)}</b>${(I.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join('')}${I.sub ? `<span class="t">${esc(I.sub)}</span>` : ''}` : '';
   }
 
   async function refresh() { S = await call('state'); render(); }
@@ -160,10 +163,10 @@
     sc.onchange = fillModels; fillModels();
     $('toolsOn').checked = c.tools !== false; $('toolAsk').checked = c.toolApproval === 'ask';
     $('searchAuto').checked = !!c.searchAuto; $('searchPerRun').value = c.searchPerRun;
-    $('bubble').checked = !!c.bubble; $('keepGoing').checked = !!c.keepGoing; $('jev').checked = !!c.jev; $('learn').checked = !!c.learn; $('testOut').textContent = '';
+    $('bubble').checked = !!c.bubble; $('keepGoing').checked = !!c.keepGoing; $('jev').checked = !!c.jev; $('learn').checked = !!c.learn; $('indicator').checked = c.indicator !== false; $('testOut').textContent = '';
     $('optSheet').hidden = false;
   };
-  const collect = () => { const p = {}; for (const k of fields) p[k] = $(k).value; p.bubble = $('bubble').checked; p.keepGoing = $('keepGoing').checked; p.jev = $('jev').checked; p.learn = $('learn').checked;
+  const collect = () => { const p = {}; for (const k of fields) p[k] = $(k).value; p.bubble = $('bubble').checked; p.keepGoing = $('keepGoing').checked; p.jev = $('jev').checked; p.learn = $('learn').checked; p.indicator = $('indicator').checked;
     p.tools = $('toolsOn').checked; p.toolApproval = $('toolAsk').checked ? 'ask' : 'auto';
     p.search = { adapter: $('searchConn').value, model: $('searchModel').value }; p.searchAuto = $('searchAuto').checked; p.searchPerRun = $('searchPerRun').value; return p; };
   $('testBtn').onclick = async () => {

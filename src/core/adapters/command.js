@@ -24,6 +24,7 @@ function saveAsPng(src, outPath) {
   fs.writeFileSync(outPath, img.toPNG()); return outPath;
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const jsonAsk = schema => `只输出一个符合这个 JSON Schema 的 JSON 对象，不要其他文字：${JSON.stringify(schema)}`;
 
 function splitArgs(s) { return (s || '').match(/"[^"]*"|\S+/g)?.map(a => a.replace(/^"|"$/g, '')) || []; }
 
@@ -45,7 +46,10 @@ const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 // efforts：这个工具支持的档位；effortArgs：参数模板里没写 {effort} 时，怎么把档位加到命令后面（以前添加的连接存的是旧模板）
 // webSearchArgs：联网搜索时加在命令后面的参数（Claude Code 打开它自带的 WebSearch / WebFetch 工具）；有它才算能联网搜
-function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', models = [], env, imageModels, generateImage, efforts = [], effortArgs, webSearchArgs }) {
+// lean：精简模式（只有 Claude Code）。它每次默认带上自己的整套系统提示、所有工具说明、你装的 MCP 服务和 ~/.claude 里的记忆，
+//   回一个字也要 4 万 token（用户 2026-11-14 在 Mac 上实测：爬塔一步 32K）。精简后用我们自己的系统提示（--system-prompt），
+//   不加载工具（--tools ""，联网时只加载 WebSearch、WebFetch）和 MCP 服务（--strict-mcp-config），在临时文件夹里跑（不读项目里的 CLAUDE.md），同样的话只要几百 token。
+function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', models = [], env, imageModels, generateImage, efforts = [], effortArgs, webSearchArgs, lean }) {
   return {
     id, name, description, setup, group: '命令行工具（用账号登录）', kinds: generateImage ? ['llm', 'image'] : ['llm'], models,
     ...(generateImage ? { imageModels, generateImage } : {}),
@@ -55,13 +59,15 @@ function makeCli({ id, name, description, setup, command, args, promptVia = 'arg
     effortsFor: o => (efforts.length ? efforts : String(o.args || args || '').includes('{effort}') ? ALL_EFFORTS : []),
     async chat({ system, messages, schema, model, effort, options: o, webSearch, onSources }) {
       const web = !!(webSearch && webSearchArgs);
-      const prompt = [system, ...messages.map(m => `${m.role === 'user' ? '用户' : '你'}：${m.content}`),
+      const tpl0 = o.args || args, slim = !!lean && !/--system-prompt|--tools\b/.test(tpl0);
+      const prompt = [slim ? '' : system, ...messages.map(m => `${m.role === 'user' ? '用户' : '你'}：${m.content}`),
         web ? `先用 WebSearch 联网搜索（最多 ${Math.max(1, Math.min(10, Number(webSearch.maxUses) || 5))} 次），需要时用 WebFetch 打开网页细看，再回答。JSON 里另外加一个 "sources" 字段：用到的网页 [{"title": "...", "url": "https://..."}]。` : '',
-        schema ? `只输出一个符合这个 JSON Schema 的 JSON 对象，不要其他文字：${JSON.stringify(schema)}` : ''].filter(Boolean).join('\n\n');
+        schema && !slim ? jsonAsk(schema) : ''].filter(Boolean).join('\n\n');
       const tpl = o.args || args, argv = buildArgs(tpl, prompt, model, promptVia, effort);
       if (effort && !tpl.includes('{effort}') && effortArgs) argv.push(...effortArgs(effort));
       if (web) argv.push(...webSearchArgs);
-      const { out } = await run(o.command || command, argv, { input: promptVia === 'stdin' ? prompt : null, timeout: web ? 360000 : 180000, env });
+      if (slim) argv.push(...lean({ system: [system, schema ? jsonAsk(schema) + '\n直接输出 JSON，前后不要写分析、思路或任何别的字。' : ''].filter(Boolean).join('\n\n'), web }));
+      const { out } = await run(o.command || command, argv, { input: promptVia === 'stdin' ? prompt : null, timeout: web ? 360000 : 180000, env, ...(slim ? { cwd: os.tmpdir() } : {}) });
       if (web && onSources) {
         let list = [];
         try { const m = out.match(/\{[\s\S]*\}/); list = (JSON.parse(m[0]).sources || []); } catch {}
@@ -78,7 +84,8 @@ const presets = [
     command: 'claude', args: '-p {prompt} --model {model}',
     // 联网：只放行 Claude Code 自带的 WebSearch 和 WebFetch（不放行读写文件、运行命令），用的是 Claude 订阅的额度
     webSearchArgs: ['--allowedTools', 'WebSearch,WebFetch'], models: ['sonnet', 'haiku', 'opus'],
-    efforts: ALL_EFFORTS, effortArgs: e => ['--effort', e] }),
+    efforts: ALL_EFFORTS, effortArgs: e => ['--effort', e],
+    lean: ({ system, web }) => [...(system ? ['--system-prompt', system] : []), '--tools', web ? 'WebSearch,WebFetch' : '', '--strict-mcp-config'] }),
   makeCli({ id: 'cli-gemini', name: 'Gemini CLI', description: 'Google 的 gemini 命令行。免费个人账号已经不能用（要 Gemini API key 或付费账号），也还不支持 Gemini 4 Argon；想用 Gemini 4 请添加「反重力（Antigravity）」连接。',
     setup: ['安装：终端运行 npm install -g @google/gemini-cli', '免费的个人 Google 账号登录已经停用（会报 IneligibleTierError / free-tier）。去 aistudio.google.com 创建 API key，存成环境变量 GEMINI_API_KEY，它会自动使用', '其实有了 key，直接添加"Gemini API"连接更简单，效果一样；想用 Gemini 4 Argon 请改用「反重力（Antigravity）」连接', '回到这里点"测试连接"'],
     // 2026-11-09 按 gemini-cli 仓库 packages/core/src/config/models.ts 核对；auto / pro / flash / flash-lite 是它自己的别名

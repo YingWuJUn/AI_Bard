@@ -150,7 +150,7 @@ async function tEffort() {
   check('档位：{effort} 换成选的档位，没选模型时 --model 去掉', JSON.stringify(out) === JSON.stringify(['--e', 'low']) || (console.log(out), false));
   const cc = adapters.get('cli-claude');
   const out2 = JSON.parse(await cc.chat({ system: 's', messages: [], model: 'opus', effort: 'max', options: { command: process.execPath, args: `"${echo}" --model {model}` } }));
-  check('档位：Claude Code 旧模板自动加 --effort', JSON.stringify(out2) === JSON.stringify(['--model', 'opus', '--effort', 'max']) || (console.log(out2), false));
+  check('档位：Claude Code 旧模板自动加 --effort', JSON.stringify(out2.slice(0, 4)) === JSON.stringify(['--model', 'opus', '--effort', 'max']) && out2.includes('--strict-mcp-config') || (console.log(out2), false));
 }
 
 (async () => {
