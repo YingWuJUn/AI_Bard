@@ -1,0 +1,99 @@
+// 爬塔窗口：左边是记录（她说的话、打算、做了什么），右边选谁来、玩法、现在的局面、她的主意（照做 / 算了）和往期。
+(() => {
+  const $ = id => document.getElementById(id);
+  const call = (m, a) => window.pet.plugin.call('spire', m, a);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  let S = null;
+  const money = u => {
+    if (!u) return '';
+    const tok = u.input + u.output, k = tok >= 1000 ? (tok / 1000).toFixed(1) + 'K' : String(tok);
+    if (u.cost > 0) return `约 $${u.cost < 0.01 ? u.cost.toFixed(4) : u.cost.toFixed(2)}${u.unknown ? '+' : ''} · ${k} token`;
+    return tok ? `${k} token` : '';
+  };
+  const showErr = r => { $('err').textContent = r && r.ok === false ? r.text : ''; return r; };
+  const TYPE = { menu: '主菜单', monster: '战斗', elite: '精英战', boss: 'Boss 战', hand_select: '选手牌', rewards: '战利品', card_reward: '选一张牌', map: '地图', event: '事件', rest_site: '篝火', shop: '商店', fake_merchant: '商人', treasure: '宝箱', card_select: '选牌', bundle_select: '选卡包', relic_select: '选遗物', crystal_sphere: '水晶球', game_over: '结算', overlay: '弹窗', unknown: '？' };
+
+  function render() {
+    if (!S) return;
+    const c = S.cfg, adv = c.mode === 'advise';
+    $('meta').innerHTML = [S.conn.ok ? `<span class="ok">● 连上了</span>${S.conn.mp ? ' · 多人联机局' : ''}` : `<span class="bad">● ${esc(S.conn.text)}</span>`, esc(money(S.usage))].filter(Boolean).join(' · ');
+    $('go').textContent = S.running ? '停下' : adv ? '开始看' : '开始';
+    $('go').className = S.running ? 'secondary' : 'primary';
+    // 选谁、玩法
+    const ps = $('pet'); const want = S.pets.map(p => p.id).join();
+    if (ps.dataset.k !== want) { ps.innerHTML = S.pets.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join(''); ps.dataset.k = want; }
+    if (S.pet) ps.value = S.pet.id;
+    $('mode').value = c.mode;
+    $('modeHelp').textContent = adv ? '她只看不动手。出了主意你点「照做」程序才替你操作；你自己操作了就当没听见。' : S.conn.mp ? '多人联机局：她操作这个游戏里的角色，是你的队友。' : '她操作这个游戏。联机房间里就是你的队友（她要有自己的游戏客户端）。';
+
+    // 记录
+    const log = $('log');
+    if (!S.log.length) {
+      log.innerHTML = `<div class="empty"><b>和她一起玩《杀戮尖塔2》</b><ol>
+        <li>在游戏里装 STS2MCP 模组：Release 里的 <code>STS2_MCP.dll</code>、<code>STS2_MCP.json</code> 放进 <code>&lt;游戏目录&gt;/mods/</code>，游戏设置里打开模组。</li>
+        <li>开着游戏，右上角「设置」里点「测试连接」。</li>
+        <li>右边选谁来、怎么玩，按「开始」。</li></ol>
+        她来玩：她自己出牌、选路、拿牌；联机时当你的队友。你玩她看：关键时候她出主意，你点了才照做。下面的输入框可以跟她说话。</div>`;
+    } else {
+      log.innerHTML = S.log.map(e => {
+        if (e.kind === 'say') return `<div class="e say"><div class="av" ${e.avatar ? `style="background-image:url('${esc(e.avatar)}')"` : ''}></div><div style="flex:1"><div class="who">${esc(e.name)}</div><div class="text">${esc(e.text)}</div></div></div>`;
+        if (e.kind === 'plan') return `<div class="e plan"><b>${e.advice ? '主意' : '打算'}</b> ${esc(e.text)}</div>`;
+        if (e.kind === 'act') return `<div class="e act">▸ ${esc(e.text)}</div>`;
+        if (e.kind === 'err') return `<div class="e err">✕ ${esc(e.text)}</div>`;
+        if (e.kind === 'user') return `<div class="e user">你：${esc(e.text)}</div>`;
+        return `<div class="e sys">${esc(e.text)}</div>`;
+      }).join('') + (S.busy ? `<div class="e typing">${esc(S.calling || '她')}在想…</div>` : '');
+      log.scrollTop = log.scrollHeight;
+    }
+
+    // 主意
+    const P = S.proposal;
+    $('prop').innerHTML = P ? `<div class="card prop"><div class="name">${esc(S.pet ? S.pet.name : '她')}的主意</div><div>${esc(P.plan)}</div>${P.text ? `<div class="sub">${esc(P.text)}</div>` : ''}<div class="row">${P.actions.length ? '<button class="primary" type="button" id="follow">照做</button>' : ''}<button class="quiet" type="button" id="dismiss">算了</button></div></div>` : '';
+    if (P) { const f = $('follow'); if (f) f.onclick = async () => { f.disabled = true; showErr(await call('follow')); refresh(); }; $('dismiss').onclick = async () => { await call('dismiss'); refresh(); }; }
+
+    // 局面
+    const g = S.game;
+    if (!g) $('game').innerHTML = `<div class="card sub">${S.conn.ok ? '读不到画面' : '还没连上游戏'}</div>`;
+    else {
+      const hp = g.maxHp ? Math.max(0, Math.min(100, Math.round(g.hp / g.maxHp * 100))) : 0;
+      $('game').innerHTML = `<div class="card">
+        <div class="name">${esc(TYPE[g.type] || g.type)}${g.screen && g.type === 'menu' ? ` · ${esc(g.screen)}` : ''}</div>
+        ${g.act ? `<div class="sub">第 ${g.act} 幕 · 第 ${g.floor} 层${g.ascension ? ` · 进阶 ${g.ascension}` : ''}</div>` : ''}
+        ${g.character ? `<div>${esc(g.character)} · HP ${g.hp}/${g.maxHp} · 金币 ${g.gold}${g.energy != null ? ` · 能量 ${g.energy}/${g.maxEnergy}` : ''}${g.block ? ` · 格挡 ${g.block}` : ''}</div><div class="bar"><i style="width:${hp}%"></i></div>` : ''}
+        ${g.hand ? `<div class="tags">${g.hand.map(x => `<span class="${x.ok ? '' : 'off'}">${esc(x.name)}${x.up ? '+' : ''} ${esc(x.cost)}</span>`).join('')}</div>` : ''}
+        ${g.enemies ? g.enemies.map(e => `<div class="sub">${esc(e.name)} HP ${e.hp}/${e.maxHp}${e.block ? ` 格挡 ${e.block}` : ''} · ${esc(e.intent)}</div>`).join('') : ''}
+        ${g.players ? `<div class="sub">队伍：${g.players.map(p => `${esc(p.character)}${p.local ? '（她）' : ''} ${p.hp}/${p.maxHp}`).join('，')}</div>` : ''}
+        ${g.relics && g.relics.length ? `<div class="sub">遗物：${esc(g.relics.join('、'))}</div>` : ''}
+        ${g.potions && g.potions.length ? `<div class="sub">药水：${esc(g.potions.join('、'))}</div>` : ''}
+        ${g.waiting ? `<div class="sub">${esc(g.waiting)}</div>` : ''}</div>`;
+    }
+    $('hist').innerHTML = S.history.length ? S.history.map(h => `<div class="card sub">${new Date(h.t).toLocaleDateString()} · ${esc(h.pet)}${h.mode === 'advise' ? '看你玩' : h.mp ? '双排' : '自己玩'} · ${esc(h.character)} 第 ${h.act} 幕第 ${h.floor} 层${h.died ? ' · 倒下了' : ''}</div>`).join('') : '<div class="card sub">还没打完过一局</div>';
+    $('status').textContent = S.status || (S.running ? '' : '没在玩');
+  }
+
+  async function refresh() { S = await call('state'); render(); }
+  window.pet.on('plugin:spire', d => { S = d; render(); });
+
+  $('go').onclick = async () => { showErr(await call(S && S.running ? 'stop' : 'start')); refresh(); };
+  $('askBtn').onclick = async () => { $('askBtn').disabled = true; try { showErr(await call('ask')); } finally { $('askBtn').disabled = false; } refresh(); };
+  $('pet').onchange = e => call('cfg', { pet: e.target.value });
+  $('mode').onchange = e => call('cfg', { mode: e.target.value });
+  $('form').onsubmit = async e => { e.preventDefault(); const t = $('input').value.trim(); if (!t) return; $('input').value = ''; await call('say', { text: t }); refresh(); };
+
+  const fields = ['url', 'advise', 'model', 'perMinute', 'delay', 'character'];
+  $('optBtn').onclick = () => {
+    const c = S.cfg;
+    for (const k of fields) $(k).value = c[k];
+    $('bubble').checked = !!c.bubble; $('keepGoing').checked = !!c.keepGoing; $('testOut').textContent = '';
+    $('optSheet').hidden = false;
+  };
+  const collect = () => { const p = {}; for (const k of fields) p[k] = $(k).value; p.bubble = $('bubble').checked; p.keepGoing = $('keepGoing').checked; return p; };
+  $('testBtn').onclick = async () => {
+    $('testOut').textContent = '连接中…';
+    const r0 = await call('cfg', { url: $('url').value }); if (r0 && r0.ok === false) { $('testOut').textContent = r0.text; return; }
+    const r = await call('test'); $('testOut').innerHTML = `<span class="${r.ok ? 'ok' : 'bad'}">${esc(r.text)}</span>`;
+  };
+  $('optOk').onclick = async () => { const r = await call('cfg', collect()); if (r && r.ok === false) { $('testOut').textContent = r.text; return; } $('optSheet').hidden = true; refresh(); };
+
+  refresh();
+})();

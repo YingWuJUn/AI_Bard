@@ -1,0 +1,18 @@
+// 爬塔插件：连上《杀戮尖塔2》的 STS2MCP 模组，让角色玩游戏、当队友、出主意。怎么玩见 game.js，和模组说话见 sts2.js。
+const makeGame = require('./game');
+
+module.exports = function activate(api) {
+  const game = makeGame(api);
+
+  api.addMenuItem({ label: '爬塔', place: 'quick', order: 4, toggle: 'spire', click: () => game.open() });   // 完整菜单里一直有；「生活方式」页打开「右键显示爬塔」才在右键菜单里
+  api.handle('open', () => { game.open(); return true; });
+  api.handle('state', () => game.view());
+  api.handle('start', () => game.start());
+  api.handle('stop', () => game.stop());
+  api.handle('ask', () => game.askNow());
+  api.handle('follow', () => game.follow());
+  api.handle('dismiss', () => game.dismiss());
+  api.handle('say', ({ text } = {}) => game.say(text));
+  api.handle('cfg', patch => game.setCfg(patch || {}));
+  api.handle('test', () => game.test());
+};
