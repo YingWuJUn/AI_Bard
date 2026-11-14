@@ -15,6 +15,8 @@
 // 找思路（research.js）：她拿不准时、输了之后、或者你点「找思路」，在后台让 Gemini（能联网搜索的连接）查攻略，
 //   查到的在后台合并进心得。不占「她在想」，不挡出牌。
 //
+// 她自己写的工具（tools.js）：复盘时她可以写 / 改小段 JavaScript，每次画面变了在隔离环境里跑，结果放进她下次想的提示里。
+//   用户 2026-11-14 选了自动启用（cfg.toolApproval = 'auto'），窗口里能看代码、停用、删除。
 // 怪物图鉴（bestiary.js）：程序记下每个敌人每回合的意图、血量、特性，按敌人分条；打这个敌人时才带给她，复盘和找思路会补打法笔记。
 const fs = require('fs');
 const path = require('path');
@@ -23,8 +25,9 @@ const S = require('./sts2');
 const C = require('./choice');
 const makeResearch = require('./research');
 const makeBestiary = require('./bestiary');
+const makeTools = require('./tools');
 
-const DEFAULTS = { url: S.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3 };
+const DEFAULTS = { url: S.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto' };
 const LOG_MAX = 300;
 const KEY_TYPES = new Set(['card_reward', 'map', 'shop', 'fake_merchant', 'event', 'rest_site', 'relic_select', 'treasure', 'card_select', 'bundle_select', 'elite', 'boss']);
 const ALL_ACTIONS = [...new Set([...Object.values(S.BY_STATE).flat(), 'undo_end_turn'])];
@@ -59,12 +62,13 @@ const END_SCHEMA = {
 
 const NOTES_MAX = 20;      // 心得最多几条
 const REVIEW_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['say', 'mood', 'diary', 'lessons', 'jev', 'changes', 'enemy_notes'],
+  type: 'object', additionalProperties: false, required: ['say', 'mood', 'diary', 'lessons', 'jev', 'changes', 'enemy_notes', 'tools'],
   properties: {
     ...END_SCHEMA.properties,
     lessons: { type: 'array', maxItems: NOTES_MAX, items: { type: 'string' }, description: `更新后的完整心得（最多 ${NOTES_MAX} 条，每条一句话、具体可用，比如「血量低于 40% 别走精英」）。保留还有用的旧心得，合并重复的，删掉被这局证明不对的；没什么新东西就照抄旧的` },
     jev: { type: 'object', additionalProperties: false, required: C.TYPES, description: '每种画面给判断模型的新说明（它只看这段说明和局面给选项打分）。觉得它这局在这种画面选得不好就改写得更具体；不用改的留空字符串', properties: Object.fromEntries(C.TYPES.map(t => [t, { type: 'string' }])) },
     changes: { type: 'string', description: '这次改了什么、为什么（给用户看，80 字内）；什么都没改写「没改」' },
+    tools: { type: 'array', maxItems: 2, description: '想新写或修改的小工具（没有就空数组）。工具是一段 JavaScript 函数体，每次画面变了跑一次：能用 state（这个画面的原始数据，和游戏接口给的一样）和 memory（这个工具自己的小本子，对象），要 return { text, memory }：text（300 字内）会在你下次想的时候给你看，memory 存起来下次再给它。只能用普通的 JS 运算（没有 require、网络、文件、定时器、eval），每次最多 200 毫秒。用来记录、统计、算东西帮你做决定，比如数每个敌人每回合打多少、记这局拿过的牌、算这回合能挡多少。改旧工具就用同样的名字', items: { type: 'object', additionalProperties: false, required: ['name', 'purpose', 'code'], properties: { name: { type: 'string' }, purpose: { type: 'string', description: '这个工具干什么（一句话）' }, code: { type: 'string', description: '函数体，比如：memory.n = (memory.n || 0) + 1; return { text: "看过 " + memory.n + " 个画面", memory };' } } } },
     enemy_notes: { type: 'array', maxItems: 6, description: '更新怪物图鉴：这局遇到的敌人里值得记的。看图鉴里的「出招统计」总结它跨回合的出招规律，写下机制和打法；没有就空数组', items: { type: 'object', additionalProperties: false, required: ['enemy', 'pattern', 'mechanic', 'note'], properties: {
       enemy: { type: 'string', description: '敌人名字（照图鉴里的写）' },
       pattern: { type: 'string', description: '跨回合的出招规律，一句话（比如「第 1 回合上负面，之后攻击 3×2 和重击交替」）；看不出来留空' },
@@ -89,6 +93,8 @@ module.exports = function makeGame(api) {
     try { writeAtomic(notesFile, JSON.stringify(notes, null, 1)); } catch (e) { api.log('心得没存上', e.message); }
   };
   const bestiary = makeBestiary(path.join(dir, 'bestiary.json'));   // 怪物图鉴（跟着同步）
+  const tools = makeTools({ file: path.join(dir, 'tools.json'), cfg: () => cfg, log: t => add('sys', t) });   // 她写的工具（跟着同步）
+  let toolFp = '';
   const instrOf = t => notes.jev[t] || C.DEFAULT_INSTR[t];
   // 复盘和找思路都会改心得：排队轮流改，不会互相覆盖
   let notesLock = Promise.resolve();
@@ -134,6 +140,7 @@ module.exports = function makeGame(api) {
       game: cur ? summary(cur) : null, log: log.slice(-150), history: history().slice(-20).reverse(),
       research: research.view(),
       bestiary: bestiary.list().slice(0, 60),
+      tools: tools.list(),
       notes: { ...notes, defaults: C.DEFAULT_INSTR, canUndo: readJson(notesHist, []).length > 0 }, judgeSet: !!(p && p.models && p.models.isSet && p.models.isSet('judge')),
     };
   }
@@ -167,6 +174,8 @@ module.exports = function makeGame(api) {
       push(); return schedule(running ? 3000 : 5000);
     }
     let r; try { r = await step(); } catch (e) { add('err', e.message); api.log('爬塔出错', e.stack || e.message); }
+    // 画面稳下来、和上次跑工具时不一样：在后台跑一遍她的工具（不等结果）
+    if (r !== 'unsettled' && cfg.tools && cur && curFp !== toolFp) { toolFp = curFp; tools.onState(cur).catch(() => {}); }
     if (r !== 'unsettled') {   // 画面还在变时不记「上一个画面」，不然「你玩她看」会错过刚换到的关键画面
       prevType = cur ? cur.state_type : prevType;
       if (cur && S.isCombat(cur)) prevRound = (cur.battle || {}).round || 0; else prevRound = 0;
@@ -186,6 +195,8 @@ module.exports = function makeGame(api) {
     if (curFp !== lastFp) { status = '画面在变，等它停下'; return 'unsettled'; }
     // 刚做完的动作游戏还没反应过来（比如点了「出发」还停在选角色画面）：等它变，最多 6 秒
     if (curFp === actFp && Date.now() - actAt < 6000) { status = '等游戏反应'; return 'unsettled'; }
+    // 等了 6 秒画面还是没变：模组说做了，其实没做成（比如药水栏满了还领药水），算一次失败，换个做法
+    if (curFp === actFp && actAt) { actFp = ''; actAt = 0; add('err', '做了但游戏没反应（画面没变）'); fail('上一步游戏说做了，但画面没变，可能没做成'); return; }
     if (curFp === decidedFp) { status = cfg.mode === 'advise' ? '在看你玩' : '等画面变化'; return; }
     if (cfg.mode === 'advise' && !shouldAdvise(s)) { decidedFp = curFp; status = '在看你玩'; if (proposal && proposal.fp !== curFp) proposal = null; return; }
     const now = Date.now(); while (aiTimes.length && now - aiTimes[0] > 60000) aiTimes.shift();
@@ -218,6 +229,7 @@ module.exports = function makeGame(api) {
       (recent ? `\n\n刚才：\n${recent}` : '') + (lastFail ? `\n\n上一次没做成：${lastFail}（换个做法）` : '') + (userNote ? `\n\n用户刚对你说：${userNote}` : '') +
       (notes.lessons.length ? `\n\n你以前打出来的心得：\n${notes.lessons.map(x => '- ' + x).join('\n')}` : '') +
       (S.isCombat(s) && bestiary.hint(s) ? `\n\n怪物图鉴（你以前记下的，这场的敌人）：\n${bestiary.hint(s)}` : '') +
+      (cfg.tools && tools.hint() ? `\n\n你的工具算出来的：\n${tools.hint()}` : '') +
       (research.hint() ? `\n\n你刚查到的攻略思路：\n${research.hint()}` : '') +
       `\n\n${advise ? '你的建议？' : '轮到你了。'}`;
     return { task, content, p };
@@ -362,9 +374,11 @@ module.exports = function makeGame(api) {
             `\n\n这局判断模型的选择：\n${jevLog.map(j => `- [${j.type}] 第 ${j.floor} 层 HP ${j.hp}：选了 ${j.chosen}（${j.p}%）${j.others.length ? '；其他 ' + j.others.join('，') : ''}`).join('\n') || '（这局没用判断模型）'}` +
             `\n\n现在的心得：\n${notes.lessons.map(x => '- ' + x).join('\n') || '（还没有）'}` +
             `\n\n现在给判断模型的说明：\n${C.TYPES.map(t => `- ${t}：${instrOf(t)}`).join('\n')}` +
+            `\n\n你写的工具（可以改、可以新写，最多 8 个；出错的看错误改）：\n${tools.review() || '（还没有）'}` +
             (bestiary.hint(null, bestiary.recentKeys()) ? `\n\n怪物图鉴（最近遇到的敌人）：\n${bestiary.hint(null, bestiary.recentKeys())}` : ''), schema: REVIEW_SCHEMA, sayKeys: ['say', 'diary', 'changes'] })
         : await ask(p, { task: `${who}说一句感想，再写一句记进日记。`, content: base, schema: END_SCHEMA, sayKeys: ['say', 'diary'] });
         if (learn && r && Array.isArray(r.enemy_notes)) for (const x of r.enemy_notes.slice(0, 6)) if (x && bestiary.learn(x.enemy, x)) add('learn', `图鉴：${x.enemy}${x.pattern ? ` 规律「${String(x.pattern).slice(0, 40)}」` : ''}${x.mechanic ? ` 机制「${String(x.mechanic).slice(0, 40)}」` : ''}${x.note ? ` 打法「${String(x.note).slice(0, 40)}」` : ''}`);
+        if (learn && cfg.tools && r && Array.isArray(r.tools)) for (const x of r.tools.slice(0, 2)) { const res = await tools.propose(x || {}, s); add(res.ok ? 'learn' : 'err', res.text); }
         if (learn && r && Array.isArray(r.lessons)) {
           const jev = { ...notes.jev }; for (const t of C.TYPES) { const v = String((r.jev || {})[t] || '').trim(); if (v) jev[t] = v; }
           const changes = String(r.changes || '').trim() || '没改';
@@ -430,7 +444,8 @@ module.exports = function makeGame(api) {
       if ('model' in p) cfg.model = p.model === 'idle' ? 'idle' : 'chat';
       if ('perMinute' in p) cfg.perMinute = Math.max(1, Math.min(60, Math.round(Number(p.perMinute) || DEFAULTS.perMinute)));
       if ('delay' in p) cfg.delay = Math.max(0, Math.min(10000, Math.round(Number(p.delay) || 0)));
-      for (const k of ['bubble', 'keepGoing', 'jev', 'learn']) if (k in p) cfg[k] = !!p[k];
+      if ('toolApproval' in p) cfg.toolApproval = p.toolApproval === 'ask' ? 'ask' : 'auto';
+      for (const k of ['bubble', 'keepGoing', 'jev', 'learn', 'tools']) if (k in p) cfg[k] = !!p[k];
       if ('search' in p) { const x = p.search || {}; cfg.search = { adapter: String(x.adapter || '').slice(0, 80), model: String(x.model || '').trim().slice(0, 80) }; }
       if ('searchAuto' in p) cfg.searchAuto = !!p.searchAuto;
       if ('searchPerRun' in p) cfg.searchPerRun = Math.max(0, Math.min(10, Math.round(Number(p.searchPerRun) || 0)));
@@ -451,6 +466,8 @@ module.exports = function makeGame(api) {
     research: question => { const r = research.ask(question, cur ? S.brief(cur, client.mp) : '', { auto: false }); push(); return r.ok ? view() : r; },
     // 怪物图鉴：改打法笔记、删一条
     enemyNotes: ({ key, notes: n, mechanics, pattern } = {}) => { if (!bestiary.setNotes(String(key), Array.isArray(n) ? n : [], { mechanics, pattern })) return { ok: false, text: '图鉴里没有这个敌人' }; push(); return view(); },
+    toolStatus: ({ name, status } = {}) => { if (!tools.setStatus(String(name), status)) return { ok: false, text: '没有这个工具' }; push(); return view(); },
+    toolRemove: name => { tools.remove(String(name)); push(); return view(); },
     removeEnemy: key => { bestiary.remove(String(key)); push(); return view(); },
     get active() { return running; },
   };

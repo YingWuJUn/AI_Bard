@@ -62,6 +62,7 @@
   .src { font-size: 11.5px; color: var(--muted); }
   .enemy { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 4px; font-size: 13px; }
   .enemy textarea { width: 100%; min-height: 48px; resize: vertical; }
+  .tool pre { margin: 0; font-size: 11.5px; white-space: pre-wrap; word-break: break-all; background: var(--side); border-radius: 8px; padding: 6px 8px; max-height: 180px; overflow: auto; }
   .seq { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   #rq { flex: 1; min-width: 0; }
   .learn { font-size: 13px; padding: 6px 12px; border-radius: 8px; background: var(--accent-weak); white-space: pre-wrap; }
@@ -97,6 +98,8 @@
     <div id="notes"></div>
     <h2>怪物图鉴</h2>
     <div id="bestiary"></div>
+    <h2>她的工具</h2>
+    <div id="tools"></div>
     <h2>往期</h2>
     <div id="hist"></div>
   </aside>
@@ -126,6 +129,8 @@
     <span>判断模型</span><label class="row"><input type="checkbox" id="jev"> 选择题交给判断模型（比如 Jev）：选牌、走地图、篝火、事件、选遗物</label>
     <span></span><div class="hint" id="jevHint">用她自己「模型」页里设的判断模型。Jev 只给每个选项打分、不写理由，很便宜；战斗、商店、战利品还是交给语言模型。</div>
     <span>复盘</span><label class="row"><input type="checkbox" id="learn"> 打完一局她自己复盘：更新心得，调整给判断模型的说明</label>
+    <span>她的工具</span><label class="row"><input type="checkbox" id="toolsOn"> 复盘时让她自己写小工具，画面变了在隔离环境里跑，帮她记录和算东西</label>
+    <span></span><label class="row"><input type="checkbox" id="toolAsk"> 新写或改过的工具，要我点「启用」才跑（不勾就自动启用）</label>
     <span>找思路用</span><div class="row"><select id="searchConn" aria-label="找思路用哪个连接" style="flex:1"></select><input id="searchModel" list="searchModels" placeholder="模型（留空用默认）" aria-label="找思路用的模型" style="width:11em"><datalist id="searchModels"></datalist></div>
     <span></span><label class="row"><input type="checkbox" id="searchAuto"> 她拿不准、或者输了的时候，自己在后台联网查（每局最多 <input class="num" type="number" min="0" max="10" id="searchPerRun" aria-label="每局最多查几次"> 次）</label>
     <span></span><div class="hint">用能联网搜索的连接去查攻略，查到的在后台合并进心得，不耽误她玩。Claude Code 用它自带的网页搜索和网页读取（走你的 Claude 订阅额度，只放行这两个工具）；Gemini API 用 Google 搜索、Claude API 用网页搜索工具，可能另收一点费用。</div>
@@ -150,6 +155,11 @@
   <div class="row"><h2 style="flex:1">怪物图鉴</h2><button class="quiet" type="button" id="bestClose">关掉</button></div>
   <div class="hint">她打每场战斗时程序自动记下敌人每回合的意图、血量和特性；打这个敌人时才带给她看。打法笔记一行一条，复盘和找思路会自己补，你也可以改。</div>
   <div id="bestList" style="display:grid;gap:10px"></div>
+</div></div>
+<div class="sheet" id="toolSheet" hidden><div>
+  <div class="row"><h2 style="flex:1">她写的工具</h2><button class="quiet" type="button" id="toolClose">关掉</button></div>
+  <div class="hint">打完一局复盘时她可以写或改小工具（一小段 JavaScript），每次画面变了在隔离环境里跑一下（不能读写文件、联网、运行程序，每次最多 0.2 秒），算出来的结果在她下次想的时候给她看。连着出错 3 次会自动停用。</div>
+  <div id="toolList" style="display:grid;gap:10px"></div>
 </div></div>
 <script src="../../src/renderer/icons.js"></script>
 <script src="spire-ui.js"></script>

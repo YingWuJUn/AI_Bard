@@ -45,10 +45,14 @@ const optEnabled = o => !(o && typeof o === 'object' && o.enabled === false);
 function allowedActions(state, mp) {
   let list = BY_STATE[state && state.state_type] || [];
   // 奖励领完了 / 宝箱拿过了：只剩「继续」（真游戏 2026-11-14：拿完牌回到奖励画面 items 是空的；宝箱拿完没有 relics 字段）
-  if (state && state.state_type === 'rewards' && !((state.rewards || {}).items || []).length) list = list.filter(a => a !== 'claim_reward');
+  if (state && state.state_type === 'rewards' && !((state.rewards || {}).items || []).filter(it => !unclaimable(state, it)).length) list = list.filter(a => a !== 'claim_reward');
   if (state && state.state_type === 'treasure' && !((state.treasure || {}).relics || []).length) list = list.filter(a => a !== 'claim_treasure_relic');
   return mp && isCombat(state) ? [...list, 'undo_end_turn'] : list.slice();
 }
+// 药水满了（真游戏 2026-11-14：药水栏满时领药水奖励，模组回 ok 但什么都没变）
+const potionsFull = s => { const p = (s && s.player) || {}; return Array.isArray(p.potions) && p.max_potion_slots > 0 && p.potions.length >= p.max_potion_slots; };
+// 这个奖励现在领不了（药水满了的药水）
+const unclaimable = (s, it) => !!it && it.type === 'potion' && potionsFull(s);
 // 菜单上能点的（去掉不让点的、灰掉的）
 function menuOptions(state) {
   const blocked = new Set((state.blocked_options || []).map(b => String(optName(b) || (b && b.option) || '').toLowerCase()));
@@ -65,6 +69,7 @@ function toRequest(step, state, mp) {
     if (!(idx >= 0)) return { error: `${action} 要写编号` };
     body[INDEX_PARAM[action]] = idx;
   }
+  if (action === 'claim_reward') { const it = ((state.rewards || {}).items || []).find(x => x.index === idx); if (unclaimable(state, it)) return { error: `药水栏满了，领不了 ${it.description || '药水'}（要的话先喝掉或扔掉一瓶）` }; }
   if (TARGETED.has(action) && step.target) body.target = String(step.target);
   // 要选目标的牌 / 药水没写目标、或者写了不存在的敌人：默认打第一个还活着的敌人（真游戏 2026-11-14：模型常漏写 target，模组直接报错）
   if ((action === 'play_card' || action === 'use_potion') && isCombat(state)) {
@@ -111,7 +116,7 @@ function brief(state, mp) {
     const en = ((state.battle || {}).enemies || []).map(e => `${e.entity_id} ${e.name} HP${e.hp}/${e.max_hp}${e.block ? ` 格挡${e.block}` : ''} 意图：${(e.intents || []).map(i => `${i.type}${i.label ? ' ' + i.label : ''}`).join('、') || '？'}`);
     if (en.length) out.push('敌人（target 写 entity_id）：' + en.join('；'));
   }
-  if (Array.isArray(p.potions) && p.potions.length) out.push('药水（slot）：' + p.potions.map(x => `[${x.slot}] ${x.name}`).join('，'));
+  if (Array.isArray(p.potions) && p.potions.length) out.push('药水（slot）：' + p.potions.map(x => `[${x.slot}] ${x.name}`).join('，') + (potionsFull(state) ? '（药水栏满了，新的药水领不了）' : ''));
   if (state.state_type === 'menu') out.push(`菜单（${state.menu_screen || 'main'}）能点：${menuOptions(state).join('、') || '（没有）'}`);
   if (mp && Array.isArray(state.players)) out.push('队伍：' + state.players.map(x => `${x.character}${x.is_local ? '（你）' : ''} HP${x.hp}/${x.max_hp}${x.is_alive === false ? ' 倒下了' : ''}${x.is_ready_to_end_turn ? ' 已结束回合' : ''}`).join('；'));
   return out.join('\n');
@@ -183,4 +188,4 @@ function normalize(u) {
   return x.origin;
 }
 
-module.exports = { DEFAULT_URL, BY_STATE, INDEX_PARAM, allowedActions, menuOptions, toRequest, reindexCard, brief, waiting, fingerprint, isCombat, makeClient, normalize };
+module.exports = { potionsFull, unclaimable, DEFAULT_URL, BY_STATE, INDEX_PARAM, allowedActions, menuOptions, toRequest, reindexCard, brief, waiting, fingerprint, isCombat, makeClient, normalize };

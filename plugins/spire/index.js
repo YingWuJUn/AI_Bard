@@ -21,5 +21,7 @@ module.exports = function activate(api) {
   api.handle('resetNotes', () => game.resetNotes());
   api.handle('enemyNotes', o => game.enemyNotes(o || {}));
   api.handle('removeEnemy', ({ key } = {}) => game.removeEnemy(key));
+  api.handle('toolStatus', o => game.toolStatus(o || {}));
+  api.handle('toolRemove', ({ name } = {}) => game.toolRemove(name));
   api.handle('research', ({ question } = {}) => game.research(question));
 };

@@ -71,6 +71,11 @@ for (const [id, c] of [['lifestyle', { nightQuiet: false, awaySeconds: 99999 }],
   check('图鉴页：每回合的意图', (await t.textContent('#bestList')).includes('Attack 5'));
   await t.screenshot({ path: OUT + '/spire-bestiary.png' });
   await t.click('#bestClose');
+  check('她的工具：复盘时写了一个，自动启用', (await t.textContent('#tools')).includes('画面计数（启用）'));
+  await t.click('#toolBtn'); await sleep(300);
+  check('工具页：看得到代码', (await t.textContent('#toolList')).includes('memory.n'));
+  await t.screenshot({ path: OUT + '/spire-tools.png' });
+  await t.click('#toolClose');
   await t.screenshot({ path: OUT + '/spire-done.png' });
   await t.click('#notesBtn'); await sleep(300);
   check('心得页：她写的心得和改过的选牌说明', (await t.inputValue('#lessons')).includes('血量不到一半') && (await t.inputValue('#jevInstr textarea[data-t="card_reward"]')).includes('易伤'));

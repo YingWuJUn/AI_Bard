@@ -79,6 +79,10 @@
     const B = S.bestiary || [];
     $('bestiary').innerHTML = `<div class="card"><div>${B.length ? `记了 ${B.length} 种敌人` : '还没有：打过一场战斗就会开始记'}</div>${B.length ? `<div class="sub">最近：${esc(B.slice(0, 4).map(e => e.name).join('、'))}</div><div class="row"><button class="secondary" type="button" id="bestBtn">看图鉴</button></div>` : ''}</div>`;
     if ($('bestBtn')) $('bestBtn').onclick = openBest;
+    const TL = S.tools || [], ST = { on: '启用', off: '停用', pending: '等你启用' };
+    $('tools').innerHTML = `<div class="card"><div>${TL.length ? `${TL.length} 个 · ${TL.filter(t => t.status === 'on').length} 个在用` : '还没有：她复盘时会自己写'}${c.tools ? '' : ' · 已关'}</div>${TL.length ? `<div class="sub">${esc(TL.map(t => `${t.name}（${ST[t.status]}）`).join('、'))}</div><div class="row"><button class="secondary" type="button" id="toolBtn">看工具</button></div>` : ''}</div>`;
+    if ($('toolBtn')) $('toolBtn').onclick = openTools;
+    if (!$('toolSheet').hidden) openTools();
     const R = S.research || {};
     $('research').innerHTML = `${R.conn ? `<div class="sub">用「${esc(R.conn.name)}」联网查，查到的在后台合并进心得</div>` : '<div class="sub bad">还没有能联网搜索的连接：在设置的「连接」里加一个 Claude Code（或 Gemini API）</div>'}
       ${R.running ? `<div>正在查：${esc(R.running)}</div>` : ''}${(R.queue || []).length ? `<div class="sub">排队：${esc(R.queue.join('；'))}</div>` : ''}
@@ -123,6 +127,19 @@
     }
     $('bestSheet').hidden = false;
   }
+  function openTools() {
+    const TL = S.tools || [], ST = { on: '启用', off: '停用', pending: '等你启用' };
+    $('toolList').innerHTML = TL.map(t => `<div class="enemy tool" data-n="${esc(t.name)}"><div><b>${esc(t.name)}</b> <span class="sub">${ST[t.status]} · 第 ${t.v || 1} 版 · 跑了 ${t.runs} 次</span></div>
+      <div>${esc(t.purpose)}</div>${t.last ? `<div class="sub">最近：${esc(t.last)}</div>` : ''}${t.error ? `<div class="sub bad">出错：${esc(t.error)}</div>` : ''}
+      <pre>${esc(t.code)}</pre>
+      <div class="row">${t.status === 'on' ? '<button class="secondary" type="button" data-st="off">停用</button>' : '<button class="primary" type="button" data-st="on">启用</button>'}<button class="quiet danger" type="button" data-del>删掉</button></div></div>`).join('') || '<div class="sub">还没有</div>';
+    for (const el of document.querySelectorAll('#toolList .tool')) {
+      const b = el.querySelector('[data-st]'); b.onclick = async () => { S = await call('toolStatus', { name: el.dataset.n, status: b.dataset.st }); render(); };
+      el.querySelector('[data-del]').onclick = async () => { if (!confirm('删掉这个工具？')) return; S = await call('toolRemove', { name: el.dataset.n }); render(); };
+    }
+    $('toolSheet').hidden = false;
+  }
+  $('toolClose').onclick = () => { $('toolSheet').hidden = true; };
   $('bestClose').onclick = () => { $('bestSheet').hidden = true; };
   $('notesClose').onclick = () => { $('notesSheet').hidden = true; };
   $('notesSave').onclick = async () => {
@@ -141,11 +158,13 @@
     sc.value = (c.search || {}).adapter || ''; $('searchModel').value = (c.search || {}).model || '';
     const fillModels = () => { const x = (R.conns || []).find(y => y.id === sc.value) || R.conn && (R.conns || []).find(y => y.id === R.conn.id); $('searchModels').innerHTML = ((x && x.models) || []).map(m => `<option value="${esc(m)}">`).join(''); };
     sc.onchange = fillModels; fillModels();
+    $('toolsOn').checked = c.tools !== false; $('toolAsk').checked = c.toolApproval === 'ask';
     $('searchAuto').checked = !!c.searchAuto; $('searchPerRun').value = c.searchPerRun;
     $('bubble').checked = !!c.bubble; $('keepGoing').checked = !!c.keepGoing; $('jev').checked = !!c.jev; $('learn').checked = !!c.learn; $('testOut').textContent = '';
     $('optSheet').hidden = false;
   };
   const collect = () => { const p = {}; for (const k of fields) p[k] = $(k).value; p.bubble = $('bubble').checked; p.keepGoing = $('keepGoing').checked; p.jev = $('jev').checked; p.learn = $('learn').checked;
+    p.tools = $('toolsOn').checked; p.toolApproval = $('toolAsk').checked ? 'ask' : 'auto';
     p.search = { adapter: $('searchConn').value, model: $('searchModel').value }; p.searchAuto = $('searchAuto').checked; p.searchPerRun = $('searchPerRun').value; return p; };
   $('testBtn').onclick = async () => {
     $('testOut').textContent = '连接中…';

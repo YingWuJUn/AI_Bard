@@ -155,6 +155,10 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('怪物图鉴：第二局打 Jaw Worm 时带给她', prompts.some(c => /怪物图鉴/.test(c) && /Jaw Worm（见过/.test(c) && /先出防御/.test(c) && /出招统计/.test(c)));
     check('怪物图鉴：不是战斗时不带', prompts.filter(c => /现在能做的动作/.test(c) && /怪物图鉴/.test(c)).every(c => /手牌/.test(c)) && prompts.some(c => /现在能做的动作/.test(c) && !/手牌/.test(c) && !/怪物图鉴/.test(c)));
     check('怪物图鉴：窗口里看得到、能改笔记', game.view().bestiary[0].key === 'JAW_WORM' && game.enemyNotes({ key: 'JAW_WORM', notes: ['手动写的'] }).bestiary[0].notes[0] === '手动写的');
+    const tl = game.view().tools;
+    check('她写的工具：好的收下并自动启用，坏的（用 require）不收', tl.length === 1 && tl[0].name === '画面计数' && tl[0].status === 'on' && v.log.some(e => e.kind === 'err' && /坏工具.*require/.test(e.text)) || (console.log(tl, v.log.filter(e => /工具/.test(e.text))), false));
+    check('她写的工具：第二局每次画面变了在后台跑，结果放进她想的提示里', /这局看过 \d+ 个画面/.test(tl[0].last) && tl[0].runs > 3 && prompts.some(c => /你的工具算出来的：\n- 画面计数：这局看过 \d+ 个画面/.test(c)));
+    check('她写的工具：窗口里能停用', game.toolStatus({ name: '画面计数', status: 'off' }).tools[0].status === 'off');
     check('第二局复盘：旧心得保留，第 2 版', game.view().notes.rev === 2 && game.view().notes.lessons.length >= 1);
     // 手动改、退回、清空
     let n = game.editNotes({ lessons: ['手动加的'], jev: { map: '多走篝火' } });
@@ -279,6 +283,12 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     }
     check('真画面：奖励领完了只能继续', C.build({ state_type: 'rewards', rewards: { items: [], can_proceed: true } }).direct.action === 'proceed' && !S.allowedActions({ state_type: 'rewards', rewards: { items: [] } }).includes('claim_reward'));
     check('真画面：宝箱拿过了只能继续，只有一件就直接拿', C.build({ state_type: 'treasure', treasure: { can_proceed: true } }).direct.action === 'proceed' && C.build({ state_type: 'treasure', treasure: { relics: [{ index: 0, name: '招架盾' }], can_proceed: false } }).direct.action === 'claim_treasure_relic');
+    {
+      const full = { state_type: 'rewards', rewards: { items: [{ index: 0, type: 'potion', description: '预知之滴' }, { index: 1, type: 'card', description: '将一张牌添加到你的牌组。' }], can_proceed: true }, player: { potions: [{ slot: 0, name: '再生药水' }, { slot: 1, name: '虚弱药水' }], max_potion_slots: 2 } };
+      check('真画面：药水栏满了，不领药水（说清楚），还能领牌', !!S.toRequest({ action: 'claim_reward', index: 0 }, full).error && S.toRequest({ action: 'claim_reward', index: 1 }, full).body && /药水栏满了/.test(S.brief(full, false)));
+      const onlyPotion = { ...full, rewards: { items: [full.rewards.items[0]], can_proceed: true } };
+      check('真画面：只剩领不了的药水：直接继续', C.build(onlyPotion).direct.action === 'proceed');
+    }
     check('真画面：防御不加目标', !S.toRequest({ action: 'play_card', index: 4, target: '' }, R.monster).body.target);
   }
   // 只有一个能选的不问模型

@@ -43,7 +43,8 @@ module.exports = function makeBestiary(file) {
         const it = tag + intentText(e);
         rr[r] = rr[r] ? (rr[r].split('，').includes(it) ? rr[r] : `${rr[r]}，${it}`) : it;
         const en = entry(k, e.name || k);
-        for (const st of e.status || []) if (st && st.id && !en.statuses[st.id]) en.statuses[st.id] = { name: st.name || st.id, description: String(st.description || '').slice(0, 160) };
+        // 只记敌人自带的特性（不是我们打上去的负面效果），而且只在第一次见到时记（层数会变）
+        for (const st of e.status || []) if (st && st.id && st.type !== 'Debuff' && !en.statuses[st.id]) en.statuses[st.id] = { name: st.name || st.id, description: String(st.description || '').slice(0, 160) };
       }
       return;
     }

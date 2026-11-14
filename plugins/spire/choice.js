@@ -3,6 +3,7 @@
 // 只有一个能选的（或者只是点过对话、离开篝火）就不问任何模型，直接做。
 
 // 每种画面给判断模型的默认说明；打完一局她复盘时可以改写（存在心得里，见 game.js）
+const S = require('./sts2');
 const DEFAULT_INSTR = {
   card_reward: '《杀戮尖塔2》选牌奖励：选一张最能让现在这副牌组变强的牌。考虑角色、遗物、血量和这一幕的进度；这些牌都不合适、会让牌组变臃肿时选「跳过」。',
   map: '《杀戮尖塔2》地图：选下一步走哪个节点。血量健康、牌组够强时可以打精英拿遗物；血量低时优先篝火（RestSite）、少打精英；金币多时可以去商店（Shop）；问号（Unknown/Event）风险和收益都中等。',
@@ -41,7 +42,10 @@ function build(state) {
     return pack(t, opts);
   }
   // 奖励领完 / 宝箱空了：直接继续；宝箱里只有一件遗物：直接拿（不要白不要）
-  if (t === 'rewards' && !((state.rewards || {}).items || []).length) return { type: t, options: [], direct: step('proceed') };
+  if (t === 'rewards') {
+    const left = ((state.rewards || {}).items || []).filter(it => !S.unclaimable(state, it));
+    if (!left.length) return { type: t, options: [], direct: step('proceed') };
+  }
   if (t === 'treasure') {
     const rs = (state.treasure || {}).relics || [];
     if (!rs.length) return { type: t, options: [], direct: step('proceed') };
