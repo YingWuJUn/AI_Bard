@@ -26,6 +26,7 @@ const C = require('./choice');
 const makeResearch = require('./research');
 const makeBestiary = require('./bestiary');
 const makeTools = require('./tools');
+const L = require('./lessons');
 
 const DEFAULTS = { url: S.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto' };
 const LOG_MAX = 300;
@@ -60,12 +61,12 @@ const END_SCHEMA = {
   },
 };
 
-const NOTES_MAX = 20;      // 心得最多几条
+const NOTES_MAX = 30;      // 心得最多几条（构筑 / 战斗 / 路线三类加起来）
 const REVIEW_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['say', 'mood', 'diary', 'lessons', 'jev', 'changes', 'enemy_notes', 'tools'],
   properties: {
     ...END_SCHEMA.properties,
-    lessons: { type: 'array', maxItems: NOTES_MAX, items: { type: 'string' }, description: `更新后的完整心得（最多 ${NOTES_MAX} 条，每条一句话、具体可用，比如「血量低于 40% 别走精英」）。保留还有用的旧心得，合并重复的，删掉被这局证明不对的；没什么新东西就照抄旧的` },
+    lessons: { type: 'array', maxItems: NOTES_MAX, items: { type: 'string' }, description: `更新后的完整心得（最多 ${NOTES_MAX} 条，每条一句话、具体可用）。每条开头写类别：「构筑：」（拿牌、遗物、删牌、升级、商店、整副牌的方向）、「战斗：」（出牌顺序、目标、格挡、药水）、「路线：」（地图怎么走、篝火休息还是升级、事件），比如「路线：血量低于 40% 别走精英」；三类都通用的才不写类别。做决定时只会带上对应那一类。保留还有用的旧心得，合并重复的，删掉被这局证明不对的；没什么新东西就照抄旧的` },
     jev: { type: 'object', additionalProperties: false, required: C.TYPES, description: '每种画面给判断模型的新说明（它只看这段说明和局面给选项打分）。觉得它这局在这种画面选得不好就改写得更具体；不用改的留空字符串', properties: Object.fromEntries(C.TYPES.map(t => [t, { type: 'string' }])) },
     changes: { type: 'string', description: '这次改了什么、为什么（给用户看，80 字内）；什么都没改写「没改」' },
     tools: { type: 'array', maxItems: 2, description: '想新写或修改的小工具（没有就空数组）。工具是一段 JavaScript 函数体，每次画面变了跑一次：能用 state（这个画面的原始数据，和游戏接口给的一样）和 memory（这个工具自己的小本子，对象），要 return { text, memory }：text（300 字内）会在你下次想的时候给你看，memory 存起来下次再给它。只能用普通的 JS 运算（没有 require、网络、文件、定时器、eval），每次最多 200 毫秒。用来记录、统计、算东西帮你做决定，比如数每个敌人每回合打多少、记这局拿过的牌、算这回合能挡多少。改旧工具就用同样的名字', items: { type: 'object', additionalProperties: false, required: ['name', 'purpose', 'code'], properties: { name: { type: 'string' }, purpose: { type: 'string', description: '这个工具干什么（一句话）' }, code: { type: 'string', description: '函数体，比如：memory.n = (memory.n || 0) + 1; return { text: "看过 " + memory.n + " 个画面", memory };' } } } },
@@ -89,7 +90,7 @@ module.exports = function makeGame(api) {
   const saveNotes = (next, why) => {
     const old = readJson(notesHist, []); old.push(notes);
     try { writeAtomic(notesHist, JSON.stringify(old.slice(-20), null, 1)); } catch {}
-    notes = { rev: (notes.rev || 0) + 1, lessons: (next.lessons || []).map(x => String(x).trim()).filter(Boolean).slice(0, NOTES_MAX), jev: Object.fromEntries(C.TYPES.map(t => [t, String((next.jev || {})[t] || '').trim().slice(0, 600)]).filter(([, v]) => v)), changes: String(why || '').slice(0, 300), t: Date.now() };
+    notes = { rev: (notes.rev || 0) + 1, lessons: (next.lessons || []).map(L.norm).filter(Boolean).slice(0, NOTES_MAX), jev: Object.fromEntries(C.TYPES.map(t => [t, String((next.jev || {})[t] || '').trim().slice(0, 600)]).filter(([, v]) => v)), changes: String(why || '').slice(0, 300), t: Date.now() };
     try { writeAtomic(notesFile, JSON.stringify(notes, null, 1)); } catch (e) { api.log('心得没存上', e.message); }
   };
   const bestiary = makeBestiary(path.join(dir, 'bestiary.json'));   // 怪物图鉴（跟着同步）
@@ -141,7 +142,7 @@ module.exports = function makeGame(api) {
       research: research.view(),
       bestiary: bestiary.list().slice(0, 60),
       tools: tools.list(),
-      notes: { ...notes, defaults: C.DEFAULT_INSTR, canUndo: readJson(notesHist, []).length > 0 }, judgeSet: !!(p && p.models && p.models.isSet && p.models.isSet('judge')),
+      notes: { ...notes, counts: L.count(notes.lessons), defaults: C.DEFAULT_INSTR, canUndo: readJson(notesHist, []).length > 0 }, judgeSet: !!(p && p.models && p.models.isSet && p.models.isSet('judge')),
     };
   }
   function summary(s) {
@@ -221,13 +222,15 @@ module.exports = function makeGame(api) {
     const task = `${who}\n每次给你游戏现在的画面（文字版，游戏原文可能是英文），你决定接下来做什么，按 JSON 回。\n` +
       `规则：actions 只能用「现在能做的动作」里的；index 用画面上写的编号（出牌用手牌编号，药水用 slot）；要选目标的牌和药水在 target 写敌人的 entity_id。` +
       `战斗里一次把这回合要出的牌按顺序写好（程序出完一张会按牌名找回下一张的编号），能量用完或者不想出了最后写 end_turn。别的画面一般一步。` +
+      `主要决策分三类：构筑（拿什么牌和遗物、删牌升级、商店，整副牌往哪个方向走）、战斗（出牌顺序、打谁、格挡、药水）、路线（地图怎么走、篝火、事件）。心得也按这三类给你，只给和现在画面有关的那类。\n` +
       `say 是你想对用户说的话，用你自己的口吻，像朋友打游戏时随口说的那样，不用每次都说。` +
       (cfg.character && !advise ? `\n开新局选角色时选 ${cfg.character}。` : '') +
       `\n别点退出游戏、放弃存档、切换存档槽这类菜单。`;
+    const cats = L.catsFor(s), mine = L.pick(notes.lessons, cats);
     const recent = log.filter(e => e.kind === 'act' || e.kind === 'plan' || e.kind === 'user').slice(-8).map(e => `- ${e.kind === 'user' ? '用户说：' : ''}${e.text}`).join('\n');
     const content = `现在能做的动作：${S.allowedActions(s, mp).join(', ')}\n\n${S.brief(s, mp)}\n\n游戏画面：\n${String(md || '').slice(0, 14000)}` +
       (recent ? `\n\n刚才：\n${recent}` : '') + (lastFail ? `\n\n上一次没做成：${lastFail}（换个做法）` : '') + (userNote ? `\n\n用户刚对你说：${userNote}` : '') +
-      (notes.lessons.length ? `\n\n你以前打出来的心得：\n${notes.lessons.map(x => '- ' + x).join('\n')}` : '') +
+      (mine.length ? `\n\n你以前打出来的心得（${cats.length ? cats.join('、') + '，加上通用的' : '通用的'}）：\n${mine.map(x => '- ' + x).join('\n')}` : '') +
       (S.isCombat(s) && bestiary.hint(s) ? `\n\n怪物图鉴（你以前记下的，这场的敌人）：\n${bestiary.hint(s)}` : '') +
       (cfg.tools && tools.hint() ? `\n\n你的工具算出来的：\n${tools.hint()}` : '') +
       (research.hint() ? `\n\n你刚查到的攻略思路：\n${research.hint()}` : '') +
@@ -274,7 +277,7 @@ module.exports = function makeGame(api) {
   // 选择题交给判断模型：按名字回概率，挑最高的。出错或回答对不上就返回 false，改用语言模型
   async function byJudge(p, s, fp, ch, advise) {
     const state = [S.brief(s, client.mp), (s.player && (s.player.relics || []).length) ? '遗物：' + s.player.relics.map(r => r.name).join('、') : '',
-      notes.lessons.length ? '经验：\n' + notes.lessons.map(x => '- ' + x).join('\n') : '', userNote ? '用户说：' + userNote : ''].filter(Boolean).join('\n');
+      L.pick(notes.lessons, L.catsForChoice(ch.type)).length ? '经验：\n' + L.pick(notes.lessons, L.catsForChoice(ch.type)).map(x => '- ' + x).join('\n') : '', userNote ? '用户说：' + userNote : ''].filter(Boolean).join('\n');
     status = `${p.name}在用判断模型挑…`; busy = true; calling = p.id; push();
     let ans = null;
     try { ans = await p.models.judge(state, { pick: { type: 'choice', instructions: instrOf(ch.type), options: ch.options.map(o => o.label) } }); }
@@ -335,7 +338,9 @@ module.exports = function makeGame(api) {
     const pl = (s && s.player) || {};
     const card = (pl.hand || []).find(c => c.index === a.index);
     const enemy = ((s && s.battle) || {}).enemies ? s.battle.enemies.find(e => e.entity_id === a.target) : null;
-    const tgt = a.target ? ` → ${enemy ? enemy.name : a.target}` : '';
+    // 同名的敌人有好几只时标上第几只（真游戏 2026-11-14：四条鳗鱼分不清打的是哪条）
+    const same = enemy ? s.battle.enemies.filter(e => e.name === enemy.name) : [];
+    const tgt = a.target ? ` → ${enemy ? enemy.name + (same.length > 1 ? `#${same.indexOf(enemy) + 1}` : '') : a.target}` : '';
     switch (a.action) {
       case 'play_card': return `出 ${card ? card.name : `#${a.index}`}${tgt}`;
       case 'end_turn': return '结束回合';
@@ -369,7 +374,7 @@ module.exports = function makeGame(api) {
       const base = `结果：${result}\n\n这局最后的记录：\n${log.slice(-30).map(e => '- ' + e.text).join('\n')}`;
       const learn = cfg.learn;
       const r = await withNotes(async () => { const r = learn
-        ? await ask(p, { task: `${who}复盘一下：说一句感想，写一句记进日记；再更新你的爬塔心得，并调整给判断模型（Jev，只会按说明给选项打分）的说明，让下一局选得更好。心得和说明都要具体、能照着做，别写空话；没把握的别改。`,
+        ? await ask(p, { task: `${who}复盘一下：说一句感想，写一句记进日记；再更新你的爬塔心得，并调整给判断模型（Jev，只会按说明给选项打分）的说明，让下一局选得更好。心得按构筑 / 战斗 / 路线三类写（每条开头写类别），想想这局是输在哪一类上；心得和说明都要具体、能照着做，别写空话；没把握的别改。`,
           content: `${base}\n\n最近几局：\n${history().slice(-5).map(h => `- ${h.character} 第 ${h.act} 幕第 ${h.floor} 层${h.died ? ' 倒下' : ''}`).join('\n') || '（这是第一局）'}` +
             `\n\n这局判断模型的选择：\n${jevLog.map(j => `- [${j.type}] 第 ${j.floor} 层 HP ${j.hp}：选了 ${j.chosen}（${j.p}%）${j.others.length ? '；其他 ' + j.others.join('，') : ''}`).join('\n') || '（这局没用判断模型）'}` +
             `\n\n现在的心得：\n${notes.lessons.map(x => '- ' + x).join('\n') || '（还没有）'}` +

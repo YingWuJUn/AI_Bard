@@ -44,7 +44,7 @@ process.stdin.on('end', () => {
     // 复盘：加一条心得、改写选牌的说明
     if (s.includes('"lessons"')) {
       const had = (s.match(/现在的心得：\n((?:- .+\n?)*)/) || [])[1] || '';
-      return out({ say: '下次换条路走！', mood: '', diary: '和鹦鹉玩杀戮尖塔，在事件里倒下了', lessons: [...had.split('\n').map(x => x.replace(/^- /, '').trim()).filter(Boolean), '事件里扣血多的选项，血量不到一半时别选'].slice(-20),
+      return out({ say: '下次换条路走！', mood: '', diary: '和鹦鹉玩杀戮尖塔，在事件里倒下了', lessons: [...had.split('\n').map(x => x.replace(/^- /, '').trim()).filter(Boolean), '路线：事件里扣血多的选项，血量不到一半时别选'].slice(-20),
         jev: { card_reward: '优先拿能同时打伤害和上易伤的攻击牌', map: '', rest_site: '', event: '', relic_select: '' }, changes: '加了一条事件的心得，选牌说明改得更具体', tools: s.includes('画面计数') ? [] : [{ name: '画面计数', purpose: '数这局看过几个画面', code: "memory.n = (memory.n || 0) + 1; return { text: '这局看过 ' + memory.n + ' 个画面，现在在 ' + state.state_type, memory };" }, { name: '坏工具', purpose: '想读文件', code: "return require('fs')" }], enemy_notes: s.includes('Jaw Worm') ? [{ enemy: 'Jaw Worm', pattern: '每回合都攻击 5', mechanic: '', note: '它每回合打 5，先出防御再打' }] : [] });
     }
     if (s.includes('"diary"')) return out({ say: '下次换条路走！', mood: '', diary: '和鹦鹉玩杀戮尖塔，在事件里倒下了' });

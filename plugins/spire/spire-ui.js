@@ -74,7 +74,7 @@
     }
     $('hist').innerHTML = S.history.length ? S.history.map(h => `<div class="card sub">${new Date(h.t).toLocaleDateString()} · ${esc(h.pet)}${h.mode === 'advise' ? '看你玩' : h.mp ? '双排' : '自己玩'} · ${esc(h.character)} 第 ${h.act} 幕第 ${h.floor} 层${h.died ? ' · 倒下了' : ''}</div>`).join('') : '<div class="card sub">还没打完过一局</div>';
     const N = S.notes;
-    $('notes').innerHTML = `<div class="card"><div>${N.lessons.length ? `${N.lessons.length} 条 · 第 ${N.rev} 版` : '还没有'}${c.jev ? ' · 选择题交给判断模型' : ''}</div>${N.changes ? `<div class="sub">上次：${esc(N.changes)}</div>` : ''}${c.jev && !S.judgeSet ? '<div class="sub bad">她还没设判断模型，现在用待机模型代替（「模型」页里选 Jev）</div>' : ''}<div class="row"><button class="secondary" type="button" id="notesBtn">看心得</button></div></div>`;
+    $('notes').innerHTML = `<div class="card"><div>${N.lessons.length ? `${N.lessons.length} 条（${['构筑', '战斗', '路线', '通用'].filter(k => (N.counts || {})[k]).map(k => `${k} ${N.counts[k]}`).join('、')}）· 第 ${N.rev} 版` : '还没有'}${c.jev ? ' · 选择题交给判断模型' : ''}</div>${N.changes ? `<div class="sub">上次：${esc(N.changes)}</div>` : ''}${c.jev && !S.judgeSet ? '<div class="sub bad">她还没设判断模型，现在用待机模型代替（「模型」页里选 Jev）</div>' : ''}<div class="row"><button class="secondary" type="button" id="notesBtn">看心得</button></div></div>`;
     $('notesBtn').onclick = openNotes;
     const B = S.bestiary || [];
     $('bestiary').innerHTML = `<div class="card"><div>${B.length ? `记了 ${B.length} 种敌人` : '还没有：打过一场战斗就会开始记'}</div>${B.length ? `<div class="sub">最近：${esc(B.slice(0, 4).map(e => e.name).join('、'))}</div><div class="row"><button class="secondary" type="button" id="bestBtn">看图鉴</button></div>` : ''}</div>`;

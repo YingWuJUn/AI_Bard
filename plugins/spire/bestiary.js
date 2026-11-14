@@ -40,8 +40,8 @@ module.exports = function makeBestiary(file) {
         const rr = fight.rounds[k] = fight.rounds[k] || {};
         // 同一种敌人有几只时，按编号区分写在一起（A / B）
         const tag = (b.enemies.filter(x => keyOf(x) === k).length > 1) ? `${String.fromCharCode(65 + (Number((String(e.entity_id || '').match(/_(\d+)$/) || [])[1]) || 0))}:` : '';
-        const it = tag + intentText(e);
-        rr[r] = rr[r] ? (rr[r].split('，').includes(it) ? rr[r] : `${rr[r]}，${it}`) : it;
+        // 每回合每只只留一条（真游戏 2026-11-14：敌人回合时意图会换成下回合的，同一回合读到两遍）：只在玩家回合记，后读到的覆盖前面的
+        if (!b.turn || b.turn === 'player') (rr[r] = rr[r] || {})[tag] = intentText(e);
         const en = entry(k, e.name || k);
         // 只记敌人自带的特性（不是我们打上去的负面效果），而且只在第一次见到时记（层数会变）
         for (const st of e.status || []) if (st && st.id && st.type !== 'Debuff' && !en.statuses[st.id]) en.statuses[st.id] = { name: st.name || st.id, description: String(st.description || '').slice(0, 160) };
@@ -56,7 +56,8 @@ module.exports = function makeBestiary(file) {
     let changed = false;
     for (const [k, rounds] of Object.entries(f.rounds)) {
       const en = entry(k, f.names[k]);
-      const seq = Object.keys(rounds).map(Number).sort((a, b) => a - b).slice(0, MAX_ROUNDS).map(r => `${r}:${rounds[r]}`).join(' → ');
+      const one = v => (typeof v === 'string' ? v : Object.keys(v).sort().map(t => t + v[t]).join('，'));
+      const seq = Object.keys(rounds).map(Number).sort((a, b) => a - b).slice(0, MAX_ROUNDS).map(r => `${r}:${one(rounds[r])}`).join(' → ');
       if (!seq) continue;
       en.name = f.names[k] || en.name; en.seen++; en.t = Date.now();
       const hp = f.maxHp[k] || 0, lo = Number.isFinite(f.minHp[k]) ? f.minHp[k] : hp;

@@ -10,13 +10,13 @@ const SEARCH_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['answer', 'tips'],
   properties: {
     answer: { type: 'string', description: '对这个问题的简短回答（150 字内，中文）' },
-    tips: { type: 'array', maxItems: 6, items: { type: 'string' }, description: '能直接照着做的具体思路，每条一句话（中文，卡牌和遗物名保留英文原名）' },
+    tips: { type: 'array', maxItems: 6, items: { type: 'string' }, description: '能直接照着做的具体思路，每条一句话，开头写类别「构筑：」「战斗：」「路线：」（中文，卡牌和遗物名保留游戏里的原名）' },
   },
 };
 const MERGE_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['lessons', 'changes'],
   properties: {
-    lessons: { type: 'array', items: { type: 'string' }, description: '合并后的完整心得' },
+    lessons: { type: 'array', items: { type: 'string' }, description: '合并后的完整心得，每条开头写类别「构筑：」「战斗：」「路线：」（三类都通用的才不写）' },
     changes: { type: 'string', description: '这次加了 / 合并了 / 删了什么（60 字内）；什么都没改写「没改」' },
   },
 };
@@ -93,7 +93,7 @@ module.exports = function makeResearch({ models, cfg, getNotes, saveNotes, withN
       const r = await models().llm('chat', {
         use, label: 'spire-search', schema: MERGE_SCHEMA, maxTokens: 1500,
         system: `你在整理一份《杀戮尖塔2》的打法心得（玩的人每次做决定都会看）。把新查到的思路合并进去：重复的合成一条，和新思路矛盾、更不靠谱的旧心得改掉或删掉，太空泛的不要。` +
-          `每条一句话，具体、能照着做。最多 ${maxLessons} 条，超了就删最不重要的。旧心得里玩的人自己写的、复盘出来的经验，没有明确理由别删。`,
+          `心得分构筑（拿牌、遗物、删牌、升级、商店）、战斗（出牌、目标、格挡、药水）、路线（地图、篝火、事件）三类，每条开头写类别。每条一句话，具体、能照着做。最多 ${maxLessons} 条，超了就删最不重要的。旧心得里玩的人自己写的、复盘出来的经验，没有明确理由别删。`,
         messages: [{ role: 'user', content: `现在的心得：\n${notes.lessons.map(x => '- ' + x).join('\n') || '（还没有）'}\n\n新查到的（问题：${item.q}）：\n${item.tips.map(x => '- ' + x).join('\n')}` }],
       });
       const lessons = (Array.isArray(r.lessons) ? r.lessons : []).map(x => String(x).trim()).filter(Boolean).slice(0, maxLessons);

@@ -147,7 +147,15 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     game.start();
     ok = await runUntil(game, x => x.history.length === 2 && !x.running);
     check('第二局：判断模型用的是改过的选牌说明', ok && judge.calls.some(c => /易伤/.test(c.q.pick.instructions)));
-    check('第二局：判断模型和语言模型都看到心得', judge.calls.every(c => /血量不到一半/.test(c.state)) && prompts.some(c => /你以前打出来的心得/.test(c)));
+    check('第二局：判断模型按类看心得（路线的心得：地图、事件看得到，选牌看不到）', judge.calls.filter(c => /血量不到一半/.test(c.state)).length > 0 && judge.calls.every(c => /血量不到一半/.test(c.state) === !/^\[0\] Uppercut/.test(c.q.pick.options[0] || '')) || (console.log(judge.calls.map(c => [c.q.pick.options[0], /血量不到一半/.test(c.state)])), false));
+    check('第二局：语言模型按画面带心得（战斗里不带路线的心得）', prompts.filter(c => /手牌/.test(c)).every(c => !/血量不到一半/.test(c)));
+    {
+      const L = require('../plugins/spire/lessons');
+      const ls = ['构筑：前期多拿攻击牌', '战斗：先打会叠力量的', '路线：血少别走精英', '【战斗】：药水留给 Boss', '多看看画面'];
+      check('心得分类：按画面挑（战斗 / 地图 / 选牌 / 篝火）', L.pick(ls, L.catsFor({ state_type: 'monster', battle: {} })).join('|') === '战斗：先打会叠力量的|【战斗】：药水留给 Boss|多看看画面' &&
+        L.pick(ls, L.catsFor({ state_type: 'map' })).length === 2 && L.pick(ls, L.catsFor({ state_type: 'card_reward' }))[0] === '构筑：前期多拿攻击牌' && L.pick(ls, L.catsFor({ state_type: 'rest_site' })).length === 3);
+      check('心得分类：统一写法、数量', L.norm(' 【战斗】：药水留给 Boss ') === '战斗：药水留给 Boss' && L.norm('路线:多走篝火') === '路线：多走篝火' && L.norm('通用：别急') === '别急' && JSON.stringify(L.count(ls)) === '{"构筑":1,"战斗":2,"路线":1,"通用":1}');
+    }
     const best = JSON.parse(fs.readFileSync(path.join(tmp, 'mem', '_spire', 'bestiary.json'), 'utf8'));
     check('怪物图鉴：记下 Jaw Worm 每回合的意图和血量', best.JAW_WORM && best.JAW_WORM.seen >= 2 && /1:Attack 5/.test(best.JAW_WORM.fights[0].seq) && best.JAW_WORM.hp[1] === 20 || (console.log(JSON.stringify(best)), false));
     check('怪物图鉴：复盘补了打法笔记和出招规律', best.JAW_WORM.notes.some(n => /先出防御/.test(n)) && best.JAW_WORM.pattern === '每回合都攻击 5');

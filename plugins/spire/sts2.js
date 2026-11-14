@@ -76,7 +76,8 @@ function toRequest(step, state, mp) {
     const pl = state.player || {};
     const it = action === 'play_card' ? (pl.hand || []).find(c => c.index === idx) : (pl.potions || []).find(p => p.slot === idx);
     const enemies = ((state.battle || {}).enemies || []).filter(e => e && e.entity_id && !(e.hp <= 0));
-    if (it && /Enemy/.test(String(it.target_type || '')) && !/All/i.test(String(it.target_type)) && !enemies.some(e => e.entity_id === body.target) && enemies.length) body.target = enemies[0].entity_id;
+    // 默认打血最少的那只（集中火力；真游戏里几只同名敌人时平均分伤害谁也打不死）
+    if (it && /Enemy/.test(String(it.target_type || '')) && !/All/i.test(String(it.target_type)) && !enemies.some(e => e.entity_id === body.target) && enemies.length) body.target = enemies.slice().sort((a, b) => (a.hp + (a.block || 0)) - (b.hp + (b.block || 0)))[0].entity_id;
   }
   if (action === 'menu_select') {
     const want = String(step.option || '').trim();
@@ -116,6 +117,7 @@ function brief(state, mp) {
     const en = ((state.battle || {}).enemies || []).map(e => `${e.entity_id} ${e.name} HP${e.hp}/${e.max_hp}${e.block ? ` 格挡${e.block}` : ''} 意图：${(e.intents || []).map(i => `${i.type}${i.label ? ' ' + i.label : ''}`).join('、') || '？'}`);
     if (en.length) out.push('敌人（target 写 entity_id）：' + en.join('；'));
   }
+  if (state.state_type === 'rewards' && state.rewards) out.push('奖励（index）：' + ((state.rewards.items || []).map(it => `[${it.index}] ${it.description || it.type}${unclaimable(state, it) ? '（药水栏满了，领不了）' : ''}`).join('，') || '领完了，proceed 继续'));
   if (Array.isArray(p.potions) && p.potions.length) out.push('药水（slot）：' + p.potions.map(x => `[${x.slot}] ${x.name}`).join('，') + (potionsFull(state) ? '（药水栏满了，新的药水领不了）' : ''));
   if (state.state_type === 'menu') out.push(`菜单（${state.menu_screen || 'main'}）能点：${menuOptions(state).join('、') || '（没有）'}`);
   if (mp && Array.isArray(state.players)) out.push('队伍：' + state.players.map(x => `${x.character}${x.is_local ? '（你）' : ''} HP${x.hp}/${x.max_hp}${x.is_alive === false ? ' 倒下了' : ''}${x.is_ready_to_end_turn ? ' 已结束回合' : ''}`).join('；'));

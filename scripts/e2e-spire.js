@@ -82,7 +82,7 @@ for (const [id, c] of [['lifestyle', { nightQuiet: false, awaySeconds: 99999 }],
   await t.fill('#lessons', (await t.inputValue('#lessons')) + '\n手动加一条：Boss 前留药水');
   await t.screenshot({ path: OUT + '/spire-notes.png' });
   await t.click('#notesSave'); await sleep(300);
-  check('手动改心得保存成第 2 版', (await t.textContent('#notes')).includes('2 条 · 第 2 版'));
+  check('手动改心得保存成第 2 版', (await t.textContent('#notes')).includes('2 条（路线 1、通用 1）· 第 2 版'));
 
   // 你玩她看
   await t.selectOption('#mode', 'advise'); await sleep(300);
