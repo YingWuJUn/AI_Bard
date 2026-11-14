@@ -236,6 +236,22 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     fs.rmSync(d, { recursive: true, force: true });
   }
 
+  // VoiceStudio：表单字段、参考音、只连本机
+  {
+    const fs = require('fs'), path = require('path'), os = require('os');
+    const eng = require('../plugins/tts/engine');
+    const ref = path.join(os.tmpdir(), 'vs-ref-test.wav'); fs.writeFileSync(ref, 'RIFFfake');
+    let got = '';
+    const srv = http.createServer((q, s) => { const c = []; q.on('data', d => c.push(d)); q.on('end', () => { got = q.url + '\n' + Buffer.concat(c).toString('utf8'); s.writeHead(200, { 'content-type': 'audio/wav' }); s.end('WAVDATA'); }); });
+    await new Promise(r => srv.listen(0, '127.0.0.1', r));
+    const a = await eng.fetchAudio({ engine: 'voicestudio', voicestudio: { url: `http://127.0.0.1:${srv.address().port}`, ref_audio: ref, instruct: '少女语气, child, high pitch', seed: 42, engine: 'voicestudio' } }, '大家好');
+    check('VoiceStudio：拿到音频', a.mime === 'audio/wav' && Buffer.from(a.data, 'base64').toString() === 'WAVDATA');
+    check('VoiceStudio：POST /generate，带文字、instruct、seed、cosyvoice、raw、参考音', got.startsWith('/generate\n') && ['大家好', '少女语气, child, high pitch', '42', 'cosyvoice', 'raw', 'RIFFfake', 'vs-ref-test.wav'].every(x => got.includes(x)));
+    let err = ''; try { await eng.fetchAudio({ engine: 'voicestudio', voicestudio: { url: 'http://example.com:3900' } }, 'x'); } catch (e) { err = e.message; }
+    check('VoiceStudio：不是本机不连', /只能连本机/.test(err));
+    srv.close(); fs.rmSync(ref, { force: true });
+  }
+
   console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

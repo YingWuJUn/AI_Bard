@@ -18,7 +18,7 @@ const DEFAULTS = {
   forward: { ws: '' },          // 转发工具要是开了 WebSocket（比如 ws://127.0.0.1:xxxx），填这里她去连；不填就等工具 POST 过来
   port: 47330,
   token: '',                    // 画面网页地址里的口令（第一次生成后不变，OBS 里填一次就行）
-  voice: 'tts',                 // tts 用「朗读」插件选的语音 / off 只出字幕
+  voice: 'tts',                 // tts 用「朗读」插件选的语音 / pack 用人设文件夹 desk-pet.json 里的音色（VoiceStudio）/ off 只出字幕
   bubble: false,                // 桌面上的她也冒气泡
   diary: true,                  // 下播后写一篇直播日记
   bili: { appId: '', code: '', keyEnv: 'BILI_ACCESS_KEY_ID', secretEnv: 'BILI_ACCESS_KEY_SECRET', base: bili.BASE },
@@ -54,7 +54,14 @@ module.exports = function activate(api) {
   async function show(line) {
     const p = pet(); const mood = realMood(line.mood || 'talk');
     let audio = null, speak = 'none';
-    if (cfg.voice === 'tts') {
+    if (cfg.voice === 'pack') {
+      const v = pack().voice;
+      if (!v) director.log.push({ t: Date.now(), kind: 'err', text: '人设文件夹里没有配音参数（desk-pet.json 的 live.voice），这句只出字幕' });
+      else {
+        try { audio = await ttsEngine.fetchAudio({ engine: 'voicestudio', voicestudio: v }, line.text); speak = 'audio'; }
+        catch (e) { director.log.push({ t: Date.now(), kind: 'err', text: `语音没拿到：${e.message}` }); }
+      }
+    } else if (cfg.voice === 'tts') {
       const t = readTts();
       if (t.engine === 'openai' || t.engine === 'http') {
         try { audio = await ttsEngine.fetchAudio(t, line.text); speak = 'audio'; }

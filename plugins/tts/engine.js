@@ -2,6 +2,10 @@
 //   system  返回 null（在窗口里用 speechSynthesis 直接读）
 //   openai  OpenAI 的 /audio/speech
 //   http    自己的语音服务（比如本机的 GPT-SoVITS），地址模板里 {text} 换成要读的话
+//   voicestudio  本机的 VoiceStudio（默认 http://127.0.0.1:3900/generate），用参考音克隆音色：
+//           cfg.voicestudio = { url, ref_audio(本机文件), instruct, seed, engine, effect_preset, language }
+const fs = require('fs');
+const path = require('path');
 const { getEnv } = require('../../src/core/env');
 const DEFAULTS = { openai: { base: 'https://api.openai.com/v1', model: 'gpt-4o-mini-tts' } };
 async function fetchAudio(cfg, text) {
@@ -24,6 +28,31 @@ async function fetchAudio(cfg, text) {
     if (!/^https?:\/\//i.test(url) || !url.includes('{text}')) throw new Error('语音服务地址要以 http:// 开头，里面要有 {text}');
     const r = await fetch(url.replace(/\{text\}/g, encodeURIComponent(text)), { signal: AbortSignal.timeout(60000) });
     if (!r.ok) throw new Error(`语音服务返回 ${r.status}`);
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length > 20 * 1024 * 1024) throw new Error('返回的音频太大了');
+    return { mime: r.headers.get('content-type') || 'audio/wav', data: buf.toString('base64') };
+  }
+  if (cfg.engine === 'voicestudio') {
+    const v = cfg.voicestudio || {};
+    const base = String(v.url || 'http://127.0.0.1:3900').replace(/\/+$/, '').replace(/\/generate$/, '');
+    // 只连本机：参考音是自己的声音，不往外发
+    if (!/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(base)) throw new Error('VoiceStudio 只能连本机（http://127.0.0.1:端口）');
+    const form = new FormData();
+    form.append('text', text);
+    form.append('language', String(v.language || 'zh'));
+    form.append('engine', String(v.engine && v.engine !== 'voicestudio' ? v.engine : 'cosyvoice'));
+    form.append('effect_preset', String(v.effect_preset || 'raw'));
+    if (v.instruct) form.append('instruct', String(v.instruct));
+    if (v.seed != null && v.seed !== '') form.append('seed', String(v.seed));
+    if (v.ref_text) form.append('ref_text', String(v.ref_text));
+    if (v.ref_audio) {
+      let ref; try { ref = fs.readFileSync(v.ref_audio); } catch { throw new Error(`参考音读不到：${path.basename(String(v.ref_audio))}`); }
+      form.append('ref_audio', new Blob([ref], { type: 'audio/wav' }), path.basename(String(v.ref_audio)));
+    }
+    let r;
+    try { r = await fetch(base + '/generate', { method: 'POST', body: form, signal: AbortSignal.timeout(Number(v.timeout) || 120000) }); }
+    catch (e) { throw new Error(`连不上 VoiceStudio（${base}）：开着吗？${e.name === 'TimeoutError' ? '等太久了' : e.message}`); }
+    if (!r.ok) throw new Error(`VoiceStudio 返回 ${r.status}：${(await r.text()).slice(0, 200)}`);
     const buf = Buffer.from(await r.arrayBuffer());
     if (buf.length > 20 * 1024 * 1024) throw new Error('返回的音频太大了');
     return { mime: r.headers.get('content-type') || 'audio/wav', data: buf.toString('base64') };
