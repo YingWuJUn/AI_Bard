@@ -21,10 +21,10 @@ module.exports = function activate(api) {
   const cfgFile = path.join(api.dataDir, 'config.json');
   let cfg = { currency: 'CNY' }; try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')) }; } catch {}
   // 一条记录按公开 API 价值多少美元；不知道单价返回 null。只有总数的（Codex 命令行）全按输入价算
-  const usdOf = r => r.failed ? 0 : r.onlyTotal ? api.costOf(r.model, r.total || 0, 0, r.t) : api.costOf(r.model, r.input || 0, r.output || 0, r.t);
+  const usdOf = r => r.failed ? 0 : r.onlyTotal ? api.costOf(r.model, r.total || 0, 0, r.t) : api.costOf(r.model, r.input || 0, r.output || 0, r.t, { read: r.cacheRead, write: r.cacheWrite });
 
   api.on('usage', u => {
-    const row = { t: u.t, pet: u.pet, petName: u.petName, role: u.role, provider: u.provider, providerName: u.providerName, type: u.type, model: u.model, input: u.input, output: u.output, total: u.total, estimated: u.estimated, onlyTotal: u.onlyTotal, failed: u.failed };
+    const row = { t: u.t, pet: u.pet, petName: u.petName, role: u.role, provider: u.provider, providerName: u.providerName, type: u.type, model: u.model, input: u.input, output: u.output, total: u.total, estimated: u.estimated, onlyTotal: u.onlyTotal, failed: u.failed, ...(u.cacheRead || u.cacheWrite ? { cacheRead: u.cacheRead || 0, cacheWrite: u.cacheWrite || 0 } : {}) };
     try { const m = month(u.t); fs.appendFileSync(fileOf(m), JSON.stringify(row) + '\n'); const c = cache.get(`usage-${m}.jsonl`); if (c) c.push(row); } catch (e) { api.log('写入失败', e.message); }
   });
 
@@ -38,7 +38,7 @@ module.exports = function activate(api) {
     const add = (g, key, label, r) => {
       const x = g[key] = g[key] || { key, label, calls: 0, failed: 0, input: 0, output: 0, total: 0, estimated: 0, onlyTotal: 0, usd: 0, unpriced: 0 };
       const c = usdOf(r); if (c == null) x.unpriced++; else x.usd += c;
-      x.calls++; if (r.failed) x.failed++; x.input += r.input || 0; x.output += r.output || 0; x.total += r.total || 0;
+      x.calls++; if (r.failed) x.failed++; x.cacheRead = (x.cacheRead || 0) + (r.cacheRead || 0); x.input += r.input || 0; x.output += r.output || 0; x.total += r.total || 0;
       if (r.estimated && !r.failed) x.estimated++; if (r.onlyTotal) x.onlyTotal++;
     };
     const all = { calls: 0, failed: 0, input: 0, output: 0, total: 0, estimated: 0, onlyTotal: 0, usd: 0, unpriced: 0 };
@@ -49,7 +49,7 @@ module.exports = function activate(api) {
       add(groups.pet, r.pet, r.petName || r.pet, r);
       const d = new Date(r.t), day = `${d.getMonth() + 1}/${d.getDate()}`; add(groups.day, new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), day, r);
       { const c = usdOf(r); if (c == null) all.unpriced++; else all.usd += c; }
-      all.calls++; if (r.failed) all.failed++; all.input += r.input || 0; all.output += r.output || 0; all.total += r.total || 0; if (r.estimated && !r.failed) all.estimated++; if (r.onlyTotal) all.onlyTotal++;
+      all.calls++; if (r.failed) all.failed++; all.cacheRead = (all.cacheRead || 0) + (r.cacheRead || 0); all.input += r.input || 0; all.output += r.output || 0; all.total += r.total || 0; if (r.estimated && !r.failed) all.estimated++; if (r.onlyTotal) all.onlyTotal++;
     }
     const sorted = g => Object.values(g).sort((a, b) => b.total - a.total);
     const cur = cfg.currency, money = o => { o.cost = o.calls > o.unpriced ? api.fx.format(o.usd, cur) + (o.unpriced ? '+' : '') : ''; return o; };

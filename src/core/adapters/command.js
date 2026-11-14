@@ -57,17 +57,40 @@ function makeCli({ id, name, description, setup, command, args, promptVia = 'arg
     fields: [{ key: 'command', label: '命令', default: command, tip: CMD_TIP }, { key: 'args', label: '参数', default: args, tip: ARGS_TIP }],
     available: o => !!which(o.command || command),
     effortsFor: o => (efforts.length ? efforts : String(o.args || args || '').includes('{effort}') ? ALL_EFFORTS : []),
-    async chat({ system, messages, schema, model, effort, options: o, webSearch, onSources }) {
+    // session（只有精简模式的 Claude Code）：{ id, onId }。有 id 就接着那段对话（--resume），只发最后一句，前面的都在它的缓存里；
+    //   没 id 就开新对话，回来后用 onId 告诉调用方新对话的 id（爬塔每层一段对话，用户 2026-11-14）
+    async chat({ system, messages, schema, model, effort, options: o, webSearch, onSources, onUsage, session }) {
       const web = !!(webSearch && webSearchArgs);
       const tpl0 = o.args || args, slim = !!lean && !/--system-prompt|--tools\b/.test(tpl0);
-      const prompt = [slim ? '' : system, ...messages.map(m => `${m.role === 'user' ? '用户' : '你'}：${m.content}`),
+      const resume = slim && !web && session && session.id ? String(session.id) : '';
+      const said = resume ? messages.slice(-1) : messages;
+      const prompt = [slim ? '' : system, ...said.map(m => resume ? m.content : `${m.role === 'user' ? '用户' : '你'}：${m.content}`),
         web ? `先用 WebSearch 联网搜索（最多 ${Math.max(1, Math.min(10, Number(webSearch.maxUses) || 5))} 次），需要时用 WebFetch 打开网页细看，再回答。JSON 里另外加一个 "sources" 字段：用到的网页 [{"title": "...", "url": "https://..."}]。` : '',
         schema && !slim ? jsonAsk(schema) : ''].filter(Boolean).join('\n\n');
       const tpl = o.args || args, argv = buildArgs(tpl, prompt, model, promptVia, effort);
       if (effort && !tpl.includes('{effort}') && effortArgs) argv.push(...effortArgs(effort));
       if (web) argv.push(...webSearchArgs);
-      if (slim) argv.push(...lean({ system: [system, schema ? jsonAsk(schema) + '\n直接输出 JSON，前后不要写分析、思路或任何别的字。' : ''].filter(Boolean).join('\n\n'), web }));
-      const { out } = await run(o.command || command, argv, { input: promptVia === 'stdin' ? prompt : null, timeout: web ? 360000 : 180000, env, ...(slim ? { cwd: os.tmpdir() } : {}) });
+      // 精简模式要 JSON 格式的结果：里面有真实的用量（含缓存读写）和对话 id
+      if (slim) argv.push(...lean({ system: [system, schema ? jsonAsk(schema) + '\n直接输出 JSON，前后不要写分析、思路或任何别的字。' : ''].filter(Boolean).join('\n\n'), web }), '--output-format', 'json');
+      const go = async extra => {
+        const { out } = await run(o.command || command, [...argv, ...extra], { input: promptVia === 'stdin' ? prompt : null, timeout: web ? 360000 : 180000, env, ...(slim ? { cwd: os.tmpdir() } : {}) });
+        if (!slim) return { text: out };
+        let d = null; try { d = JSON.parse(String(out).trim().split('\n').filter(Boolean).pop()); } catch {}
+        if (!d || typeof d !== 'object' || !('result' in d || 'usage' in d)) return { text: out };
+        return { text: String(d.result == null ? '' : d.result), d };
+      };
+      let r;
+      try { r = await go(resume ? ['--resume', resume] : []); }
+      catch (e) { if (!resume) throw e; r = null; }
+      // 接不上那段对话（被清掉了之类）：开新的，把前面的话都带上
+      if (resume && (!r || (r.d && r.d.is_error))) { session.id = ''; return this.chat({ system, messages, schema, model, effort, options: o, webSearch, onSources, onUsage, session }); }
+      if (r.d && r.d.is_error) throw new Error(`Claude Code 出错了：${String(r.d.result || r.d.subtype || '').slice(0, 200)}`);
+      if (r.d) {
+        const u = r.d.usage || {}, cr = u.cache_read_input_tokens || 0, cw = u.cache_creation_input_tokens || 0;
+        if (onUsage) onUsage({ input: (u.input_tokens || 0) + cr + cw, output: u.output_tokens || 0, cacheRead: cr, cacheWrite: cw });
+        if (session && !web && r.d.session_id) { session.id = String(r.d.session_id); if (session.onId) session.onId(session.id); }
+      }
+      const out = r.text;
       if (web && onSources) {
         let list = [];
         try { const m = out.match(/\{[\s\S]*\}/); list = (JSON.parse(m[0]).sources || []); } catch {}

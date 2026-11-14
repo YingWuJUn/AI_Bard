@@ -7,8 +7,10 @@
   const money = u => {
     if (!u) return '';
     const tok = u.input + u.output, k = tok >= 1000 ? (tok / 1000).toFixed(1) + 'K' : String(tok);
-    if (u.cost > 0) return `约 $${u.cost < 0.01 ? u.cost.toFixed(4) : u.cost.toFixed(2)}${u.unknown ? '+' : ''} · ${k} token`;
-    return tok ? `${k} token` : '';
+    // 缓存：输入里有多少是从缓存读的（Claude Code、Claude API 才知道）
+    const hit = u.input && u.cacheRead ? ` · 缓存 ${Math.round(u.cacheRead / u.input * 100)}%` : '';
+    if (u.cost > 0) return `约 $${u.cost < 0.01 ? u.cost.toFixed(4) : u.cost.toFixed(2)}${u.unknown ? '+' : ''} · ${k} token${hit}`;
+    return tok ? `${k} token${hit}` : '';
   };
   // 来源只显示网站名（窗口里点链接会把这个窗口带走）
   const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
