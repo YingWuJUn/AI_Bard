@@ -44,10 +44,10 @@ process.stdin.on('end', () => {
     // 复盘：加一条心得、改写选牌的说明
     if (s.includes('"lessons"')) {
       const had = (s.match(/现在的心得：\n((?:- .+\n?)*)/) || [])[1] || '';
-      return out({ say: '下次换条路走！', mood: '', diary: '和鹦鹉玩杀戮尖塔，在事件里倒下了', lessons: [...had.split('\n').map(x => x.replace(/^- /, '').trim()).filter(Boolean), '路线：事件里扣血多的选项，血量不到一半时别选'].slice(-20),
+      return out({ say: '下次换条路走！', mood: '', diary: '和阿青玩杀戮尖塔，在事件里倒下了', lessons: [...had.split('\n').map(x => x.replace(/^- /, '').trim()).filter(Boolean), '路线：事件里扣血多的选项，血量不到一半时别选'].slice(-20),
         jev: { card_reward: '优先拿能同时打伤害和上易伤的攻击牌', map: '', rest_site: '', event: '', relic_select: '' }, changes: '加了一条事件的心得，选牌说明改得更具体', tools: s.includes('画面计数') ? [] : [{ name: '画面计数', purpose: '数这局看过几个画面', code: "memory.n = (memory.n || 0) + 1; return { text: '这局看过 ' + memory.n + ' 个画面，现在在 ' + state.state_type, memory };" }, { name: '坏工具', purpose: '想读文件', code: "return require('fs')" }], enemy_notes: s.includes('Jaw Worm') ? [{ enemy: 'Jaw Worm', pattern: '每回合都攻击 5', mechanic: '', note: '它每回合打 5，先出防御再打' }] : [] });
     }
-    if (s.includes('"diary"')) return out({ say: '下次换条路走！', mood: '', diary: '和鹦鹉玩杀戮尖塔，在事件里倒下了' });
+    if (s.includes('"diary"')) return out({ say: '下次换条路走！', mood: '', diary: '和阿青玩杀戮尖塔，在事件里倒下了' });
     const can = ((s.match(/现在能做的动作：([^\n]+)/) || [])[1] || '').split(/,\s*/);
     const step = (action, index = -1, extra = {}) => ({ action, index, target: '', option: '', ...extra });
     let actions = [], say = '', plan = '', question = '';
@@ -74,7 +74,7 @@ process.stdin.on('end', () => {
   }
   if (s.includes('"end"')) {
     const mustEnd = s.includes('必须收尾'), canEnd = s.includes('可以收尾'), open = s.includes('先开个场') || s.includes('自己出一个');
-    const lines = ['我觉得周末去公园野餐挺好的，带上三明治！', '可是天气预报说周六要下雨诶', '那就周日去嘛，顺便放风筝', '我负责做饭团，鹦鹉负责搬垫子', '野餐垫要大一点，不然坐不下', '要不要带上桌游？', '好主意，我想玩谁是卧底', '那就这么定了，周日上午十点出发'];
+    const lines = ['我觉得周末去公园野餐挺好的，带上三明治！', '可是天气预报说周六要下雨诶', '那就周日去嘛，顺便放风筝', '我负责做饭团，阿青负责搬垫子', '野餐垫要大一点，不然坐不下', '要不要带上桌游？', '好主意，我想玩谁是卧底', '那就这么定了，周日上午十点出发'];
     const end = mustEnd || (canEnd && n > 9);
     // --plain：模仿不按 JSON 回、直接说一句话的模型（比如经 Command Code 接的 DeepSeek）
     if (process.argv.includes('--plain')) { console.log(`${me}：大白饭啊，这还用问，西瓜只能排饭后（）`); return; }

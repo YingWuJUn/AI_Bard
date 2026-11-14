@@ -30,7 +30,7 @@ app.whenReady().then(async () => {
   }
   await t('judge', () => models.judge('用户说：早上好', { greet: { type: 'noul', instructions: '这是问候吗？' } }));
   await t('chat 1', () => brain.chat('今天加班到现在，好累'));
-  await t('chat 2', () => brain.chat('叫我鹦鹉就行'));
+  await t('chat 2', () => brain.chat('叫我阿青就行'));
   await t('chat 设置', () => brain.chat('把你自己调大一点，然后把整点报时关掉'));
   log('设置后', settings.get('scale'), settings.get('hourlyChime'));
   await t('chat 换模型', () => brain.chat('把聊天模型换成 Claude 的 sonnet'));
