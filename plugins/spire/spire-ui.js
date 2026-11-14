@@ -91,7 +91,7 @@
     $('status').textContent = S.status || (S.running ? '' : '没在玩');
     // 状态灯（和她脚边的状态牌一样）
     const I = S.indicator;
-    $('ind').innerHTML = I ? `${I.lights.map(l => `<span class="l ${esc(l.key)}${l.on ? ' on' : ''}">${esc(l.label)}</span>`).join('')}<span class="t">${esc(I.text)}${I.sub ? ' · ' + esc(I.sub) : ''}</span>` : '';
+    $('ind').innerHTML = I ? `<i class="dot ${esc(I.state)}"></i><b>${esc(I.text)}</b>${(I.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join('')}${I.sub ? `<span class="t">${esc(I.sub)}</span>` : ''}` : '';
   }
 
   async function refresh() { S = await call('state'); render(); }

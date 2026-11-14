@@ -39,23 +39,33 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 #bubble-text { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* 插件挂的状态牌（爬塔时显示她在干什么），在脚边，鼠标穿过去 */
-#activity { position: absolute; left: 10px; right: 10px; bottom: 2px; pointer-events: none; background: rgba(255,250,243,.94); color: #3b2a1e; border: 1.5px solid #e8742a; border-radius: 10px; padding: 3px 7px 4px; font-size: 11px; line-height: 1.35; box-shadow: 0 1px 4px rgba(0,0,0,.18); display: grid; gap: 2px; }
-#activity .act-head { display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; }
-#activity .act-head b { font-weight: 700; color: #c25a14; }
-#activity .act-head span { overflow: hidden; text-overflow: ellipsis; }
-#activity .act-dot { width: 8px; height: 8px; border-radius: 50%; background: #b9ab9c; flex: none; }
-#activity .act-dot.think, #activity .act-dot.review { background: #7a64d8; animation: blink 1s ease-in-out infinite; }
-#activity .act-dot.act { background: #e8742a; animation: blink .5s ease-in-out infinite; }
-#activity .act-dot.wait { background: #d9a62a; }
-#activity .act-dot.error { background: #d9443a; }
-#activity .act-dot.idle { background: #59a85c; }
-#activity .act-lights { display: flex; gap: 3px; flex-wrap: wrap; }
-#activity .act-light { padding: 0 5px; border-radius: 6px; background: #eee5da; color: #a39484; font-size: 10px; }
-#activity .act-light.on { background: #e8742a; color: #fff; }
-#activity .act-light.on.think, #activity .act-light.on.review { background: #7a64d8; }
-#activity .act-light.on.search { background: #3a8fc9; }
-#activity .act-light.on.wait { background: #d9a62a; }
-#activity .act-light.on.error { background: #d9443a; }
-#activity .act-sub { color: #7d6a58; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+#activity { --c: #d9a62a; position: absolute; left: 12px; right: 12px; bottom: 4px; pointer-events: none; display: grid; gap: 4px;
+  padding: 6px 9px 7px 11px; border-radius: 12px; color: #3b2a1e; font-size: 11.5px; line-height: 1.3;
+  background: linear-gradient(180deg, rgba(255,252,247,.97), rgba(255,246,236,.95));
+  box-shadow: 0 4px 14px rgba(60,35,15,.22), 0 0 0 1px rgba(232,116,42,.18) inset; overflow: hidden; animation: pop .18s ease-out; }
+#activity::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--c); transition: background .25s; }
+#activity.st-think, #activity.st-review { --c: #7a64d8; }
+#activity.st-act { --c: #e8742a; }
+#activity.st-wait { --c: #d9a62a; }
+#activity.st-idle { --c: #59a85c; }
+#activity.st-error { --c: #d9443a; }
+#activity .act-top { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+#activity .act-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 22%, transparent); }
+#activity.st-think .act-dot, #activity.st-review .act-dot, #activity.st-act .act-dot { animation: pulse 1.1s ease-in-out infinite; }
+#activity .act-text { font-weight: 700; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#activity.st-think .act-text::after, #activity.st-review .act-text::after { content: ""; display: inline-block; width: 1.2em; text-align: left; animation: dots 1.4s steps(4, end) infinite; }
+#activity .act-tag { flex: none; font-size: 10px; padding: 0 6px; border-radius: 8px; color: #fff; background: #3a8fc9; }
+#activity .act-place { margin-left: auto; flex: none; font-size: 10.5px; color: #8a7562; font-variant-numeric: tabular-nums; }
+#activity .act-hp { display: flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 10.5px; color: #7d6a58; font-variant-numeric: tabular-nums; }
+#activity .act-heart { color: #d9443a; font-size: 10px; }
+#activity .act-bar { flex: 1; min-width: 34px; height: 5px; border-radius: 5px; background: #eee3d6; overflow: hidden; }
+#activity .act-bar i { display: block; height: 100%; border-radius: 5px; background: linear-gradient(90deg, #5fb064, #7cc47f); transition: width .4s ease; }
+#activity .act-bar i.mid { background: linear-gradient(90deg, #d9a62a, #e8c25a); }
+#activity .act-bar i.low { background: linear-gradient(90deg, #d9443a, #ea6b5f); }
+#activity .act-num { color: #5a4636; font-weight: 600; min-width: 38px; text-align: right; }
+#activity .act-stats { display: flex; gap: 5px; font-size: 10.5px; color: #8a7562; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#activity .act-sep { color: #cdbca9; }
+#activity .act-sub { color: #7d6a58; font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #stage[data-act="think"] #pet, #stage[data-act="review"] #pet { animation: bob 1.2s ease-in-out infinite; }
-@keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
+@keyframes pulse { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.7); opacity: .55; } }
+@keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75%,100% { content: "..."; } }

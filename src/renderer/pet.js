@@ -69,13 +69,22 @@
   // 插件挂的状态牌（爬塔：思考中 / 出手中 / 等画面 / 查攻略 / 复盘）：挂在脚边，不挡点击
   const act = $('activity');
   window.pet.on('pet:activity', a => {
-    if (!a) { act.classList.add('hidden'); act.textContent = ''; $('stage').removeAttribute('data-act'); return; }
+    if (!a) { act.classList.add('hidden'); act.replaceChildren(); $('stage').removeAttribute('data-act'); return; }
     const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-    act.replaceChildren();
-    const head = el('div', 'act-head'); head.append(el('i', 'act-dot ' + (a.state || '')), el('b', '', a.title || ''), el('span', '', a.text || '')); act.append(head);
-    if (Array.isArray(a.lights) && a.lights.length) { const row = el('div', 'act-lights'); for (const l of a.lights) row.append(el('span', 'act-light ' + (l.on ? 'on ' : '') + (l.key || ''), l.label || '')); act.append(row); }
-    if (a.sub) act.append(el('div', 'act-sub', a.sub));
-    act.classList.remove('hidden'); $('stage').dataset.act = a.state || '';
+    act.replaceChildren(); act.className = 'st-' + (a.state || 'wait');
+    const top = el('div', 'act-top');
+    top.append(el('i', 'act-dot'), el('span', 'act-text', a.text || ''));
+    for (const t of a.tags || []) top.append(el('span', 'act-tag', t));
+    if (a.place) top.append(el('span', 'act-place', a.place));
+    act.append(top);
+    if (Array.isArray(a.hp) && a.hp[1] > 0) {
+      const row = el('div', 'act-hp'), bar = el('div', 'act-bar'), fill = el('i'), pct = Math.max(0, Math.min(1, a.hp[0] / a.hp[1]));
+      fill.style.width = (pct * 100).toFixed(1) + '%'; if (pct <= 0.3) fill.className = 'low'; else if (pct <= 0.6) fill.className = 'mid';
+      bar.append(fill); row.append(el('span', 'act-heart', '❤'), bar, el('span', 'act-num', `${a.hp[0]}/${a.hp[1]}`));
+      act.append(row);
+      if ((a.stats || []).length) { const st = el('div', 'act-stats'); a.stats.forEach((t, i) => { if (i) st.append(el('span', 'act-sep', '·')); st.append(el('span', '', t)); }); act.append(st); }
+    } else if (a.sub && !a.place) act.append(el('div', 'act-sub', a.sub));
+    $('stage').dataset.act = a.state || '';
   });
   window.pet.on('pet:think', on => { if (on) { setState('think'); say(pick(L().thinking), { ms: 60000 }); } else if (state === 'think') setState('idle'); });
 

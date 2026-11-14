@@ -166,12 +166,14 @@ module.exports = function makeGame(api) {
     if (st === 'off') return null;
     const TEXT = { think: '思考中', judge: '判断模型在挑', act: '出手中', review: '复盘中' };
     const text = TEXT[phase] || (st === 'error' ? '刚才没做成' : status || (cfg.mode === 'advise' ? '在看你玩' : '等画面'));
-    const g = cur ? summary(cur) : null, b = cur && cur.battle;
-    const sub = g && g.floor ? [`第 ${g.act || '?'} 幕 ${g.floor} 层`, g.hp != null ? `❤ ${g.hp}/${g.maxHp}` : '', g.gold != null ? `💰${g.gold}` : '', b && b.round ? `回合 ${b.round}` : '', S.isCombat(cur) && g.energy != null ? `⚡${g.energy}` : ''].filter(Boolean).join(' · ') : '';
+    const g = cur ? summary(cur) : null, b = cur && cur.battle, inFight = !!(cur && S.isCombat(cur));
+    const place = g && g.floor ? `第 ${g.act || '?'} 幕 · ${g.floor} 层` : '';
+    const stats = g && g.floor ? [g.gold != null ? `💰 ${g.gold}` : '', inFight && b && b.round ? `回合 ${b.round}` : '', inFight && g.energy != null ? `⚡ ${g.energy}` : ''].filter(Boolean) : [];
     return {
-      title: cfg.mode === 'advise' ? '看你爬塔' : client.mp ? '双排爬塔' : '爬塔', state: st, text, sub,
-      lights: [{ key: 'think', label: '想', on: phase === 'think' || phase === 'judge' }, { key: 'act', label: '出手', on: phase === 'act' }, { key: 'wait', label: '等', on: st === 'wait' },
-        { key: 'search', label: '查攻略', on: research.busy }, { key: 'review', label: '复盘', on: phase === 'review' }, ...(st === 'error' ? [{ key: 'error', label: '出错', on: true }] : [])],
+      title: cfg.mode === 'advise' ? '看你爬塔' : client.mp ? '双排爬塔' : '爬塔', state: st, text, place,
+      hp: g && g.maxHp ? [g.hp || 0, g.maxHp] : null, stats,
+      tags: research.busy ? ['查攻略'] : [],
+      sub: [place, g && g.maxHp ? `❤ ${g.hp}/${g.maxHp}` : '', ...stats].filter(Boolean).join(' · '),
     };
   }
   let shownOn = null, shownKey = '';

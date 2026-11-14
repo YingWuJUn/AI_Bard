@@ -168,7 +168,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('她写的工具：第二局每次画面变了在后台跑，结果放进她想的提示里', /这局看过 \d+ 个画面/.test(tl[0].last) && tl[0].runs > 3 && prompts.some(c => /你的工具算出来的：\n- 画面计数：这局看过 \d+ 个画面/.test(c)));
     check('她写的工具：窗口里能停用', game.toolStatus({ name: '画面计数', status: 'off' }).tools[0].status === 'off');
     const shown = fa.pets.list()[0].acts || [];
-    check('状态牌：在她身上挂过思考中、出手中、等画面（几盏灯）', shown.some(a => a && a.state === 'think' && a.text === '思考中' && a.lights.find(l => l.key === 'think').on) && shown.some(a => a && a.state === 'act' && a.lights.find(l => l.key === 'act').on) && shown.some(a => a && a.state === 'wait') && shown.some(a => a && a.state === 'review' && a.text === '复盘中') && shown.some(a => a && /第 1 幕/.test(a.sub)) || (console.log(shown.slice(0, 5)), false));
+    check('状态牌：在她身上挂过思考中、出手中、等画面、复盘中，带层数和血量', shown.some(a => a && a.state === 'think' && a.text === '思考中') && shown.some(a => a && a.state === 'act' && a.text === '出手中') && shown.some(a => a && a.state === 'wait') && shown.some(a => a && a.state === 'review' && a.text === '复盘中') && shown.some(a => a && /第 1 幕/.test(a.place) && Array.isArray(a.hp) && a.hp[1] > 0) && shown.every(a => !a || !a.lights) || (console.log(shown.slice(0, 5)), false));
     check('状态牌：停下后收起来', shown[shown.length - 1] === null);
     check('第二局复盘：旧心得保留，第 2 版', game.view().notes.rev === 2 && game.view().notes.lessons.length >= 1);
     // 手动改、退回、清空
