@@ -80,6 +80,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     const v = game.view(), acts = srv.actions.map(a => a.action + (a.option ? ':' + a.option : '') + (a.card_index != null ? ':' + a.card_index : ''));
     check('她来玩：从主菜单开局一直打到结算，然后停下', ok || (console.log(acts, v.log.map(e => e.text)), false));
     check('开局：单人 → 标准 → 选铁甲 → 出发', acts.slice(0, 4).join() === 'menu_select:singleplayer,menu_select:standard,menu_select:IRONCLAD,menu_select:embark');
+    check('点了出发、游戏还没切画面时不照着旧画面再选一次角色', acts[4] && !acts[4].startsWith('menu_select') || (console.log(acts.slice(0, 8)), false));
     check('出牌：一回合三张都出了，编号按出完后的手牌重新找', acts.slice(5, 9).join() === 'play_card:0,play_card:1,play_card:0,end_turn' || (console.log(acts), false));
     check('打 Strike 带了目标', srv.actions.filter(a => a.action === 'play_card').every(a => a.target === 'JAW_WORM_0' || a.card_index != null));
     check('打赢了领奖励、拿牌、继续走', ['claim_reward', 'select_card_reward', 'proceed', 'choose_event_option'].every(x => acts.some(a => a.startsWith(x))));
@@ -257,6 +258,10 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('真画面：地图三条路，带后面的节点', C.build(R.map).options.length === 3 && /Unknown/.test(C.build(R.map).options[1].label));
     check('真画面：领药水奖励', S.toRequest({ action: 'claim_reward', index: 0 }, R.rewards).body.index === 0);
     check('真画面：简报里有药水 slot', /力量药水/.test(S.brief(R.card_reward, false)));
+    check('真画面：战斗过渡画面（没有 battle）等着', !!S.waiting(R.monster_transition) && !S.waiting(R.monster));
+    check('真画面：出打击没写目标，默认打第一个敌人', S.toRequest({ action: 'play_card', index: 0, target: '' }, R.monster).body.target === 'CORPSE_SLUG_0');
+    check('真画面：目标写错了也改成活着的敌人，写对的不动', S.toRequest({ action: 'play_card', index: 0, target: 'JAW_WORM_0' }, R.monster).body.target === 'CORPSE_SLUG_0' && S.toRequest({ action: 'play_card', index: 0, target: 'CORPSE_SLUG_1' }, R.monster).body.target === 'CORPSE_SLUG_1');
+    check('真画面：防御不加目标', !S.toRequest({ action: 'play_card', index: 4, target: '' }, R.monster).body.target);
   }
   // 只有一个能选的不问模型
   const C = require('../plugins/spire/choice');

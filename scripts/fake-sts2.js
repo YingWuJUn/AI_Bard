@@ -45,7 +45,8 @@ function makeGame({ mp = false } = {}) {
       if (g.screen === 'main' && o === 'singleplayer') { g.screen = 'singleplayer'; return ok('Opened singleplayer'); }
       if (g.screen === 'singleplayer' && o === 'standard') { g.screen = 'chars'; return ok('Character select'); }
       if (g.screen === 'chars' && (o === 'ironclad' || o === 'silent')) { g.picked = o; return ok('Picked ' + o); }
-      if (g.screen === 'chars' && o === 'embark' && g.picked) { g.type = 'map'; g.floor = 0; return ok('Embarked'); }
+      // 真游戏点「出发」后要过一会儿才离开选角色画面（2026-11-14 实测），这里也慢 1.5 秒
+      if (g.screen === 'chars' && o === 'embark' && g.picked) { if (!g.embarking) { g.embarking = true; setTimeout(() => { g.embarking = false; g.type = 'map'; g.floor = 0; }, 1500); } return ok('Embarked'); }
       return bad(`Option '${b.option}' not available`);
     }
     if (g.type === 'map' && a === 'choose_map_node') {

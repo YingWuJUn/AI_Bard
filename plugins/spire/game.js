@@ -90,7 +90,7 @@ module.exports = function makeGame(api) {
   const saveCfg = () => { try { writeAtomic(cfgFile, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
   const client = S.makeClient(cfg.url);
 
-  let running = false, timer = null, busy = false, calling = null, cur = null, curFp = '', lastFp = '', decidedFp = '', prevType = '', prevRound = 0;
+  let running = false, timer = null, busy = false, calling = null, cur = null, curFp = '', lastFp = '', actFp = '', actAt = 0, decidedFp = '', prevType = '', prevRound = 0;
   let conn = { ok: false, text: '还没连', hello: '' }, status = '', proposal = null, failStreak = 0, lastFail = '', userNote = '', overFp = '', runInfo = null;
   const log = [], aiTimes = [], usage = { input: 0, output: 0, cost: 0, unknown: false, searches: 0 };
   const win = () => api.window('spire');
@@ -171,6 +171,8 @@ module.exports = function makeGame(api) {
     const w = S.waiting(s); if (w) { status = w; return; }
     // 画面刚变（真游戏切画面时会先读到旧画面或半截画面）：连着两次读到一样的才动手，免得照着旧画面做
     if (curFp !== lastFp) { status = '画面在变，等它停下'; return 'unsettled'; }
+    // 刚做完的动作游戏还没反应过来（比如点了「出发」还停在选角色画面）：等它变，最多 6 秒
+    if (curFp === actFp && Date.now() - actAt < 6000) { status = '等游戏反应'; return 'unsettled'; }
     if (curFp === decidedFp) { status = cfg.mode === 'advise' ? '在看你玩' : '等画面变化'; return; }
     if (cfg.mode === 'advise' && !shouldAdvise(s)) { decidedFp = curFp; status = '在看你玩'; if (proposal && proposal.fp !== curFp) proposal = null; return; }
     const now = Date.now(); while (aiTimes.length && now - aiTimes[0] > 60000) aiTimes.shift();
@@ -287,7 +289,7 @@ module.exports = function makeGame(api) {
       const res = await client.act(q.body).catch(e => ({ ok: false, text: friendly(e) }));
       add(res.ok ? 'act' : 'err', `${describe(a, s)}${res.ok ? '' : '：' + res.text}`);
       if (!res.ok) { if (!done) return fail(`${describe(a, s)}：${res.text}`); break; }
-      done++;
+      done++; actFp = S.fingerprint(s); actAt = Date.now();
     }
     failStreak = 0; lastFail = '';
   }

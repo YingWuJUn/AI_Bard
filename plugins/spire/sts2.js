@@ -63,6 +63,13 @@ function toRequest(step, state, mp) {
     body[INDEX_PARAM[action]] = idx;
   }
   if (TARGETED.has(action) && step.target) body.target = String(step.target);
+  // 要选目标的牌 / 药水没写目标、或者写了不存在的敌人：默认打第一个还活着的敌人（真游戏 2026-11-14：模型常漏写 target，模组直接报错）
+  if ((action === 'play_card' || action === 'use_potion') && isCombat(state)) {
+    const pl = state.player || {};
+    const it = action === 'play_card' ? (pl.hand || []).find(c => c.index === idx) : (pl.potions || []).find(p => p.slot === idx);
+    const enemies = ((state.battle || {}).enemies || []).filter(e => e && e.entity_id && !(e.hp <= 0));
+    if (it && /Enemy/.test(String(it.target_type || '')) && !/All/i.test(String(it.target_type)) && !enemies.some(e => e.entity_id === body.target) && enemies.length) body.target = enemies[0].entity_id;
+  }
   if (action === 'menu_select') {
     const want = String(step.option || '').trim();
     const opts = state.state_type === 'game_over' ? ['main_menu'] : menuOptions(state);
@@ -113,6 +120,8 @@ function waiting(state) {
   if (state.state_type === 'unknown') return '画面认不出来，等一下';
   if (state.state_type === 'overlay') return '有个弹窗要你手动点掉';
   if (isCombat(state)) {
+    // 战斗刚开始 / 刚结束时模组会给一个没有 battle 的过渡画面（"Combat ended. Waiting for rewards..."）
+    if (!state.battle) return '战斗画面还没准备好';
     const b = state.battle || {};
     if (b.turn && b.turn !== 'player') return '敌人回合';
     if (b.is_play_phase === false) return '等出牌阶段';

@@ -58,10 +58,12 @@ process.stdin.on('end', () => {
       else actions = [step('menu_select', -1, { option: ['singleplayer', 'standard', 'main_menu'].find(o => opts.includes(o)) || opts[0] })];
       plan = '开一局';
     } else if (can.includes('play_card')) {
-      const hand = [...((s.match(/手牌（编号 名字 费用）：([^\n]+)/) || [])[1] || '').matchAll(/\[(\d+)\] (\S+?)\+? (\d)费(（现在出不了）)?/g)].filter(m => !m[4]);
+      // 真游戏是中文牌名（打击），按「（要选目标）」决定写不写 target
+      const hand = [...((s.match(/手牌（编号 名字 费用）：([^\n]+)/) || [])[1] || '').matchAll(/\[(\d+)\] (\S+?)\+? (\d)费(（现在出不了）)?(（要选目标）)?/g)].filter(m => !m[4]);
       const enemy = (s.match(/敌人（target 写 entity_id）：(\S+)/) || [])[1] || '';
-      const pick = [...hand.filter(m => m[2] === 'Strike'), ...hand.filter(m => m[2] !== 'Strike')].slice(0, 3);
-      actions = [...pick.map(m => step('play_card', Number(m[1]), { target: m[2] === 'Strike' ? enemy : '' })), step('end_turn')];
+      const atk = m => !!m[5] || /^(Strike|打击)$/.test(m[2]);
+      const pick = [...hand.filter(atk), ...hand.filter(m => !atk(m))].slice(0, 3);
+      actions = [...pick.map(m => step('play_card', Number(m[1]), { target: m[5] ? enemy : '' })), step('end_turn')];
       say = s.includes('第 1 层') && !s.includes('出 Strike') ? '看我的！' : ''; plan = '先打三张，能打就打';
     } else if (can.includes('claim_reward')) actions = s.includes('上一次没做成') ? [step('proceed')] : [step('claim_reward', 0), step('claim_reward', 0)];
     else if (can.includes('select_card_reward')) { actions = [step('select_card_reward', 0)]; plan = '拿 Uppercut，伤害高还带易伤'; question = '铁甲战士第一幕选牌该优先拿什么'; }
