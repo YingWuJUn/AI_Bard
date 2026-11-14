@@ -1,6 +1,6 @@
 // 弹幕姬（B站弹幕姬 bililive_dm）的外挂程式：把收到的弹幕、礼物、SC、上舰转发给桌宠的「直播」插件。
 // 只做一件事：POST 到直播控制台给的地址（只允许本机 127.0.0.1 / localhost）。不发弹幕、不改弹幕姬的任何设置。
-// 地址写在「我的文档\弹幕姬\Plugins\XiaokeForward.txt」第一行；在外挂程式页点「管理」会打开这个文件。
+// 地址写在「我的文档\弹幕姬\Plugins\XiaokeForward.txt」第一行；在外挂程式页点「管理」会打开这个文件。填了地址，弹幕姬一打开就自动开始转发。
 // 编译见同目录 build.bat（用 Windows 自带的 .NET Framework csc，C# 5 语法）。
 using System;
 using System.Collections.Generic;
@@ -54,6 +54,13 @@ namespace XiaokeForward
             }
             catch { url = ""; }
             return url;
+        }
+
+        // 弹幕姬加载完插件后调用：填好地址的话就自己开始转发，不用每次去外挂程式页点「启用」
+        public override void Inited()
+        {
+            base.Inited();
+            if (Url() != "") Start();
         }
 
         public override void Admin()
