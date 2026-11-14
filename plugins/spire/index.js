@@ -15,4 +15,8 @@ module.exports = function activate(api) {
   api.handle('say', ({ text } = {}) => game.say(text));
   api.handle('cfg', patch => game.setCfg(patch || {}));
   api.handle('test', () => game.test());
+  api.handle('notes', () => game.notes());
+  api.handle('editNotes', patch => game.editNotes(patch));
+  api.handle('undoNotes', () => game.undoNotes());
+  api.handle('resetNotes', () => game.resetNotes());
 };

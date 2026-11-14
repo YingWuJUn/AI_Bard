@@ -6,12 +6,18 @@
 //
 // 每秒读一次画面（本机接口，不花钱）。只有画面变了、轮到自己、没在等队友时才问模型；
 // 战斗里一次让她把这回合要出的牌按顺序写好，程序一张张出（出完一张手牌编号会变，按牌名找回来），画面变了就停下重新问。
+//
+// 判断模型（用户 2026-11-14："我希望能调用 Jev 模型，然后让 AI 自己来添加记忆并调试 Jev 模型"）：
+//   打开「选择题交给判断模型」后，选牌、地图、篝火、事件、遗物这几种画面整理成选项交给判断模型（Jev）打分，挑最高的（choice.js）。
+//   打完一局她复盘：看这局的结果和判断模型每次怎么选的，改写「心得」（她自己的经验，以后每次想的时候都带上）
+//   和每种画面给判断模型的说明（等于在调 Jev）。每改一次存一版，窗口里能看、能改、能退回上一版。
 const fs = require('fs');
 const path = require('path');
 const { writeAtomic } = require('../../src/core/safe');
 const S = require('./sts2');
+const C = require('./choice');
 
-const DEFAULTS = { url: S.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '' };
+const DEFAULTS = { url: S.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true };
 const LOG_MAX = 300;
 const KEY_TYPES = new Set(['card_reward', 'map', 'shop', 'fake_merchant', 'event', 'rest_site', 'relic_select', 'treasure', 'card_select', 'bundle_select', 'elite', 'boss']);
 const ALL_ACTIONS = [...new Set([...Object.values(S.BY_STATE).flat(), 'undo_end_turn'])];
@@ -43,11 +49,34 @@ const END_SCHEMA = {
   },
 };
 
+const NOTES_MAX = 20;      // 心得最多几条
+const REVIEW_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['say', 'mood', 'diary', 'lessons', 'jev', 'changes'],
+  properties: {
+    ...END_SCHEMA.properties,
+    lessons: { type: 'array', maxItems: NOTES_MAX, items: { type: 'string' }, description: `更新后的完整心得（最多 ${NOTES_MAX} 条，每条一句话、具体可用，比如「血量低于 40% 别走精英」）。保留还有用的旧心得，合并重复的，删掉被这局证明不对的；没什么新东西就照抄旧的` },
+    jev: { type: 'object', additionalProperties: false, required: C.TYPES, description: '每种画面给判断模型的新说明（它只看这段说明和局面给选项打分）。觉得它这局在这种画面选得不好就改写得更具体；不用改的留空字符串', properties: Object.fromEntries(C.TYPES.map(t => [t, { type: 'string' }])) },
+    changes: { type: 'string', description: '这次改了什么、为什么（给用户看，80 字内）；什么都没改写「没改」' },
+  },
+};
+
 module.exports = function makeGame(api) {
   const dir = api.syncDir('spire');           // 往期记录（跟着同步）
   const cfgFile = path.join(api.dataDir, 'config.json');
   for (const d of [dir, api.dataDir]) fs.mkdirSync(d, { recursive: true });
   const histFile = path.join(dir, 'history.json');
+  const notesFile = path.join(dir, 'notes.json'), notesHist = path.join(dir, 'notes-history.json');   // 心得和判断模型的说明（跟着同步），旧版本
+  const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
+  const emptyNotes = () => ({ rev: 0, lessons: [], jev: {}, changes: '', t: 0 });
+  let notes = { ...emptyNotes(), ...readJson(notesFile, {}) };
+  const saveNotes = (next, why) => {
+    const old = readJson(notesHist, []); old.push(notes);
+    try { writeAtomic(notesHist, JSON.stringify(old.slice(-20), null, 1)); } catch {}
+    notes = { rev: (notes.rev || 0) + 1, lessons: (next.lessons || []).map(x => String(x).trim()).filter(Boolean).slice(0, NOTES_MAX), jev: Object.fromEntries(C.TYPES.map(t => [t, String((next.jev || {})[t] || '').trim().slice(0, 600)]).filter(([, v]) => v)), changes: String(why || '').slice(0, 300), t: Date.now() };
+    try { writeAtomic(notesFile, JSON.stringify(notes, null, 1)); } catch (e) { api.log('心得没存上', e.message); }
+  };
+  const instrOf = t => notes.jev[t] || C.DEFAULT_INSTR[t];
+  let jevLog = [];   // 这局判断模型每次怎么选的（复盘用）
   let cfg = { ...DEFAULTS };
   try { cfg = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')) }; } catch {}
   const saveCfg = () => { try { writeAtomic(cfgFile, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
@@ -79,6 +108,7 @@ module.exports = function makeGame(api) {
       pet: p ? { id: p.id, name: p.name, avatar: p.avatar() } : null,
       pets: pets().map(x => ({ id: x.id, name: x.name, avatar: x.avatar() })),
       game: cur ? summary(cur) : null, log: log.slice(-150), history: history().slice(-20).reverse(),
+      notes: { ...notes, defaults: C.DEFAULT_INSTR, canUndo: readJson(notesHist, []).length > 0 }, judgeSet: !!(p && p.models && p.models.isSet && p.models.isSet('judge')),
     };
   }
   function summary(s) {
@@ -153,6 +183,7 @@ module.exports = function makeGame(api) {
     const recent = log.filter(e => e.kind === 'act' || e.kind === 'plan' || e.kind === 'user').slice(-8).map(e => `- ${e.kind === 'user' ? '用户说：' : ''}${e.text}`).join('\n');
     const content = `现在能做的动作：${S.allowedActions(s, mp).join(', ')}\n\n${S.brief(s, mp)}\n\n游戏画面：\n${String(md || '').slice(0, 14000)}` +
       (recent ? `\n\n刚才：\n${recent}` : '') + (lastFail ? `\n\n上一次没做成：${lastFail}（换个做法）` : '') + (userNote ? `\n\n用户刚对你说：${userNote}` : '') +
+      (notes.lessons.length ? `\n\n你以前打出来的心得：\n${notes.lessons.map(x => '- ' + x).join('\n')}` : '') +
       `\n\n${advise ? '你的建议？' : '轮到你了。'}`;
     return { task, content, p };
   }
@@ -166,6 +197,13 @@ module.exports = function makeGame(api) {
 
   async function decide(s, fp, { advise = false, manual = false } = {}) {
     const p = pet(); if (!p) { status = '桌面上没有角色'; return; }
+    const ch = C.build(s);
+    if (ch && ch.direct) {   // 只有一条路：不用问模型
+      decidedFp = fp;
+      if (advise) { proposal = { fp, plan: '这里只有一个能选', actions: [ch.direct], text: describe(ch.direct, s), manual }; status = '出了个主意'; return; }
+      return execute([ch.direct], s);
+    }
+    if (ch && cfg.jev && !manual && await byJudge(p, s, fp, ch, advise)) return;
     let md = ''; try { md = await client.state({ markdown: true }); } catch {}
     const { task, content } = promptFor(s, md, advise);
     status = `${p.name}在想…`; push();
@@ -183,6 +221,28 @@ module.exports = function makeGame(api) {
     }
     if (plan) add('plan', plan, { name: p.name });
     await execute(actions, s);
+  }
+
+  // 选择题交给判断模型：按名字回概率，挑最高的。出错或回答对不上就返回 false，改用语言模型
+  async function byJudge(p, s, fp, ch, advise) {
+    const state = [S.brief(s, client.mp), (s.player && (s.player.relics || []).length) ? '遗物：' + s.player.relics.map(r => r.name).join('、') : '',
+      notes.lessons.length ? '经验：\n' + notes.lessons.map(x => '- ' + x).join('\n') : '', userNote ? '用户说：' + userNote : ''].filter(Boolean).join('\n');
+    status = `${p.name}在用判断模型挑…`; busy = true; calling = p.id; push();
+    let ans = null;
+    try { ans = await p.models.judge(state, { pick: { type: 'choice', instructions: instrOf(ch.type), options: ch.options.map(o => o.label) } }); }
+    catch (e) { add('err', `判断模型：${e.message}（这次改用语言模型）`); }
+    finally { busy = false; calling = null; aiTimes.push(Date.now()); }
+    const r = ans && C.pick(ch, ans.pick);
+    if (!r) { if (ans) add('err', '判断模型的回答对不上选项（这次改用语言模型）'); return false; }
+    decidedFp = fp;
+    const top = Object.entries(r.probs).map(([k, v]) => [k, Number(v)]).filter(([, v]) => Number.isFinite(v)).sort((a, b) => b[1] - a[1]).slice(0, 3);
+    const pct = v => `${Math.round(v * 100)}%`;
+    add('jev', `判断模型选了：${r.option.label}（${pct(r.p)}）${top.length > 1 ? `\n其他：${top.filter(([k]) => k !== r.option.label).map(([k, v]) => `${k.slice(0, 30)} ${pct(v)}`).join('；')}` : ''}`);
+    jevLog.push({ type: ch.type, floor: s.run && s.run.floor, hp: s.player && `${s.player.hp}/${s.player.max_hp}`, chosen: r.option.label, p: Math.round(r.p * 100), others: top.filter(([k]) => k !== r.option.label).map(([k, v]) => `${k} ${pct(v)}`) });
+    if (jevLog.length > 80) jevLog.shift();
+    if (advise) { proposal = { fp, plan: `判断模型：选 ${r.option.label}（${pct(r.p)}）`, actions: [r.option.step], text: describe(r.option.step, s), manual: false }; status = '出了个主意'; return true; }
+    await execute([r.option.step], s);
+    return true;
   }
 
   // 照顺序做；画面换了就停（战斗里出牌不算换）
@@ -237,6 +297,9 @@ module.exports = function makeGame(api) {
       case 'choose_rest_option': return `篝火：选 #${a.index}`;
       case 'shop_purchase': return `买 #${a.index}`;
       case 'proceed': return '继续往前';
+      case 'advance_dialogue': return '接着听对话';
+      case 'select_relic': { const r = ((s.relic_select || {}).relics || []).find(x => x.index === a.index); return `拿遗物 ${r ? r.name : '#' + a.index}`; }
+      case 'skip_relic_selection': return '这次不拿遗物';
       default: return `${a.action}${a.index >= 0 ? ' #' + a.index : ''}${a.option ? ' ' + a.option : ''}`;
     }
   }
@@ -247,8 +310,24 @@ module.exports = function makeGame(api) {
     const result = `${info.character || '?'} 到第 ${info.act || '?'} 幕第 ${info.floor || '?'} 层${died ? '倒下了' : '，这局结束了'}`;
     add('sys', `这局结束：${result}`);
     if (p) {
-      const r = await ask(p, { task: `你刚${cfg.mode === 'advise' ? '看用户' : client.mp ? '和用户双排' : '自己'}玩完一局《杀戮尖塔2》。说一句感想，再写一句记进日记。`, content: `结果：${result}\n\n这局最后的记录：\n${log.slice(-20).map(e => '- ' + e.text).join('\n')}`, schema: END_SCHEMA, sayKeys: ['say', 'diary'] });
+      const who = `你刚${cfg.mode === 'advise' ? '看用户' : client.mp ? '和用户双排' : '自己'}玩完一局《杀戮尖塔2》。`;
+      const base = `结果：${result}\n\n这局最后的记录：\n${log.slice(-30).map(e => '- ' + e.text).join('\n')}`;
+      const learn = cfg.learn;
+      const r = learn
+        ? await ask(p, { task: `${who}复盘一下：说一句感想，写一句记进日记；再更新你的爬塔心得，并调整给判断模型（Jev，只会按说明给选项打分）的说明，让下一局选得更好。心得和说明都要具体、能照着做，别写空话；没把握的别改。`,
+          content: `${base}\n\n最近几局：\n${history().slice(-5).map(h => `- ${h.character} 第 ${h.act} 幕第 ${h.floor} 层${h.died ? ' 倒下' : ''}`).join('\n') || '（这是第一局）'}` +
+            `\n\n这局判断模型的选择：\n${jevLog.map(j => `- [${j.type}] 第 ${j.floor} 层 HP ${j.hp}：选了 ${j.chosen}（${j.p}%）${j.others.length ? '；其他 ' + j.others.join('，') : ''}`).join('\n') || '（这局没用判断模型）'}` +
+            `\n\n现在的心得：\n${notes.lessons.map(x => '- ' + x).join('\n') || '（还没有）'}` +
+            `\n\n现在给判断模型的说明：\n${C.TYPES.map(t => `- ${t}：${instrOf(t)}`).join('\n')}`, schema: REVIEW_SCHEMA, sayKeys: ['say', 'diary', 'changes'] })
+        : await ask(p, { task: `${who}说一句感想，再写一句记进日记。`, content: base, schema: END_SCHEMA, sayKeys: ['say', 'diary'] });
       if (r && r.say) { add('say', r.say, { name: p.name, avatar: p.avatar() }); if (cfg.bubble) p.say(r.say, r.mood); }
+      if (learn && r && Array.isArray(r.lessons)) {
+        const jev = { ...notes.jev }; for (const t of C.TYPES) { const v = String((r.jev || {})[t] || '').trim(); if (v) jev[t] = v; }
+        const changes = String(r.changes || '').trim() || '没改';
+        saveNotes({ lessons: r.lessons, jev }, changes);
+        add('learn', `${p.name}复盘（心得第 ${notes.rev} 版，${notes.lessons.length} 条）：${changes}`);
+      }
+      jevLog = [];
       try { p.noteRoom({ topic: '爬塔', content: `${cfg.mode === 'advise' ? '看用户玩' : client.mp ? '和用户双排' : '自己玩'}《杀戮尖塔2》：${result}。${r && r.diary ? r.diary : ''}`, summary: true }); } catch {}
     }
     const h = history(); h.push({ t: Date.now(), pet: p ? p.name : '', mode: cfg.mode, mp: client.mp, character: info.character || '', act: info.act || 0, floor: info.floor || 0, died: !!died });
@@ -299,11 +378,20 @@ module.exports = function makeGame(api) {
       if ('model' in p) cfg.model = p.model === 'idle' ? 'idle' : 'chat';
       if ('perMinute' in p) cfg.perMinute = Math.max(1, Math.min(60, Math.round(Number(p.perMinute) || DEFAULTS.perMinute)));
       if ('delay' in p) cfg.delay = Math.max(0, Math.min(10000, Math.round(Number(p.delay) || 0)));
-      for (const k of ['bubble', 'keepGoing']) if (k in p) cfg[k] = !!p[k];
+      for (const k of ['bubble', 'keepGoing', 'jev', 'learn']) if (k in p) cfg[k] = !!p[k];
       if ('character' in p) cfg.character = String(p.character || '').trim().slice(0, 40);
       saveCfg(); if (!timer) schedule(50); push(); return view();
     },
     test: async () => { try { const h = await client.hello(); const s = await client.state(); conn = { ok: true, text: '连上了', hello: h }; cur = s; curFp = S.fingerprint(s); push(); return { ok: true, text: `${h}（${client.mp ? '多人联机局' : '单人'}，现在在 ${s.state_type}）` }; } catch (e) { conn = { ok: false, text: friendly(e), hello: '' }; push(); return { ok: false, text: conn.text }; } },
+    // 心得：看、手动改、退回上一版、清空
+    notes: () => ({ ...notes, defaults: C.DEFAULT_INSTR }),
+    editNotes: patch => { const p = patch || {}; saveNotes({ lessons: Array.isArray(p.lessons) ? p.lessons : notes.lessons, jev: { ...notes.jev, ...(p.jev || {}) } }, '你手动改的'); add('learn', `你改了心得（第 ${notes.rev} 版）`); push(); return view(); },
+    undoNotes: () => {
+      const old = readJson(notesHist, []); const prev = old.pop(); if (!prev) return { ok: false, text: '没有更早的版本' };
+      notes = prev; try { writeAtomic(notesFile, JSON.stringify(notes, null, 1)); writeAtomic(notesHist, JSON.stringify(old, null, 1)); } catch {}
+      add('learn', `心得退回到第 ${notes.rev || 0} 版`); push(); return view();
+    },
+    resetNotes: () => { saveNotes({ lessons: [], jev: {} }, '清空了'); add('learn', '心得清空了，判断模型的说明恢复默认'); push(); return view(); },
     get active() { return running; },
   };
 };

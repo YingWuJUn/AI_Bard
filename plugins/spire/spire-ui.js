@@ -40,6 +40,8 @@
         if (e.kind === 'plan') return `<div class="e plan"><b>${e.advice ? '主意' : '打算'}</b> ${esc(e.text)}</div>`;
         if (e.kind === 'act') return `<div class="e act">▸ ${esc(e.text)}</div>`;
         if (e.kind === 'err') return `<div class="e err">✕ ${esc(e.text)}</div>`;
+        if (e.kind === 'jev') return `<div class="e jev">⚖ ${esc(e.text)}</div>`;
+        if (e.kind === 'learn') return `<div class="e learn">✎ ${esc(e.text)}</div>`;
         if (e.kind === 'user') return `<div class="e user">你：${esc(e.text)}</div>`;
         return `<div class="e sys">${esc(e.text)}</div>`;
       }).join('') + (S.busy ? `<div class="e typing">${esc(S.calling || '她')}在想…</div>` : '');
@@ -68,6 +70,9 @@
         ${g.waiting ? `<div class="sub">${esc(g.waiting)}</div>` : ''}</div>`;
     }
     $('hist').innerHTML = S.history.length ? S.history.map(h => `<div class="card sub">${new Date(h.t).toLocaleDateString()} · ${esc(h.pet)}${h.mode === 'advise' ? '看你玩' : h.mp ? '双排' : '自己玩'} · ${esc(h.character)} 第 ${h.act} 幕第 ${h.floor} 层${h.died ? ' · 倒下了' : ''}</div>`).join('') : '<div class="card sub">还没打完过一局</div>';
+    const N = S.notes;
+    $('notes').innerHTML = `<div class="card"><div>${N.lessons.length ? `${N.lessons.length} 条 · 第 ${N.rev} 版` : '还没有'}${c.jev ? ' · 选择题交给判断模型' : ''}</div>${N.changes ? `<div class="sub">上次：${esc(N.changes)}</div>` : ''}${c.jev && !S.judgeSet ? '<div class="sub bad">她还没设判断模型，现在用待机模型代替（「模型」页里选 Jev）</div>' : ''}<div class="row"><button class="secondary" type="button" id="notesBtn">看心得</button></div></div>`;
+    $('notesBtn').onclick = openNotes;
     $('status').textContent = S.status || (S.running ? '' : '没在玩');
   }
 
@@ -80,14 +85,32 @@
   $('mode').onchange = e => call('cfg', { mode: e.target.value });
   $('form').onsubmit = async e => { e.preventDefault(); const t = $('input').value.trim(); if (!t) return; $('input').value = ''; await call('say', { text: t }); refresh(); };
 
+  const TNAME = { card_reward: '选牌奖励', map: '地图', rest_site: '篝火', event: '事件', relic_select: '选遗物' };
+  function openNotes() {
+    const N = S.notes;
+    $('notesTitle').textContent = `爬塔心得${N.rev ? `（第 ${N.rev} 版）` : ''}`;
+    $('notesInfo').textContent = N.changes ? `上次改动：${N.changes}${N.t ? `（${new Date(N.t).toLocaleString()}）` : ''}` : '打完一局她会自己复盘，把学到的写在这里。你也可以直接改。';
+    $('lessons').value = N.lessons.join('\n');
+    $('jevInstr').innerHTML = Object.keys(N.defaults).map(t => `<label class="hint">${esc(TNAME[t] || t)}<textarea data-t="${esc(t)}" placeholder="${esc(N.defaults[t])}">${esc(N.jev[t] || '')}</textarea></label>`).join('');
+    $('notesUndo').disabled = !N.canUndo;
+    $('notesSheet').hidden = false;
+  }
+  $('notesClose').onclick = () => { $('notesSheet').hidden = true; };
+  $('notesSave').onclick = async () => {
+    const jev = {}; for (const el of document.querySelectorAll('#jevInstr textarea')) jev[el.dataset.t] = el.value.trim();
+    S = await call('editNotes', { lessons: $('lessons').value.split('\n').map(x => x.trim()).filter(Boolean), jev }); render(); $('notesSheet').hidden = true;
+  };
+  $('notesUndo').onclick = async () => { showErr(await call('undoNotes')); await refresh(); openNotes(); };
+  $('notesReset').onclick = async () => { if (!confirm('清空所有心得、判断模型的说明恢复默认？（可以退回上一版）')) return; await call('resetNotes'); await refresh(); openNotes(); };
+
   const fields = ['url', 'advise', 'model', 'perMinute', 'delay', 'character'];
   $('optBtn').onclick = () => {
     const c = S.cfg;
     for (const k of fields) $(k).value = c[k];
-    $('bubble').checked = !!c.bubble; $('keepGoing').checked = !!c.keepGoing; $('testOut').textContent = '';
+    $('bubble').checked = !!c.bubble; $('keepGoing').checked = !!c.keepGoing; $('jev').checked = !!c.jev; $('learn').checked = !!c.learn; $('testOut').textContent = '';
     $('optSheet').hidden = false;
   };
-  const collect = () => { const p = {}; for (const k of fields) p[k] = $(k).value; p.bubble = $('bubble').checked; p.keepGoing = $('keepGoing').checked; return p; };
+  const collect = () => { const p = {}; for (const k of fields) p[k] = $(k).value; p.bubble = $('bubble').checked; p.keepGoing = $('keepGoing').checked; p.jev = $('jev').checked; p.learn = $('learn').checked; return p; };
   $('testBtn').onclick = async () => {
     $('testOut').textContent = '连接中…';
     const r0 = await call('cfg', { url: $('url').value }); if (r0 && r0.ok === false) { $('testOut').textContent = r0.text; return; }

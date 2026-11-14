@@ -31,12 +31,14 @@ check('地址：补 http、只留到端口', S.normalize('127.0.0.1:15526/api') 
 let threw = false; try { S.normalize('file:///etc/passwd'); } catch { threw = true; } check('地址：不是 http 不行', threw);
 
 // ---- 用假游戏 + 假模型跑一局 ----
-function fakeApi(tmp, said, notes) {
+function fakeApi(tmp, said, notes, { judge, prompts } = {}) {
   const handlers = {};
   const pet = {
+    models: { isSet: r => r === 'judge' && !!judge, judge: async (state, q) => { if (judge === 'broken') throw new Error('401'); judge.calls.push({ state, q }); const o = q.pick.options, best = o.find(x => !/^跳过/.test(x)) || o[0]; return { pick: Object.fromEntries(o.map(x => [x, x === best ? 0.7 : 0.3 / Math.max(1, o.length - 1)])) }; } },
     id: 'main', name: '早苗', isMain: true, alive: true, avatar: () => null,
     say: t => said.push(t), noteRoom: e => notes.push(e),
     actAs: async ({ task, content, schema }) => {
+      if (prompts) prompts.push(content);
       const out = execFileSync(process.execPath, [path.join(__dirname, 'fake-llm.js')], { input: `${task}\n\n${content}\n\nJSON Schema：${JSON.stringify(schema)}` }).toString();
       return { mood: '开心', ...JSON.parse(out) };
     },
@@ -106,6 +108,57 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('画面变了，过时的主意不照做', f && f.ok === false && /过时/.test(f.text));
     game.stop(); srv.close();
   }
+  {
+    // 选择题交给判断模型 + 打完复盘改心得、调说明
+    const srv = await fake.start();
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), said = [], notes = [], judge = { calls: [] }, prompts = [];
+    const game = require('../plugins/spire/game')(fakeApi(tmp, said, notes, { judge, prompts }));
+    game.setCfg({ url: srv.url, delay: 0, perMinute: 60, jev: true, learn: true });
+    game.start();
+    let ok = await runUntil(game, v => v.history.length === 1 && !v.running);
+    const v = game.view(), types = judge.calls.map(c => c.q.pick.instructions.slice(0, 12));
+    check('判断模型：地图、选牌、事件都交给它', ok && judge.calls.length >= 3 && v.log.filter(e => e.kind === 'jev').length === judge.calls.length || (console.log(judge.calls.length, v.log.map(e => e.kind + ' ' + e.text)), false));
+    check('判断模型的选项带编号和说明，选牌有「跳过」', judge.calls.some(c => c.q.pick.options.some(o => /^\[0\] Uppercut/.test(o)) && c.q.pick.options.includes('跳过，不拿牌')));
+    check('判断模型选了就照做（选牌拿了第一张）', srv.actions.some(a => a.action === 'select_card_reward' && a.card_index === 0));
+    check('记录里写着判断模型的概率', v.log.some(e => e.kind === 'jev' && /70%/.test(e.text)));
+    check('复盘：心得第 1 版，加了一条', v.notes.rev === 1 && v.notes.lessons.length === 1 && /血量不到一半/.test(v.notes.lessons[0]));
+    check('复盘：调了选牌的说明，没改的保持默认', /易伤/.test(v.notes.jev.card_reward) && !v.notes.jev.map && v.log.some(e => e.kind === 'learn'));
+    check('心得存在同步文件夹', JSON.parse(fs.readFileSync(path.join(tmp, 'mem', '_spire', 'notes.json'), 'utf8')).rev === 1);
+    // 第二局：心得和新说明都用上
+    judge.calls.length = 0; prompts.length = 0;
+    game.start();
+    ok = await runUntil(game, x => x.history.length === 2 && !x.running);
+    check('第二局：判断模型用的是改过的选牌说明', ok && judge.calls.some(c => /易伤/.test(c.q.pick.instructions)));
+    check('第二局：判断模型和语言模型都看到心得', judge.calls.every(c => /血量不到一半/.test(c.state)) && prompts.some(c => /你以前打出来的心得/.test(c)));
+    check('第二局复盘：旧心得保留，第 2 版', game.view().notes.rev === 2 && game.view().notes.lessons.length >= 1);
+    // 手动改、退回、清空
+    let n = game.editNotes({ lessons: ['手动加的'], jev: { map: '多走篝火' } });
+    check('手动改心得', n.notes.lessons[0] === '手动加的' && n.notes.jev.map === '多走篝火' && /易伤/.test(n.notes.jev.card_reward));
+    n = game.undoNotes();
+    check('退回上一版', n.notes.rev === 2 && n.notes.lessons[0] !== '手动加的');
+    n = game.resetNotes();
+    check('清空：说明恢复默认', n.notes.lessons.length === 0 && !Object.keys(n.notes.jev).length);
+    srv.close();
+  }
+  {
+    // 判断模型坏了：改用语言模型，不卡住
+    const srv = await fake.start();
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-'));
+    const game = require('../plugins/spire/game')(fakeApi(tmp, [], [], { judge: 'broken' }));
+    game.setCfg({ url: srv.url, delay: 0, perMinute: 60, jev: true, learn: false });
+    game.start();
+    const ok = await runUntil(game, v => v.history.length === 1 && !v.running);
+    check('判断模型出错时改用语言模型，照样打完', ok && game.view().log.some(e => e.kind === 'err' && /判断模型：401/.test(e.text)));
+    check('不复盘时心得不动', game.view().notes.rev === 0);
+    srv.close();
+  }
+  // 只有一个能选的不问模型
+  const C = require('../plugins/spire/choice');
+  check('事件对话中：直接点过，不问模型', C.build({ state_type: 'event', event: { in_dialogue: true } }).direct.action === 'advance_dialogue');
+  check('篝火用过了：直接离开', C.build({ state_type: 'rest_site', rest_site: { options: [], can_proceed: true } }).direct.action === 'proceed');
+  check('地图只有一条路：直接走', C.build({ state_type: 'map', map: { next_options: [{ index: 0, type: 'Boss' }] } }).direct.index === 0);
+  check('锁住的事件选项不给选', C.build({ state_type: 'event', event: { options: [{ index: 0, title: 'A', is_locked: true }, { index: 1, title: 'B' }, { index: 2, title: 'C' }] } }).options.length === 2);
+  check('判断模型的回答对不上选项：返回空', C.pick({ options: [{ label: 'x' }] }, { y: 1 }) === null);
   console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

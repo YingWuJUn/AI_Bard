@@ -36,6 +36,8 @@ for (const [id, c] of [['lifestyle', { nightQuiet: false, awaySeconds: 99999 }],
   check('设置里有游戏地址', (await t.inputValue('#url')) === srv.url);
   await t.click('#testBtn'); await sleep(800);
   check('测试连接：说清楚连上了', (await t.textContent('#testOut')).includes('Hello from STS2 MCP'));
+  check('设置里有「选择题交给判断模型」和「复盘」（复盘默认开）', !(await t.isChecked('#jev')) && await t.isChecked('#learn'));
+  await t.check('#jev');
   await t.screenshot({ path: OUT + '/spire-settings.png' });
   await t.click('#optOk');
   await t.screenshot({ path: OUT + '/spire-empty.png' });
@@ -57,7 +59,15 @@ for (const [id, c] of [['lifestyle', { nightQuiet: false, awaySeconds: 99999 }],
   check('记录里有她说的话、打算和出牌', log.includes('看我的！') && log.includes('打算') && log.includes('出 Strike → Jaw Worm'));
   check('战斗时右边显示手牌和敌人', shot);
   check('往期里有这一局', (await t.textContent('#hist')).includes('The Ironclad'));
+  check('选择题交给了判断模型（没设时用待机模型代替）', /判断模型选了/.test(log) && (await t.textContent('#notes')).includes('还没设判断模型'));
+  check('打完复盘：心得第 1 版', /复盘（心得第 1 版/.test(log) && (await t.textContent('#notes')).includes('第 1 版'));
   await t.screenshot({ path: OUT + '/spire-done.png' });
+  await t.click('#notesBtn'); await sleep(300);
+  check('心得页：她写的心得和改过的选牌说明', (await t.inputValue('#lessons')).includes('血量不到一半') && (await t.inputValue('#jevInstr textarea[data-t="card_reward"]')).includes('易伤'));
+  await t.fill('#lessons', (await t.inputValue('#lessons')) + '\n手动加一条：Boss 前留药水');
+  await t.screenshot({ path: OUT + '/spire-notes.png' });
+  await t.click('#notesSave'); await sleep(300);
+  check('手动改心得保存成第 2 版', (await t.textContent('#notes')).includes('2 条 · 第 2 版'));
 
   // 你玩她看
   await t.selectOption('#mode', 'advise'); await sleep(300);
