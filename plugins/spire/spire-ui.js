@@ -77,7 +77,7 @@
     $('notes').innerHTML = `<div class="card"><div>${N.lessons.length ? `${N.lessons.length} 条 · 第 ${N.rev} 版` : '还没有'}${c.jev ? ' · 选择题交给判断模型' : ''}</div>${N.changes ? `<div class="sub">上次：${esc(N.changes)}</div>` : ''}${c.jev && !S.judgeSet ? '<div class="sub bad">她还没设判断模型，现在用待机模型代替（「模型」页里选 Jev）</div>' : ''}<div class="row"><button class="secondary" type="button" id="notesBtn">看心得</button></div></div>`;
     $('notesBtn').onclick = openNotes;
     const R = S.research || {};
-    $('research').innerHTML = `${R.conn ? `<div class="sub">用「${esc(R.conn.name)}」联网查，查到的在后台合并进心得</div>` : '<div class="sub bad">还没有能联网搜索的连接：在设置的「连接」里加一个 Gemini API</div>'}
+    $('research').innerHTML = `${R.conn ? `<div class="sub">用「${esc(R.conn.name)}」联网查，查到的在后台合并进心得</div>` : '<div class="sub bad">还没有能联网搜索的连接：在设置的「连接」里加一个 Claude Code（或 Gemini API）</div>'}
       ${R.running ? `<div>正在查：${esc(R.running)}</div>` : ''}${(R.queue || []).length ? `<div class="sub">排队：${esc(R.queue.join('；'))}</div>` : ''}
       ${(R.recent || []).slice(0, 3).map(x => `<div><b>${esc(x.q)}</b><div class="sub">${esc(x.answer)}</div>${x.merged ? `<div class="sub">心得：${esc(x.merged)}</div>` : ''}${srcs(x.sources)}</div>`).join('')}`;
     $('rgo').disabled = !R.conn;
@@ -117,7 +117,7 @@
     const c = S.cfg;
     for (const k of fields) $(k).value = c[k];
     const R = S.research || {}, sc = $('searchConn');
-    sc.innerHTML = `<option value="">自动（优先 Gemini API）</option>${(R.conns || []).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}<option value="off">不用（不联网查）</option>`;
+    sc.innerHTML = `<option value="">自动（优先 Claude Code，其次 Gemini API）</option>${(R.conns || []).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}<option value="off">不用（不联网查）</option>`;
     sc.value = (c.search || {}).adapter || ''; $('searchModel').value = (c.search || {}).model || '';
     const fillModels = () => { const x = (R.conns || []).find(y => y.id === sc.value) || R.conn && (R.conns || []).find(y => y.id === R.conn.id); $('searchModels').innerHTML = ((x && x.models) || []).map(m => `<option value="${esc(m)}">`).join(''); };
     sc.onchange = fillModels; fillModels();

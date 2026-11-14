@@ -1,5 +1,6 @@
 // 找思路（用户 2026-11-14："在有问题的时候让她可以调用 gemini 搜索攻略或思路，但不影响爬塔本身，归纳和合并思路在后台进行"）
 //
+// 联网的连接：Claude Code（自带 WebSearch / WebFetch，用 Claude 订阅，默认优先）、Gemini API（Google 搜索）、Claude API（web_search 工具）。
 // 她拿不准的时候（想的时候写了 question）、一局输了之后、或者你在窗口里点「找思路」，就把问题交给一个能联网搜索的连接
 // （默认找 Gemini API；Claude API 也行）去搜。全在后台跑：不占「她在想」、不挡出牌，游戏照常进行。
 // 搜到的东西先简单写成几条思路，再在后台和现有心得合并（去重、合并、删掉矛盾的），存成心得的新一版，跟复盘一样能看、能改、能退回。
@@ -30,7 +31,8 @@ module.exports = function makeResearch({ models, cfg, getNotes, saveNotes, withN
     const list = models() ? models().searchConnections() : [];
     const want = cfg().search || {};
     if (want.adapter === 'off') return null;
-    return list.find(c => c.id === want.adapter) || list.find(c => c.type === 'gemini-api') || list[0] || null;
+    // 默认优先 Claude Code（用户 2026-11-14："能不能不用 Gemini API，改用 Claudecode 的内置浏览器"：用它自带的 WebSearch / WebFetch，走 Claude 订阅），其次 Gemini API
+    return list.find(c => c.id === want.adapter) || list.find(c => c.type === 'cli-claude') || list.find(c => c.type === 'gemini-api') || list[0] || null;
   };
 
   // auto：她自己想查的 / 输了之后自动查的；manual：用户点的
@@ -38,7 +40,7 @@ module.exports = function makeResearch({ models, cfg, getNotes, saveNotes, withN
     const q = String(question || '').trim().slice(0, 200);
     if (!q) return { ok: false, text: '要查什么？' };
     const c = conn();
-    if (!c) return { ok: false, text: '没有能联网搜索的连接：在设置的「连接」里添加一个 Gemini API（或 Claude API）' };
+    if (!c) return { ok: false, text: '没有能联网搜索的连接：在设置的「连接」里添加一个 Claude Code（或 Gemini API / Claude API）' };
     if (auto) {
       if (!cfg().searchAuto) return { ok: false, text: '自动找思路关着' };
       if (autoThisRun >= cfg().searchPerRun) return { ok: false, text: '这局查够次数了' };

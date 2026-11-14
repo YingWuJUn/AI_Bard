@@ -123,7 +123,7 @@
     <span>复盘</span><label class="row"><input type="checkbox" id="learn"> 打完一局她自己复盘：更新心得，调整给判断模型的说明</label>
     <span>找思路用</span><div class="row"><select id="searchConn" aria-label="找思路用哪个连接" style="flex:1"></select><input id="searchModel" list="searchModels" placeholder="模型（留空用默认）" aria-label="找思路用的模型" style="width:11em"><datalist id="searchModels"></datalist></div>
     <span></span><label class="row"><input type="checkbox" id="searchAuto"> 她拿不准、或者输了的时候，自己在后台联网查（每局最多 <input class="num" type="number" min="0" max="10" id="searchPerRun" aria-label="每局最多查几次"> 次）</label>
-    <span></span><div class="hint">用能联网搜索的连接（Gemini API 用 Google 搜索；Claude API 也行）去查攻略，查到的在后台合并进心得，不耽误她玩。联网搜索可能另收一点费用（Gemini 有免费额度）。</div>
+    <span></span><div class="hint">用能联网搜索的连接去查攻略，查到的在后台合并进心得，不耽误她玩。Claude Code 用它自带的网页搜索和网页读取（走你的 Claude 订阅额度，只放行这两个工具）；Gemini API 用 Google 搜索、Claude API 用网页搜索工具，可能另收一点费用。</div>
   </div>
   <div class="hint">
     先在游戏里装 <b>STS2MCP</b> 模组：从 github.com/Gennadiyev/STS2MCP 的 Release 下载 <code>STS2_MCP.dll</code> 和 <code>STS2_MCP.json</code>，放进 <code>&lt;游戏目录&gt;/mods/</code>，进游戏设置打开模组。模组在本机开一个接口（默认 http://127.0.0.1:15526），只有这台电脑能连。<br>

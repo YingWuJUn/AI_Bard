@@ -44,7 +44,7 @@ function fakeApi(tmp, said, notes, { judge, prompts, search } = {}) {
     },
   };
   if (search) Object.assign(pet.models, {
-    searchConnections: () => [{ id: 'g1', name: 'Gemini', type: 'gemini-api', models: ['gemini-4-argon'] }],
+    searchConnections: () => [{ id: 'g1', name: 'Gemini', type: 'gemini-api', models: ['gemini-4-argon'] }, ...(search.claudeCode ? [{ id: 'cc', name: 'Claude Code', type: 'cli-claude', models: ['sonnet'] }] : [])],
     llm: async (role, o) => {
       search.calls.push(o);
       if (o.webSearch) {
@@ -201,7 +201,9 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     // 没有能联网的连接：她想查也不会报错卡住
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-'));
     const game = require('../plugins/spire/game')(fakeApi(tmp, [], []));
-    check('没有能联网的连接：点找思路说清楚', /Gemini/.test(game.research('怎么打').text || '') && !game.view().research.conn);
+    check('没有能联网的连接：点找思路说清楚', /Claude Code/.test(game.research('怎么打').text || '') && !game.view().research.conn);
+    const g2 = require('../plugins/spire/game')(fakeApi(fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), [], [], { search: { calls: [], started: [], ended: [], claudeCode: true, actions: () => 0 } }));
+    check('同时有 Claude Code 和 Gemini：默认用 Claude Code', g2.view().research.conn.id === 'cc');
   }
   {
     // 适配器：Claude API 联网搜索（中途 pause_turn 接着做、只取搜索之后的 JSON、来源取引用的）；Gemini 搜索接地的来源
@@ -232,6 +234,18 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
       await gem.chat({ system: 's', messages: [{ role: 'user', content: 'q' }], schema: { type: 'object' }, options: { apiKeyEnv: 'FAKE_KEY_SPIRE', keyScope: 'env' } });
       check('Gemini 不联网时照旧（JSON 模式、没有工具）', !bodies[0].body.tools && bodies[0].body.generationConfig.responseMimeType === 'application/json');
     } finally { global.fetch = realFetch; }
+  }
+  {
+    // Claude Code 连接联网：只放行 WebSearch、WebFetch，来源从它回的 JSON 里拿
+    const cli = require('../src/core/adapters/command').find(a => a.id === 'cli-claude');
+    const fakeCli = path.join(os.tmpdir(), 'fake-claude-cli.js');
+    fs.writeFileSync(fakeCli, `console.log(JSON.stringify({ answer: 'ok', tips: [], argv: process.argv.slice(2).filter(a => a.length < 60), sources: [{ title: 'Wiki', url: 'https://w.example' }, { title: 'bad', url: 'file:///x' }] }))`);
+    let src = null;
+    const out = JSON.parse(await cli.chat({ system: 's', messages: [{ role: 'user', content: 'q' }], schema: { type: 'object' }, model: 'sonnet', options: { command: process.execPath, args: `"${fakeCli}" {prompt}` }, webSearch: { maxUses: 3 }, onSources: s => { src = s; } }));
+    check('Claude Code 联网：加 --allowedTools WebSearch,WebFetch', cli.webSearch === true && out.argv.join(' ').includes('--allowedTools WebSearch,WebFetch'));
+    check('Claude Code 联网：来源从回答里拿，只要 http 的', src && src.length === 1 && src[0].title === 'Wiki');
+    const plain = JSON.parse(await cli.chat({ system: 's', messages: [{ role: 'user', content: 'q' }], options: { command: process.execPath, args: `"${fakeCli}" {prompt}` } }));
+    check('Claude Code 不联网时不放行任何工具', !plain.argv.includes('--allowedTools'));
   }
   // 只有一个能选的不问模型
   const C = require('../plugins/spire/choice');
