@@ -84,7 +84,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('出牌：一回合三张都出了，编号按出完后的手牌重新找', acts.slice(5, 9).join() === 'play_card:0,play_card:1,play_card:0,end_turn' || (console.log(acts), false));
     check('打 Strike 带了目标', srv.actions.filter(a => a.action === 'play_card').every(a => a.target === 'JAW_WORM_0' || a.card_index != null));
     check('打赢了领奖励、拿牌、继续走', ['claim_reward', 'select_card_reward', 'proceed', 'choose_event_option'].every(x => acts.some(a => a.startsWith(x))));
-    check('没做成的（没有奖励可领）换个做法再试', v.log.some(e => e.kind === 'err') && acts.includes('proceed'));
+    check('奖励领完了直接继续，不再对着空画面领', !v.log.some(e => e.kind === 'err' && /No reward/.test(e.text)) && acts.includes('proceed'));
     check('结算后回主菜单', acts.at(-1) === 'menu_select:main_menu');
     check('她说的话冒了气泡、结局记进日记', said.includes('看我的！') && notes.length === 1 && /倒下了/.test(notes[0].content));
     check('往期存在同步文件夹', JSON.parse(fs.readFileSync(path.join(tmp, 'mem', '_spire', 'history.json'), 'utf8'))[0].character === 'The Ironclad');
@@ -148,6 +148,12 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     ok = await runUntil(game, x => x.history.length === 2 && !x.running);
     check('第二局：判断模型用的是改过的选牌说明', ok && judge.calls.some(c => /易伤/.test(c.q.pick.instructions)));
     check('第二局：判断模型和语言模型都看到心得', judge.calls.every(c => /血量不到一半/.test(c.state)) && prompts.some(c => /你以前打出来的心得/.test(c)));
+    const best = JSON.parse(fs.readFileSync(path.join(tmp, 'mem', '_spire', 'bestiary.json'), 'utf8'));
+    check('怪物图鉴：记下 Jaw Worm 每回合的意图和血量', best.JAW_WORM && best.JAW_WORM.seen >= 2 && /1:Attack 5/.test(best.JAW_WORM.fights[0].seq) && best.JAW_WORM.hp[1] === 20 || (console.log(JSON.stringify(best)), false));
+    check('怪物图鉴：复盘补了打法笔记', best.JAW_WORM.notes.some(n => /先出防御/.test(n)));
+    check('怪物图鉴：第二局打 Jaw Worm 时带给她', prompts.some(c => /怪物图鉴/.test(c) && /Jaw Worm（见过/.test(c) && /先出防御/.test(c)));
+    check('怪物图鉴：不是战斗时不带', prompts.filter(c => /现在能做的动作/.test(c) && /怪物图鉴/.test(c)).every(c => /手牌/.test(c)) && prompts.some(c => /现在能做的动作/.test(c) && !/手牌/.test(c) && !/怪物图鉴/.test(c)));
+    check('怪物图鉴：窗口里看得到、能改笔记', game.view().bestiary[0].key === 'JAW_WORM' && game.enemyNotes({ key: 'JAW_WORM', notes: ['手动写的'] }).bestiary[0].notes[0] === '手动写的');
     check('第二局复盘：旧心得保留，第 2 版', game.view().notes.rev === 2 && game.view().notes.lessons.length >= 1);
     // 手动改、退回、清空
     let n = game.editNotes({ lessons: ['手动加的'], jev: { map: '多走篝火' } });
@@ -261,6 +267,16 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('真画面：战斗过渡画面（没有 battle）等着', !!S.waiting(R.monster_transition) && !S.waiting(R.monster));
     check('真画面：出打击没写目标，默认打第一个敌人', S.toRequest({ action: 'play_card', index: 0, target: '' }, R.monster).body.target === 'CORPSE_SLUG_0');
     check('真画面：目标写错了也改成活着的敌人，写对的不动', S.toRequest({ action: 'play_card', index: 0, target: 'JAW_WORM_0' }, R.monster).body.target === 'CORPSE_SLUG_0' && S.toRequest({ action: 'play_card', index: 0, target: 'CORPSE_SLUG_1' }, R.monster).body.target === 'CORPSE_SLUG_1');
+    {
+      const B = require('../plugins/spire/bestiary')(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'best-')), 'b.json'));
+      const m = R.monster, r2 = JSON.parse(JSON.stringify(m)); r2.battle.round = 2; r2.battle.enemies[0].intents = [{ type: 'Attack', title: '攻势', label: '3×2' }];
+      B.observe(m, true); B.observe(m, true); B.observe(r2, true); B.observe(R.monster_transition, true); B.observe(R.rewards, false);
+      const e = B.list()[0];
+      check('图鉴（真画面）：两只同名敌人按 A/B 分开记，过渡画面不算结束', e.key === 'CORPSE_SLUG' && /1:A:策略，B:攻势 3×2 → 2:A:攻势 3×2/.test(e.fights[0].seq) || (console.log(JSON.stringify(B.list())), false));
+      check('图鉴（真画面）：血量范围、按名字加笔记', e.hp[0] === 27 && e.hp[1] === 29 && B.addNote('噬尸蛞蝓', '两只一起压血') && /两只一起压血/.test(B.hint(m)));
+    }
+    check('真画面：奖励领完了只能继续', C.build({ state_type: 'rewards', rewards: { items: [], can_proceed: true } }).direct.action === 'proceed' && !S.allowedActions({ state_type: 'rewards', rewards: { items: [] } }).includes('claim_reward'));
+    check('真画面：宝箱拿过了只能继续，只有一件就直接拿', C.build({ state_type: 'treasure', treasure: { can_proceed: true } }).direct.action === 'proceed' && C.build({ state_type: 'treasure', treasure: { relics: [{ index: 0, name: '招架盾' }], can_proceed: false } }).direct.action === 'claim_treasure_relic');
     check('真画面：防御不加目标', !S.toRequest({ action: 'play_card', index: 4, target: '' }, R.monster).body.target);
   }
   // 只有一个能选的不问模型

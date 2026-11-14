@@ -43,7 +43,10 @@ const optEnabled = o => !(o && typeof o === 'object' && o.enabled === false);
 
 // 这个画面上能做的动作；多人联机时多一个「撤回结束回合」
 function allowedActions(state, mp) {
-  const list = BY_STATE[state && state.state_type] || [];
+  let list = BY_STATE[state && state.state_type] || [];
+  // 奖励领完了 / 宝箱拿过了：只剩「继续」（真游戏 2026-11-14：拿完牌回到奖励画面 items 是空的；宝箱拿完没有 relics 字段）
+  if (state && state.state_type === 'rewards' && !((state.rewards || {}).items || []).length) list = list.filter(a => a !== 'claim_reward');
+  if (state && state.state_type === 'treasure' && !((state.treasure || {}).relics || []).length) list = list.filter(a => a !== 'claim_treasure_relic');
   return mp && isCombat(state) ? [...list, 'undo_end_turn'] : list.slice();
 }
 // 菜单上能点的（去掉不让点的、灰掉的）

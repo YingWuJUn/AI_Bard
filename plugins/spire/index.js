@@ -19,5 +19,7 @@ module.exports = function activate(api) {
   api.handle('editNotes', patch => game.editNotes(patch));
   api.handle('undoNotes', () => game.undoNotes());
   api.handle('resetNotes', () => game.resetNotes());
+  api.handle('enemyNotes', o => game.enemyNotes(o || {}));
+  api.handle('removeEnemy', ({ key } = {}) => game.removeEnemy(key));
   api.handle('research', ({ question } = {}) => game.research(question));
 };

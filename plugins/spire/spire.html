@@ -60,6 +60,9 @@
   input.num { width: 70px; }
   .jev { font-size: 13px; padding: 3px 12px; border-radius: 8px; border: 1px dashed #5a6fb3; white-space: pre-wrap; }
   .src { font-size: 11.5px; color: var(--muted); }
+  .enemy { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 4px; font-size: 13px; }
+  .enemy textarea { width: 100%; min-height: 48px; resize: vertical; }
+  .seq { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   #rq { flex: 1; min-width: 0; }
   .learn { font-size: 13px; padding: 6px 12px; border-radius: 8px; background: var(--accent-weak); white-space: pre-wrap; }
   #notesSheet textarea { width: 100%; min-height: 64px; resize: vertical; }
@@ -92,6 +95,8 @@
       <form class="row" id="rform"><input id="rq" placeholder="想查什么，比如：静默猎手怎么组毒流" aria-label="要查的问题"><button class="secondary" type="submit" id="rgo">找思路</button></form></div>
     <h2>心得</h2>
     <div id="notes"></div>
+    <h2>怪物图鉴</h2>
+    <div id="bestiary"></div>
     <h2>往期</h2>
     <div id="hist"></div>
   </aside>
@@ -140,6 +145,11 @@
   <div class="hint">给判断模型的说明（它只看这段说明和局面给选项打分）。留空就用默认的。</div>
   <div id="jevInstr" style="display:grid;gap:8px"></div>
   <div class="acts"><button class="quiet danger" type="button" id="notesReset">清空</button><button class="quiet" type="button" id="notesUndo">退回上一版</button><button class="primary" type="button" id="notesSave">保存</button></div>
+</div></div>
+<div class="sheet" id="bestSheet" hidden><div>
+  <div class="row"><h2 style="flex:1">怪物图鉴</h2><button class="quiet" type="button" id="bestClose">关掉</button></div>
+  <div class="hint">她打每场战斗时程序自动记下敌人每回合的意图、血量和特性；打这个敌人时才带给她看。打法笔记一行一条，复盘和找思路会自己补，你也可以改。</div>
+  <div id="bestList" style="display:grid;gap:10px"></div>
 </div></div>
 <script src="../../src/renderer/icons.js"></script>
 <script src="spire-ui.js"></script>

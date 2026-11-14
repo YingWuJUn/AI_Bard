@@ -40,6 +40,14 @@ function build(state) {
     if (r.can_proceed || !opts.length) return { type: t, options: [], direct: step('proceed') };
     return pack(t, opts);
   }
+  // 奖励领完 / 宝箱空了：直接继续；宝箱里只有一件遗物：直接拿（不要白不要）
+  if (t === 'rewards' && !((state.rewards || {}).items || []).length) return { type: t, options: [], direct: step('proceed') };
+  if (t === 'treasure') {
+    const rs = (state.treasure || {}).relics || [];
+    if (!rs.length) return { type: t, options: [], direct: step('proceed') };
+    if (rs.length === 1) return { type: t, options: [], direct: step('claim_treasure_relic', rs[0].index ?? 0) };
+    return null;
+  }
   if (t === 'relic_select') {
     const r = state.relic_select || {};
     const opts = (r.relics || []).map(x => ({ label: `[${x.index}] ${x.name}（${x.rarity || ''}）：${short(x.description)}`, step: step('select_relic', x.index) }));

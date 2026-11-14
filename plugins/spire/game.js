@@ -14,12 +14,15 @@
 //
 // 找思路（research.js）：她拿不准时、输了之后、或者你点「找思路」，在后台让 Gemini（能联网搜索的连接）查攻略，
 //   查到的在后台合并进心得。不占「她在想」，不挡出牌。
+//
+// 怪物图鉴（bestiary.js）：程序记下每个敌人每回合的意图、血量、特性，按敌人分条；打这个敌人时才带给她，复盘和找思路会补打法笔记。
 const fs = require('fs');
 const path = require('path');
 const { writeAtomic } = require('../../src/core/safe');
 const S = require('./sts2');
 const C = require('./choice');
 const makeResearch = require('./research');
+const makeBestiary = require('./bestiary');
 
 const DEFAULTS = { url: S.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3 };
 const LOG_MAX = 300;
@@ -56,12 +59,13 @@ const END_SCHEMA = {
 
 const NOTES_MAX = 20;      // 心得最多几条
 const REVIEW_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['say', 'mood', 'diary', 'lessons', 'jev', 'changes'],
+  type: 'object', additionalProperties: false, required: ['say', 'mood', 'diary', 'lessons', 'jev', 'changes', 'enemy_notes'],
   properties: {
     ...END_SCHEMA.properties,
     lessons: { type: 'array', maxItems: NOTES_MAX, items: { type: 'string' }, description: `更新后的完整心得（最多 ${NOTES_MAX} 条，每条一句话、具体可用，比如「血量低于 40% 别走精英」）。保留还有用的旧心得，合并重复的，删掉被这局证明不对的；没什么新东西就照抄旧的` },
     jev: { type: 'object', additionalProperties: false, required: C.TYPES, description: '每种画面给判断模型的新说明（它只看这段说明和局面给选项打分）。觉得它这局在这种画面选得不好就改写得更具体；不用改的留空字符串', properties: Object.fromEntries(C.TYPES.map(t => [t, { type: 'string' }])) },
     changes: { type: 'string', description: '这次改了什么、为什么（给用户看，80 字内）；什么都没改写「没改」' },
+    enemy_notes: { type: 'array', maxItems: 6, description: '给怪物图鉴补的打法笔记：这局遇到的敌人里，有值得记住的打法或危险机制就写（比如「两只一起压血，别先打死一只」）；没有就空数组', items: { type: 'object', additionalProperties: false, required: ['enemy', 'note'], properties: { enemy: { type: 'string', description: '敌人名字（照图鉴里的写）' }, note: { type: 'string', description: '一句话' } } } },
   },
 };
 
@@ -80,6 +84,7 @@ module.exports = function makeGame(api) {
     notes = { rev: (notes.rev || 0) + 1, lessons: (next.lessons || []).map(x => String(x).trim()).filter(Boolean).slice(0, NOTES_MAX), jev: Object.fromEntries(C.TYPES.map(t => [t, String((next.jev || {})[t] || '').trim().slice(0, 600)]).filter(([, v]) => v)), changes: String(why || '').slice(0, 300), t: Date.now() };
     try { writeAtomic(notesFile, JSON.stringify(notes, null, 1)); } catch (e) { api.log('心得没存上', e.message); }
   };
+  const bestiary = makeBestiary(path.join(dir, 'bestiary.json'));   // 怪物图鉴（跟着同步）
   const instrOf = t => notes.jev[t] || C.DEFAULT_INSTR[t];
   // 复盘和找思路都会改心得：排队轮流改，不会互相覆盖
   let notesLock = Promise.resolve();
@@ -101,7 +106,9 @@ module.exports = function makeGame(api) {
 
   const research = makeResearch({
     models: () => { const p = pet(); return p && p.models && p.models.searchConnections ? p.models : null; }, cfg: () => cfg,
-    getNotes: () => notes, saveNotes, withNotes, add, push: () => push(), onUsage: n => { usage.searches += n || 0; }, maxLessons: NOTES_MAX,
+    getNotes: () => notes, saveNotes, withNotes, add, push: () => push(),
+    // 查到的东西提到了图鉴里的敌人：第一条思路记进那个敌人的打法笔记
+    onFound: item => { for (const n of bestiary.names()) if (n && item.q.includes(n) && item.tips[0] && bestiary.addNote(n, item.tips[0])) add('learn', `图鉴：${n} 记了一条打法`); }, onUsage: n => { usage.searches += n || 0; }, maxLessons: NOTES_MAX,
   });
 
   api.on('usage', u => {
@@ -122,6 +129,7 @@ module.exports = function makeGame(api) {
       pets: pets().map(x => ({ id: x.id, name: x.name, avatar: x.avatar() })),
       game: cur ? summary(cur) : null, log: log.slice(-150), history: history().slice(-20).reverse(),
       research: research.view(),
+      bestiary: bestiary.list().slice(0, 60),
       notes: { ...notes, defaults: C.DEFAULT_INSTR, canUndo: readJson(notesHist, []).length > 0 }, judgeSet: !!(p && p.models && p.models.isSet && p.models.isSet('judge')),
     };
   }
@@ -148,6 +156,7 @@ module.exports = function makeGame(api) {
       const s = await client.state();
       if (!conn.ok) { conn = { ok: true, text: '连上了', hello: await client.hello().catch(() => '') }; }
       cur = s; lastFp = curFp; curFp = S.fingerprint(s);
+      try { bestiary.observe(s, S.isCombat(s)); } catch (e) { api.log('图鉴没记上', e.message); }
     } catch (e) {
       const was = conn.ok; conn = { ok: false, text: friendly(e), hello: '' };
       if (was) add('sys', `和游戏断开了：${conn.text}`);
@@ -204,6 +213,7 @@ module.exports = function makeGame(api) {
     const content = `现在能做的动作：${S.allowedActions(s, mp).join(', ')}\n\n${S.brief(s, mp)}\n\n游戏画面：\n${String(md || '').slice(0, 14000)}` +
       (recent ? `\n\n刚才：\n${recent}` : '') + (lastFail ? `\n\n上一次没做成：${lastFail}（换个做法）` : '') + (userNote ? `\n\n用户刚对你说：${userNote}` : '') +
       (notes.lessons.length ? `\n\n你以前打出来的心得：\n${notes.lessons.map(x => '- ' + x).join('\n')}` : '') +
+      (S.isCombat(s) && bestiary.hint(s) ? `\n\n怪物图鉴（你以前记下的，这场的敌人）：\n${bestiary.hint(s)}` : '') +
       (research.hint() ? `\n\n你刚查到的攻略思路：\n${research.hint()}` : '') +
       `\n\n${advise ? '你的建议？' : '轮到你了。'}`;
     return { task, content, p };
@@ -284,6 +294,11 @@ module.exports = function makeGame(api) {
           a.index = j;
         }
       }
+      // 能量不够的牌先跳过（模型常把费用算错，真游戏会报 EnergyCostTooHigh），接着做后面的（比如结束回合）
+      if (a.action === 'play_card' && S.isCombat(s)) {
+        const pl = s.player || {}, c = (pl.hand || []).find(x => x.index === a.index), cost = c ? Number(c.cost) : NaN;
+        if (c && Number.isFinite(cost) && Number.isFinite(Number(pl.energy)) && cost > Number(pl.energy)) { add('sys', `能量不够，${c.name} 先不出`); continue; }
+      }
       const q = S.toRequest(a, s, client.mp);
       if (q.error) { add('err', q.error); if (!done) return fail(q.error); break; }
       const res = await client.act(q.body).catch(e => ({ ok: false, text: friendly(e) }));
@@ -291,6 +306,7 @@ module.exports = function makeGame(api) {
       if (!res.ok) { if (!done) return fail(`${describe(a, s)}：${res.text}`); break; }
       done++; actFp = S.fingerprint(s); actAt = Date.now();
     }
+    if (!done) return fail('能做的都跳过了');
     failStreak = 0; lastFail = '';
   }
   function fail(why) {
@@ -329,6 +345,7 @@ module.exports = function makeGame(api) {
   async function gameOver(s) {
     const info = runInfo || {}, p = pet();
     const died = s.player && s.player.hp <= 0;
+    bestiary.commit(died ? '这场之后倒下了' : '');
     const result = `${info.character || '?'} 到第 ${info.act || '?'} 幕第 ${info.floor || '?'} 层${died ? '倒下了' : '，这局结束了'}`;
     add('sys', `这局结束：${result}`);
     if (p) {
@@ -340,8 +357,10 @@ module.exports = function makeGame(api) {
           content: `${base}\n\n最近几局：\n${history().slice(-5).map(h => `- ${h.character} 第 ${h.act} 幕第 ${h.floor} 层${h.died ? ' 倒下' : ''}`).join('\n') || '（这是第一局）'}` +
             `\n\n这局判断模型的选择：\n${jevLog.map(j => `- [${j.type}] 第 ${j.floor} 层 HP ${j.hp}：选了 ${j.chosen}（${j.p}%）${j.others.length ? '；其他 ' + j.others.join('，') : ''}`).join('\n') || '（这局没用判断模型）'}` +
             `\n\n现在的心得：\n${notes.lessons.map(x => '- ' + x).join('\n') || '（还没有）'}` +
-            `\n\n现在给判断模型的说明：\n${C.TYPES.map(t => `- ${t}：${instrOf(t)}`).join('\n')}`, schema: REVIEW_SCHEMA, sayKeys: ['say', 'diary', 'changes'] })
+            `\n\n现在给判断模型的说明：\n${C.TYPES.map(t => `- ${t}：${instrOf(t)}`).join('\n')}` +
+            (bestiary.hint(null, bestiary.recentKeys()) ? `\n\n怪物图鉴（最近遇到的敌人）：\n${bestiary.hint(null, bestiary.recentKeys())}` : ''), schema: REVIEW_SCHEMA, sayKeys: ['say', 'diary', 'changes'] })
         : await ask(p, { task: `${who}说一句感想，再写一句记进日记。`, content: base, schema: END_SCHEMA, sayKeys: ['say', 'diary'] });
+        if (learn && r && Array.isArray(r.enemy_notes)) for (const x of r.enemy_notes.slice(0, 6)) if (x && bestiary.addNote(x.enemy, x.note)) add('learn', `图鉴：${x.enemy} 记了一条——${String(x.note).slice(0, 60)}`);
         if (learn && r && Array.isArray(r.lessons)) {
           const jev = { ...notes.jev }; for (const t of C.TYPES) { const v = String((r.jev || {})[t] || '').trim(); if (v) jev[t] = v; }
           const changes = String(r.changes || '').trim() || '没改';
@@ -426,6 +445,9 @@ module.exports = function makeGame(api) {
     resetNotes: () => { saveNotes({ lessons: [], jev: {} }, '清空了'); add('learn', '心得清空了，判断模型的说明恢复默认'); push(); return view(); },
     // 找思路：你在窗口里点的（不受自动查的次数限制）
     research: question => { const r = research.ask(question, cur ? S.brief(cur, client.mp) : '', { auto: false }); push(); return r.ok ? view() : r; },
+    // 怪物图鉴：改打法笔记、删一条
+    enemyNotes: ({ key, notes: n } = {}) => { if (!bestiary.setNotes(String(key), Array.isArray(n) ? n : [])) return { ok: false, text: '图鉴里没有这个敌人' }; push(); return view(); },
+    removeEnemy: key => { bestiary.remove(String(key)); push(); return view(); },
     get active() { return running; },
   };
 };

@@ -76,6 +76,9 @@
     const N = S.notes;
     $('notes').innerHTML = `<div class="card"><div>${N.lessons.length ? `${N.lessons.length} 条 · 第 ${N.rev} 版` : '还没有'}${c.jev ? ' · 选择题交给判断模型' : ''}</div>${N.changes ? `<div class="sub">上次：${esc(N.changes)}</div>` : ''}${c.jev && !S.judgeSet ? '<div class="sub bad">她还没设判断模型，现在用待机模型代替（「模型」页里选 Jev）</div>' : ''}<div class="row"><button class="secondary" type="button" id="notesBtn">看心得</button></div></div>`;
     $('notesBtn').onclick = openNotes;
+    const B = S.bestiary || [];
+    $('bestiary').innerHTML = `<div class="card"><div>${B.length ? `记了 ${B.length} 种敌人` : '还没有：打过一场战斗就会开始记'}</div>${B.length ? `<div class="sub">最近：${esc(B.slice(0, 4).map(e => e.name).join('、'))}</div><div class="row"><button class="secondary" type="button" id="bestBtn">看图鉴</button></div>` : ''}</div>`;
+    if ($('bestBtn')) $('bestBtn').onclick = openBest;
     const R = S.research || {};
     $('research').innerHTML = `${R.conn ? `<div class="sub">用「${esc(R.conn.name)}」联网查，查到的在后台合并进心得</div>` : '<div class="sub bad">还没有能联网搜索的连接：在设置的「连接」里加一个 Claude Code（或 Gemini API）</div>'}
       ${R.running ? `<div>正在查：${esc(R.running)}</div>` : ''}${(R.queue || []).length ? `<div class="sub">排队：${esc(R.queue.join('；'))}</div>` : ''}
@@ -104,6 +107,20 @@
     $('notesUndo').disabled = !N.canUndo;
     $('notesSheet').hidden = false;
   }
+  function openBest() {
+    const B = S.bestiary || [];
+    $('bestList').innerHTML = B.map(e => `<div class="enemy" data-k="${esc(e.key)}"><div><b>${esc(e.name)}</b> <span class="sub">见过 ${e.seen} 次${e.hp && e.hp[1] ? ` · 血量 ${e.hp[0] === e.hp[1] ? e.hp[0] : e.hp[0] + '~' + e.hp[1]}` : ''}</span></div>
+      ${Object.values(e.statuses || {}).map(x => `<div class="sub">${esc(x.name)}：${esc(x.description)}</div>`).join('')}
+      ${(e.fights || []).slice(-3).map(f => `<div class="seq">第 ${f.act || '?'} 幕第 ${f.floor || '?'} 层：${esc(f.seq)}${f.outcome ? `（${esc(f.outcome)}）` : ''}</div>`).join('')}
+      <textarea aria-label="打法笔记" placeholder="打法笔记，一行一条">${esc((e.notes || []).join('\n'))}</textarea>
+      <div class="row"><button class="secondary" type="button" data-save>保存笔记</button><button class="quiet danger" type="button" data-del>删掉这条</button></div></div>`).join('') || '<div class="sub">还没有</div>';
+    for (const el of document.querySelectorAll('#bestList .enemy')) {
+      el.querySelector('[data-save]').onclick = async () => { S = await call('enemyNotes', { key: el.dataset.k, notes: el.querySelector('textarea').value.split('\n') }); render(); };
+      el.querySelector('[data-del]').onclick = async () => { if (!confirm('从图鉴里删掉这个敌人？')) return; S = await call('removeEnemy', { key: el.dataset.k }); render(); openBest(); };
+    }
+    $('bestSheet').hidden = false;
+  }
+  $('bestClose').onclick = () => { $('bestSheet').hidden = true; };
   $('notesClose').onclick = () => { $('notesSheet').hidden = true; };
   $('notesSave').onclick = async () => {
     const jev = {}; for (const el of document.querySelectorAll('#jevInstr textarea')) jev[el.dataset.t] = el.value.trim();

@@ -45,7 +45,7 @@ process.stdin.on('end', () => {
     if (s.includes('"lessons"')) {
       const had = (s.match(/现在的心得：\n((?:- .+\n?)*)/) || [])[1] || '';
       return out({ say: '下次换条路走！', mood: '', diary: '和鹦鹉玩杀戮尖塔，在事件里倒下了', lessons: [...had.split('\n').map(x => x.replace(/^- /, '').trim()).filter(Boolean), '事件里扣血多的选项，血量不到一半时别选'].slice(-20),
-        jev: { card_reward: '优先拿能同时打伤害和上易伤的攻击牌', map: '', rest_site: '', event: '', relic_select: '' }, changes: '加了一条事件的心得，选牌说明改得更具体' });
+        jev: { card_reward: '优先拿能同时打伤害和上易伤的攻击牌', map: '', rest_site: '', event: '', relic_select: '' }, changes: '加了一条事件的心得，选牌说明改得更具体', enemy_notes: s.includes('Jaw Worm') ? [{ enemy: 'Jaw Worm', note: '它每回合打 5，先出防御再打' }] : [] });
     }
     if (s.includes('"diary"')) return out({ say: '下次换条路走！', mood: '', diary: '和鹦鹉玩杀戮尖塔，在事件里倒下了' });
     const can = ((s.match(/现在能做的动作：([^\n]+)/) || [])[1] || '').split(/,\s*/);

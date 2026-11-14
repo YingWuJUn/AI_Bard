@@ -22,7 +22,7 @@ const MERGE_SCHEMA = {
 };
 const COOLDOWN = 90e3;
 
-module.exports = function makeResearch({ models, cfg, getNotes, saveNotes, withNotes, add, push, onUsage, maxLessons = 20 }) {
+module.exports = function makeResearch({ models, cfg, getNotes, saveNotes, withNotes, add, push, onUsage, onFound, maxLessons = 20 }) {
   const queue = [];
   let running = null, lastAuto = 0, autoThisRun = 0;
   const recent = [];   // 最近查到的（窗口里看，想的时候也带上）
@@ -74,6 +74,7 @@ module.exports = function makeResearch({ models, cfg, getNotes, saveNotes, withN
       const tips = (Array.isArray(r.tips) ? r.tips : []).map(x => String(x).trim()).filter(Boolean).slice(0, 6);
       const item = { t: Date.now(), q: job.q, answer: String(r.answer || '').trim().slice(0, 400), tips, sources: sources.slice(0, 6), searches, merged: '' };
       recent.push(item); if (recent.length > 12) recent.shift();
+      try { onFound && onFound(item); } catch {}
       add('learn', `查到了：${job.q}\n${item.answer}${tips.length ? '\n' + tips.map(x => '· ' + x).join('\n') : ''}`, { sources: item.sources });
       push();
       if (tips.length) await merge(item, use);

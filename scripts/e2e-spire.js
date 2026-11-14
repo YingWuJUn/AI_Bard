@@ -66,6 +66,11 @@ for (const [id, c] of [['lifestyle', { nightQuiet: false, awaySeconds: 99999 }],
   check('打完复盘：心得第 1 版', /复盘（心得第 1 版/.test(log) && (await t.textContent('#notes')).includes('第 1 版'));
   check('找思路：她拿不准时去查，查不成（没 key）只记一笔，照样打完', /去查：/.test(log) && /找思路没成/.test(log));
   check('右边有「找思路」卡片，用的是 Gemini', (await t.textContent('#research')).includes('Gemini'));
+  check('怪物图鉴：打过一场就记下了 Jaw Worm', (await t.textContent('#bestiary')).includes('Jaw Worm'));
+  await t.click('#bestBtn'); await sleep(300);
+  check('图鉴页：每回合的意图', (await t.textContent('#bestList')).includes('Attack 5'));
+  await t.screenshot({ path: OUT + '/spire-bestiary.png' });
+  await t.click('#bestClose');
   await t.screenshot({ path: OUT + '/spire-done.png' });
   await t.click('#notesBtn'); await sleep(300);
   check('心得页：她写的心得和改过的选牌说明', (await t.inputValue('#lessons')).includes('血量不到一半') && (await t.inputValue('#jevInstr textarea[data-t="card_reward"]')).includes('易伤'));
