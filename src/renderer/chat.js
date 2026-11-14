@@ -47,7 +47,7 @@
     } else if (r.error) note('出错了：' + r.error);
     if (r.confirm) {
       const box = document.createElement('div'); box.className = 'confirm';
-      const p = document.createElement('div'); p.textContent = `要把 ${r.confirm}，这会影响费用。`;
+      const p = document.createElement('div'); p.textContent = `要${/^记住/.test(r.confirm) ? '' : '把 '}${r.confirm}。${r.confirmWhy || '这会影响费用。'}`;
       const acts = document.createElement('div'); acts.className = 'acts';
       const ok = Object.assign(document.createElement('button'), { className: 'primary', type: 'button', textContent: '确认修改' });
       const no = Object.assign(document.createElement('button'), { className: 'secondary', type: 'button', textContent: '不改了' });
