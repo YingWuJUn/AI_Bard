@@ -23,7 +23,7 @@ module.exports = {
   fields: [],
   models: ['gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-astra'],
   available: () => !!which('codex'),
-  efforts: ['low', 'medium', 'high', 'xhigh'],   // 档位：codex 的 model_reasoning_effort
+  efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],   // 档位：codex 的 model_reasoning_effort（max、ultra 只有 gpt-6.1-sol 这类新模型有，2026-11 的 codex 0.163 列表）
 
   async chat({ system, messages, schema, images, model, effort, workDir, onUsage }) {
     fs.mkdirSync(workDir, { recursive: true });

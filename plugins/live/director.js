@@ -3,6 +3,7 @@
 //   deps.pet()                 当前主播的桌宠句柄（actAs、say、name、character）
 //   deps.judge(state, qs)      判断模型打分（没有就传 null）
 //   deps.show(line)            把一句话交给画面网页（返回 Promise，念完 / 显示完才结束）
+//   deps.use()                 直播单独选的模型 { adapter, model, effort }（没选返回 null，用她自己的）
 //   deps.cost(usage)           一次模型调用花了多少美元（不知道返回 null）
 //   deps.now()                 现在的毫秒数（测试里可以拨快）
 
@@ -194,7 +195,7 @@ function makeDirector(deps, cfg0 = {}) {
   async function generate(item) {
     const p = deps.pet(); if (!p) throw new Error('桌面上没有这个角色');
     const t0 = now();
-    const r = await p.actAs({ task: taskFor(item), content: contentFor(item), schema: SCHEMA, useChat: item.kind !== 'topic' || !cfg.topicIdle, sayKeys: ['say'], label: 'live' });
+    const r = await p.actAs({ task: taskFor(item), content: contentFor(item), schema: SCHEMA, useChat: item.kind !== 'topic' || !cfg.topicIdle, sayKeys: ['say'], label: 'live', use: (deps.use && deps.use()) || undefined });
     modelTimes.push(now());
     if (!r) return null;   // 被审核拦下 / 没设模型
     const say = String(r.say || '').replace(/[（(][^）)]{0,30}[）)]/g, '').trim().slice(0, 120);

@@ -87,6 +87,8 @@
     const c = S.cfg, d = D();
     $('pet').innerHTML = S.pets.map(p => `<option value="${esc(p.id)}"${p.id === c.pet ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
     $('source').value = c.source; $('topic').value = d.topic || ''; $('voice').value = c.voice; $('bubble').checked = !!c.bubble; $('diary').checked = !!c.diary;
+    $('mAdapter').innerHTML = `<option value="">用她自己的语言模型</option>` + S.providers.map(p => `<option value="${esc(p.id)}"${p.id === c.model.adapter ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
+    $('mModel').value = c.model.model || ''; $('mEffort').value = c.model.effort || '';
     $('appId').value = c.bili.appId || ''; $('code').value = c.bili.code || '';
     $('keyIdOk').innerHTML = S.keys.id ? '<span class="ok">已存</span>' : '没填';
     $('secretOk').innerHTML = S.keys.secret ? '<span class="ok">已存</span>' : '没填';
@@ -107,6 +109,7 @@
       pet: $('pet').value, source: $('source').value, voice: $('voice').value, bubble: $('bubble').checked, diary: $('diary').checked,
       bili: { appId: $('appId').value.trim(), code: $('code').value.trim() },
       forward: { ws: $('fwdWs').value.trim() },
+      model: { adapter: $('mAdapter').value, model: $('mModel').value.trim(), effort: $('mEffort').value },
       director: {
         topic: $('topic').value.trim().slice(0, 40),
         minGap: num('minGap', d.minGap), perMinute: Math.max(1, num('perMinute', d.perMinute)), costCap: num('costCap', d.costCap), coldSeconds: num('coldSeconds', d.coldSeconds), maxAge: Math.max(10, num('maxAge', d.maxAge)),

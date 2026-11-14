@@ -22,6 +22,7 @@ const DEFAULTS = {
   diary: true,                  // 下播后写一篇直播日记
   bili: { appId: '', code: '', keyEnv: 'BILI_ACCESS_KEY_ID', secretEnv: 'BILI_ACCESS_KEY_SECRET', base: bili.BASE },
   auto: { on: false, every: 8 },// 彩排时自动冒假弹幕，几秒一条
+  model: { adapter: '', model: '', effort: '' },   // 直播回弹幕用的模型（空 = 用她自己的语言模型；冷场找话题也用它）
   director: {},
 };
 
@@ -29,7 +30,7 @@ module.exports = function activate(api) {
   fs.mkdirSync(api.dataDir, { recursive: true });
   const file = path.join(api.dataDir, 'config.json');
   let cfg = JSON.parse(JSON.stringify(DEFAULTS));
-  try { const s = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...s, bili: { ...cfg.bili, ...(s.bili || {}) }, forward: { ...cfg.forward, ...(s.forward || {}) }, auto: { ...cfg.auto, ...(s.auto || {}) }, director: { ...(s.director || {}) } }; } catch {}
+  try { const s = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...s, bili: { ...cfg.bili, ...(s.bili || {}) }, forward: { ...cfg.forward, ...(s.forward || {}) }, model: { ...cfg.model, ...(s.model || {}) }, auto: { ...cfg.auto, ...(s.auto || {}) }, director: { ...(s.director || {}) } }; } catch {}
   if (!cfg.token) cfg.token = require('crypto').randomBytes(9).toString('base64url');
   const save = () => { try { writeAtomic(file, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('直播设置没存上', e.message); } };
   save();
@@ -82,6 +83,7 @@ module.exports = function activate(api) {
       return qs.map((_, i) => Number(r && r['c' + i]) || 0);
     },
     show,
+    use: () => (cfg.model && cfg.model.adapter ? { adapter: cfg.model.adapter, model: cfg.model.model || '', effort: cfg.model.effort || '' } : null),
     cost: u => (api.costOf ? api.costOf(u.model, u.input, u.output) : null),
   }, cfg.director);
   // actAs 用 label 'live'：用量事件里 role 是 'live' 的就是直播花的；判断模型记成 judge，在直播的时候也算进来
@@ -180,6 +182,7 @@ module.exports = function activate(api) {
       tts: { engine: t.engine },
       keys: { id: !!getEnv(b.keyEnv), secret: !!getEnv(b.secretEnv) },
       pets: api.pets.list().map(p => ({ id: p.id, name: p.name })),
+      providers: (api.settings.get('providers') || []).map(p => ({ id: p.id, name: p.name, type: p.type })),
       petName: (pet() || {}).name || '',
       samples: rehearsal.SAMPLES.length,
     };
@@ -204,7 +207,7 @@ module.exports = function activate(api) {
   api.handle('cfg', (patch = {}) => {
     for (const [k, v] of Object.entries(patch)) {
       if (k === 'director') director.setCfg(v);
-      else if (k === 'bili' || k === 'auto' || k === 'forward') cfg[k] = { ...cfg[k], ...(v || {}) };
+      else if (k === 'bili' || k === 'auto' || k === 'forward' || k === 'model') cfg[k] = { ...cfg[k], ...(v || {}) };
       else if (k in DEFAULTS && k !== 'token') cfg[k] = v;
     }
     cfg.director = { ...director.cfg };
