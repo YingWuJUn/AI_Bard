@@ -24,6 +24,7 @@ function saveAsPng(src, outPath) {
   fs.writeFileSync(outPath, img.toPNG()); return outPath;
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const jsonAsk = schema => `只输出一个符合这个 JSON Schema 的 JSON 对象，不要其他文字：${JSON.stringify(schema)}`;
 
 function splitArgs(s) { return (s || '').match(/"[^"]*"|\S+/g)?.map(a => a.replace(/^"|"$/g, '')) || []; }
 
@@ -61,11 +62,11 @@ function makeCli({ id, name, description, setup, command, args, promptVia = 'arg
       const tpl0 = o.args || args, slim = !!lean && !/--system-prompt|--tools\b/.test(tpl0);
       const prompt = [slim ? '' : system, ...messages.map(m => `${m.role === 'user' ? '用户' : '你'}：${m.content}`),
         web ? `先用 WebSearch 联网搜索（最多 ${Math.max(1, Math.min(10, Number(webSearch.maxUses) || 5))} 次），需要时用 WebFetch 打开网页细看，再回答。JSON 里另外加一个 "sources" 字段：用到的网页 [{"title": "...", "url": "https://..."}]。` : '',
-        schema ? `只输出一个符合这个 JSON Schema 的 JSON 对象，不要其他文字：${JSON.stringify(schema)}` : ''].filter(Boolean).join('\n\n');
+        schema && !slim ? jsonAsk(schema) : ''].filter(Boolean).join('\n\n');
       const tpl = o.args || args, argv = buildArgs(tpl, prompt, model, promptVia, effort);
       if (effort && !tpl.includes('{effort}') && effortArgs) argv.push(...effortArgs(effort));
       if (web) argv.push(...webSearchArgs);
-      if (slim) argv.push(...lean({ system, web }));
+      if (slim) argv.push(...lean({ system: [system, schema ? jsonAsk(schema) + '\n直接输出 JSON，前后不要写分析、思路或任何别的字。' : ''].filter(Boolean).join('\n\n'), web }));
       const { out } = await run(o.command || command, argv, { input: promptVia === 'stdin' ? prompt : null, timeout: web ? 360000 : 180000, env, ...(slim ? { cwd: os.tmpdir() } : {}) });
       if (web && onSources) {
         let list = [];

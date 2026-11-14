@@ -107,6 +107,9 @@ module.exports = function makeGame(api) {
   const client = S.makeClient(cfg.url);
 
   let running = false, timer = null, busy = false, calling = null, cur = null, curFp = '', lastFp = '', actFp = '', actAt = 0, decidedFp = '', prevType = '', prevRound = 0;
+  // 同一层接着一段对话（用户 2026-11-14：「每打完一局或每一层再开新对话」）：这一层里前几步的局面（简版）和她的回答带上，换层、换局重开
+  let convo = { key: '', turns: [] };
+  const CONVO_MAX = 10;   // 最多带前面几步
   let phase = '';   // 她在干什么：think（语言模型在想）/ judge（判断模型在挑）/ act（照着做）/ review（复盘）；空 = 等着
   let conn = { ok: false, text: '还没连', hello: '' }, status = '', proposal = null, failStreak = 0, lastFail = '', userNote = '', overFp = '', runInfo = null;
   const log = [], aiTimes = [], usage = { input: 0, output: 0, cost: 0, unknown: false, searches: 0 };
@@ -287,8 +290,13 @@ module.exports = function makeGame(api) {
     if (ch && cfg.jev && !manual && await byJudge(p, s, fp, ch, advise)) return;
     let md = ''; try { md = await client.state({ markdown: true }); } catch {}
     const { task, content } = promptFor(s, md, advise);
+    const ckey = s.run ? `${s.run.act}-${s.run.floor}` : '';
+    if (!ckey || ckey !== convo.key) convo = { key: ckey, turns: [] };
+    const history = convo.turns.flatMap(t => [{ role: 'user', content: t.q }, { role: 'assistant', content: t.a }]);
     status = `${p.name}在想…`; push();
-    const r = await ask(p, { task, content, schema: DECIDE_SCHEMA, sayKeys: ['say', 'plan'], lite: true });   // 每一步只带人设，不带她的重点记忆（省 token）；复盘时带全
+    const r = await ask(p, { task, content, schema: DECIDE_SCHEMA, sayKeys: ['say', 'plan'], lite: true, history });   // 每一步只带人设，不带她的重点记忆（省 token）；复盘时带全
+    // 记进这一层的对话：局面只留简版（完整画面太长），回答留打算和做了什么
+    if (r && ckey) { convo.turns.push({ q: `（之前的局面）\n${S.brief(s, client.mp)}`, a: JSON.stringify({ plan: r.plan || '', say: r.say || '', actions: (Array.isArray(r.actions) ? r.actions : []).slice(0, 12).map(a => describe(a, s)) }) }); if (convo.turns.length > CONVO_MAX) convo.turns.shift(); }
     decidedFp = fp; const note = userNote; userNote = '';
     if (!r) { lastFail = ''; status = `${p.name}没回出来（模型没设好，或者被审核拦下）`; if (note) userNote = note; return; }
     const say = String(r.say || '').trim(), plan = String(r.plan || '').trim();
@@ -433,7 +441,7 @@ module.exports = function makeGame(api) {
       if (died && learn) research.ask(`${info.character || '这个角色'}在第 ${info.act || '?'} 幕第 ${info.floor || '?'} 层倒下了，这种情况下怎么打得更好`, base.slice(0, 2500), { cooldown: false });
       try { p.noteRoom({ topic: '爬塔', content: `${cfg.mode === 'advise' ? '看用户玩' : client.mp ? '和用户双排' : '自己玩'}《杀戮尖塔2》：${result}。${r && r.diary ? r.diary : ''}`, summary: true }); } catch {}
     }
-    research.newRun();
+    research.newRun(); convo = { key: '', turns: [] };
     const h = history(); h.push({ t: Date.now(), pet: p ? p.name : '', mode: cfg.mode, mp: client.mp, character: info.character || '', act: info.act || 0, floor: info.floor || 0, died: !!died });
     try { writeAtomic(histFile, JSON.stringify(h.slice(-200), null, 1)); } catch {}
     if (cfg.mode === 'play') {

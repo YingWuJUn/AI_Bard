@@ -37,8 +37,9 @@ function fakeApi(tmp, said, notes, { judge, prompts, search } = {}) {
     models: { isSet: r => r === 'judge' && !!judge, judge: async (state, q) => { if (judge === 'broken') throw new Error('401'); judge.calls.push({ state, q }); const o = q.pick.options, best = o.find(x => !/^跳过/.test(x)) || o[0]; return { pick: Object.fromEntries(o.map(x => [x, x === best ? 0.7 : 0.3 / Math.max(1, o.length - 1)])) }; } },
     id: 'main', name: '早苗', isMain: true, alive: true, avatar: () => null,
     say: t => said.push(t), noteRoom: e => notes.push(e), activity: a => { (pet.acts = pet.acts || []).push(a); },
-    actAs: async ({ task, content, schema }) => {
+    actAs: async ({ task, content, schema, history }) => {
       if (prompts) prompts.push(content);
+      (pet.histories = pet.histories || []).push({ n: (history || []).length, floor: (content.match(/第 \d+ 幕 · 第 (\d+) 层/) || [])[1] || '' });
       const out = execFileSync(process.execPath, [path.join(__dirname, 'fake-llm.js')], { input: `${task}\n\n${content}\n\nJSON Schema：${JSON.stringify(schema)}` }).toString();
       return { mood: '开心', ...JSON.parse(out) };
     },
@@ -184,6 +185,10 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('她写的工具：窗口里能停用', game.toolStatus({ name: '画面计数', status: 'off' }).tools[0].status === 'off');
     const shown = fa.pets.list()[0].acts || [];
     check('状态牌：在她身上挂过思考中、出手中、等画面、复盘中，带层数和血量', shown.some(a => a && a.state === 'think' && a.text === '思考中') && shown.some(a => a && a.state === 'act' && a.text === '出手中') && shown.some(a => a && a.state === 'wait') && shown.some(a => a && a.state === 'review' && a.text === '复盘中') && shown.some(a => a && /第 1 幕/.test(a.place) && Array.isArray(a.hp) && a.hp[1] > 0) && shown.every(a => !a || !a.lights) || (console.log(shown.slice(0, 5)), false));
+    {
+      const hs = fa.pets.list()[0].histories || [], same = hs.filter((h, i) => i && h.floor && h.floor === hs[i - 1].floor), fresh = hs.filter((h, i) => i && h.floor && hs[i - 1].floor && h.floor !== hs[i - 1].floor);
+      check('同一层接着一段对话，新一局重开', same.some(h => h.n >= 2) && fresh.every(h => h.n === 0) && hs.filter(h => h.floor && h.n === 0).length >= 2 || (console.log(hs), false));
+    }
     check('状态牌：停下后收起来', shown[shown.length - 1] === null);
     check('第二局复盘：旧心得保留，第 2 版', game.view().notes.rev === 2 && game.view().notes.lessons.length >= 1);
     // 手动改、退回、清空
