@@ -51,6 +51,8 @@ function handleOf(pet) {
     avatar: () => { try { const c = pet.characters.current; return pet.characters.view().moods[c.states.idle]; } catch { return null; } },
     // 转身：'left' / 'right'，停下后也保持这个朝向
     face: dir => send(pet.win, 'pet:face', dir),
+    // 在她身上挂一个状态牌（比如爬塔时「思考中」）：{ title, state, text, sub, lights: [{ key, label, on }] }；null 收起来
+    activity: a => send(pet.win, 'pet:activity', a || null),
     // 藏起来 / 叫出来（不抢焦点），比如聊天室最小化时站在里面的她们一起藏
     hide: () => { if (pet.win && !pet.win.isDestroyed()) pet.win.hide(); },
     show: () => { if (pet.win && !pet.win.isDestroyed() && !pet.win.isVisible()) pet.win.showInactive(); },

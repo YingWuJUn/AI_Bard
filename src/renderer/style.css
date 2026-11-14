@@ -37,3 +37,25 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 #pet.face-left img { transform: scaleX(-1); }
 
 #bubble-text { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* 插件挂的状态牌（爬塔时显示她在干什么），在脚边，鼠标穿过去 */
+#activity { position: absolute; left: 10px; right: 10px; bottom: 2px; pointer-events: none; background: rgba(255,250,243,.94); color: #3b2a1e; border: 1.5px solid #e8742a; border-radius: 10px; padding: 3px 7px 4px; font-size: 11px; line-height: 1.35; box-shadow: 0 1px 4px rgba(0,0,0,.18); display: grid; gap: 2px; }
+#activity .act-head { display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; }
+#activity .act-head b { font-weight: 700; color: #c25a14; }
+#activity .act-head span { overflow: hidden; text-overflow: ellipsis; }
+#activity .act-dot { width: 8px; height: 8px; border-radius: 50%; background: #b9ab9c; flex: none; }
+#activity .act-dot.think, #activity .act-dot.review { background: #7a64d8; animation: blink 1s ease-in-out infinite; }
+#activity .act-dot.act { background: #e8742a; animation: blink .5s ease-in-out infinite; }
+#activity .act-dot.wait { background: #d9a62a; }
+#activity .act-dot.error { background: #d9443a; }
+#activity .act-dot.idle { background: #59a85c; }
+#activity .act-lights { display: flex; gap: 3px; flex-wrap: wrap; }
+#activity .act-light { padding: 0 5px; border-radius: 6px; background: #eee5da; color: #a39484; font-size: 10px; }
+#activity .act-light.on { background: #e8742a; color: #fff; }
+#activity .act-light.on.think, #activity .act-light.on.review { background: #7a64d8; }
+#activity .act-light.on.search { background: #3a8fc9; }
+#activity .act-light.on.wait { background: #d9a62a; }
+#activity .act-light.on.error { background: #d9443a; }
+#activity .act-sub { color: #7d6a58; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+#stage[data-act="think"] #pet, #stage[data-act="review"] #pet { animation: bob 1.2s ease-in-out infinite; }
+@keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: .3; } }

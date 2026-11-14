@@ -36,7 +36,7 @@ function fakeApi(tmp, said, notes, { judge, prompts, search } = {}) {
   const pet = {
     models: { isSet: r => r === 'judge' && !!judge, judge: async (state, q) => { if (judge === 'broken') throw new Error('401'); judge.calls.push({ state, q }); const o = q.pick.options, best = o.find(x => !/^跳过/.test(x)) || o[0]; return { pick: Object.fromEntries(o.map(x => [x, x === best ? 0.7 : 0.3 / Math.max(1, o.length - 1)])) }; } },
     id: 'main', name: '早苗', isMain: true, alive: true, avatar: () => null,
-    say: t => said.push(t), noteRoom: e => notes.push(e),
+    say: t => said.push(t), noteRoom: e => notes.push(e), activity: a => { (pet.acts = pet.acts || []).push(a); },
     actAs: async ({ task, content, schema }) => {
       if (prompts) prompts.push(content);
       const out = execFileSync(process.execPath, [path.join(__dirname, 'fake-llm.js')], { input: `${task}\n\n${content}\n\nJSON Schema：${JSON.stringify(schema)}` }).toString();
@@ -130,7 +130,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     // 选择题交给判断模型 + 打完复盘改心得、调说明
     const srv = await fake.start();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), said = [], notes = [], judge = { calls: [] }, prompts = [];
-    const game = require('../plugins/spire/game')(fakeApi(tmp, said, notes, { judge, prompts }));
+    const fa = fakeApi(tmp, said, notes, { judge, prompts }), game = require('../plugins/spire/game')(fa);
     game.setCfg({ url: srv.url, delay: 0, perMinute: 60, jev: true, learn: true });
     game.start();
     let ok = await runUntil(game, v => v.history.length === 1 && !v.running);
@@ -167,6 +167,9 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('她写的工具：好的收下并自动启用，坏的（用 require）不收', tl.length === 1 && tl[0].name === '画面计数' && tl[0].status === 'on' && v.log.some(e => e.kind === 'err' && /坏工具.*require/.test(e.text)) || (console.log(tl, v.log.filter(e => /工具/.test(e.text))), false));
     check('她写的工具：第二局每次画面变了在后台跑，结果放进她想的提示里', /这局看过 \d+ 个画面/.test(tl[0].last) && tl[0].runs > 3 && prompts.some(c => /你的工具算出来的：\n- 画面计数：这局看过 \d+ 个画面/.test(c)));
     check('她写的工具：窗口里能停用', game.toolStatus({ name: '画面计数', status: 'off' }).tools[0].status === 'off');
+    const shown = fa.pets.list()[0].acts || [];
+    check('状态牌：在她身上挂过思考中、出手中、等画面（几盏灯）', shown.some(a => a && a.state === 'think' && a.text === '思考中' && a.lights.find(l => l.key === 'think').on) && shown.some(a => a && a.state === 'act' && a.lights.find(l => l.key === 'act').on) && shown.some(a => a && a.state === 'wait') && shown.some(a => a && a.state === 'review' && a.text === '复盘中') && shown.some(a => a && /第 1 幕/.test(a.sub)) || (console.log(shown.slice(0, 5)), false));
+    check('状态牌：停下后收起来', shown[shown.length - 1] === null);
     check('第二局复盘：旧心得保留，第 2 版', game.view().notes.rev === 2 && game.view().notes.lessons.length >= 1);
     // 手动改、退回、清空
     let n = game.editNotes({ lessons: ['手动加的'], jev: { map: '多走篝火' } });

@@ -66,6 +66,17 @@
     }, ms || Math.min(12000, 2500 + text.length * 200));
   }
   window.pet.on('pet:show', d => say(d.text, d));
+  // 插件挂的状态牌（爬塔：思考中 / 出手中 / 等画面 / 查攻略 / 复盘）：挂在脚边，不挡点击
+  const act = $('activity');
+  window.pet.on('pet:activity', a => {
+    if (!a) { act.classList.add('hidden'); act.textContent = ''; $('stage').removeAttribute('data-act'); return; }
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+    act.replaceChildren();
+    const head = el('div', 'act-head'); head.append(el('i', 'act-dot ' + (a.state || '')), el('b', '', a.title || ''), el('span', '', a.text || '')); act.append(head);
+    if (Array.isArray(a.lights) && a.lights.length) { const row = el('div', 'act-lights'); for (const l of a.lights) row.append(el('span', 'act-light ' + (l.on ? 'on ' : '') + (l.key || ''), l.label || '')); act.append(row); }
+    if (a.sub) act.append(el('div', 'act-sub', a.sub));
+    act.classList.remove('hidden'); $('stage').dataset.act = a.state || '';
+  });
   window.pet.on('pet:think', on => { if (on) { setState('think'); say(pick(L().thinking), { ms: 60000 }); } else if (state === 'think') setState('idle'); });
 
   function sleep() { if (state === 'sleep') return; say(pick(L().sleep), { ms: 2500 }); setTimeout(() => setState('sleep'), 1500); }

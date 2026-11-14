@@ -68,6 +68,15 @@
   .learn { font-size: 13px; padding: 6px 12px; border-radius: 8px; background: var(--accent-weak); white-space: pre-wrap; }
   #notesSheet textarea { width: 100%; min-height: 64px; resize: vertical; }
   #notesSheet .big { min-height: 150px; }
+  .ind { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; font-size: 12px; }
+  .ind:empty { display: none; }
+  .ind .l { padding: 1px 8px; border-radius: 8px; background: var(--line); color: var(--muted); }
+  .ind .l.on { background: var(--accent); color: #fff; }
+  .ind .l.on.think, .ind .l.on.review { background: #7a64d8; }
+  .ind .l.on.search { background: #3a8fc9; }
+  .ind .l.on.wait { background: #d9a62a; }
+  .ind .l.on.error { background: var(--err); }
+  .ind .t { color: var(--muted); margin-left: 4px; }
 </style></head>
 <body>
 <header>
@@ -105,6 +114,7 @@
   </aside>
 </main>
 <footer>
+  <div id="ind" class="ind" aria-live="polite"></div>
   <div id="status"></div>
   <form id="form"><input id="input" placeholder="对她说点什么，比如：这把我坦，你负责输出。她下次想的时候会看到" aria-label="对她说"><button class="primary" type="submit">发送</button></form>
   <div id="err" role="alert"></div>
@@ -125,6 +135,7 @@
     <span>每步间隔</span><span><input class="num" type="number" min="0" max="10000" step="100" id="delay" aria-label="每步间隔毫秒"> 毫秒（慢一点你看得清她怎么出牌）</span>
     <span>开新局选</span><input id="character" placeholder="不写就让她自己挑，比如 IRONCLAD" aria-label="开新局选哪个角色">
     <span></span><label class="row"><input type="checkbox" id="bubble"> 她说的话也在桌面上冒气泡</label>
+    <span></span><label class="row"><input type="checkbox" id="indicator"> 在她脚边挂状态牌（思考中、出手中、等画面、查攻略、复盘）</label>
     <span></span><label class="row"><input type="checkbox" id="keepGoing"> 一局打完接着开下一局（不勾就停下）</label>
     <span>判断模型</span><label class="row"><input type="checkbox" id="jev"> 选择题交给判断模型（比如 Jev）：选牌、走地图、篝火、事件、选遗物</label>
     <span></span><div class="hint" id="jevHint">用她自己「模型」页里设的判断模型。Jev 只给每个选项打分、不写理由，很便宜；战斗、商店、战利品还是交给语言模型。</div>
