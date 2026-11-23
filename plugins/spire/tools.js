@@ -3,7 +3,7 @@
 // 工具是她在复盘时写的一小段 JavaScript（函数体）：每次画面变了就跑一下，拿到 state（这个画面的原始数据）和 memory（这个工具自己的小本子），
 // 返回 { text, memory }：text 会在她下次想的时候放进提示里（「你的工具」），memory 存起来下次再给它。比如数每个敌人出了几次重击、记这局拿过哪些牌、算这回合最多能挡多少伤害。
 //
-// 安全：
+// 安全（2026-11-15 安全测试后加固：锁住 Error.prepareStackTrace、Promise 回调算进超时、runner 用严格模式；scripts/test-sandbox.js 里有往外爬的尝试）：
 //   - 跑在单独的 worker 线程里的 vm 新环境中：没有 require、process、网络、文件，数据进出都是 JSON 字符串（拿不到程序本身的对象）；每次最多 200 毫秒，内存上限 32MB。
 //   - 写进来先做静态检查（不许出现 require / import / process / eval / Function / constructor 之类），再拿最近的画面试跑一次，出错就不收。
 //   - 默认要你在窗口里点「启用」才会跑（cfg.toolApproval = 'ask'）；连着出错 3 次自动停用。
@@ -12,16 +12,19 @@ const { Worker } = require('worker_threads');
 const { writeAtomic } = require('../../src/core/safe');
 
 const MAX_TOOLS = 8, MAX_CODE = 4000, MAX_MEM = 4096, MAX_TEXT = 300, TIMEOUT = 200;
-const BANNED = /\b(require|import|process|globalThis|global|Function|eval|constructor|__proto__|prototype|Reflect|Proxy|WebAssembly|Atomics|SharedArrayBuffer|setTimeout|setInterval|setImmediate|queueMicrotask|fetch|XMLHttpRequest|Buffer|module|exports|async|await|while\s*\(\s*true\s*\))\b/;
+const BANNED = /\b(require|import|process|globalThis|global|Function|eval|constructor|__proto__|prototype|prepareStackTrace|captureStackTrace|stackTraceLimit|getThis|getFunction|Reflect|Proxy|WebAssembly|Atomics|SharedArrayBuffer|setTimeout|setInterval|setImmediate|queueMicrotask|fetch|XMLHttpRequest|Buffer|module|exports|async|await|while\s*\(\s*true\s*\))\b/;
 
 // worker 里跑的代码：每个工具在新的 vm 环境里执行，输入输出都是字符串
-const RUNNER = `
+const RUNNER = `'use strict';
 const { parentPort } = require('worker_threads');
 const vm = require('vm');
 parentPort.on('message', ({ id, code, state, memory }) => {
   let out;
   try {
-    const ctx = vm.createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false } });
+    // microtaskMode：Promise 的回调也算在 timeout 里（不然 then 里的死循环要等外面 2 秒的看门狗）
+    const ctx = vm.createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false }, microtaskMode: 'afterEvaluate' });
+    // 先锁住错误堆栈的钩子：Error.prepareStackTrace 能拿到调用栈上每一层的对象，是 vm 里往外爬的老路子
+    vm.runInContext('Object.defineProperty(Error, "prepareStackTrace", { value: undefined, writable: false, configurable: false }); Object.defineProperty(Error, "captureStackTrace", { value: undefined, writable: false, configurable: false }); Object.defineProperty(Error, "stackTraceLimit", { value: 0, writable: false, configurable: false });', ctx);
     const src = '(function(){ "use strict"; const state = JSON.parse(S), memory = JSON.parse(M); const r = (function(state, memory){ ' + code + '\\n })(state, memory); return JSON.stringify(r === undefined ? null : r); })()';
     ctx.S = state; ctx.M = memory;
     out = { id, ok: true, result: vm.runInContext(src, ctx, { timeout: ${TIMEOUT} }) };

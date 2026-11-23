@@ -40,6 +40,9 @@ const DEFAULTS = {
 // 会多花钱的设置，聊天里修改前要先确认
 const COSTLY = ['models.chat', 'models.idle', 'models.judge', 'models.image', 'autoGen.images', 'autoGen.imagesPerDay', 'memory.reviewAt', 'memory.autoReview', 'memory.coreCap', 'memory.compressedSize'];
 
+// 不多花钱、但改错了有后果的设置（多少天前的日记自动删、台词审核）：聊天里改也要先确认
+const CONFIRM = ['memory.archiveDays', 'moderation.politics', 'moderation.r18'];
+
 const { badKey, writeAtomic, readJSON } = require('./safe');
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -127,9 +130,13 @@ class Settings extends EventEmitter {
     return this.apply(patch, { record: false });
   }
   isCostly(p) { return COSTLY.some(c => p === c || p.startsWith(c + '.')); }
+  needsConfirm(p) { return CONFIRM.some(c => p === c || p.startsWith(c + '.')); }
 }
 
 // 检查聊天里模型想改的设置：类型不对、范围不对、连接不存在的项丢掉，返回 { patch, rejected }
+// 聊天里只能改这几组（就是提示词「设置」一节里列出来的那些）。别的设置——工坊投稿地址、快捷键、换角色、插件、连接——
+// 只能在设置窗口里改：模型可能是被文件、网页里的话带着来改的，白名单以外的一律不收
+const CHAT_ALLOWED = ['models', 'scale', 'alwaysOnTop', 'hourlyChime', 'sitReminder', 'autoGen', 'moderation', 'proactive', 'memory'];
 const CHAT_FORBIDDEN = ['providers', 'plugins', 'x', 'y'];
 function validate(patch, providers = []) {
   const out = {}, rejected = [];
@@ -137,7 +144,7 @@ function validate(patch, providers = []) {
   for (const [p, raw] of Object.entries(patch)) {
     const ks = p.split('.'), def = getPath(DEFAULTS, p);
     let v = raw, ok = false;
-    if (CHAT_FORBIDDEN.includes(ks[0]) || def === undefined) ok = false;
+    if (!CHAT_ALLOWED.includes(ks[0]) || CHAT_FORBIDDEN.includes(ks[0]) || ks.some(badKey) || def === undefined) ok = false;
     else if (ks[0] === 'models' && ks.length === 2) ok = v && typeof v === 'object' && typeof v.adapter === 'string' && typeof (v.model ?? '') === 'string' && isConn(v.adapter) && (v = { adapter: v.adapter, model: v.model || '' });
     else if (ks[0] === 'models' && ks[2] === 'adapter') ok = typeof v === 'string' && isConn(v);
     else if (typeof def === 'boolean') { if (v === 'true' || v === 'false') v = v === 'true'; ok = typeof v === 'boolean'; }

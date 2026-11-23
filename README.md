@@ -116,3 +116,13 @@ Mac 上的不同：她不占程序坞，从屏幕顶部菜单栏的图标操作�
 - 角色包：按每个角色包文件夹里的 `LICENSE.md`。小克包和大肥鱼包都是 [CC BY-NC-SA 4.0](characters/xiaoke/LICENSE.md)（署名、非商用、相同方式共享），形象参考 @ZipZipPipe，二次创作 @影舞君
 
 设计决策记录在 [DECISIONS.md](DECISIONS.md)。
+
+## Security & Robustness Testing
+
+Because this application supports multi-agent LAN synchronization and local tool execution, we conduct continuous defensive robustness testing in isolated local environments:
+
+- **Adversarial LAN Sync Fuzzing:** Simulating malformed peer packets, oversized memory payloads, and desynchronized state broadcasts to verify protocol resilience and parser safety.
+- **Prompt Injection & Boundary Verification:** Testing permission gates against indirect prompt injection originating from peer agent messages or dragged external files.
+- **IPC & Subprocess Hardening:** Auditing inter-process communication channels and plugin subprocess lifecycles to prevent privilege escalation or stall-induced resource exhaustion.
+
+See [SECURITY.md](./SECURITY.md) for our threat model and coordinated vulnerability disclosure policy.

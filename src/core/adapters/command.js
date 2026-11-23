@@ -24,6 +24,9 @@ function saveAsPng(src, outPath) {
   fs.writeFileSync(outPath, img.toPNG()); return outPath;
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// 命令行 AI 聊天时待的文件夹：一个专门的空文件夹。这些工具能读「当前文件夹」里的文件，提示词里又可能有别人写的内容
+// （文件、网页、弹幕），不能让它们在程序文件夹或用户的项目里跑
+const jail = () => { const d = path.join(os.tmpdir(), 'xiaoke-pet-cli'); try { fs.mkdirSync(d, { recursive: true }); } catch {} return d; };
 const jsonAsk = schema => `只输出一个符合这个 JSON Schema 的 JSON 对象，不要其他文字：${JSON.stringify(schema)}`;
 
 function splitArgs(s) { return (s || '').match(/"[^"]*"|\S+/g)?.map(a => a.replace(/^"|"$/g, '')) || []; }
@@ -33,7 +36,8 @@ function buildArgs(template, prompt, model, promptVia, effort = '') {
   for (const t of splitArgs(template)) {
     const k = ['model', 'effort'].find(k => t.includes(`{${k}}`));
     if (k) { if (!vals[k]) { if (out.length && out.at(-1).startsWith('-')) out.pop(); continue; } out.push(t.replace(`{${k}}`, vals[k])); continue; }
-    if (t === '{prompt}') { if (promptVia === 'arg') out.push(prompt); continue; }
+    // 提示词里有别人写的内容：以 - 开头的话会被命令行工具当成开关（比如 --dangerously-skip-permissions），前面垫一个空格就只是一段话
+    if (t === '{prompt}') { if (promptVia === 'arg') out.push(/^\s*-/.test(prompt) ? ' ' + prompt : prompt); continue; }
     out.push(t);
   }
   return out;
@@ -73,7 +77,7 @@ function makeCli({ id, name, description, setup, command, args, promptVia = 'arg
       // 精简模式要 JSON 格式的结果：里面有真实的用量（含缓存读写）和对话 id
       if (slim) argv.push(...lean({ system: [system, schema ? jsonAsk(schema) + '\n直接输出 JSON，前后不要写分析、思路或任何别的字。' : ''].filter(Boolean).join('\n\n'), web }), '--output-format', 'json');
       const go = async extra => {
-        const { out } = await run(o.command || command, [...argv, ...extra], { input: promptVia === 'stdin' ? prompt : null, timeout: web ? 360000 : 180000, env, ...(slim ? { cwd: os.tmpdir() } : {}) });
+        const { out } = await run(o.command || command, [...argv, ...extra], { input: promptVia === 'stdin' ? prompt : null, timeout: web ? 360000 : 180000, env, cwd: jail() });
         if (!slim) return { text: out };
         let d = null; try { d = JSON.parse(String(out).trim().split('\n').filter(Boolean).pop()); } catch {}
         if (!d || typeof d !== 'object' || !('result' in d || 'usage' in d)) return { text: out };

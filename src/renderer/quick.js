@@ -22,7 +22,7 @@
       out.replaceChildren();
       if ((r.say || []).length) { const d = document.createElement('div'); d.textContent = r.say.join('\n'); out.append(d); }
       if (r.note) note(r.note);
-      if (r.confirm) note('这个改动会影响费用，到聊天窗口里确认');
+      if (r.confirm) note('这个改动要你确认，到聊天窗口里点一下');
       if (r.error) note('出错了：' + r.error);
       t.value = '';
     } catch (e) { out.replaceChildren(); note('出错了：' + e.message); }
