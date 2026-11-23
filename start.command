@@ -27,7 +27,7 @@ fi
 # 启动日志放在自己的文件夹里，只有自己能读，每次启动覆盖上一次的（里面只有程序的运行信息和报错）
 LOGDIR="$HOME/Library/Logs/xiaoke-pet"; mkdir -p "$LOGDIR" && chmod 700 "$LOGDIR"
 LOG="$LOGDIR/last-run.log"; : > "$LOG"; chmod 600 "$LOG"
-nohup "$EXE" . > "$LOG" 2>&1 &
+nohup "$EXE" . "$@" > "$LOG" 2>&1 &   # 后面带的参数原样交给程序（start-live.command 传 --open=live）
 PID=$!
 sleep 4
 if kill -0 "$PID" 2>/dev/null; then

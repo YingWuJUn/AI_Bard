@@ -24,6 +24,15 @@ else {
   if (dataLoc.custom && !dataLoc.missing) app.setPath('userData', dataLoc.dir);
 }
 if (!app.requestSingleInstanceLock()) { app.quit(); }
+// 直接打开某个插件的窗口（比如 start-live.bat 带 --open=live）：桌宠藏着、后台闲聊停着，只开这个窗口；关掉它就退出。
+// 桌宠已经开着时再这么启动：只把那个窗口打开，桌宠不动
+const openArg = argv => { const a = (argv || []).find(x => /^--open=[\w-]+$/.test(String(x))); return a ? a.slice(7) : ''; };
+let standalone = openArg(process.argv);
+function openPlugin(id) {
+  const fn = ctx.plugins && ctx.plugins.rpc[id] && Object.prototype.hasOwnProperty.call(ctx.plugins.rpc, id) ? ctx.plugins.rpc[id].open : null;
+  if (typeof fn !== 'function') return false;
+  try { fn({}); return true; } catch (e) { console.error('打不开插件窗口', id, e); return false; }
+}
 
 const ctx = require('./app/ctx');
 ctx.dataLoc = { ...dataLoc, default: DEFAULT_UD };
@@ -103,10 +112,23 @@ app.whenReady().then(() => { try {
 
   setInterval(() => ctx.plugins.emit('tick', { idle: powerMonitor.getSystemIdleTime(), quiet: !!(ctx.isQuiet && ctx.isQuiet()) }), 60e3);
   ctx.plugins.emit('ready', {});
+  if (standalone) {
+    const id = standalone;
+    if (openPlugin(id)) {
+      require('./app/quiet').setQuiet(true, 'standalone');
+      ctx.plugins.on('window', e => { if (standalone && e && e.plugin === id && e.event === 'close') app.quit(); });
+    } else { standalone = ''; console.error(`没有能单独打开的插件：${id}`); }
+  }
   ctx.settings.on('save-failed', e => { const pet = ctx.main(); try { pet && pet.say('设置没存上（' + redact(e.message, 80) + '）。检查一下磁盘是不是满了', undefined, 10000); } catch {} });
   setTimeout(reportProblems, 5000); setInterval(reportProblems, 60e3);
 } catch (e) { startupFailed(e); } }).catch(startupFailed);
 app.on('window-all-closed', () => {});
 // 退出时把还在跑的命令行 AI / harness 子进程一起结束，不留孤儿进程
 app.on('will-quit', () => { try { require('./core/proc').killAll(); } catch {} });
-app.on('second-instance', () => { if (ctx.isQuiet && ctx.isQuiet()) require('./app/quiet').setQuiet(false); for (const p of ctx.pets.values()) p.win && p.win.show(); });
+app.on('second-instance', (_e, argv) => {
+  const id = openArg(argv);
+  if (id && openPlugin(id)) return;   // 只开那个插件的窗口
+  standalone = '';                    // 正常再开一次：回到平常的桌宠，关插件窗口不再退出
+  if (ctx.isQuiet && ctx.isQuiet()) require('./app/quiet').setQuiet(false);
+  for (const p of ctx.pets.values()) p.win && p.win.show();
+});

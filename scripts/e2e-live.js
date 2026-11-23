@@ -88,6 +88,16 @@ const until = async (fn, ms = 20000) => { const t0 = Date.now(); while (Date.now
   check('默认右键没有直播（简洁菜单）', !(await menuWith({})).includes('直播'));
   check('开「右键显示直播」：右键有直播', (await menuWith({ menuLive: true })).includes('直播'));
   await app.close();
+
+  // 单独打开（start-live.bat 带 --open=live）：只开直播控制台，桌宠藏着；关掉控制台程序就退出
+  const solo = await electron.launch({ executablePath: require('electron'), args: [APP, '--open=live', ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, XIAOKE_PET_DATA: DATA }, cwd: APP });
+  const exited = new Promise(r => solo.process().on('exit', () => r(true)));
+  check('单独打开：直播控制台开着', await until(async () => solo.windows().some(w => w.url().includes('console.html'))));
+  const soloPet = () => solo.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter(w => w.webContents.getURL().includes('index.html')).some(w => w.isVisible()));
+  await sleep(1500);
+  check('单独打开：桌面上的角色藏着', !(await soloPet()));
+  await solo.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) if (w.webContents.getURL().includes('console.html')) w.close(); });
+  check('关掉直播控制台：程序退出', await Promise.race([exited, sleep(10000).then(() => false)]));
   console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
