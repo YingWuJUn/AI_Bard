@@ -51,11 +51,24 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check('暖场过了：按平时的冷场时间（90 秒）', said.length === n + 1 && said.at(-1).kind === 'topic' && !asked.at(-1).task.includes('最近在爬的塔'));
     const calls = asked.length;
     w.ingest({ kind: 'game', text: '这张牌先留着' }); w.ingest({ kind: 'game', text: '先打意图攻击的那个' });
-    check('游戏里的话只留最新一句', w.queue.filter(x => x.kind === 'game').length === 1);
+    check('游戏里的话按顺序排队', w.queue.filter(x => x.kind === 'game').map(x => x.ev.text).join() === '这张牌先留着,先打意图攻击的那个');
+    check('还没说完的游戏台词算积压（游戏插件等她说完）', w.gameBacklog() === 2);
+    w.ingest({ kind: 'sc', user: { id: 'x', name: '老板' }, text: '加油', yuan: 30 }); w.ingest(dm('橘猫', '小克在干嘛？'));
     await w.step();
-    check('游戏里的话直接念，不花模型钱', said.at(-1).kind === 'game' && said.at(-1).text === '先打意图攻击的那个' && asked.length === calls);
-    w.ingest({ kind: 'game', text: '过时的话' }); clock += 30e3; await w.step();
-    check('游戏里的话过了 25 秒就不念了', !said.some(x => x.text === '过时的话'));
+    check('游戏里的话直接念，不花模型钱，排在 SC 和弹幕前面', said.at(-1).kind === 'game' && said.at(-1).text === '这张牌先留着' && asked.length === calls);
+    await w.step();
+    check('游戏台词按顺序念完', said.at(-1).text === '先打意图攻击的那个' && w.gameBacklog() === 0);
+    await w.step();
+    check('游戏说完了才轮到 SC', said.at(-1).kind === 'sc');
+    await w.step();
+    check('然后是弹幕', said.at(-1).reply && said.at(-1).reply.name === '橘猫');
+    for (let i = 0; i < 6; i++) w.ingest({ kind: 'game', text: '第' + i + '句' });
+    check('游戏台词最多积 4 句，多了丢最旧的', w.queue.filter(x => x.kind === 'game').map(x => x.ev.text).join() === '第2句,第3句,第4句,第5句');
+    w.queue.length = 0;
+    w.ingest({ kind: 'game', text: '过时的话' }); clock += 61e3; await w.step();
+    check('游戏里的话过了 60 秒就不念了', !said.some(x => x.text === '过时的话'));
+    clock += 100e3; w.touchGame(); await w.step();
+    check('正在玩游戏时冷场：聊游戏里的事', said.at(-1).kind === 'topic' && asked.at(-1).task.includes('你正在玩游戏'));
     w.stop();
   }
 

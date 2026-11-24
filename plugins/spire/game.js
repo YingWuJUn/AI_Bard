@@ -135,6 +135,10 @@ module.exports = function makeGame(api) {
     if (kind === 'say') { const p = pet(); emit('spire:say', { pet: p ? p.id : '', text: String(text || ''), mood: (extra && extra.mood) || '' }); }
   };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+  // 直播联动：她在直播里还有游戏里的话没说完，就先等她说完再出手（她既是玩家又是主播，用户 2026-11-24）；最多等 45 秒
+  let live = { n: 0, since: 0, pet: '' };
+  if (api.on) api.on('live:backlog', d => { const n = Number(d && d.n) || 0; live = { n, since: n > 0 ? (live.n > 0 ? live.since : Date.now()) : 0, pet: (d && d.pet) || '' }; });
+  const liveWait = () => { const p = pet(); return live.n > 0 && (!live.pet || !p || live.pet === p.id) && Date.now() - live.since < 45e3; };
 
   const research = makeResearch({
     models: () => { const p = pet(); return p && p.models && p.models.searchConnections ? p.models : null; }, cfg: () => cfg,
@@ -244,6 +248,7 @@ module.exports = function makeGame(api) {
     // 直播这类插件开的免打扰（why 是 plugin:…）、单独打开插件窗口时的免打扰（standalone）也不算：直播时她照样爬塔
     if (api.quiet && api.quiet() && !(api.quietWhy && /^(fullscreen|plugin:|standalone)/.test(String(api.quietWhy() || '')))) { status = '免打扰中，先停着'; return; }
     if (cfg.indicator && api.quietWhy && api.quietWhy() === 'fullscreen') { const p = pet(); if (p && !p.visible && p.show) p.show(); }   // 让她站在游戏上面，状态牌看得见
+    if (liveWait()) { status = '等她在直播里说完'; return; }
     const w = S.waiting(s); if (w) { status = w; return; }
     // 画面刚变（真游戏切画面时会先读到旧画面或半截画面）：连着两次读到一样的才动手，免得照着旧画面做
     if (curFp !== lastFp) { status = '画面在变，等它停下'; return 'unsettled'; }

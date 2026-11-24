@@ -106,6 +106,10 @@ module.exports = function makeTable(api) {
   const emit = (ev, data) => { try { if (api.emit) api.emit(ev, data); } catch {} };
   const log = (entry, g = game) => { const e = { t: Date.now(), ...entry }; g.log.push(e); emit('trpg:log', { game: g.id, title: g.title, entry: e }); };
   let stateFp = '';
+  // 直播联动：主播是这局里的人（KP 或调查员），她在直播里还有游戏里的话没说完，就等她说完再往下跑（用户 2026-11-24）；最多等 60 秒
+  let live = { n: 0, since: 0, pet: '' };
+  if (api.on) api.on('live:backlog', d => { const n = Number(d && d.n) || 0; live = { n, since: n > 0 ? (live.n > 0 ? live.since : Date.now()) : 0, pet: (d && d.pet) || '' }; if (!n && game && !game.ended && !paused) schedule(300); });
+  const liveWait = g => live.n > 0 && (!live.pet || g.kp === live.pet || g.players.some(p => p.id === live.pet)) && Date.now() - live.since < 60e3;
   function emitState(g = game) {
     const d = g ? {
       id: g.id, title: g.title, ended: !!g.ended, phase: g.phase, round: g.round, day: g.day || 1, combat: !!g.combat, recap: g.recap || '',
@@ -594,6 +598,7 @@ module.exports = function makeTable(api) {
     while (aiTimes.length && now - aiTimes[0] > 60e3) aiTimes.shift();
     if (aiTimes.length >= cfg.perMinute) { cooldown = aiTimes[0] + 60e3 + 200; push(); return schedule(cooldown - now); }   // 每分钟发言数到了：界面上显示还要等多久
     cooldown = 0;
+    if (g.phase !== 'prep' && liveWait(g)) return schedule(1000);
     if (g.phase === 'prep') return prep(g);
     if (g.ooc && g.ooc.length && g.kp !== USER) return oocTurn(g);
     if (g.wait) return;

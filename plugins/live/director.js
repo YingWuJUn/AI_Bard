@@ -41,6 +41,7 @@ const DEFAULTS = {
   warmMinutes: 5,          // 暖场期多长（分钟）
   warmCold: 10,            // 暖场期里这么久没动静就找话题（秒）
   warmTopics: [],          // 暖场话题清单（按顺序聊，聊完了她自己想）
+  gameQuiet: 60,           // 游戏最近这么多秒里有动静，就算「正在玩」：冷场时聊游戏里的事
   eventGap: 20,            // 游戏大事（Boss 战、大成功、倒下…）点评一句以后，至少隔几秒才点评下一件（0 = 不点评）
   templates: {
     gift: '谢谢{name}送的{gift}×{num}！',
@@ -65,8 +66,8 @@ function makeDirector(deps, cfg0 = {}) {
   const perUser = new Map();// 每个人最近发的弹幕时间（刷屏）
   const recentText = [];    // 最近的弹幕原文（重复）
   const thanked = new Map();// 某人某礼物最近答谢的时间
-  let seq = 0, lastSpoke = now(), lastActivity = now(), lastWelcome = 0, lastEvent = -Infinity, startedAt = now(), warmNext = 0;
-  let paused = false, busy = false, current = null, onAir = false, timer = null;
+  let seq = 0, lastSpoke = now(), lastActivity = now(), lastWelcome = 0, lastEvent = -Infinity, lastGame = -Infinity, startedAt = now(), warmNext = 0;
+  let paused = false, busy = false, current = null, working = null, onAir = false, timer = null;
   const stats = { dm: 0, replied: 0, events: 0, thanked: 0, skipped: 0, filtered: 0, topics: 0, usd: 0, unknownCost: false, yuan: 0, likes: 0, enters: 0 };
   let changed = () => {};
 
@@ -115,21 +116,23 @@ function makeDirector(deps, cfg0 = {}) {
       push('sc', { ...ev, text: clean ? text : '' }, 5);
       return true;
     }
-    // 她在游戏里说的话（爬塔联动）：不花模型钱，直接念；只留最新的一句，过时的不念
+    // 她在游戏里说的话（联动爬塔、跑团）：不花模型钱，直接念。她既是玩家又是主播，游戏内容排在最前面（用户 2026-11-24）：
+    // 按顺序念，最多积 4 句（再多丢最旧的），过时的不念
     if (ev.kind === 'game') {
       const text = clip(ev.text, 200);
       if (!text) return false;
-      for (let i = queue.length - 1; i >= 0; i--) if (queue[i].kind === 'game') queue.splice(i, 1);
-      push('game', { text, mood: ev.mood || '' }, 2.5);
+      lastGame = t;
+      const old = queue.filter(x => x.kind === 'game'); for (const x of old.slice(0, Math.max(0, old.length - 3))) { queue.splice(queue.indexOf(x), 1); stats.skipped++; }
+      push('game', { text, mood: ev.mood || '' }, 7);
       return true;
     }
     // 游戏里出了大事（联动爬塔、跑团）：她用模型点评一句。排队的只留最新两件；离上次点评太近的不要
     if (ev.kind === 'event') {
       const text = String(ev.text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
       if (!text || !(cfg.eventGap > 0) || t - lastEvent < cfg.eventGap * 1000) return false;
-      add('game', text);
+      add('game', text); lastGame = t;
       const old = queue.filter(x => x.kind === 'event'); for (const x of old.slice(0, Math.max(0, old.length - 1))) queue.splice(queue.indexOf(x), 1);
-      push('event', { text, game: ev.game || '' }, 2.2);
+      push('event', { text, game: ev.game || '' }, 6.5);
       return true;
     }
     if (ev.kind === 'gift' || ev.kind === 'guard') {
@@ -172,9 +175,9 @@ function makeDirector(deps, cfg0 = {}) {
   // ---------- 挑一条 ----------
   async function pick() {
     const t = now();
-    for (let i = queue.length - 1; i >= 0; i--) if ((queue[i].kind === 'dm' && t - queue[i].t > cfg.maxAge * 1000) || (queue[i].kind === 'game' && t - queue[i].t > 25e3) || (queue[i].kind === 'event' && t - queue[i].t > 30e3)) { queue.splice(i, 1); stats.skipped++; }
+    for (let i = queue.length - 1; i >= 0; i--) if ((queue[i].kind === 'dm' && t - queue[i].t > cfg.maxAge * 1000) || (queue[i].kind === 'game' && t - queue[i].t > 60e3) || (queue[i].kind === 'event' && t - queue[i].t > 30e3)) { queue.splice(i, 1); stats.skipped++; }
     if (!queue.length) return null;
-    // 答谢、SC 先来（按优先级、先来后到）
+    // 顺序：游戏里的话 → 游戏大事点评 → SC、上舰、礼物答谢 → 弹幕 → 冷场找话题（按优先级、同级先来后到）
     const limited = overBudget() || tooFast();   // 游戏大事要花模型钱：到了上限就先不点评
     const urgent = queue.filter(x => x.kind !== 'dm' && !(x.kind === 'event' && limited)).sort((a, b) => b.prio - a.prio || a.seq - b.seq)[0];
     if (urgent) { queue.splice(queue.indexOf(urgent), 1); return urgent; }
@@ -206,6 +209,7 @@ function makeDirector(deps, cfg0 = {}) {
       `政治、色情、引战、别人的隐私、要钱要礼物这类话题轻轻带过、换个话题。不确定的事别装懂。` +
       (() => { const c = deps.context && deps.context(); return c ? `\n\n直播间里现在的情况：${c}` : ''; })();
     if (item.kind === 'open') return head + `\n刚开播。跟进来的观众打个招呼，用一两句说说今天要干什么，可以顺手抛一个大家能接的小问题。`;
+    if (item.kind === 'topic' && item.ev && item.ev.playing) return head + `\n现在没什么弹幕。你正在玩游戏，就聊聊游戏里的事：现在的局面、你接下来想怎么打、刚才那一下怎么样。像边玩边聊，别编没发生的事。`;
     if (item.kind === 'topic') return head + (item.ev && item.ev.text ? `\n现在没什么弹幕，你主动聊聊这个：${item.ev.text}。像随口分享，别念稿。` : `\n现在直播间有一会儿没人说话了，你自己起个轻松的话题或者分享一件小事，别说「怎么没人说话」。`);
     if (item.kind === 'event') return head + `\n游戏里刚发生了一件事（见下面）。像解说那样给观众点评一句：惊讶、吐槽、紧张、庆祝都行，别把原话整段念出来，别编没发生的事。`;
     if (item.kind === 'sc') return head + `\n有人发了 SC（醒目留言），先真诚地谢谢，再回应 SC 的内容。`;
@@ -251,9 +255,11 @@ function makeDirector(deps, cfg0 = {}) {
       const cold = warm && cfg.warmCold > 0 ? Math.min(cfg.warmCold, cfg.coldSeconds || Infinity) : cfg.coldSeconds;
       if (!item && cold > 0 && t - lastActivity > cold * 1000 && !overBudget() && !tooFast()) {
         const list = (cfg.warmTopics || []).map(String).filter(Boolean);
-        item = { seq: ++seq, kind: 'topic', ev: { text: warmNext < list.length ? list[warmNext++] : '' }, prio: 0, t };
+        const playing = t - lastGame < (Number(cfg.gameQuiet) || 0) * 1000;
+        item = { seq: ++seq, kind: 'topic', ev: { text: !playing && warmNext < list.length ? list[warmNext++] : '', playing }, prio: 0, t };
       }
       if (!item) return;
+      working = item; changed();
       if (paused) { if (item.kind !== 'topic' && item.kind !== 'open') queue.unshift(item); return; }
       const ev = item.ev || {};
       if (item.kind === 'dm' || item.kind === 'sc') transcript.push({ t, who: (ev.user && ev.user.name) || '观众', text: ev.text || `（SC ${ev.yuan || ''} 元）`, mine: false, kind: item.kind });
@@ -276,12 +282,15 @@ function makeDirector(deps, cfg0 = {}) {
       }
       if (paused || !onAir) return;
       await speak({ seq: item.seq, kind: item.kind, text, mood, reply: item.kind === 'dm' || item.kind === 'sc' ? { name: (ev.user && ev.user.name) || '', text: ev.text || '', kind: item.kind, yuan: ev.yuan || 0 } : null });
-    } finally { busy = false; changed(); }
+    } finally { busy = false; working = null; changed(); }
   }
 
   return {
     cfg, queue, transcript, log, stats,
     onChange(fn) { changed = fn; },
+    // 还有几句游戏里的话 / 游戏大事没说完（游戏插件看这个，等她在直播里说完再往下玩）
+    gameBacklog() { return queue.filter(x => x.kind === 'game' || x.kind === 'event').length + (working && (working.kind === 'game' || working.kind === 'event') ? 1 : 0); },
+    touchGame() { lastGame = now(); },
     ingest,
     step,
     // 一次模型调用的用量（index.js 在 actAs 期间收集）

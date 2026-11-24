@@ -160,6 +160,7 @@ module.exports = function activate(api) {
       const next = { t: Date.now(), running: !!d.running, mode: d.mode || '', game: d.game || null };
       const evs = spireEvents(game, next, spireMemo);
       game = next;
+      if (cfg.spire.on && d.running) director.touchGame();
       if (cfg.spire.on && cfg.spire.react) for (const e of evs) gameEvent(e, 'spire');
     });
     api.on('spire:say', d => { if (mine(d) && cfg.spire.on && cfg.spire.say && onAir() && d.text) director.ingest({ kind: 'game', text: d.text, mood: d.mood }); });
@@ -171,6 +172,7 @@ module.exports = function activate(api) {
     });
     api.on('trpg:log', d => {
       if (!d || !cfg.trpg.on || !onAir()) return;
+      director.touchGame();
       const p = pet(), r = trpgLine(d.entry, p ? p.id : '');
       if (!r) return;
       if (r.say && cfg.trpg.say) director.ingest({ kind: 'game', text: r.say, mood: r.mood });
@@ -279,7 +281,10 @@ module.exports = function activate(api) {
     if (pushT) return;
     pushT = setTimeout(() => { pushT = null; const w = api.window && api.window('console'); if (w && w.isOpen) w.send('live', view()); }, 150);
   }
-  director.onChange(push);
+  // 游戏插件等她在直播里把游戏里的话说完再往下玩：积压的句数变了就广播（她既是玩家又是主播）
+  let backlogSent = -1;
+  const sendBacklog = () => { const n = director.view().onAir ? director.gameBacklog() : 0; if (n !== backlogSent) { backlogSent = n; try { api.emit('live:backlog', { n, pet: (pet() || {}).id || '' }); } catch {} } };
+  director.onChange(() => { sendBacklog(); push(); });
   function view() {
     const t = readTts(), b = cfg.bili;
     return {

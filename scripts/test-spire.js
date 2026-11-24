@@ -63,7 +63,7 @@ function fakeApi(tmp, said, notes, { judge, prompts, search } = {}) {
   });
   return {
     dataDir: path.join(tmp, 'data'), syncDir: n => path.join(tmp, 'mem', '_' + n), window: () => null, openWindow: () => null,
-    pets: { list: () => [pet] }, on: (e, f) => { handlers[e] = f; }, log: () => {}, costOf: () => 0, quiet: () => false,
+    pets: { list: () => [pet] }, on: (e, f) => { handlers[e] = f; }, _fire: (e, d) => handlers[e] && handlers[e](d), log: () => {}, costOf: () => 0, quiet: () => false,
   };
 }
 async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (ok(game.view())) return true; await sleep(100); } return false; }
@@ -94,6 +94,19 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
       else check('你按的免打扰：停着不动', !moved);
     }
     srv.close();
+  }
+  {
+    // 直播联动：她在直播里还有游戏里的话没说完，先等她说完再出手
+    const srv = await fake.start();
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), fa = fakeApi(tmp, [], []);
+    const game = require('../plugins/spire/game')(fa);
+    fa._fire('live:backlog', { n: 2, pet: 'main' });
+    game.setCfg({ url: srv.url, delay: 0, perMinute: 60 }); game.start();
+    const moved = await runUntil(game, v => v.log.some(e => e.kind === 'act'), 3000);
+    check('直播联动：她在直播里还没说完，先不出手', !moved && game.view().status === '等她在直播里说完');
+    fa._fire('live:backlog', { n: 0, pet: 'main' });
+    check('直播联动：说完了接着玩', await runUntil(game, v => v.log.some(e => e.kind === 'act'), 6000));
+    game.stop(); srv.close();
   }
   {
     const srv = await fake.start();
