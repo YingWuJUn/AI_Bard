@@ -59,6 +59,52 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     w.stop();
   }
 
+  // 游戏大事：用模型点评一句；有间隔；到了花费上限先不点评；只留最新两件
+  {
+    said.length = 0; asked.length = 0;
+    const w = mk({ minGap: 0, useJudge: false, coldSeconds: 0, eventGap: 20 });
+    w.start();
+    check('游戏大事进队', w.ingest({ kind: 'event', text: '进 Boss 战了：守卫者' }));
+    w.ingest(dm('咸鱼', '晚上好'));
+    await w.step();
+    check('游戏大事比普通弹幕先说，用模型点评', said.at(-1).kind === 'event' && asked.at(-1).task.includes('点评') && asked.at(-1).content.includes('守卫者'));
+    clock += 5e3;
+    check('点评之后 20 秒内的大事不要', !w.ingest({ kind: 'event', text: '血量危险' }));
+    clock += 20e3;
+    w.ingest({ kind: 'event', text: '一' }); w.ingest({ kind: 'event', text: '二' }); w.ingest({ kind: 'event', text: '三' });
+    check('排队的大事只留最新两件', w.queue.filter(x => x.kind === 'event').map(x => x.ev.text).join() === '二,三');
+    const lim = mk({ minGap: 0, useJudge: false, coldSeconds: 0, costCap: 0.001 });
+    lim.start(); lim.usage({ input: 5000, output: 0 });
+    lim.ingest({ kind: 'event', text: '打赢了' }); const n = asked.length; await lim.step();
+    check('到了花费上限：大事先不点评', asked.length === n && lim.queue.some(x => x.kind === 'event'));
+    clock += 31e3; await lim.step();
+    check('大事过了 30 秒就不说了', !lim.queue.some(x => x.kind === 'event'));
+    const off = mk({ eventGap: 0 }); off.start();
+    check('点评间隔填 0 = 不点评', !off.ingest({ kind: 'event', text: 'x' }));
+    w.stop(); lim.stop(); off.stop();
+  }
+
+  // 游戏联动的翻译（games.js）
+  {
+    const G = require('../plugins/live/games');
+    const st = (type, extra = {}) => ({ t: clock, running: true, mode: 'play', game: { type, act: 1, floor: 16, hp: 60, maxHp: 80, character: '铁甲战士', enemies: /monster|elite|boss/.test(type) ? [{ name: '六火亡魂', hp: 250, maxHp: 250 }] : null, ...extra } });
+    const memo = {};
+    check('爬塔：进 Boss 战', G.spireEvents(st('map'), st('boss'), memo).join() === '进 Boss 战了：六火亡魂');
+    check('爬塔：血量危险只说一次', G.spireEvents(st('boss'), st('boss', { hp: 20 }), memo).join().includes('血量危险') && !G.spireEvents(st('boss', { hp: 20 }), st('boss', { hp: 10 }), memo).length);
+    check('爬塔：打赢 Boss', G.spireEvents(st('boss', { hp: 10 }), st('rewards', { hp: 10 }), memo).join() === '打赢了 Boss 六火亡魂，还剩 10/80 血');
+    check('爬塔：普通怪进出不吵', !G.spireEvents(st('map'), st('monster'), {}).length && !G.spireEvents(st('monster'), st('rewards'), {}).length);
+    check('爬塔：换幕', G.spireEvents(st('map'), st('map', { act: 2 }), {}).join() === '进到第 2 幕了');
+    check('爬塔：倒下不算打赢（结算由她自己的话说）', !G.spireEvents(st('boss'), st('game_over', { hp: 0 }), { fight: { type: 'boss', names: 'x' } }).length);
+    check('跑团：她自己的台词直接念', G.trpgLine({ kind: 'kp', who: 'main', text: '雨夜的旅馆…', mood: '阴沉' }, 'main').say === '雨夜的旅馆…');
+    check('跑团：别人的普通台词不管', G.trpgLine({ kind: 'pc', who: 'fish', text: '我去开门' }, 'main') === null && G.trpgLine({ kind: 'roll', who: 'fish', text: '侦查 成功', level: 'regular' }, 'main') === null);
+    check('跑团：大成功、大失败、疯狂、倒下是大事', !!G.trpgLine({ kind: 'roll', text: '侦查：大成功', level: 'critical' }, 'main').event && !!G.trpgLine({ kind: 'roll', text: '大肥鱼受伤 8，HP 3 → 0。体力归零：昏迷' }, 'main').event && !!G.trpgLine({ kind: 'roll', text: '理智检定…陷入临时疯狂' }, 'main').event);
+    check('跑团：暗骰、悄悄话不念', G.trpgLine({ kind: 'roll', text: '【暗骰】心理学 大失败', level: 'fumble', hidden: true }, 'main') === null && G.trpgLine({ kind: 'whisper', to: 'fish', text: '你看到了' }, 'main') === null);
+    check('跑团：结局是大事', G.trpgLine({ kind: 'sys', text: '这局结束了。\n大家都活下来了' }, 'main').event.includes('大家都活下来了'));
+    const c = G.trpgContext({ t: clock, title: '雨夜旅馆', kpName: '小克', meIs: 'kp', round: 3, players: [{ name: '大肥鱼', hp: 9, hpMax: 12, san: 50, status: [] }] }, clock);
+    check('跑团：局面写进提示', c.includes('雨夜旅馆') && c.includes('你是守秘人') && c.includes('大肥鱼（HP 9/12，SAN 50）'));
+    check('太长的台词截到句号', G.clip('一'.repeat(150) + '。' + '二'.repeat(100), 200).endsWith('。'));
+  }
+
   // 礼物：模板答谢、连击合并、不花模型钱
   said.length = 0; asked.length = 0; d.queue.length = 0;
   const gift = (n, num = 1, paid = true) => ({ kind: 'gift', id: 'g' + Math.random(), user: { id: n, name: n }, gift: '小花花', num, paid, yuan: paid ? 0.1 * num : 0 });

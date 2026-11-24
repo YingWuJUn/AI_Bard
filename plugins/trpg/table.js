@@ -102,7 +102,19 @@ module.exports = function makeTable(api) {
   const fileOf = id => path.join(dir, String(id).replace(/[^\w]/g, '') + '.json');
   const save0 = g => { try { writeAtomic(fileOf(g.id), JSON.stringify(g, null, 1)); } catch (e) { api.log('这一局没存上', e.message); } };
   const save = () => { if (game) save0(game); };
-  const log = (entry, g = game) => { g.log.push({ t: Date.now(), ...entry }); };
+  // 每条记录、局面变化都广播出去（直播插件开着「联动跑团」时用；暗骰、悄悄话直播那边自己不念）
+  const emit = (ev, data) => { try { if (api.emit) api.emit(ev, data); } catch {} };
+  const log = (entry, g = game) => { const e = { t: Date.now(), ...entry }; g.log.push(e); emit('trpg:log', { game: g.id, title: g.title, entry: e }); };
+  let stateFp = '';
+  function emitState(g = game) {
+    const d = g ? {
+      id: g.id, title: g.title, ended: !!g.ended, phase: g.phase, round: g.round, day: g.day || 1, combat: !!g.combat, recap: g.recap || '',
+      kp: g.kp, kpName: g.kp === USER ? '用户' : kpName(g),
+      players: g.players.map(p => ({ id: p.id, name: p.sheet ? p.sheet.name : p.name, hp: p.sheet ? p.sheet.hp : null, hpMax: p.sheet ? p.sheet.hpMax : null, san: p.sheet ? p.sheet.san : null, status: p.sheet ? p.sheet.status : [] })),
+    } : null;
+    const fp = JSON.stringify(d); if (fp === stateFp) return; stateFp = fp;
+    emit('trpg:state', d);
+  }
   const kpName = g => (g.kp === USER ? '你' : (petById(g.kp) || {}).name || g.kpName || 'KP');
   // 按名字找调查员：先找完全一样的；对不上再模糊找（两个字以上、只对上一个人才算，免得「小」把「小克」「小林」都对上）
   const player = (g, who) => {
@@ -194,7 +206,7 @@ module.exports = function makeTable(api) {
       archive: list(),
     };
   }
-  const push = () => { const w = win(); if (w) w.send('table', view()); };
+  const push = () => { emitState(); const w = win(); if (w) w.send('table', view()); };
 
   // ---------- 开一局 ----------
   function userSheet(o = {}) {
@@ -576,7 +588,8 @@ module.exports = function makeTable(api) {
   async function step() {
     const g = game;
     if (!g || g.ended || paused || busy) return;
-    if (api.quiet && api.quiet()) return schedule(30000);   // 免打扰：先停着
+    // 免打扰：先停着（直播插件开播时的免打扰、单独打开直播时不算，直播里照样能跑团）
+    if (api.quiet && api.quiet() && !(api.quietWhy && /^(plugin:|standalone)/.test(String(api.quietWhy() || '')))) return schedule(30000);
     const now = Date.now();
     while (aiTimes.length && now - aiTimes[0] > 60e3) aiTimes.shift();
     if (aiTimes.length >= cfg.perMinute) { cooldown = aiTimes[0] + 60e3 + 200; push(); return schedule(cooldown - now); }   // 每分钟发言数到了：界面上显示还要等多久

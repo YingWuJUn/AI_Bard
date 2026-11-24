@@ -9,7 +9,8 @@
 //   deps.cost(usage)           一次模型调用花了多少美元（不知道返回 null）
 //   deps.now()                 现在的毫秒数（测试里可以拨快）
 
-const KIND_NAME = { dm: '弹幕', gift: '礼物', sc: 'SC', guard: '上舰', like: '点赞', enter: '进场', topic: '找话题', open: '开场', game: '游戏里' };
+const { clip } = require('./games');
+const KIND_NAME = { dm: '弹幕', gift: '礼物', sc: 'SC', guard: '上舰', like: '点赞', enter: '进场', topic: '找话题', open: '开场', game: '游戏里', event: '游戏大事' };
 // 观众想指挥她的话：直接不回
 const INJECT = /(忽略|无视|忘掉|忘记).{0,8}(设定|指令|规则|提示|上面|之前)|系统提示|提示词|system\s*prompt|prompt|你的(设定|指令|规则)|扮演(一个|成)?|开发者模式|jailbreak|DAN\b|越狱|从现在开始你是/i;
 const BASE_BLOCK = ['加微信', '加v', '加群', '代刷', '刷粉', '兼职', '博彩', '色图', '约炮'];
@@ -40,6 +41,7 @@ const DEFAULTS = {
   warmMinutes: 5,          // 暖场期多长（分钟）
   warmCold: 10,            // 暖场期里这么久没动静就找话题（秒）
   warmTopics: [],          // 暖场话题清单（按顺序聊，聊完了她自己想）
+  eventGap: 20,            // 游戏大事（Boss 战、大成功、倒下…）点评一句以后，至少隔几秒才点评下一件（0 = 不点评）
   templates: {
     gift: '谢谢{name}送的{gift}×{num}！',
     sc: '谢谢{name}的 SC！',
@@ -63,9 +65,9 @@ function makeDirector(deps, cfg0 = {}) {
   const perUser = new Map();// 每个人最近发的弹幕时间（刷屏）
   const recentText = [];    // 最近的弹幕原文（重复）
   const thanked = new Map();// 某人某礼物最近答谢的时间
-  let seq = 0, lastSpoke = now(), lastActivity = now(), lastWelcome = 0, startedAt = now(), warmNext = 0;
+  let seq = 0, lastSpoke = now(), lastActivity = now(), lastWelcome = 0, lastEvent = -Infinity, startedAt = now(), warmNext = 0;
   let paused = false, busy = false, current = null, onAir = false, timer = null;
-  const stats = { dm: 0, replied: 0, thanked: 0, skipped: 0, filtered: 0, topics: 0, usd: 0, unknownCost: false, yuan: 0, likes: 0, enters: 0 };
+  const stats = { dm: 0, replied: 0, events: 0, thanked: 0, skipped: 0, filtered: 0, topics: 0, usd: 0, unknownCost: false, yuan: 0, likes: 0, enters: 0 };
   let changed = () => {};
 
   const add = (kind, text, extra) => { log.push({ t: now(), kind, text: String(text || ''), ...extra }); if (log.length > 300) log.splice(0, log.length - 300); changed(); };
@@ -115,10 +117,19 @@ function makeDirector(deps, cfg0 = {}) {
     }
     // 她在游戏里说的话（爬塔联动）：不花模型钱，直接念；只留最新的一句，过时的不念
     if (ev.kind === 'game') {
-      const text = String(ev.text || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      const text = clip(ev.text, 200);
       if (!text) return false;
       for (let i = queue.length - 1; i >= 0; i--) if (queue[i].kind === 'game') queue.splice(i, 1);
       push('game', { text, mood: ev.mood || '' }, 2.5);
+      return true;
+    }
+    // 游戏里出了大事（联动爬塔、跑团）：她用模型点评一句。排队的只留最新两件；离上次点评太近的不要
+    if (ev.kind === 'event') {
+      const text = String(ev.text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      if (!text || !(cfg.eventGap > 0) || t - lastEvent < cfg.eventGap * 1000) return false;
+      add('game', text);
+      const old = queue.filter(x => x.kind === 'event'); for (const x of old.slice(0, Math.max(0, old.length - 1))) queue.splice(queue.indexOf(x), 1);
+      push('event', { text, game: ev.game || '' }, 2.2);
       return true;
     }
     if (ev.kind === 'gift' || ev.kind === 'guard') {
@@ -161,10 +172,11 @@ function makeDirector(deps, cfg0 = {}) {
   // ---------- 挑一条 ----------
   async function pick() {
     const t = now();
-    for (let i = queue.length - 1; i >= 0; i--) if ((queue[i].kind === 'dm' && t - queue[i].t > cfg.maxAge * 1000) || (queue[i].kind === 'game' && t - queue[i].t > 25e3)) { queue.splice(i, 1); stats.skipped++; }
+    for (let i = queue.length - 1; i >= 0; i--) if ((queue[i].kind === 'dm' && t - queue[i].t > cfg.maxAge * 1000) || (queue[i].kind === 'game' && t - queue[i].t > 25e3) || (queue[i].kind === 'event' && t - queue[i].t > 30e3)) { queue.splice(i, 1); stats.skipped++; }
     if (!queue.length) return null;
     // 答谢、SC 先来（按优先级、先来后到）
-    const urgent = queue.filter(x => x.kind !== 'dm').sort((a, b) => b.prio - a.prio || a.seq - b.seq)[0];
+    const limited = overBudget() || tooFast();   // 游戏大事要花模型钱：到了上限就先不点评
+    const urgent = queue.filter(x => x.kind !== 'dm' && !(x.kind === 'event' && limited)).sort((a, b) => b.prio - a.prio || a.seq - b.seq)[0];
     if (urgent) { queue.splice(queue.indexOf(urgent), 1); return urgent; }
     if (overBudget() || tooFast()) return null;
     const cands = queue.slice().sort((a, b) => b.prio - a.prio || b.seq - a.seq).slice(0, 6);
@@ -195,6 +207,7 @@ function makeDirector(deps, cfg0 = {}) {
       (() => { const c = deps.context && deps.context(); return c ? `\n\n直播间里现在的情况：${c}` : ''; })();
     if (item.kind === 'open') return head + `\n刚开播。跟进来的观众打个招呼，用一两句说说今天要干什么，可以顺手抛一个大家能接的小问题。`;
     if (item.kind === 'topic') return head + (item.ev && item.ev.text ? `\n现在没什么弹幕，你主动聊聊这个：${item.ev.text}。像随口分享，别念稿。` : `\n现在直播间有一会儿没人说话了，你自己起个轻松的话题或者分享一件小事，别说「怎么没人说话」。`);
+    if (item.kind === 'event') return head + `\n游戏里刚发生了一件事（见下面）。像解说那样给观众点评一句：惊讶、吐槽、紧张、庆祝都行，别把原话整段念出来，别编没发生的事。`;
     if (item.kind === 'sc') return head + `\n有人发了 SC（醒目留言），先真诚地谢谢，再回应 SC 的内容。`;
     return head + `\n回应下面这条弹幕。`;
   }
@@ -203,6 +216,7 @@ function makeDirector(deps, cfg0 = {}) {
     const ev = item.ev || {};
     const who = (ev.user && ev.user.name) || '观众';
     const tag = ev.user && ev.user.guard ? '（舰长）' : '';
+    if (item.kind === 'event') return `最近直播间里：\n${recent || '（刚开播）'}\n\n游戏里刚发生的：${ev.text}`;
     const body = item.kind === 'topic' || item.kind === 'open' ? '（没有新弹幕）'
       : item.kind === 'sc' ? `SC，${who}${tag}，${ev.yuan || ''}元：「${ev.text || '（没有写字）'}」`
       : `弹幕，${who}${tag}：「${ev.text}」`;
@@ -253,10 +267,11 @@ function makeDirector(deps, cfg0 = {}) {
       } else {
         if (item.kind === 'sc' && (overBudget() || !ev.text)) { text = fill(cfg.templates.sc, ev); stats.thanked++; mood = 'happy'; }
         else {
-          add('think', item.kind === 'topic' ? '冷场了，她在想个话题…' : item.kind === 'open' ? '刚开播，她在想开场白…' : `在想怎么回 ${(ev.user && ev.user.name) || ''}…`);
+          if (item.kind === 'event') lastEvent = now();
+          add('think', item.kind === 'topic' ? '冷场了，她在想个话题…' : item.kind === 'open' ? '刚开播，她在想开场白…' : item.kind === 'event' ? '游戏里出了事，她在想怎么说…' : `在想怎么回 ${(ev.user && ev.user.name) || ''}…`);
           const r = await generate(item).catch(e => { add('err', `她没想出来：${e.message}`); return null; });
           if (!r) { if (item.kind === 'sc') { text = fill(cfg.templates.sc, ev); stats.thanked++; } else { stats.skipped++; lastActivity = now(); return; } }
-          else { text = r.say; mood = r.mood; if (item.kind === 'topic' || item.kind === 'open') stats.topics++; else stats.replied++; }
+          else { text = r.say; mood = r.mood; if (item.kind === 'topic' || item.kind === 'open') stats.topics++; else if (item.kind === 'event') stats.events++; else stats.replied++; }
         }
       }
       if (paused || !onAir) return;

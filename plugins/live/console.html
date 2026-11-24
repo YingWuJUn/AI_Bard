@@ -128,7 +128,9 @@
     <span>冷场</span><div class="row"><input type="number" class="num" id="coldSeconds" min="0"> 秒没新弹幕（从上一句说完算起）就自己想个话题（0 = 不找）</div>
     <span>暖场</span><div><label class="check"><input type="checkbox" id="warmup">一开播先打招呼；开播后 <input type="number" class="num" id="warmMinutes" min="0"> 分钟内，<input type="number" class="num" id="warmCold" min="0"> 秒没动静就找话题</label></div>
     <span>暖场话题</span><textarea id="warmTopics" rows="3" placeholder="一行一个，按顺序聊（比如：今天想爬到第几层），聊完了她自己想"></textarea>
-    <span>联动爬塔</span><div><label class="check"><input type="checkbox" id="spireOn">开着「爬塔」时，她知道游戏里的情况（回弹幕时带上）</label><br><label class="check"><input type="checkbox" id="spireSay">她在游戏里说的话也念给观众</label><div class="hint" id="gameNow"></div></div>
+    <span>联动爬塔</span><div><label class="check"><input type="checkbox" id="spireOn">开着「爬塔」时，她知道游戏里的情况（回弹幕时带上）</label><br><label class="check"><input type="checkbox" id="spireSay">她在游戏里说的话也念给观众</label><br><label class="check"><input type="checkbox" id="spireReact">出了大事（Boss 战、打赢精英和 Boss、血量危险、换幕）点评一句</label></div>
+    <span>联动跑团</span><div><label class="check"><input type="checkbox" id="trpgOn">开着「跑团」时，她知道这局的情况（回弹幕时带上）</label><br><label class="check"><input type="checkbox" id="trpgSay">她当 KP 或调查员时说的话念给观众</label><br><label class="check"><input type="checkbox" id="trpgReact">出了大事（开场、大成功、大失败、疯狂、重伤倒下、结局）点评一句</label></div>
+    <span>点评间隔</span><div class="row">游戏大事点评一句以后，至少隔 <input type="number" class="num" id="eventGap" min="0"> 秒才点评下一件（0 = 不点评；点评要用模型，算进每分钟句数和花费上限）<div class="hint" id="gameNow"></div></div>
     <span>过时</span><div class="row">排队超过 <input type="number" class="num" id="maxAge" min="10"> 秒的弹幕就不回了</div>
     <span></span><label class="check"><input type="checkbox" id="useJudge">弹幕多时让判断模型挑最值得回的</label>
     <span></span><label class="check"><input type="checkbox" id="thanks">礼物、上舰用下面的话答谢（不花模型钱）</label>
