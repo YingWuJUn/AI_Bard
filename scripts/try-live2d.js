@@ -1,5 +1,6 @@
 // 拿真的 Live2D 模型试直播画面：用浏览器打开画面网页，加载模型，放一段有起伏的声音，看嘴有没有跟着动，截两张图。
 // node scripts/try-live2d.js <模型的 .model3.json> <live2dcubismcore.min.js> [输出文件夹] [表情名]
+// 没有 Playwright 自带的 Chromium 时：BROWSER_CHANNEL=msedge（用系统的 Edge）
 // （Cubism Core 是 Live2D 公司的，不随程序发：到 Live2D 官网下载 Cubism SDK for Web，Core 文件夹里有）
 const path = require('path'), fs = require('fs'), os = require('os');
 const APP = path.join(__dirname, '..');
@@ -14,7 +15,7 @@ function wav(sec = 1.5) { const sr = 24000, n = sr * sec, b = Buffer.alloc(44 + 
   let endedSeq = null;
   const ov = makeOverlay({ moods: () => ({}), live2d: () => ({ dir: path.dirname(path.resolve(MODEL)), core: path.resolve(CORE) }), onEnded: s => { endedSeq = s; } });
   await ov.listen(0); const url = ov.url();
-  const b = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
+  const b = await chromium.launch({ ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}), args: ['--autoplay-policy=no-user-gesture-required', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
   const pg = await b.newPage({ viewport: { width: 1280, height: 720 } });
   const errs = []; pg.on('console', m => { if (m.type() === 'error') errs.push(m.text()); }); pg.on('pageerror', e => errs.push(String(e)));
   await pg.goto(url + '?preview=1');

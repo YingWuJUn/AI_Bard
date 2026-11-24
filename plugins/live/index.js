@@ -68,14 +68,25 @@ module.exports = function activate(api) {
     return l2dCache;
   }
   // 她的表情名（立绘的名字，比如「开怀大笑」）→ 模型里的表情。先看设置里的对照表，再按名字猜
-  const GUESS = [[/星星|期待|好奇/, 'starry'], [/哭|委屈|难过|失落|叹气/, 'cry'], [/害羞|脸红|不好意思/, 'blush'], [/惊|慌|怕|担心|吓/, 'panic'], [/生气|暴怒|鼓腮|嫌弃|哼/, 'fume'], [/晕|迷糊|转圈|疑惑/, 'dizzy'], [/困|睡|累|打哈欠/, 'sleepy'], [/笑|开心|得意|眨眼|happy|斗志/, 'happy']];
+  // 每组：她的表情名像这样 → 模型里叫这些名字的表情（中英文都认，按顺序找第一个有的）
+  const GUESS = [
+    [/星星|期待|崇拜/, /starry|星星/i], [/嚎啕|大哭|含泪/, /cry|哭/i], [/委屈|难过|失落|叹气|伤心/, /sad|悲伤|难过|cry|哭/i],
+    [/害羞|不好意思/, /shy|害羞|blush|脸红/i], [/脸红/, /blush|脸红|shy|害羞/i], [/惊讶|吃惊/, /surpris|惊讶|panic|慌张/i],
+    [/担心|害怕|慌|吓/, /panic|慌张|surpris|惊讶/i], [/暴怒|生气/, /angry|生气|fume|气鼓鼓/i], [/鼓腮|嫌弃|哼/, /fume|气鼓鼓|angry|生气/i],
+    [/晕|迷糊|疑惑/, /dizzy|晕/i], [/困|睡|累|哈欠/, /sleepy|困/i], [/阴沉|郁闷|失望/, /gloom|阴沉|sad|悲伤/i],
+    [/开怀|大笑|开心|得意|斗志|眨眼|兴奋/, /happy|开心|smile|微笑/i], [/微笑|平静|笑/, /smile|微笑|happy|开心/i],
+  ];
   function exprFor(mood) {
     const L = l2d(); if (!L || !L.expressions || !L.expressions.length || !mood) return '';
     const has = n => L.expressions.find(e => e.toLowerCase() === String(n).toLowerCase()) || '';
     const set = (cfg.live2d.moods || {})[mood];
     if (set != null) return set === '' ? '' : has(set);
     if (has(mood)) return has(mood);
-    for (const [re, name] of GUESS) if (re.test(mood) && has(name)) return has(name);
+    for (const [re, names] of GUESS) {
+      if (!re.test(mood)) continue;
+      const src = names.source.split('|');
+      for (const n of src) { const hit = L.expressions.find(e => new RegExp(n, 'i').test(e)); if (hit) return hit; }
+    }
     return '';
   }
   const l2dHello = () => { const L = l2d(); return L && L.dir && !L.error ? { model: 'l2d/' + encodeURIComponent(L.file), scale: Number(cfg.live2d.scale) || 1, lip: Number(cfg.live2d.lip) || 1 } : null; };
