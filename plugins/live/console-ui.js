@@ -90,6 +90,10 @@
     $('mAdapter').innerHTML = `<option value="">用她自己的语言模型</option>` + S.providers.map(p => `<option value="${esc(p.id)}"${p.id === c.model.adapter ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
     $('mModel').value = c.model.model || ''; $('mEffort').value = c.model.effort || '';
     $('pDir').value = (c.persona && c.persona.dir) || '';
+    const l2 = c.live2d || {}, L2 = S.live2d;
+    $('l2dModel').value = l2.model || ''; $('l2dCore').value = l2.core || ''; $('l2dScale').value = l2.scale || 1; $('l2dLip').value = l2.lip || 1;
+    $('l2dOk').innerHTML = !L2 ? '用立绘' : L2.error ? `<span class="bad">${esc(L2.error)}</span>`
+      : `<span class="ok">模型读上了</span>：表情 ${esc(L2.expressions.join('、') || '（没有）')}。她的表情对上的：${esc(Object.entries(L2.map).filter(([, v]) => v).map(([k, v]) => k + '→' + v).join('、') || '（没有，说话时只动嘴）')}`;
     const pk = S.persona || {};
     $('pDirOk').innerHTML = !pk.dir ? '用角色包里的人设' : pk.error ? `<span class="bad">${esc(pk.error)}</span>` + (pk.files.length ? `，读上了 ${esc(pk.files.join('、'))}` : '')
       : `<span class="ok">读上了</span> ${esc(pk.files.join('、'))}（${pk.chars} 字）${pk.voice ? '，有配音参数' : ''}`;
@@ -118,6 +122,7 @@
       forward: { ws: $('fwdWs').value.trim() },
       model: { adapter: $('mAdapter').value, model: $('mModel').value.trim(), effort: $('mEffort').value },
       persona: { dir: $('pDir').value.trim() },
+      live2d: { model: $('l2dModel').value.trim().replace(/^"|"$/g, ''), core: $('l2dCore').value.trim().replace(/^"|"$/g, ''), scale: Math.min(3, Math.max(0.2, Number($('l2dScale').value) || 1)), lip: Math.min(3, Math.max(0.2, Number($('l2dLip').value) || 1)) },
       spire: { on: $('spireOn').checked, say: $('spireSay').checked },
       director: {
         topic: $('topic').value.trim().slice(0, 40),

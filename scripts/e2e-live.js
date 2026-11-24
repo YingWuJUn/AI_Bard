@@ -67,11 +67,17 @@ const until = async (fn, ms = 20000) => { const t0 = Date.now(); while (Date.now
   fs.writeFileSync(path.join(PACK, 'p.md'), '你是小克。外部人设测试标记。');
   fs.writeFileSync(path.join(PACK, 'desk-pet.json'), JSON.stringify({ live: { persona: ['p.md'] } }));
   await t.fill('#pDir', PACK);
+  // Live2D：填模型和 Core 的位置，设置里列出模型的表情、她的表情对上了哪些
+  const L2 = path.join(OUT, 'my-l2d'); fs.mkdirSync(L2, { recursive: true });
+  fs.writeFileSync(path.join(L2, 'm.model3.json'), JSON.stringify({ Version: 3, FileReferences: { Moc: 'm.moc3', Expressions: [{ Name: 'happy', File: 'h.exp3.json' }, { Name: 'cry', File: 'c.exp3.json' }] } }));
+  fs.writeFileSync(path.join(L2, 'core.js'), '');
+  await t.fill('#l2dModel', path.join(L2, 'm.model3.json')); await t.fill('#l2dCore', path.join(L2, 'core.js'));
   check('设置里有转发 POST 地址', (await t.textContent('#fwdUrl')).trim() === url + 'danmaku');
   await t.screenshot({ path: OUT + '/live-settings.png' });
   await t.click('#optOk'); await sleep(300);
   await t.click('#optBtn');
   check('设置里显示读上了设定文件夹', await until(async () => (await t.textContent('#pDirOk')).includes('读上了 p.md')));
+  check('Live2D：设置里列出模型的表情，她的表情按名字对上', await until(async () => { const x = await t.textContent('#l2dOk'); return x.includes('happy、cry') && /→happy/.test(x); }));
   await t.click('#optOk'); await sleep(300);
   await t.click('#go');
   check('转发：在播、等弹幕姬', await until(async () => (await t.textContent('#meta')).includes('等弹幕姬转发')));

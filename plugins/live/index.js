@@ -26,7 +26,8 @@ const DEFAULTS = {
   auto: { on: false, every: 8 },// 彩排时自动冒假弹幕，几秒一条
   model: { adapter: '', model: '', effort: '' },   // 直播回弹幕用的模型（空 = 用她自己的语言模型；冷场找话题也用它）
   spire: { on: true, say: true },   // 联动爬塔：开着爬塔时，她知道游戏里的情况（回弹幕时带上），say 把她在游戏里说的话也念给观众
-  persona: { dir: '' },         // 自己的设定文件夹（比如私人的人设仓库）：里面的 desk-pet.json 写直播用哪些人设文件、配音参数；空 = 用角色包里的人设
+  persona: { dir: '' },
+  live2d: { model: '', core: '', moods: {}, scale: 1, lip: 1 },   // Live2D：model 填 .model3.json 的位置，core 填 live2dcubismcore.min.js 的位置；空 = 用立绘。moods：表情名 → 模型里的表情（不填按名字猜）         // 自己的设定文件夹（比如私人的人设仓库）：里面的 desk-pet.json 写直播用哪些人设文件、配音参数；空 = 用角色包里的人设
   director: {},
 };
 
@@ -34,7 +35,7 @@ module.exports = function activate(api) {
   fs.mkdirSync(api.dataDir, { recursive: true });
   const file = path.join(api.dataDir, 'config.json');
   let cfg = JSON.parse(JSON.stringify(DEFAULTS));
-  try { const s = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...s, bili: { ...cfg.bili, ...(s.bili || {}) }, forward: { ...cfg.forward, ...(s.forward || {}) }, model: { ...cfg.model, ...(s.model || {}) }, persona: { ...cfg.persona, ...(s.persona || {}) }, spire: { ...cfg.spire, ...(s.spire || {}) }, auto: { ...cfg.auto, ...(s.auto || {}) }, director: { ...(s.director || {}) } }; } catch {}
+  try { const s = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...s, bili: { ...cfg.bili, ...(s.bili || {}) }, forward: { ...cfg.forward, ...(s.forward || {}) }, model: { ...cfg.model, ...(s.model || {}) }, persona: { ...cfg.persona, ...(s.persona || {}) }, spire: { ...cfg.spire, ...(s.spire || {}) }, live2d: { ...cfg.live2d, ...(s.live2d || {}) }, auto: { ...cfg.auto, ...(s.auto || {}) }, director: { ...(s.director || {}) } }; } catch {}
   if (!cfg.token) cfg.token = require('crypto').randomBytes(9).toString('base64url');
   const save = () => { try { writeAtomic(file, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('直播设置没存上', e.message); } };
   save();
@@ -45,12 +46,46 @@ module.exports = function activate(api) {
   // 模板句的「happy」这类状态名换成她真有的表情
   const realMood = m => { const c = charOf(pet()); if (!c) return m; if (c.moods && c.moods[m]) return m; return (c.states && c.states[m]) || (c.states && c.states.talk) || m; };
 
+  // ---------- Live2D ----------
+  // 模型文件夹不进程序（一般是自己做的形象）：设置里填 .model3.json 的位置；Cubism Core 也是自己下载的
+  let l2dCache = null;
+  function l2d() {
+    const file = String((cfg.live2d && cfg.live2d.model) || '').trim();
+    if (!file) return null;
+    let st; try { st = fs.statSync(file); } catch { return { error: '找不到模型文件' }; }
+    if (!/\.model3\.json$/i.test(file)) return { error: '模型要填 .model3.json 文件' };
+    const key = file + '|' + st.mtimeMs + '|' + cfg.live2d.core;
+    if (l2dCache && l2dCache.key === key) return l2dCache;
+    let j; try { j = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { return { error: '模型文件读不懂：' + e.message }; }
+    const refs = (j && j.FileReferences) || {};
+    const core = String(cfg.live2d.core || '').trim();
+    l2dCache = {
+      key, dir: path.dirname(file), core, file: path.basename(file),
+      expressions: (refs.Expressions || []).map(e => String(e.Name || '')).filter(Boolean),
+      motions: Object.keys(refs.Motions || {}),
+      error: !core ? '还没填 Cubism Core（live2dcubismcore.min.js）的位置' : !fs.existsSync(core) ? '找不到 Cubism Core 文件' : '',
+    };
+    return l2dCache;
+  }
+  // 她的表情名（立绘的名字，比如「开怀大笑」）→ 模型里的表情。先看设置里的对照表，再按名字猜
+  const GUESS = [[/星星|期待|好奇/, 'starry'], [/哭|委屈|难过|失落|叹气/, 'cry'], [/害羞|脸红|不好意思/, 'blush'], [/惊|慌|怕|担心|吓/, 'panic'], [/生气|暴怒|鼓腮|嫌弃|哼/, 'fume'], [/晕|迷糊|转圈|疑惑/, 'dizzy'], [/困|睡|累|打哈欠/, 'sleepy'], [/笑|开心|得意|眨眼|happy|斗志/, 'happy']];
+  function exprFor(mood) {
+    const L = l2d(); if (!L || !L.expressions || !L.expressions.length || !mood) return '';
+    const has = n => L.expressions.find(e => e.toLowerCase() === String(n).toLowerCase()) || '';
+    const set = (cfg.live2d.moods || {})[mood];
+    if (set != null) return set === '' ? '' : has(set);
+    if (has(mood)) return has(mood);
+    for (const [re, name] of GUESS) if (re.test(mood) && has(name)) return has(name);
+    return '';
+  }
+  const l2dHello = () => { const L = l2d(); return L && L.dir && !L.error ? { model: 'l2d/' + encodeURIComponent(L.file), scale: Number(cfg.live2d.scale) || 1, lip: Number(cfg.live2d.lip) || 1 } : null; };
+
   // ---------- 画面网页 ----------
   const waits = new Map();   // seq → resolve：等画面念完
-  const overlay = makeOverlay({ moods: moodFiles, token: cfg.token, log: api.log, onDanmaku: list => forwardIn(list), onClients: () => push(), onEnded: seq => { const r = waits.get(seq); if (r) { waits.delete(seq); r(); } } });
+  const overlay = makeOverlay({ moods: moodFiles, live2d: () => { const L = l2d(); return L && L.dir && !L.error ? { dir: L.dir, core: L.core } : null; }, token: cfg.token, log: api.log, onDanmaku: list => forwardIn(list), onClients: () => push(), onEnded: seq => { const r = waits.get(seq); if (r) { waits.delete(seq); r(); } } });
   let listenErr = '';
   overlay.listen(Number(cfg.port) || 47330).then(() => hello()).catch(e => { listenErr = e.message; api.log('直播画面网页没开起来', e.message); });
-  const hello = () => { const p = pet(), c = charOf(p); overlay.hello({ name: p ? p.name : '', idle: c && c.states ? c.states.idle : '' }); };
+  const hello = () => { const p = pet(), c = charOf(p); overlay.hello({ name: p ? p.name : '', idle: c && c.states ? c.states.idle : '', live2d: l2dHello() }); };
 
   // 一句话：先拿语音，交给画面，等画面念完（没有画面连着就按字数等一会儿）
   async function show(line) {
@@ -76,7 +111,7 @@ module.exports = function activate(api) {
     if (cfg.bubble && p) try { p.say(line.text, mood); } catch {}
     const est = 1500 + [...line.text].length * 230;
     const done = new Promise(r => { waits.set(line.seq, r); setTimeout(() => { if (waits.get(line.seq) === r) { waits.delete(line.seq); r(); } }, overlay.clients ? est + (audio ? 30000 : 6000) : est); });
-    overlay.line({ seq: line.seq, text: line.text, mood, reply: line.reply, audio, speak });
+    overlay.line({ seq: line.seq, text: line.text, mood, expr: exprFor(mood), reply: line.reply, audio, speak });
     await done;
   }
   function readTts() {
@@ -224,6 +259,7 @@ module.exports = function activate(api) {
       forward: { url: overlay.url() ? overlay.url() + 'danmaku' : '', seen: forwardSeen, last: forwardLast, ws: !!wsConn },
       tts: { engine: t.engine },
       game: gameContext(),
+      live2d: (() => { const L = l2d(); return L ? { error: L.error || '', expressions: L.expressions || [], motions: L.motions || [], map: Object.fromEntries((charOf(pet()) ? Object.keys(charOf(pet()).moods || {}) : []).map(m => [m, exprFor(m)])) } : null; })(),
       persona: (() => { const k = pack(); return { dir: k.dir, files: k.files, chars: k.text.length, voice: !!k.voice, error: k.error }; })(),
       keys: { id: !!getEnv(b.keyEnv), secret: !!getEnv(b.secretEnv) },
       pets: api.pets.list().map(p => ({ id: p.id, name: p.name })),
@@ -252,13 +288,14 @@ module.exports = function activate(api) {
   api.handle('cfg', (patch = {}) => {
     for (const [k, v] of Object.entries(patch)) {
       if (k === 'director') director.setCfg(v);
-      else if (k === 'bili' || k === 'auto' || k === 'forward' || k === 'model' || k === 'persona' || k === 'spire') cfg[k] = { ...cfg[k], ...(v || {}) };
+      else if (k === 'bili' || k === 'auto' || k === 'forward' || k === 'model' || k === 'persona' || k === 'spire' || k === 'live2d') cfg[k] = { ...cfg[k], ...(v || {}) };
       else if (k in DEFAULTS && k !== 'token') cfg[k] = v;
     }
     cfg.director = { ...director.cfg };
     if (patch.bili && patch.bili.appId != null) cfg.bili.appId = String(patch.bili.appId).replace(/\D/g, '');
     if (patch.pet) hello();
     if (patch.persona) packCache = null;
+    if (patch.live2d) { l2dCache = null; hello(); }
     save(); restartAuto(); if (patch.forward) connectWs(); push(); return view();
   });
   // 试一下开放平台的 key 和身份码（真的会开一局再马上结束；不发任何东西）

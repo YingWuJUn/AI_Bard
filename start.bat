@@ -14,6 +14,8 @@ if not exist "%EXE%" goto install
 if not exist "node_modules\koffi\package.json" goto install
 rem 0.1.7 起跑团导入 PDF 模组要用 pdfjs-dist：老的安装里没有，补装一次
 if not exist "node_modules\pdfjs-dist\package.json" goto install
+rem 直播的 Live2D 要用 pixi-live2d-display：老的安装里没有，补装一次
+if not exist "node_modules\pixi-live2d-display\package.json" goto install
 goto run
 
 :install

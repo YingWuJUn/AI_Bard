@@ -206,7 +206,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // ---------- OBS 画面网页 ----------
   const ended = [], fwd = [];
   const sprite = require('path').join(__dirname, '..', 'characters', 'xiaoke', 'sprites', '09_lute_smile.png');
-  const ov = makeOverlay({ moods: () => ({ 平静微笑: sprite }), onEnded: n => ended.push(n), onDanmaku: list => { fwd.push(...list); return list.length; } });
+  const L2 = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'live-l2d-'));
+  require('fs').mkdirSync(L2 + '/model/expressions', { recursive: true });
+  require('fs').writeFileSync(L2 + '/model/x.model3.json', '{"Version":3,"FileReferences":{"Moc":"x.moc3","Expressions":[{"Name":"happy","File":"expressions/happy.exp3.json"}]}}');
+  require('fs').writeFileSync(L2 + '/model/expressions/happy.exp3.json', '{}');
+  require('fs').writeFileSync(L2 + '/secret.txt', 'secret');
+  require('fs').writeFileSync(L2 + '/core.js', '/* core */');
+  let l2on = true;
+  const ov = makeOverlay({ live2d: () => (l2on ? { dir: L2 + '/model', core: L2 + '/core.js' } : null), moods: () => ({ 平静微笑: sprite }), onEnded: n => ended.push(n), onDanmaku: list => { fwd.push(...list); return list.length; } });
   await ov.listen(0);
   const url = ov.url();
   check('只在本机、地址带口令', url.startsWith('http://127.0.0.1:') && /\/o\/[\w-]{8,}\/$/.test(url));
@@ -228,6 +235,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const fr = await fetch(url + 'danmaku', { method: 'POST', body: JSON.stringify([{ cmd: 'DANMU_MSG', info: [[], 'hi', [1, 'a']] }, { kind: 'dm', text: 'x' }]) });
   check('转发弹幕进来', (await fr.json()).accepted === 2 && fwd.length === 2);
   check('转发不是 JSON：400', (await fetch(url + 'danmaku', { method: 'POST', body: 'nope' })).status === 400);
+  // Live2D：库和模型文件只给该给的
+  check('Live2D：pixi 和 pixi-live2d-display 随程序给', (await get('lib/pixi.js')).status === 200 && (await get('lib/cubism4.js')).status === 200 && (await get('lib/unsafe-eval.js')).status === 200);
+  check('Live2D：Cubism Core 从设置里填的位置给', (await get('lib/core.js')).body.toString() === '/* core */');
+  check('Live2D：别的 lib 文件不给', (await get('lib/whatever.js')).status === 404);
+  check('Live2D：模型文件夹里的文件给，json 类型对', (r => r.status === 200 && /json/.test(r.type))(await get('l2d/x.model3.json')) && (await get('l2d/expressions/happy.exp3.json')).status === 200);
+  check('Live2D：模型文件夹外面的不给', (await get('l2d/..%2Fsecret.txt')).status === 404 && (await get('l2d/%2E%2E/secret.txt')).status === 404 && (await get('l2d/../secret.txt')).status === 404);
+  l2on = false;
+  check('Live2D：没开时都不给', (await get('l2d/x.model3.json')).status === 404 && (await get('lib/core.js')).status === 404);
+  require('fs').rmSync(L2, { recursive: true, force: true });
   ctl.abort(); ov.close();
 
   // 自己的设定文件夹

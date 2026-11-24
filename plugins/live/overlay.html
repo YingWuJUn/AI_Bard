@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' data: blob:">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>直播画面</title>
 <style>
@@ -9,6 +9,7 @@
   #stage { position: absolute; inset: 0; }
   #pet { position: absolute; bottom: 0; height: var(--h, 72vh); right: 3vw; transform-origin: 50% 100%; transition: filter .3s; filter: drop-shadow(0 6px 14px rgba(60, 35, 15, .25)); }
   body.left #pet { right: auto; left: 3vw; }
+  #l2d { position: absolute; inset: 0; width: 100%; height: 100%; }
   #pet.talk { animation: bob .42s ease-in-out infinite alternate; }
   @keyframes bob { from { transform: translateY(0) scaleY(1); } to { transform: translateY(-1.2vh) scaleY(1.012); } }
   #box { position: absolute; left: 4vw; right: calc(var(--w, 34vh) + 8vw); bottom: 5vh; display: flex; flex-direction: column; gap: 1.2vh; align-items: flex-start; opacity: 0; transform: translateY(2vh); transition: opacity .35s, transform .35s; }
@@ -25,6 +26,7 @@
 </style></head>
 <body>
 <div id="stage">
+  <canvas id="l2d" hidden></canvas>
   <img id="pet" alt="">
   <div id="box"><div id="reply"></div><div id="say"><span id="name"></span><span id="text"></span></div></div>
   <div id="ai" hidden>AI 主播</div>

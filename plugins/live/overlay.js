@@ -6,6 +6,8 @@
 //   /o/<口令>/audio/<序号>  这句话的语音
 //   POST /o/<口令>/ended   画面那边念完了一句
 //   POST /o/<口令>/danmaku 弹幕姬这类工具转发弹幕进来（一条或一串 JSON）
+//   /o/<口令>/lib/…       Live2D 要用的脚本：pixi、pixi-live2d-display（随程序装好），Cubism Core（你自己下载的，设置里填位置）
+//   /o/<口令>/l2d/…       Live2D 模型文件夹里的文件（只给这个文件夹里的）
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -13,9 +15,19 @@ const crypto = require('crypto');
 
 const PAGE = path.join(__dirname, 'overlay.html');
 const SCRIPT = path.join(__dirname, 'overlay-page.js');
-const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' };
+const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.json': 'application/json; charset=utf-8', '.moc3': 'application/octet-stream', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.js': 'text/javascript; charset=utf-8' };
+// Live2D 用的库（MIT，npm 装好的）。Cubism Core 是 Live2D 公司的，不随程序发，由 live2d().core 指过去
+// 包的 exports 不让 require.resolve 直接拿 dist 里的文件，所以从 node_modules 拼路径
+const NM = path.join(__dirname, '..', '..', 'node_modules');
+const LIBS = {
+  'pixi.js': () => path.join(NM, 'pixi.js', 'dist', 'browser', 'pixi.min.js'),
+  'unsafe-eval.js': () => path.join(NM, '@pixi', 'unsafe-eval', 'dist', 'browser', 'unsafe-eval.min.js'),
+  'cubism4.js': () => path.join(NM, 'pixi-live2d-display', 'dist', 'cubism4.min.js'),
+};
+const inside = (root, p) => { const r = path.relative(root, p); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
 
-function makeOverlay({ moods, onEnded = () => {}, onDanmaku = () => 0, onClients = () => {}, log = () => {}, token } = {}) {
+// live2d()：{ dir: 模型文件夹, core: live2dcubismcore.min.js 的位置 } 或 null（用立绘）
+function makeOverlay({ moods, live2d = () => null, onEnded = () => {}, onDanmaku = () => 0, onClients = () => {}, log = () => {}, token } = {}) {
   token = token || crypto.randomBytes(9).toString('base64url');
   const clients = new Set();
   const audios = new Map();   // 序号 → { mime, data(Buffer) }，只留最近几句
@@ -61,6 +73,22 @@ function makeOverlay({ moods, onEnded = () => {}, onDanmaku = () => 0, onClients
     if (rest === 'sprite') {
       const m = moods() || {}, file = m[u.searchParams.get('m')] || m[Object.keys(m)[0]];
       if (!file || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream' });
+      return fs.createReadStream(file).pipe(res);
+    }
+    if (rest.startsWith('lib/')) {
+      const name = rest.slice(4), l = live2d() || {};
+      let file = null;
+      try { file = name === 'core.js' ? (l.core && /\.js$/i.test(l.core) ? l.core : null) : LIBS[name] ? LIBS[name]() : null; } catch {}
+      if (!file || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'Content-Type': MIME['.js'] });
+      return fs.createReadStream(file).pipe(res);
+    }
+    if (rest.startsWith('l2d/')) {
+      const l = live2d(); if (!l || !l.dir) { res.writeHead(404); return res.end(); }
+      let rel; try { rel = decodeURIComponent(rest.slice(4)); } catch { res.writeHead(400); return res.end(); }
+      const root = path.resolve(l.dir), file = path.resolve(root, rel);
+      if (!inside(root, file) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); return res.end(); }
       res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream' });
       return fs.createReadStream(file).pipe(res);
     }
