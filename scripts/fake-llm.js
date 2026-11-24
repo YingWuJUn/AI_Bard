@@ -32,6 +32,16 @@ process.stdin.on('end', () => {
         roll: fight ? { skill: '射击(手枪)', difficulty: '普通', weapon: '.38 左轮', reason: '打鳞片手' } : { skill: '侦查', difficulty: '普通', weapon: '', reason: '看脚印' }, push: false });
     }
   }
+  // 直播：念出弹幕里的话，回一句；冷场了起个话题；下播写日记
+  if (s.includes('你正在 B 站直播') || s.includes('你刚下播')) {
+    const out = o => console.log(JSON.stringify(o));
+    if (s.includes('你刚下播')) return out({ diary: '今天彩排了一场直播，大家问了好多问题，好开心。', mood: '' });
+    const m = s.match(/<观众消息>\n([^\n]*)\n<\/观众消息>/), line = m ? m[1] : '';
+    const who = (line.match(/^(?:弹幕|SC)，([^，（：]+)/) || [])[1] || '';
+    const text = (line.match(/「([^」]*)」/) || [])[1] || '';
+    if (line.includes('没有新弹幕')) return out({ say: '我给大家讲讲今天路上遇到的一只猫吧。', mood: '' });
+    return out({ say: `${s.includes('外部人设测试标记') ? '按我的设定：' : ''}${who}说「${text.slice(0, 12)}」，我听到啦！`, mood: '' });
+  }
   // 爬塔：照「现在能做的动作」和手牌、菜单挑一个最直接的做法
   if (s.includes('杀戮尖塔')) {
     const out = o => console.log(JSON.stringify(o));

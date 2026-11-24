@@ -46,7 +46,7 @@ const { pathToFileURL } = require('url');
   check('所有窗口消息都走 ctx.handle / ctx.on（没有绕过检查直接注册的）' + (rawIpc.length ? '：' + rawIpc.map(rel).join('、') : ''), rawIpc.length === 0);
   const badWin = js.filter(f => { const t = fs.readFileSync(f, 'utf8'); return (t.match(/new BrowserWindow\(/g) || []).length > (t.match(/ctx\.preload\(/g) || []).length || /nodeIntegration\s*:\s*true|contextIsolation\s*:\s*false|sandbox\s*:\s*false|webSecurity\s*:\s*false/.test(t); });
   check('所有窗口都用 ctx.preload 的设置，没有关掉隔离的' + (badWin.length ? '：' + badWin.map(rel).join('、') : ''), badWin.length === 0);
-  const badCsp = html.filter(f => { const m = fs.readFileSync(f, 'utf8').match(/Content-Security-Policy" content="([^"]+)"/); if (!m) return true; const script = (m[1].match(/script-src ([^;]+)/) || m[1].match(/default-src ([^;]+)/) || [])[1] || ''; return /unsafe-inline|unsafe-eval|https?:|\*/.test(script); });
+  const badCsp = html.filter(f => { const m = fs.readFileSync(f, 'utf8').match(/Content-Security-Policy" content="([^"]+)"/); if (!m) return true; const script = (m[1].match(/script-src ([^;]+)/) || m[1].match(/default-src ([^;]+)/) || [])[1] || ''; return /unsafe-inline|unsafe-eval|https?:|\*/.test(script.replace(/'wasm-unsafe-eval'/g, '')); });   // 'wasm-unsafe-eval' 只许编译 WebAssembly（Live2D 的 Cubism Core 要用），不许 eval
   check(`所有页面（${html.length} 个）都有 CSP，脚本不许内联、不许 eval、不许从网上加载` + (badCsp.length ? '：' + badCsp.map(rel).join('、') : ''), badCsp.length === 0);
   const inlineJs = html.filter(f => /<script(?![^>]*\bsrc=)[^>]*>\s*\S/.test(fs.readFileSync(f, 'utf8')) || /\son[a-z]+\s*=\s*["']/.test(fs.readFileSync(f, 'utf8')));
   check('页面里没有内联脚本和 onclick 这类写法' + (inlineJs.length ? '：' + inlineJs.map(rel).join('、') : ''), inlineJs.length === 0);

@@ -16,6 +16,7 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
     chk('menuStudio', '右键菜单里显示「打开工作室」'),
     chk('menuTrpg', '右键菜单里显示「跑团」'),
     chk('menuSpire', '右键菜单里显示「爬塔」', '和她一起玩《杀戮尖塔2》（要在游戏里装 STS2MCP 模组）。'),
+    chk('menuLive', '右键菜单里显示「直播」', '她在 B 站当主播：读弹幕姬转发的弹幕、挑着回，画面给 OBS 当浏览器源。'),
     chk('studioGather', '干活时走到工位旁', '工作室开着的时候，她们走到工作室窗口旁边；谁在干活，头顶会冒出在做什么。'),
     h('div', { class: 'item' }, h('div', { class: 'help', style: 'margin:0 0 6px' }, '托盘 / 菜单栏图标的完整菜单里一直都有这几个。'),
       h('div', { class: 'controls' },

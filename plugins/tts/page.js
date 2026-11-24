@@ -7,7 +7,7 @@ window.registerSettingsPage('tts:main', async ({ h, btn, field, info, call, redr
   const voiceSel = id => h('select', { 'aria-label': '语音', onchange: e => set({ voices: { [id]: e.target.value } }) },
     h('option', { value: '' }, '系统默认的中文语音'), [...zh, ...others].map(v => h('option', { value: v.name, selected: (c.voices[id] || '') === v.name }, `${v.name}（${v.lang}）`)));
   const engine = h('select', { 'aria-label': '用什么读', onchange: e => set({ engine: e.target.value }) },
-    [['system', '系统自带的语音（免费、不联网）'], ['openai', 'OpenAI 语音接口（要 key，按字数收费）'], ['http', '自己的语音服务（GPT-SoVITS 等）']].map(([v, l]) => h('option', { value: v, selected: c.engine === v }, l)));
+    [['system', '系统自带的语音（免费、不联网）'], ['openai', 'OpenAI 语音接口（要 key，按字数收费）'], ['http', '自己的语音服务（GPT-SoVITS 等）'], ['voicestudio', '本机的 VoiceStudio（克隆音色）']].map(([v, l]) => h('option', { value: v, selected: c.engine === v }, l)));
   const inp = (val, onchange, attrs = {}) => h('input', { value: val || '', style: 'width:100%', onchange: e => onchange(e.target.value.trim()), ...attrs });
   const engineBox = c.engine === 'system'
     ? [S.voices.length ? null : h('div', { class: 'help' }, '还没读到系统语音列表（第一次打开要等一两秒，点一下「试读」再回来看）。Windows 在「设置 → 时间和语言 → 语音」里能装更多语音。'),
@@ -17,6 +17,12 @@ window.registerSettingsPage('tts:main', async ({ h, btn, field, info, call, redr
          field('Key 的变量名', inp(c.openai.keyEnv, v => set({ openai: { keyEnv: v } })), null, '和「连接」页一样：只填变量名。key 可以在「连接」页的 OpenAI 连接里直接填（加密存在这台电脑），也可以放环境变量。'),
          field('模型', inp(c.openai.model, v => set({ openai: { model: v } }))),
          field('声音', inp(c.openai.voice, v => set({ openai: { voice: v } })), null, '比如 alloy、nova、shimmer、coral。')]
+      : c.engine === 'voicestudio'
+        ? [field('VoiceStudio 地址', inp(c.voicestudio.url, v => set({ voicestudio: { url: v } }), { placeholder: 'http://127.0.0.1:3900' }), null, 'VoiceStudio 桌面程序的后台，默认端口 3900。只能连本机。VoiceStudio 要开着；刚打开时第一句要等模型加载（一分钟左右）。'),
+           field('人设文件夹', inp(c.voicestudio.dir, v => set({ voicestudio: { dir: v } }), { placeholder: '比如 E:\\AI\\xiaoke-persona' }), null, '音色用这个文件夹里 desk-pet.json 的配音参数（和直播用的同一套）。下面三项留空就全用它的。'),
+           field('参考音', inp(c.voicestudio.ref_audio, v => set({ voicestudio: { ref_audio: v } }), { placeholder: '留空 = 用人设文件夹里的' }), null, '本机 wav 文件的完整路径。'),
+           field('描述（instruct）', inp(c.voicestudio.instruct, v => set({ voicestudio: { instruct: v } }), { placeholder: '留空 = 用人设文件夹里的' })),
+           field('seed', inp(c.voicestudio.seed, v => set({ voicestudio: { seed: v } }), { placeholder: '留空 = 用人设文件夹里的' }))]
       : [field('地址模板', inp(c.http.url, v => set({ http: { url: v } }), { placeholder: 'http://127.0.0.1:9880/?text={text}&text_language=zh' }), null,
           '{text} 会换成要读的话。GPT-SoVITS 的 api.py 默认就是上面这样；别的服务按它的说明写。要返回音频（wav / mp3）。')];
   return [h('h1', {}, '朗读'), h('p', { class: 'lead' }, '把她说的话读出来。免打扰时不读。'),

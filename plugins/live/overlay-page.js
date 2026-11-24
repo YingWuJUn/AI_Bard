@@ -1,0 +1,119 @@
+// 直播画面网页（在 OBS 浏览器源里跑）：收 events，换立绘、出字幕、放语音，念完告诉插件。
+// 设置里填了 Live2D 模型时用 Live2D 代替立绘：嘴跟着语音的音量动，表情跟着她这句话的情绪换，不跟鼠标。
+// 地址参数：?side=left 立绘放左边；?h=60 立绘高度占画面的百分比；?preview=1 棋盘格背景（在浏览器里看效果）；?ai=1 角落标「AI 主播」
+(() => {
+  const $ = id => document.getElementById(id);
+  const q = new URLSearchParams(location.search);
+  if (q.get('side') === 'left') document.body.classList.add('left');
+  if (q.get('preview')) document.body.classList.add('preview');
+  if (q.get('ai') !== '0') $('ai').hidden = false;
+  const h = Math.min(95, Math.max(20, Number(q.get('h')) || 72));
+  document.documentElement.style.setProperty('--h', h + 'vh');
+  const pet = $('pet');
+  pet.onload = () => !L && document.documentElement.style.setProperty('--w', (h * pet.naturalWidth / Math.max(1, pet.naturalHeight)).toFixed(1) + 'vh');
+  let idleMood = '', name = '', cur = 0, hideT = null, typeT = null, audio = null;
+
+  // ---------- Live2D ----------
+  let L = null, loading = '', talking = false, mouth = 0, actx = null, analyser = null, buf = null;
+  const load = src => new Promise((ok, bad) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const t = document.createElement('script'); t.src = src; t.onload = ok; t.onerror = () => bad(new Error(src + ' 没加载上')); document.head.append(t); });
+  function layout() {
+    if (!L) return;
+    const m = L.model, H = innerHeight * h / 100 * (L.scale || 1);
+    m.scale.set(1); const s = H / Math.max(1, m.height); m.scale.set(s);
+    const w = m.width, gap = innerWidth * 0.03;
+    m.x = document.body.classList.contains('left') ? gap + w / 2 : innerWidth - gap - w / 2; m.y = innerHeight;
+    document.documentElement.style.setProperty('--w', (w / innerHeight * 100).toFixed(1) + 'vh');
+  }
+  async function live2d(info) {
+    if (!info) { if (L) { L.app.destroy(false, { children: true }); L = null; $('l2d').hidden = true; pet.hidden = false; } return; }
+    if ((L && L.url === info.model) || loading === info.model) { if (L) { L.scale = info.scale; L.lip = info.lip; layout(); } return; }
+    loading = info.model;
+    try {
+      for (const f of ['lib/core.js', 'lib/pixi.js', 'lib/unsafe-eval.js', 'lib/cubism4.js']) await load(f);
+      const app = L ? L.app : new PIXI.Application({ view: $('l2d'), backgroundAlpha: 0, resizeTo: window, antialias: true });
+      if (L) app.stage.removeChildren();
+      const model = await PIXI.live2d.Live2DModel.from(info.model, { autoInteract: false });   // 不跟鼠标、不点
+      model.anchor.set(0.5, 1);
+      app.stage.addChild(model);
+      // 每帧动作算完以后改嘴：说话时按音量张嘴，不说话合上
+      model.internalModel.on('beforeModelUpdate', () => {
+        const target = talking ? level() : 0;
+        mouth += (target - mouth) * (target > mouth ? 0.6 : 0.3);
+        try { model.internalModel.coreModel.setParameterValueById('ParamMouthOpenY', Math.max(0, Math.min(1, mouth))); } catch {}
+        window.__l2dMouth = mouth;   // 测试里看嘴张了多少
+      });
+      L = { app, model, url: info.model, scale: info.scale, lip: info.lip };
+      $('l2d').hidden = false; pet.hidden = true; layout();
+      window.__l2dReady = true;
+    } catch (e) { console.error('Live2D 没加载上', e); window.__l2dError = String(e && e.message || e); $('l2d').hidden = true; pet.hidden = false; }
+    loading = '';
+  }
+  addEventListener('resize', layout);
+  // 音量：放语音时接一个分析器；没有音频（系统语音 / 只出字幕）时嘴一张一合
+  function hook(a) {
+    try {
+      actx = actx || new AudioContext();
+      if (!analyser) { analyser = actx.createAnalyser(); analyser.fftSize = 1024; buf = new Float32Array(analyser.fftSize); analyser.connect(actx.destination); }
+      actx.createMediaElementSource(a).connect(analyser);
+      if (actx.state === 'suspended') actx.resume().catch(() => {});
+    } catch {}
+  }
+  function level() {
+    if (audio && analyser && !audio.paused) {
+      analyser.getFloatTimeDomainData(buf);
+      let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+      const rms = Math.sqrt(sum / buf.length);
+      return Math.max(0, Math.min(1, (rms - 0.01) * 9 * ((L && L.lip) || 1)));
+    }
+    return 0.25 + 0.25 * Math.sin(performance.now() / 90);
+  }
+  const expr = name => { if (!L) return; try { if (name) L.model.expression(name); else L.model.internalModel.motionManager.expressionManager.resetExpression(); } catch {} };
+
+  const sprite = m => { const src = 'sprite?m=' + encodeURIComponent(m || idleMood || ''); if (pet.getAttribute('src') !== src) pet.src = src; };
+  const ended = (seq, error) => fetch('ended', { method: 'POST', body: JSON.stringify({ seq, error }) }).catch(() => {});
+  const stopAudio = () => { if (audio) { audio.onended = audio.onerror = null; audio.pause(); audio = null; } try { speechSynthesis.cancel(); } catch {} };
+  function finish(seq) {
+    if (seq !== cur) return;
+    pet.classList.remove('talk'); talking = false; ended(seq);
+    clearTimeout(hideT); hideT = setTimeout(() => { if (seq === cur) { $('box').classList.remove('on'); sprite(''); expr(''); } }, 4500);
+  }
+  function type(text, ms) {
+    clearInterval(typeT); const el = $('text'); el.textContent = '';
+    const chars = [...text]; let i = 0; const step = Math.max(25, Math.min(120, ms / Math.max(1, chars.length)));
+    typeT = setInterval(() => { el.textContent += chars[i++] || ''; if (i >= chars.length) clearInterval(typeT); }, step);
+  }
+  function line(d) {
+    stopAudio(); clearTimeout(hideT);
+    cur = d.seq; sprite(d.mood); expr(d.expr || '');
+    $('name').textContent = name;
+    const r = d.reply;
+    $('reply').className = r && r.kind === 'sc' ? 'sc' : '';
+    $('reply').innerHTML = '';
+    if (r && (r.name || r.text)) { const b = document.createElement('b'); b.textContent = r.kind === 'sc' ? `SC ¥${r.yuan || ''} ${r.name}` : r.name; $('reply').append(b, document.createTextNode(r.text || '')); }
+    $('box').classList.add('on'); pet.classList.add('talk'); talking = true;
+    const est = 1500 + [...d.text].length * 230;
+    const seq = d.seq;
+    if (d.audio) {
+      audio = new Audio(d.audio);
+      if (L) hook(audio);
+      audio.onloadedmetadata = () => type(d.text, (audio.duration || est / 1000) * 1000 * 0.9);
+      audio.onended = () => finish(seq);
+      audio.onerror = () => { type(d.text, est); setTimeout(() => finish(seq), est); };
+      audio.play().catch(() => { $('unmute').hidden = false; type(d.text, est); setTimeout(() => finish(seq), est); });
+    } else if (d.speak === 'browser' && window.speechSynthesis) {
+      const u = new SpeechSynthesisUtterance(d.text); u.lang = 'zh-CN';
+      u.onend = () => finish(seq); u.onerror = () => finish(seq);
+      type(d.text, est); speechSynthesis.speak(u);
+    } else { type(d.text, est * 0.7); setTimeout(() => finish(seq), est); }
+  }
+  $('unmute').onclick = () => { $('unmute').hidden = true; new Audio().play().catch(() => {}); if (actx) actx.resume().catch(() => {}); };
+  const es = new EventSource('events');
+  es.onmessage = e => {
+    let d; try { d = JSON.parse(e.data); } catch { return; }
+    if (d.type === 'hello') { idleMood = d.idle || ''; name = d.name || ''; if (!cur || !$('box').classList.contains('on')) sprite(''); live2d(d.live2d || null); }
+    else if (d.type === 'line') { if (d.seq !== cur && Date.now() - (d.at || 0) < 60000) line(d); }
+    else if (d.type === 'mood') sprite(d.mood);
+    else if (d.type === 'clear') { stopAudio(); clearInterval(typeT); cur = 0; talking = false; expr(''); pet.classList.remove('talk'); $('box').classList.remove('on'); sprite(''); }
+  };
+  sprite('');
+})();

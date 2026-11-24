@@ -11,12 +11,12 @@ fi
 # 不只看 node_modules 在不在：上次装到一半断了也会留下这个文件夹。看程序本体和必需的库是不是真的装好了
 exe() { node -e "const p=require('path'),f=require('fs');const d=p.join('node_modules','electron');const t=f.readFileSync(p.join(d,'path.txt'),'utf8');const x=p.join(d,'dist',t);if(!f.existsSync(x))process.exit(1);console.log(x)" 2>/dev/null; }
 EXE="$(exe)"
-if [ -z "$EXE" ] || [ ! -f node_modules/koffi/package.json ] || [ ! -f node_modules/pdfjs-dist/package.json ]; then
+if [ -z "$EXE" ] || [ ! -f node_modules/koffi/package.json ] || [ ! -f node_modules/pdfjs-dist/package.json ] || [ ! -f node_modules/pixi-live2d-display/package.json ]; then
   echo "正在安装依赖（第一次运行，或者上次没装完）..."
   npm ci --no-audit --no-fund || npm install --no-audit --no-fund
   [ -n "$(exe)" ] || node node_modules/electron/install.js
   EXE="$(exe)"
-  if [ -z "$EXE" ] || [ ! -f node_modules/koffi/package.json ] || [ ! -f node_modules/pdfjs-dist/package.json ]; then
+  if [ -z "$EXE" ] || [ ! -f node_modules/koffi/package.json ] || [ ! -f node_modules/pdfjs-dist/package.json ] || [ ! -f node_modules/pixi-live2d-display/package.json ]; then
     echo
     echo "依赖没装好。常见原因是网络连不上 npm 或 GitHub（Electron 本体要从 GitHub 下载）。"
     echo "可以这样试：1. 检查网络（需要代理的话先开代理），再双击这个文件，会接着装"
@@ -27,7 +27,7 @@ fi
 # 启动日志放在自己的文件夹里，只有自己能读，每次启动覆盖上一次的（里面只有程序的运行信息和报错）
 LOGDIR="$HOME/Library/Logs/xiaoke-pet"; mkdir -p "$LOGDIR" && chmod 700 "$LOGDIR"
 LOG="$LOGDIR/last-run.log"; : > "$LOG"; chmod 600 "$LOG"
-nohup "$EXE" . > "$LOG" 2>&1 &
+nohup "$EXE" . "$@" > "$LOG" 2>&1 &   # 后面带的参数原样交给程序（start-live.command 传 --open=live）
 PID=$!
 sleep 4
 if kill -0 "$PID" 2>/dev/null; then

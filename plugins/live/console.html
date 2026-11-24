@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; img-src 'self' file: data:; style-src 'self' file: 'unsafe-inline'; script-src 'self' file:">
+<title>直播</title>
+<link rel="stylesheet" href="../../src/renderer/common.css">
+<style>
+  [hidden] { display: none !important; }
+  body { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; overflow: hidden; }
+  header { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 16px; }
+  .meta { font-size: 12px; color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line-strong); display: inline-block; margin-right: 6px; vertical-align: 1px; }
+  .dot.on { background: #e0503c; box-shadow: 0 0 0 3px color-mix(in srgb, #e0503c 25%, transparent); }
+  .dot.wait { background: #e0a33c; }
+  button.danger { background: var(--err); color: #fff; border-color: var(--err); }
+  main { display: grid; grid-template-columns: 1fr 320px; min-height: 0; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; } aside { display: none; } }
+  #log { overflow-y: auto; padding: 12px 16px 18px; display: flex; flex-direction: column; gap: 6px; }
+  .e { max-width: 760px; width: 100%; align-self: center; font-size: 13.5px; }
+  .dm { color: var(--text); } .dm b, .sc b, .gift b { color: var(--accent); font-weight: 600; margin-right: .5em; }
+  .dm.g b::after { content: ' ⚓'; }
+  .sc { background: color-mix(in srgb, #e0503c 12%, var(--panel)); border-radius: 8px; padding: 4px 10px; }
+  .gift { color: var(--muted); }
+  .say { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; padding: 7px 12px; white-space: pre-wrap; }
+  .say .re { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+  .think, .skip { font-size: 12px; color: var(--muted); }
+  .err { font-size: 12.5px; color: var(--err); }
+  .sys { font-size: 12.5px; color: var(--muted); text-align: center; }
+  .empty { margin: auto; max-width: 540px; color: var(--muted); line-height: 1.8; font-size: 13.5px; }
+  .empty ol { padding-left: 1.3em; margin: 6px 0; }
+  aside { border-left: 1px solid var(--line); background: var(--side); overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  aside h2 { font-size: 13px; margin: 4px 2px 0; color: var(--muted); font-weight: 600; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13px; display: grid; gap: 6px; }
+  .sub { color: var(--muted); font-size: 12px; line-height: 1.6; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .url { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11.5px; word-break: break-all; background: var(--side); border-radius: 6px; padding: 4px 6px; user-select: all; }
+  .now { border-color: var(--accent); }
+  .q { display: flex; gap: 6px; align-items: baseline; font-size: 12.5px; }
+  .q .k { font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--accent-weak); flex: none; }
+  .q .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .q button { padding: 0 6px; font-size: 11px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .ok { color: var(--ok); } .bad { color: var(--err); }
+  footer { border-top: 1px solid var(--line); background: var(--panel); padding: 8px 14px 10px; display: grid; gap: 6px; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; }
+  #name { width: 110px; } #text { flex: 1; min-width: 160px; } #kind { width: 92px; }
+  #err { color: var(--err); font-size: 12.5px; } #err:empty { display: none; }
+  .sheet { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: rgba(30, 20, 12, .35); padding: 16px; }
+  .sheet > div { background: var(--panel); border-radius: 14px; box-shadow: var(--shadow); padding: 18px 20px; width: min(600px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; display: grid; gap: 12px; }
+  .sheet h2 { margin: 0; font-size: 16px; } .sheet h3 { margin: 6px 0 0; font-size: 13.5px; }
+  .grid { display: grid; grid-template-columns: 8.5em 1fr; gap: 9px 12px; align-items: center; font-size: 13px; }
+  .grid input[type=text], .grid input[type=password], .grid textarea, .grid select { width: 100%; }
+  .hint { font-size: 12px; color: var(--muted); line-height: 1.6; }
+  .acts { display: flex; justify-content: flex-end; gap: 8px; }
+  input.num { width: 72px; }
+</style></head>
+<body>
+<header>
+  <h1>直播</h1><span class="meta" id="meta"></span>
+  <button class="primary" type="button" id="go">开始</button>
+  <button class="secondary" type="button" id="pause">暂停</button>
+  <button class="danger" type="button" id="panic" title="清空要说的话、撤掉画面上的字，她先不说话">急停</button>
+  <button class="quiet" type="button" id="optBtn">设置</button>
+</header>
+<main>
+  <div id="log" aria-live="polite"></div>
+  <aside>
+    <h2>OBS 画面</h2>
+    <div class="card" id="obs"></div>
+    <h2>正在说</h2>
+    <div class="card now" id="now"><span class="sub">没在说话</span></div>
+    <h2>排队的弹幕</h2>
+    <div class="card" id="queue"></div>
+    <h2>这场</h2>
+    <div class="card"><div class="stats" id="stats"></div></div>
+  </aside>
+</main>
+<footer>
+  <form id="inject">
+    <select id="kind" aria-label="彩排消息类型"><option value="dm">弹幕</option><option value="sc">SC</option><option value="gift">礼物</option><option value="guard">上舰</option><option value="enter">进场</option></select>
+    <input id="name" placeholder="昵称（可空）" aria-label="观众昵称">
+    <input id="text" placeholder="彩排：打一条假弹幕，看她怎么回" aria-label="弹幕内容">
+    <button class="secondary" type="submit">发</button>
+    <label class="check" title="每隔几秒自动冒一条假弹幕"><input type="checkbox" id="autoOn">自动冒弹幕</label>
+  </form>
+  <div id="err"></div>
+</footer>
+
+<div class="sheet" id="opt" hidden><div>
+  <h2>直播设置</h2>
+  <div class="grid">
+    <span>谁来播</span><select id="pet"></select>
+    <span>弹幕从哪来</span><select id="source"><option value="forward">弹幕姬 / OBS 插件转发过来</option><option value="rehearsal">彩排（自己打弹幕）</option><option value="bili">B 站直播开放平台</option></select>
+    <span>这场在干什么</span><input type="text" id="topic" placeholder="比如：陪聊、听歌、爬塔">
+    <span>回弹幕的模型</span><div class="row"><select id="mAdapter" style="flex:1"></select><input type="text" id="mModel" placeholder="模型名，比如 gpt-6.1-sol" style="flex:1"><select id="mEffort"><option value="">默认档位</option><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option><option>ultra</option></select></div>
+    <span>人设文件夹</span><div><input type="text" id="pDir" placeholder="空 = 用角色包里的人设；填自己的设定文件夹（里面要有 desk-pet.json）" style="width:100%"><div class="hint" id="pDirOk"></div></div>
+    <span>Live2D</span><div><input type="text" id="l2dModel" placeholder="空 = 用立绘；填模型的 .model3.json 文件位置" style="width:100%"><input type="text" id="l2dCore" placeholder="Cubism Core：live2dcubismcore.min.js 的位置（Live2D 官网的 Cubism SDK for Web 里有）" style="width:100%;margin-top:4px"><div class="row" style="margin-top:4px">大小 <input type="number" class="num" id="l2dScale" min="0.2" max="3" step="0.1"> 倍　嘴型灵敏度 <input type="number" class="num" id="l2dLip" min="0.2" max="3" step="0.1"></div><div class="hint" id="l2dOk"></div></div>
+    <span>声音</span><select id="voice"><option value="tts">用「朗读」里选的语音</option><option value="pack">人设文件夹里的音色（VoiceStudio）</option><option value="off">不出声，只出字幕</option></select>
+    <span></span><label class="check"><input type="checkbox" id="quietPet">开播时桌面上的角色先藏起来，朗读和她自己的闲聊都停（下播恢复）</label>
+    <span></span><label class="check"><input type="checkbox" id="bubble">桌面上的她也冒气泡</label>
+    <span></span><label class="check"><input type="checkbox" id="diary">下播后写一篇直播日记（彩排不写）</label>
+  </div>
+  <div id="fwdBox">
+    <h3>弹幕姬 / OBS 插件转发</h3>
+    <div class="hint">读弹幕交给你开着的弹幕工具，插件只收它转发过来的。两种接法任选一种：<br>1. 工具能把弹幕 POST 到一个地址：填下面这个地址（每条一个 JSON，或者一串）。<br>2. 工具自己开了 WebSocket：把它的地址填进「转发地址」，她去连。<br>B 站网页版的 DANMU_MSG、SEND_GIFT、SUPER_CHAT_MESSAGE、GUARD_BUY 和开放平台的格式都认。</div>
+    <div class="grid" style="margin-top:8px">
+      <span>POST 地址</span><div class="url" id="fwdUrl"></div>
+      <span>转发地址</span><input type="text" id="fwdWs" placeholder="ws://127.0.0.1:端口（不用就空着）">
+      <span>收到过</span><span class="sub" id="fwdSeen"></span>
+    </div>
+  </div>
+  <div id="biliBox">
+    <h3>B 站直播开放平台</h3>
+    <div class="hint">在 open-live.bilibili.com 注册开发者、建一个「互动玩法」项目，拿到 app_id 和 access key。开播后在直播姬（或直播间）的「互动玩法」里复制你的身份码。插件只读弹幕和礼物，不发弹幕、不开播关播。</div>
+    <div class="grid" style="margin-top:8px">
+      <span>app_id</span><input type="text" id="appId" inputmode="numeric">
+      <span>身份码</span><input type="password" id="code" autocomplete="off">
+      <span>access key id</span><div class="row"><input type="password" id="keyId" placeholder="填了就加密存在本机" autocomplete="off" style="flex:1"><span id="keyIdOk" class="sub"></span></div>
+      <span>access key secret</span><div class="row"><input type="password" id="secret" placeholder="填了就加密存在本机" autocomplete="off" style="flex:1"><span id="secretOk" class="sub"></span></div>
+      <span></span><div class="row"><button class="secondary" type="button" id="testBtn">试试连上</button><span class="sub" id="testOut"></span></div>
+    </div>
+  </div>
+  <h3>挑弹幕</h3>
+  <div class="grid">
+    <span>两句之间</span><div class="row">至少隔 <input type="number" class="num" id="minGap" min="0" max="60"> 秒</div>
+    <span>每分钟</span><div class="row">最多说 <input type="number" class="num" id="perMinute" min="1" max="30"> 句（答谢不算）</div>
+    <span>花费上限</span><div class="row">一小时 $<input type="number" class="num" id="costCap" min="0" step="0.1">，到了只答谢不聊天（0 = 不限）</div>
+    <span>冷场</span><div class="row"><input type="number" class="num" id="coldSeconds" min="0"> 秒没新弹幕（从上一句说完算起）就自己想个话题（0 = 不找）</div>
+    <span>暖场</span><div><label class="check"><input type="checkbox" id="warmup">一开播先打招呼；开播后 <input type="number" class="num" id="warmMinutes" min="0"> 分钟内，<input type="number" class="num" id="warmCold" min="0"> 秒没动静就找话题</label></div>
+    <span>暖场话题</span><textarea id="warmTopics" rows="3" placeholder="一行一个，按顺序聊（比如：今天想爬到第几层），聊完了她自己想"></textarea>
+    <span>联动爬塔</span><div><label class="check"><input type="checkbox" id="spireOn">开着「爬塔」时，她知道游戏里的情况（回弹幕时带上）</label><br><label class="check"><input type="checkbox" id="spireSay">她在游戏里说的话也念给观众</label><div class="hint" id="gameNow"></div></div>
+    <span>过时</span><div class="row">排队超过 <input type="number" class="num" id="maxAge" min="10"> 秒的弹幕就不回了</div>
+    <span></span><label class="check"><input type="checkbox" id="useJudge">弹幕多时让判断模型挑最值得回的</label>
+    <span></span><label class="check"><input type="checkbox" id="thanks">礼物、上舰用下面的话答谢（不花模型钱）</label>
+    <span></span><label class="check"><input type="checkbox" id="thankFree">免费礼物也答谢</label>
+    <span></span><label class="check"><input type="checkbox" id="welcome">有人进来打个招呼（一分钟最多一次）</label>
+    <span>答谢礼物</span><input type="text" id="tGift">
+    <span>答谢 SC</span><input type="text" id="tSc">
+    <span>答谢上舰</span><input type="text" id="tGuard">
+    <span>屏蔽词</span><textarea id="blockWords" rows="2" placeholder="一行一个；有这些词的弹幕不回"></textarea>
+  </div>
+  <div class="hint">{name} 换成昵称，{gift} 换成礼物名，{num} 换成数量。想改她的设定、套提示词的弹幕一律不回；她说的每句话都过一遍审核。</div>
+  <div class="acts"><button class="primary" type="button" id="optOk">好</button></div>
+</div></div>
+<script src="console-ui.js"></script>
+</body></html>

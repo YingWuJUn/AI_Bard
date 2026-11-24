@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { writeAtomic } = require('../../src/core/safe');
-const { getEnv } = require('../../src/core/env');
+const engine = require('./engine');
 
 const DEFAULTS = {
   enabled: false,
@@ -16,6 +16,7 @@ const DEFAULTS = {
   voices: {},                // 桌宠 id → 系统语音名（空 = 系统默认的中文语音）
   openai: { base: 'https://api.openai.com/v1', keyEnv: 'OPENAI_API_KEY', model: 'gpt-4o-mini-tts', voice: 'alloy' },
   http: { url: 'http://127.0.0.1:9880/?text={text}&text_language=zh' },
+  voicestudio: { url: 'http://127.0.0.1:3900', dir: '', ref_audio: '', instruct: '', seed: '' },
 };
 const MAX_CHARS = 400;   // 一次最多读这么多字，太长的截掉（省钱，也免得一直念）
 
@@ -23,7 +24,7 @@ module.exports = function activate(api) {
   fs.mkdirSync(api.dataDir, { recursive: true });
   const file = path.join(api.dataDir, 'config.json');
   let cfg = JSON.parse(JSON.stringify(DEFAULTS));
-  try { const saved = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...saved, openai: { ...cfg.openai, ...(saved.openai || {}) }, http: { ...cfg.http, ...(saved.http || {}) }, voices: { ...(saved.voices || {}) } }; } catch {}
+  try { const saved = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...saved, openai: { ...cfg.openai, ...(saved.openai || {}) }, http: { ...cfg.http, ...(saved.http || {}) }, voicestudio: { ...cfg.voicestudio, ...(saved.voicestudio || {}) }, voices: { ...(saved.voices || {}) } }; } catch {}
   const save = () => { try { writeAtomic(file, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
   let voices = [], lastError = '', player = null, ready = false;
 
@@ -31,32 +32,7 @@ module.exports = function activate(api) {
   const ensurePlayer = () => { if (!player || !player.isOpen) { ready = false; player = api.openWindow({ id: 'player', page: 'player.html', title: '朗读', width: 320, height: 200, minWidth: 200, minHeight: 100, show: false }); } return player; };
   const clean = t => String(t || '').replace(/[（(][^）)]{0,40}[）)]/g, ' ').replace(/[*_#`>~]/g, '').replace(/\s+/g, ' ').trim().slice(0, MAX_CHARS);
 
-  async function fetchAudio(text) {
-    if (cfg.engine === 'openai') {
-      const o = cfg.openai, key = getEnv(o.keyEnv);
-      if (!key) throw new Error(`没找到 ${o.keyEnv}：到「连接」页填 key，或者设环境变量`);
-      const base = String(o.base || DEFAULTS.openai.base).replace(/\/+$/, '');
-      // key 会放在请求头里发出去：不是本机的地址必须用 https，免得 key 在网上明文传
-      if (!/^https:\/\//i.test(base) && !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/i.test(base)) throw new Error('接口地址要用 https://（本机的服务可以用 http://127.0.0.1）');
-      const r = await fetch(base + '/audio/speech', {
-        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-        body: JSON.stringify({ model: o.model || DEFAULTS.openai.model, voice: o.voice || 'alloy', input: text, response_format: 'mp3', speed: Math.min(4, Math.max(0.25, Number(cfg.rate) || 1)) }),
-        signal: AbortSignal.timeout(60000),
-      });
-      if (!r.ok) throw new Error(`语音接口返回 ${r.status}：${(await r.text()).slice(0, 200)}`);
-      return { mime: 'audio/mpeg', data: Buffer.from(await r.arrayBuffer()).toString('base64') };
-    }
-    if (cfg.engine === 'http') {
-      const url = String(cfg.http.url || '');
-      if (!/^https?:\/\//i.test(url) || !url.includes('{text}')) throw new Error('语音服务地址要以 http:// 开头，里面要有 {text}');
-      const r = await fetch(url.replace(/\{text\}/g, encodeURIComponent(text)), { signal: AbortSignal.timeout(60000) });
-      if (!r.ok) throw new Error(`语音服务返回 ${r.status}`);
-      const buf = Buffer.from(await r.arrayBuffer());
-      if (buf.length > 20 * 1024 * 1024) throw new Error('返回的音频太大了');
-      return { mime: r.headers.get('content-type') || 'audio/wav', data: buf.toString('base64') };
-    }
-    return null;   // system：在窗口里直接读
-  }
+  const fetchAudio = text => engine.fetchAudio(cfg, text);
 
   // 排队读，一句读完再读下一句；新的来了队伍太长就丢掉旧的
   const queue = []; let speaking = false;
@@ -87,6 +63,8 @@ module.exports = function activate(api) {
 
   api.on('reply', d => { if (cfg.what === 'chat' && d && d.say) speak(d.say.join('，'), d.pet); });
   api.on('said', d => { if (cfg.what === 'all' && d && !d.system) speak(d.text, d.pet); });
+  // 别的插件（直播）要她用电脑的扬声器读一句：api.emit('tts:speak', { text, pet })
+  api.on('tts:speak', d => { if (d && d.text) speak(d.text, d.pet || 'main', { force: true }); });
   api.on('quiet', ({ on }) => { if (on) { queue.length = 0; if (player && player.isOpen) player.send('stop', null); } });
 
   // 窗口那边调过来的
@@ -100,7 +78,7 @@ module.exports = function activate(api) {
   api.handle('setConfig', patch => {
     for (const [k, v] of Object.entries(patch || {})) {
       if (!(k in DEFAULTS)) continue;
-      if (k === 'openai' || k === 'http' || k === 'voices') cfg[k] = { ...cfg[k], ...(v || {}) };
+      if (k === 'openai' || k === 'http' || k === 'voices' || k === 'voicestudio') cfg[k] = { ...cfg[k], ...(v || {}) };
       else cfg[k] = v;
     }
     save(); return cfg;

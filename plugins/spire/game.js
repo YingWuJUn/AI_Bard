@@ -128,7 +128,12 @@ module.exports = function makeGame(api) {
   const win = () => api.window('spire');
   const pets = () => api.pets.list().filter(p => p.alive);
   const pet = () => pets().find(p => p.id === cfg.pet) || pets().find(p => p.isMain) || pets()[0] || null;
-  const add = (kind, text, extra) => { log.push({ t: Date.now(), kind, text: String(text || ''), ...extra }); if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX); };
+  // 她在游戏里说的话也广播出去（直播插件开着「联动爬塔」时会念给观众听）
+  const emit = (ev, data) => { try { if (api.emit) api.emit(ev, data); } catch {} };
+  const add = (kind, text, extra) => {
+    log.push({ t: Date.now(), kind, text: String(text || ''), ...extra }); if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
+    if (kind === 'say') { const p = pet(); emit('spire:say', { pet: p ? p.id : '', text: String(text || ''), mood: (extra && extra.mood) || '' }); }
+  };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   const research = makeResearch({
@@ -211,6 +216,7 @@ module.exports = function makeGame(api) {
       const s = await client.state();
       if (!conn.ok) { conn = { ok: true, text: '连上了', hello: await client.hello().catch(() => '') }; }
       cur = s; lastFp = curFp; curFp = S.fingerprint(s);
+      if (curFp !== lastFp) { const p = pet(); emit('spire:state', { pet: p ? p.id : '', running, mode: cfg.mode, game: summary(s) }); }
       try { bestiary.observe(s, S.isCombat(s)); } catch (e) { api.log('图鉴没记上', e.message); }
     } catch (e) {
       const was = conn.ok; conn = { ok: false, text: friendly(e), hello: '' };
@@ -235,7 +241,8 @@ module.exports = function makeGame(api) {
     if (busy) return;
     // 全屏玩游戏时桌宠会自动进免打扰（真游戏 2026-11-14：塔2 全屏一开，她就停住了）。爬塔本来就是要她在游戏里玩，
     // 所以全屏自动的免打扰不算；只有你自己按的免打扰（老板键、菜单）才停
-    if (api.quiet && api.quiet() && !(api.quietWhy && api.quietWhy() === 'fullscreen')) { status = '免打扰中，先停着'; return; }
+    // 直播这类插件开的免打扰（why 是 plugin:…）、单独打开插件窗口时的免打扰（standalone）也不算：直播时她照样爬塔
+    if (api.quiet && api.quiet() && !(api.quietWhy && /^(fullscreen|plugin:|standalone)/.test(String(api.quietWhy() || '')))) { status = '免打扰中，先停着'; return; }
     if (cfg.indicator && api.quietWhy && api.quietWhy() === 'fullscreen') { const p = pet(); if (p && !p.visible && p.show) p.show(); }   // 让她站在游戏上面，状态牌看得见
     const w = S.waiting(s); if (w) { status = w; return; }
     // 画面刚变（真游戏切画面时会先读到旧画面或半截画面）：连着两次读到一样的才动手，免得照着旧画面做
@@ -334,7 +341,7 @@ module.exports = function makeGame(api) {
     const say = String(r.say || '').trim(), plan = String(r.plan || '').trim();
     if (String(r.question || '').trim()) research.ask(r.question, S.brief(s, client.mp));   // 后台去查，这次照常做
     const actions = Array.isArray(r.actions) ? r.actions.slice(0, 12) : [];
-    if (say) { add('say', say, { name: p.name, avatar: p.avatar() }); if (cfg.bubble) p.say(say, r.mood); }
+    if (say) { add('say', say, { name: p.name, avatar: p.avatar(), mood: r.mood }); if (cfg.bubble) p.say(say, r.mood); }
     if (advise) {
       proposal = actions.length || plan ? { fp, plan, actions, text: actions.map(a => describe(a, s)).join(' → '), manual } : null;
       if (plan) add('plan', plan, { name: p.name, advice: true });
@@ -467,7 +474,7 @@ module.exports = function makeGame(api) {
         }
         return r;
       });
-      if (r && r.say) { add('say', r.say, { name: p.name, avatar: p.avatar() }); if (cfg.bubble) p.say(r.say, r.mood); }
+      if (r && r.say) { add('say', r.say, { name: p.name, avatar: p.avatar(), mood: r.mood }); if (cfg.bubble) p.say(r.say, r.mood); }
       jevLog = [];
       // 输了：在后台查查怎么改进（不挡回主菜单、开下一局）
       if (died && learn) research.ask(`${info.character || '这个角色'}在第 ${info.act || '?'} 幕第 ${info.floor || '?'} 层倒下了，这种情况下怎么打得更好`, base.slice(0, 2500), { cooldown: false });

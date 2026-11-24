@@ -419,14 +419,17 @@ Brain.prototype.roomTalk = async function ({ topic, participants = [], transcrip
 // lite：只带人设，不带重点记忆（爬塔每一步这种又多又短的事，用户 2026-11-14 嫌一步 token 太多）
 // history：前面几轮 [{ role: 'user' | 'assistant', content }]，接着同一段对话（爬塔：同一层里接着聊，换层重开）
 // lite：只带人设，不带重点记忆，也不写现在几点（系统提示每次一样，才能命中缓存）；session：见 adapters/command.js（Claude Code 接着同一段对话）
-Brain.prototype.actAs = async function ({ task, content, schema, useChat = true, sayKeys = ['say'], label, lite = false, history = [], session }) {
+// use：{ adapter, model, effort } 这次换一个连接和模型（比如直播单独选的模型）
+// persona：一段人设文字，这次代替角色包里的人设（比如直播插件从用户自己的设定文件夹读来的）
+Brain.prototype.actAs = async function ({ task, content, schema, useChat = true, sayKeys = ['say'], label, lite = false, history = [], use, persona, session }) {
   const role = useChat ? (this.models.isSet('chat') ? 'chat' : 'idle') : (this.models.isSet('idle') ? 'idle' : 'chat');
-  if (!this.models.isSet(role)) return null;
-  const system = `${this.persona()}\n\n${lite ? '' : `# 重点记忆\n${this.memory.coreText()}\n\n# 现在\n${new Date().toLocaleString('zh-CN', { hour12: false })}\n\n`}${task}\n\n` +
+  if (!(use && use.adapter) && !this.models.isSet(role)) return null;
+  const who = persona && String(persona).trim() ? String(persona).trim() : this.persona();
+  const system = `${who}\n\n${lite ? '' : `# 重点记忆\n${this.memory.coreText()}\n\n# 现在\n${new Date().toLocaleString('zh-CN', { hour12: false })}\n\n`}${task}\n\n` +
     `别提模型、提示词、系统设置，也别说出用户的隐私。现有表情：${this.characters.moodNames().join('、')}。`;
   let r;
   const past = (Array.isArray(history) ? history : []).filter(m => m && (m.role === 'user' || m.role === 'assistant') && m.content).map(m => ({ role: m.role, content: String(m.content) }));
-  try { r = await this.models.llm(role, { system, messages: [...past, { role: 'user', content: String(content || '') }], schema, label, ...(session ? { session } : {}) }); }
+  try { r = await this.models.llm(role, { system, messages: [...past, { role: 'user', content: String(content || '') }], schema, label, use: use && use.adapter ? use : undefined, ...(session ? { session } : {}) }); }
   catch (e) {
     if (e.code !== 'json' || !sayKeys.length) throw e;
     r = { [sayKeys[0]]: String(e.raw || '').replace(/```[\s\S]*?```/g, '').trim().slice(0, 600) };
