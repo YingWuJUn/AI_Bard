@@ -65,6 +65,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check('实况连着两句、弹幕等了 12 秒：先回弹幕', said.at(-1).kind === 'dm' && said.at(-1).reply.name === '咸鱼本鱼');
     await w.step();
     check('回完弹幕接着念实况', said.at(-1).text === '第三句实况');
+    const box = w.inbox.find(x => x.text === '血够吗');
+    check('收到的弹幕都记着（回没回、隔了几秒回的），下播存进场次记录', box && box.replied === true && box.after >= 13 && w.inbox.length >= 1);
     w.stop();
   }
 

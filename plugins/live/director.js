@@ -57,6 +57,7 @@ function makeDirector(deps, cfg0 = {}) {
   const now = deps.now || (() => Date.now());
   const cfg = { ...DEFAULTS, ...cfg0, templates: { ...DEFAULTS.templates, ...(cfg0.templates || {}) } };
   const queue = [];         // 等着回的：{ seq, kind, ev, prio, t }
+  const inbox = [];         // 这场收到的每条弹幕（回没回都记）：{ t, who, text, seq, replied }，下播存进本机的场次记录，复盘时看漏了哪些
   const transcript = [];    // 这场说过的话：{ t, who, text, mine, kind }
   const log = [];           // 控制台里显示的记录
   const spend = [];         // 最近一小时的模型花费：{ t, usd }
@@ -97,12 +98,13 @@ function makeDirector(deps, cfg0 = {}) {
       const text = String(ev.text || '').replace(/\s+/g, ' ').trim().slice(0, 80);
       if (!text) { stats.filtered++; return false; }
       stats.dm++; lastActivity = t;
+      const box = { t, who: (ev.user && ev.user.name) || '观众', text, seq: 0, replied: false }; inbox.push(box); if (inbox.length > 500) inbox.shift();
       add('dm', text, { who: ev.user && ev.user.name, guard: ev.user && ev.user.guard });
       const why = filterWhy(ev, text, t);
-      if (why) { stats.filtered++; add('skip', `没回「${text.slice(0, 20)}」：${why}`); return false; }
+      if (why) { stats.filtered++; box.why = why; add('skip', `没回「${text.slice(0, 20)}」：${why}`); return false; }
       let prio = addressed(text) ? 2 : 1;
       if (ev.user && ev.user.guard) prio += 0.5; else if (ev.user && ev.user.medal >= 10) prio += 0.2;
-      push('dm', { ...ev, text }, prio);
+      push('dm', { ...ev, text }, prio); box.seq = seq;
       return true;
     }
     if (ev.kind === 'sc') {
@@ -266,12 +268,13 @@ function makeDirector(deps, cfg0 = {}) {
         }
       }
       if (paused || !onAir) return;
+      if (item.kind === 'dm') { const b = inbox.find(x => x.seq === item.seq); if (b) { b.replied = true; b.after = Math.round((now() - b.t) / 1000); } }
       await speak({ seq: item.seq, kind: item.kind, text, mood, reply: item.kind === 'dm' || item.kind === 'sc' ? { name: (ev.user && ev.user.name) || '', text: ev.text || '', kind: item.kind, yuan: ev.yuan || 0 } : null });
     } finally { busy = false; changed(); }
   }
 
   return {
-    cfg, queue, transcript, log, stats,
+    cfg, queue, transcript, inbox, log, stats,
     onChange(fn) { changed = fn; },
     ingest,
     step,

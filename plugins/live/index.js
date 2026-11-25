@@ -253,7 +253,7 @@ module.exports = function activate(api) {
     if (!tr.length) return;
     const dir = path.join(api.dataDir, 'sessions'); fs.mkdirSync(dir, { recursive: true });
     const stamp = new Date(startedAt).toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    writeAtomic(path.join(dir, `${stamp}${cfg.source === 'rehearsal' ? '-彩排' : ''}.json`), JSON.stringify({ source: cfg.source, startedAt, endedAt: Date.now(), stats: director.view().stats, transcript: tr }, null, 2));
+    writeAtomic(path.join(dir, `${stamp}${cfg.source === 'rehearsal' ? '-彩排' : ''}.json`), JSON.stringify({ source: cfg.source, startedAt, endedAt: Date.now(), stats: director.view().stats, transcript: tr, danmaku: director.inbox.filter(x => x.t >= startedAt) }, null, 2));
     if (cfg.source === 'rehearsal' || tr.filter(x => x.mine).length < 3) return;
     const p = pet(); if (!p) return;
     // 插件记忆：每场一行（多久、多少弹幕），日记写好了再记一条（设置「角色与记忆」→「插件记忆」能看，聊天时她读得到）
