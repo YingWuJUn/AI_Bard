@@ -211,6 +211,10 @@ rl.on('line', l => {
   check('双人推演：商店只列买得起的', dOpt(shop).length === 2 && dOpt(shop)[1].add[0].id === 'ANGER');
   check('双人推演：地图画面不推演', dOpt(map).length === 0);
   check('双人推演：结果按胜率排', /^- 拿 B/m.test(makeIntuition.duoText([{ label: '拿 A', fights: 4, wins: 1, hp_lost: 9 }, { label: '拿 B', fights: 4, wins: 3, hp_lost: 9 }], 2).split('\n')[1]));
+  const cl = makeIntuition.candLabel;
+  check('作弊记录用中文：事件选项写标题', cl({ event: { options: [{ index: 0, title: '离开', text_key: 'X.LEAVE' }] } }, { action: 'choose_event_option', option_index: 0 }) === '选「离开」');
+  check('作弊记录用中文：出牌带目标', cl({ combat: { hand: [{ index: 0, name: '痛击' }], enemies: [{ index: 0, name: '大颚虫' }] } }, { action: 'play_card', card_index: 0, target_index: 0 }) === '出 痛击 → 大颚虫');
+  check('作弊记录用中文：地图', cl({ map: { available_nodes: [{ index: 0, node_type: 'Elite' }] } }, { action: 'choose_map_node', option_index: 0 }) === '走 精英');
   const fT = makeIntuition.fightText, fE = makeIntuition.fightEncounters;
   check('战前推演：精英先猜具体那场再退回本幕精英池', JSON.stringify(fE({ run: {}, combat: { enemies: [{ enemy_id: 'MONSTER.FOO' }, { enemy_id: 'FOO' }] } }, 'elite')) === JSON.stringify(['ENCOUNTER.FOO_ELITE', 'ENCOUNTER.FOO', 'elite']));
   check('战前推演：Boss 用 boss_id', fE({ run: { boss_id: 'ENCOUNTER.SOUL_FYSH_BOSS' }, combat: { enemies: [] } }, 'boss')[0] === 'ENCOUNTER.SOUL_FYSH_BOSS');

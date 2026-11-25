@@ -58,6 +58,37 @@ function nthEnemy(raw, idx) {
 const at = (list, i) => (list || []).find(x => (x.index ?? -1) === i) || (list || [])[i];
 
 // 发给 STS2-Agent 的一个动作 → 引擎里要找的那一步（bridge 的 match()）；不影响引擎的（开商店、菜单）返回 { k: 'noop' }
+// 作弊模式记录里用的中文说明：按真游戏的候选动作和画面上的名字写（引擎的标签是英文 ID）
+const ROOM = { monster: '普通怪', elite: '精英', boss: 'Boss', rest_site: '篝火', restsite: '篝火', shop: '商店', treasure: '宝箱', event: '问号', unknown: '问号', ancient: '古神' };
+function candLabel(raw, body) {
+  const b = body || {}, i = b.option_index, nm = x => (x && (x.name || x.title)) || '';
+  const pick = (list, j) => (list || []).find(x => x && x.index === j) || (list || [])[j];
+  const foe = j => nm(pick(((raw.combat || {}).enemies), j));
+  switch (b.action) {
+    case 'play_card': { const h = pick(((raw.combat || {}).hand), b.card_index); return `出 ${nm(h) || '一张牌'}${b.target_index != null ? ` → ${foe(b.target_index)}` : ''}`; }
+    case 'end_turn': return '结束回合';
+    case 'use_potion': return `喝 ${nm(pick((raw.run || {}).potions, i)) || '药水'}${b.target_index != null ? ` → ${foe(b.target_index)}` : ''}`;
+    case 'discard_potion': return `扔掉 ${nm(pick((raw.run || {}).potions, i)) || '药水'}`;
+    case 'select_deck_card': return `选 ${nm(pick((raw.selection || {}).cards, i))}`;
+    case 'confirm_selection': case 'confirm_bundle': return '确认';
+    case 'choose_map_node': { const n = pick((raw.map || {}).available_nodes, i) || {}; return `走 ${ROOM[String(n.node_type || '').toLowerCase()] || '下一格'}`; }
+    case 'claim_reward': { const r = pick((raw.reward || {}).rewards, i) || {}; return `领 ${r.description || '奖励'}`; }
+    case 'choose_reward_card': return `拿 ${nm(pick((raw.reward || {}).card_options, i))}`;
+    case 'skip_reward_cards': return '不拿牌';
+    case 'choose_event_option': return `选「${nm(pick((raw.event || {}).options, i)) || '这个选项'}」`;
+    case 'choose_rest_option': return `篝火：${nm(pick((raw.rest || {}).options, i)) || '这个'}`;
+    case 'buy_card': return `买 ${nm(pick((raw.shop || {}).cards, i))}`;
+    case 'buy_relic': return `买 ${nm(pick((raw.shop || {}).relics, i))}`;
+    case 'buy_potion': return `买 ${nm(pick((raw.shop || {}).potions, i))}`;
+    case 'remove_card_at_shop': return '删牌';
+    case 'choose_treasure_relic': return `拿 ${nm(pick((raw.chest || {}).relic_options, i))}`;
+    case 'choose_bundle': return `选第 ${(i || 0) + 1} 个卡包`;
+    case 'open_chest': return '开宝箱';
+    case 'open_shop_inventory': return '打开货架';
+    default: return '继续';
+  }
+}
+
 function wantOf(raw, body) {
   const b = body || {}, i = b.option_index;
   switch (b.action) {
@@ -346,12 +377,13 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
       const why = r.off || r.error || '';
       if (Number.isInteger(r.detour) && cands[r.detour] && (run.cheat.resolve || 0) < 8) {
         run.route = null; run.cheat = { state: 'idle', resolve: (run.cheat.resolve || 0) + 1, why };
-        log(`作弊路线断了：${why}，先走「${r.detour_label || '能走的一步'}」，再从这里重新推演`);
-        return { body: cands[r.detour], label: r.detour_label || '', detour: why };
+        const label = candLabel(raw, cands[r.detour]);
+        log(`作弊路线断了，先走「${label}」，再从这里重新推演`);
+        return { body: cands[r.detour], label, detour: '真游戏和推演对不上' };
       }
       run.cheat = { ...run.cheat, state: 'off', why }; log(`作弊模式停了：${why}，这局余下她自己打`); return { off: why };
     }
-    return { body: cands[r.pick], label: r.label || '' };
+    return { body: cands[r.pick], label: candLabel(raw, cands[r.pick]) };
   }
 
   // 双人局推演：这个画面值得推演就试打一轮，结果按画面缓存；不值得或没开返回 null
@@ -441,6 +473,7 @@ module.exports.wantOf = wantOf;
 module.exports.candidates = candidates;
 module.exports.duoOptions = duoOptions;
 module.exports.duoText = duoText;
+module.exports.candLabel = candLabel;
 module.exports.fightText = fightText;
 module.exports.fightEncounters = fightEncounters;
 module.exports.fightOptions = fightOptions;

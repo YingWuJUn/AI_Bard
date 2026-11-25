@@ -319,7 +319,7 @@ module.exports = function makeGame(api) {
       const p = await intuition.pick(client.raw);
       if (!p || p.off) return null;
       const res = await client.actRaw(p.body).catch(e => ({ ok: false, text: friendly(e) }));
-      add(res.ok ? 'act' : 'err', res.ok ? (p.detour ? `路线断了（${p.detour}），先走：${p.label}` : `照路线：${p.label}`) : `照路线没点成（${p.label}）：${res.text}`);
+      add(res.ok ? 'act' : 'err', res.ok ? (p.detour ? `路线断了，先走：${p.label}` : `照路线：${p.label}`) : `照路线没点成（${p.label}）：${res.text}`);
       actFp = curFp; actAt = Date.now(); decidedFp = '';
       status = `作弊：照通关路线走（第 ${v.steps + 1}/${v.route} 步）`;
     } finally { phase = ''; }
