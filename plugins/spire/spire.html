@@ -58,6 +58,7 @@
   .hint { font-size: 12px; color: var(--muted); line-height: 1.6; }
   .acts { display: flex; justify-content: flex-end; gap: 8px; }
   input.num { width: 70px; }
+  .gut { font-size: 13px; padding: 3px 12px; border-radius: 8px; border: 1px dashed #b38a5a; white-space: pre-wrap; }
   .jev { font-size: 13px; padding: 3px 12px; border-radius: 8px; border: 1px dashed #5a6fb3; white-space: pre-wrap; }
   .src { font-size: 11.5px; color: var(--muted); }
   .enemy { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 4px; font-size: 13px; }
@@ -123,6 +124,10 @@
 <div class="sheet" id="optSheet" hidden><div>
   <h2>爬塔设置</h2>
   <div class="grid">
+    <span>底层模组</span><select id="backend" aria-label="用哪个模组连游戏">
+      <option value="sts2agent">STS2-Agent（推荐，游戏 v0.113 以上，能接直觉）</option>
+      <option value="sts2mcp">STS2MCP（旧的，游戏版本对得上才行）</option>
+    </select>
     <span>游戏地址</span><div class="row"><input id="url" aria-label="游戏地址" style="flex:1"><button class="secondary" type="button" id="testBtn">测试连接</button></div>
     <span></span><div class="hint" id="testOut"></div>
     <span>出主意</span><select id="advise" aria-label="多久出一次主意">
@@ -143,12 +148,20 @@
     <span>复盘</span><label class="row"><input type="checkbox" id="learn"> 打完一局她自己复盘：更新心得，调整给判断模型的说明</label>
     <span>她的工具</span><label class="row"><input type="checkbox" id="toolsOn"> 复盘时让她自己写小工具，画面变了在隔离环境里跑，帮她记录和算东西</label>
     <span></span><label class="row"><input type="checkbox" id="toolAsk"> 新写或改过的工具，要我点「启用」才跑（不勾就自动启用）</label>
+    <span>直觉</span><label class="row"><input type="checkbox" id="gutOn"> 用 AlphaDefect 网络当她的直觉：每一步给她前几个选项和概率，她自己拿主意（只在 STS2-Agent、她来玩、单人局时有）</label>
+    <span>AlphaDefect 目录</span><input id="gutAd" placeholder="比如 E:\AI\AlphaDefect-Public" aria-label="AlphaDefect 目录">
+    <span>游戏程序集</span><input id="gutGame" placeholder="游戏目录里的 data_sts2_windows_x86_64（拷一份出来更好）" aria-label="游戏程序集目录">
+    <span>Python</span><input id="gutPython" placeholder="不填：先找 AlphaDefect 目录里的 .venv，再用系统的 python" aria-label="Python 路径">
+    <span>前几个</span><span><input class="num" type="number" min="1" max="5" id="gutK" aria-label="直觉给几个选项"> 个选项 <button class="secondary" type="button" id="gutTest">检查直觉</button></span>
+    <span></span><div class="hint" id="gutOut"></div>
     <span>找思路用</span><div class="row"><select id="searchConn" aria-label="找思路用哪个连接" style="flex:1"></select><input id="searchModel" list="searchModels" placeholder="模型（留空用默认）" aria-label="找思路用的模型" style="width:11em"><datalist id="searchModels"></datalist></div>
     <span></span><label class="row"><input type="checkbox" id="searchAuto"> 她拿不准、或者输了的时候，自己在后台联网查（每局最多 <input class="num" type="number" min="0" max="10" id="searchPerRun" aria-label="每局最多查几次"> 次）</label>
     <span></span><div class="hint">用能联网搜索的连接去查攻略，查到的在后台合并进心得，不耽误她玩。Claude Code 用它自带的网页搜索和网页读取（走你的 Claude 订阅额度，只放行这两个工具）；Gemini API 用 Google 搜索、Claude API 用网页搜索工具，可能另收一点费用。</div>
   </div>
   <div class="hint">
-    先在游戏里装 <b>STS2MCP</b> 模组：从 github.com/Gennadiyev/STS2MCP 的 Release 下载 <code>STS2_MCP.dll</code> 和 <code>STS2_MCP.json</code>，放进 <code>&lt;游戏目录&gt;/mods/</code>，进游戏设置打开模组。模组在本机开一个接口（默认 http://127.0.0.1:15526），只有这台电脑能连。<br>
+    默认用 <b>STS2-Agent</b> 模组：Steam 创意工坊订阅「STS2-Agent」，或者从 github.com/CharTyr/STS2-Agent 的 Release 下载 <code>STS2AIAgent.dll</code>、<code>STS2AIAgent.pck</code>、<code>mod_id.json</code> 放进 <code>&lt;游戏目录&gt;/mods/</code>。模组在本机开一个接口（默认 http://127.0.0.1:8080，被占用会换端口，游戏里按 F8 看），只有这台电脑能连。<br>
+    还在用 <b>STS2MCP</b>（github.com/Gennadiyev/STS2MCP，<code>STS2_MCP.dll</code> 和 <code>STS2_MCP.json</code>，默认 http://127.0.0.1:15526）的话，上面「底层模组」选回 STS2MCP。<br>
+    直觉怎么装见插件目录里的 <code>INTUITION.md</code>（要下载 AlphaDefect 的仓库和网络权重、装 .NET 9 编译它的无头引擎、装带 torch 的 Python）。<br>
     双排：游戏的多人联机要两个游戏客户端。她操作的是装了模组、这里填的那个游戏；你在另一个客户端（另一台电脑 / 另一个 Steam 账号）里玩，大家进同一个联机房间就行。<br>
     模组作者提醒：这个接口能读写你的游戏，最好拿不心疼的存档玩。她不会点退出游戏、放弃存档、切换存档槽。
   </div>

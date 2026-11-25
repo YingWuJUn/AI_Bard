@@ -22,13 +22,17 @@ const fs = require('fs');
 const path = require('path');
 const { writeAtomic } = require('../../src/core/safe');
 const S = require('./sts2');
+const A = require('./sts2agent');
+const makeIntuition = require('./intuition');
 const C = require('./choice');
 const makeResearch = require('./research');
 const makeBestiary = require('./bestiary');
 const makeTools = require('./tools');
 const L = require('./lessons');
 
-const DEFAULTS = { url: S.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true, ascension: '' };
+// 底层模组（用户 2026-11-25 选的）：默认 STS2-Agent（游戏 v0.113 以上，能接 AlphaDefect 直觉），STS2MCP 留着可切回。两个各记各的地址
+const BACKENDS = { sts2agent: { name: 'STS2-Agent', url: A.DEFAULT_URL, make: u => A.makeClient(u) }, sts2mcp: { name: 'STS2MCP', url: S.DEFAULT_URL, make: u => S.makeClient(u) } };
+const DEFAULTS = { backend: 'sts2agent', urls: { sts2agent: A.DEFAULT_URL, sts2mcp: S.DEFAULT_URL }, intuition: { ...makeIntuition.DEFAULTS }, url: A.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true, ascension: '' };
 const LOG_MAX = 300;
 const KEY_TYPES = new Set(['card_reward', 'map', 'shop', 'fake_merchant', 'event', 'rest_site', 'relic_select', 'treasure', 'card_select', 'bundle_select', 'elite', 'boss']);
 const ALL_ACTIONS = [...new Set([...Object.values(S.BY_STATE).flat(), 'undo_end_turn'])];
@@ -102,9 +106,25 @@ module.exports = function makeGame(api) {
   const withNotes = fn => { const r = notesLock.then(fn); notesLock = r.catch(() => {}); return r; };
   let jevLog = [];   // 这局判断模型每次怎么选的（复盘用）
   let cfg = { ...DEFAULTS };
-  try { cfg = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')) }; } catch {}
+  try {
+    const old = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+    cfg = { ...DEFAULTS, ...old, urls: { ...DEFAULTS.urls, ...(old.urls || {}) }, intuition: { ...DEFAULTS.intuition, ...(old.intuition || {}) } };
+    // 以前的设置只有一个地址（STS2MCP 的）：记成 STS2MCP 的地址，底层换成默认的 STS2-Agent
+    const was = old.backend || 'sts2mcp';
+    if (old.url && !(old.urls || {})[was] && BACKENDS[was]) cfg.urls[was] = old.url;
+    if (!old.backend) cfg.backend = 'sts2agent';
+  } catch {}
+  if (!BACKENDS[cfg.backend]) cfg.backend = 'sts2agent';
+  cfg.url = cfg.urls[cfg.backend] || BACKENDS[cfg.backend].url;
   const saveCfg = () => { try { writeAtomic(cfgFile, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
-  const client = S.makeClient(cfg.url);
+  const intuition = makeIntuition({ cfg: () => cfg.intuition, dataDir: api.dataDir, log: t => add('sys', t) });
+  let client = null;
+  const useBackend = () => {
+    client = BACKENDS[cfg.backend].make(cfg.url);
+    if (client.backend === 'sts2agent') client.onAct = (before, body) => { if (running && cfg.mode === 'play') intuition.observe(before, body); };
+  };
+  useBackend();
+  const gutOn = () => !!(cfg.intuition && cfg.intuition.on && client.backend === 'sts2agent' && cfg.mode === 'play' && !client.mp);
 
   let running = false, timer = null, busy = false, calling = null, cur = null, curFp = '', lastFp = '', actFp = '', actAt = 0, decidedFp = '', prevType = '', prevRound = 0;
   // 同一层接着一段对话（用户 2026-11-14：「每打完一局或每一层再开新对话」）：这一层里前几步的局面（简版）和她的回答带上，换层、换局重开
@@ -121,6 +141,7 @@ module.exports = function makeGame(api) {
     return `第 ${act} 幕第 ${floor} 层：${plans.join('；').slice(0, 220)}${acts.length ? `（做了：${acts.slice(-6).join('、').slice(0, 160)}）` : ''}`;
   };
   const newFloor = key => { const line = squeeze(convo); if (line) { past.push(line); if (past.length > PAST_MAX) past.shift(); } convo = { key, turns: [], steps: 0, session: { id: '' } }; };
+  let embarked = false;   // 她刚点了「出发」：接下来读到的新一局是从头开始的，直觉可以从第一步跟
   let ascFp = '', ascWarned = false;   // 开局设进阶：同一个画面只设一次；模组不支持只提醒一次
   let phase = '';   // 她在干什么：think（语言模型在想）/ judge（判断模型在挑）/ act（照着做）/ review（复盘）；空 = 等着
   let conn = { ok: false, text: '还没连', hello: '' }, status = '', proposal = null, failStreak = 0, lastFail = '', userNote = '', overFp = '', runInfo = null;
@@ -155,7 +176,7 @@ module.exports = function makeGame(api) {
   function view() {
     const p = pet();
     return {
-      cfg, running, busy, status, indicator: indicator(), conn: { ...conn, mp: client.mp, url: client.url }, proposal, usage, userNote,
+      cfg, running, busy, status, indicator: indicator(), conn: { ...conn, mp: client.mp, url: client.url, backend: client.backend, backendName: BACKENDS[cfg.backend].name }, intuition: intuition.view(), proposal, usage, userNote,
       calling: calling && (pets().find(x => x.id === calling) || {}).name,
       pet: p ? { id: p.id, name: p.name, avatar: p.avatar() } : null,
       pets: pets().map(x => ({ id: x.id, name: x.name, avatar: x.avatar() })),
@@ -216,6 +237,7 @@ module.exports = function makeGame(api) {
       const s = await client.state();
       if (!conn.ok) { conn = { ok: true, text: '连上了', hello: await client.hello().catch(() => '') }; }
       cur = s; lastFp = curFp; curFp = S.fingerprint(s);
+      if (gutOn() && running) intuition.sync(client.raw, { canStartFresh: embarked });
       if (curFp !== lastFp) { const p = pet(); emit('spire:state', { pet: p ? p.id : '', running, mode: cfg.mode, game: summary(s) }); }
       try { bestiary.observe(s, S.isCombat(s)); } catch (e) { api.log('图鉴没记上', e.message); }
     } catch (e) {
@@ -279,7 +301,7 @@ module.exports = function makeGame(api) {
     return false;
   }
 
-  function promptFor(s, md, advise) {
+  function promptFor(s, md, advise, gut) {
     const p = pet(), mp = client.mp;
     const who = advise
       ? `用户正在玩电子游戏《杀戮尖塔2》（Slay the Spire 2，卡牌构筑爬塔），你在旁边看着。看懂现在的局面，给用户出个主意：plan 写建议怎么做和为什么，actions 写成具体步骤（用户点「照做」时程序会替他按顺序操作）。不确定就说不确定，别装懂。`
@@ -300,6 +322,7 @@ module.exports = function makeGame(api) {
       (S.isCombat(s) && bestiary.hint(s) ? `\n\n怪物图鉴（你以前记下的，这场的敌人）：\n${bestiary.hint(s)}` : '') +
       (cfg.tools && tools.hint() ? `\n\n你的工具算出来的：\n${tools.hint()}` : '') +
       (research.hint() ? `\n\n你刚查到的攻略思路：\n${research.hint()}` : '') +
+      (gut ? `\n\n${gutText(gut)}` : '') +
       `\n\n${advise ? '你的建议？' : '轮到你了。'}`;
     return { task, content, p };
   }
@@ -311,6 +334,18 @@ module.exports = function makeGame(api) {
     finally { busy = false; calling = null; phase = ''; }
   }
 
+  // 直觉（AlphaDefect 网络）：问一下这一步的前几个选项；没开、跟不上、超时都当没有
+  const gutText = g => `你的直觉（一个打了很多局的强化学习网络，只看这一步；概率是它觉得每个选项该选的程度）：\n${g.text}\n直觉只是参考，你自己拿主意；和直觉不一样的话，在 plan 里说一句为什么。`;
+  async function gutFor(s, fp) {
+    if (!gutOn() || !running) return null;
+    try {
+      const g = await intuition.advise(client.raw, fp);
+      if (g && g.text && gutShown !== fp) { gutShown = fp; add('gut', `直觉：${g.top.map(t => `${t.label || '?'} ${Math.round(t.p * 100)}%`).join('；')}`); }
+      return g;
+    } catch (e) { api.log('直觉出错', e.message); return null; }
+  }
+  let gutShown = '';
+
   async function decide(s, fp, { advise = false, manual = false } = {}) {
     const p = pet(); if (!p) { status = '桌面上没有角色'; return; }
     const ch = C.build(s);
@@ -319,9 +354,10 @@ module.exports = function makeGame(api) {
       if (advise) { proposal = { fp, plan: '这里只有一个能选', actions: [ch.direct], text: describe(ch.direct, s), manual }; status = '出了个主意'; return; }
       return execute([ch.direct], s);
     }
-    if (ch && cfg.jev && !manual && await byJudge(p, s, fp, ch, advise)) return;
+    const gut = ch && ch.direct ? null : await gutFor(s, fp);
+    if (ch && cfg.jev && !manual && await byJudge(p, s, fp, ch, advise, gut)) return;
     let md = ''; try { md = await client.state({ markdown: true }); } catch {}
-    const { task, content } = promptFor(s, md, advise);
+    const { task, content } = promptFor(s, md, advise, gut);
     const ckey = s.run ? `${s.run.act}-${s.run.floor}` : '';
     if (!ckey || ckey !== convo.key) newFloor(ckey);
     const history = [...(past.length ? [{ role: 'user', content: `（这一局前面几层，压缩过的）\n${past.join('\n')}` }, { role: 'assistant', content: '{"plan":"记住了"}' }] : []),
@@ -353,8 +389,8 @@ module.exports = function makeGame(api) {
   }
 
   // 选择题交给判断模型：按名字回概率，挑最高的。出错或回答对不上就返回 false，改用语言模型
-  async function byJudge(p, s, fp, ch, advise) {
-    const state = [S.brief(s, client.mp), (s.player && (s.player.relics || []).length) ? '遗物：' + s.player.relics.map(r => r.name).join('、') : '',
+  async function byJudge(p, s, fp, ch, advise, gut) {
+    const state = [S.brief(s, client.mp), gut ? `直觉（强化学习网络）的看法：\n${gut.text}` : '', (s.player && (s.player.relics || []).length) ? '遗物：' + s.player.relics.map(r => r.name).join('、') : '',
       L.pick(notes.lessons, L.catsForChoice(ch.type)).length ? '经验：\n' + L.pick(notes.lessons, L.catsForChoice(ch.type)).map(x => '- ' + x).join('\n') : '', userNote ? '用户说：' + userNote : ''].filter(Boolean).join('\n');
     status = `${p.name}在用判断模型挑…`; busy = true; calling = p.id; phase = 'judge'; push();
     let ans = null;
@@ -400,6 +436,7 @@ module.exports = function makeGame(api) {
         const pl = s.player || {}, c = (pl.hand || []).find(x => x.index === a.index), cost = c ? Number(c.cost) : NaN;
         if (c && Number.isFinite(cost) && Number.isFinite(Number(pl.energy)) && cost > Number(pl.energy)) { add('sys', `能量不够，${c.name} 先不出`); continue; }
       }
+      if (a.action === 'menu_select' && /^embark$/i.test(String(a.option || ''))) embarked = true;
       const q = S.toRequest(a, s, client.mp);
       if (q.error) { add('err', q.error); if (!done) return fail(q.error); break; }
       const res = await client.act(q.body).catch(e => ({ ok: false, text: friendly(e) }));
@@ -480,7 +517,7 @@ module.exports = function makeGame(api) {
       if (died && learn) research.ask(`${info.character || '这个角色'}在第 ${info.act || '?'} 幕第 ${info.floor || '?'} 层倒下了，这种情况下怎么打得更好`, base.slice(0, 2500), { cooldown: false });
       try { p.noteRoom({ topic: '爬塔', content: `${cfg.mode === 'advise' ? '看用户玩' : client.mp ? '和用户双排' : '自己玩'}《杀戮尖塔2》：${result}。${r && r.diary ? r.diary : ''}`, summary: true }); } catch {}
     }
-    research.newRun(); convo = { key: '', turns: [], steps: 0, session: { id: '' } }; past = [];
+    research.newRun(); convo = { key: '', turns: [], steps: 0, session: { id: '' } }; past = []; embarked = false;
     const h = history(); h.push({ t: Date.now(), pet: p ? p.name : '', mode: cfg.mode, mp: client.mp, character: info.character || '', act: info.act || 0, floor: info.floor || 0, died: !!died });
     try { writeAtomic(histFile, JSON.stringify(h.slice(-200), null, 1)); } catch {}
     if (cfg.mode === 'play') {
@@ -493,10 +530,11 @@ module.exports = function makeGame(api) {
 
   function friendly(e) {
     const m = String(e && (e.cause && e.cause.code || e.message) || e);
-    if (/ECONNREFUSED|fetch failed/i.test(m)) return '连不上游戏：游戏开着吗？STS2MCP 模组装好、在游戏设置里打开了吗？';
+    const name = BACKENDS[cfg.backend].name;
+    if (/ECONNREFUSED|fetch failed/i.test(m)) return `连不上游戏：游戏开着吗？${name} 模组装好、在游戏里打开了吗？${cfg.backend === 'sts2agent' ? '（还在用 STS2MCP 的话，设置里把「底层模组」换回 STS2MCP）' : ''}`;
     if (/timeout|aborted/i.test(m)) return '游戏没回话（超时）';
     // 2026-11-14 在 Mac 上实测：STS2MCP 0.4.0 + 游戏 v0.107.1，进战斗后模组读画面报 MissingMethodException（游戏更新了，模组还没跟上）
-    if (/MissingMethodException|Method not found|MissingFieldException|TypeLoadException/i.test(m)) return 'STS2MCP 模组和这个游戏版本对不上（读画面时模组自己出错了），要等模组作者更新；游戏本身没事，你可以自己接着玩';
+    if (/MissingMethodException|Method not found|MissingFieldException|TypeLoadException/i.test(m)) return `${name} 模组和这个游戏版本对不上（读画面时模组自己出错了），要等模组作者更新；游戏本身没事，你可以自己接着玩`;
     return m;
   }
 
@@ -524,7 +562,21 @@ module.exports = function makeGame(api) {
     say: text => { const t = String(text || '').trim().slice(0, 200); if (!t) return view(); userNote = t; add('user', t); decidedFp = ''; push(); return view(); },
     setCfg: patch => {
       const p = patch || {};
-      if ('url' in p) { try { client.url = p.url; cfg.url = client.url; conn = { ok: false, text: '重新连…', hello: '' }; } catch (e) { return { ok: false, text: e.message }; } }
+      if ('backend' in p && BACKENDS[p.backend] && p.backend !== cfg.backend) {
+        cfg.backend = p.backend; cfg.url = cfg.urls[cfg.backend] || BACKENDS[cfg.backend].url; useBackend(); intuition.reset();
+        conn = { ok: false, text: '重新连…', hello: '' }; cur = null; curFp = ''; decidedFp = ''; proposal = null;
+        add('sys', `底层模组换成 ${BACKENDS[cfg.backend].name}`);
+      }
+      if ('url' in p) { try { client.url = p.url || BACKENDS[cfg.backend].url; cfg.url = client.url; cfg.urls = { ...cfg.urls, [cfg.backend]: cfg.url }; conn = { ok: false, text: '重新连…', hello: '' }; } catch (e) { return { ok: false, text: e.message }; } }
+      if ('intuition' in p) {
+        const x = p.intuition || {}, o = cfg.intuition || {};
+        const str = (k, n = 400) => (k in x ? String(x[k] || '').trim().slice(0, n) : o[k] || '');
+        const next = { ...makeIntuition.DEFAULTS, ...o, on: 'on' in x ? !!x.on : !!o.on, adDir: str('adDir'), gameDir: str('gameDir'), python: str('python'), dll: str('dll'), dotnet: str('dotnet'),
+          topK: 'topK' in x ? Math.max(1, Math.min(5, Math.round(Number(x.topK) || 3))) : o.topK || 3,
+          weights: 'weights' in x && x.weights && typeof x.weights === 'object' ? Object.fromEntries(Object.entries(x.weights).map(([k, v]) => [String(k).toUpperCase().slice(0, 40), String(v || '').trim().slice(0, 400)]).filter(([, v]) => v)) : o.weights || {} };
+        const moved = ['adDir', 'gameDir', 'python', 'dll', 'dotnet'].some(k => next[k] !== o[k]);
+        cfg.intuition = next; if (moved || !next.on) intuition.reset();
+      }
       if ('pet' in p) cfg.pet = String(p.pet);
       if ('mode' in p) { cfg.mode = p.mode === 'advise' ? 'advise' : 'play'; proposal = null; decidedFp = ''; }
       if ('advise' in p) cfg.advise = ['off', 'key', 'all'].includes(p.advise) ? p.advise : 'key';
@@ -540,6 +592,8 @@ module.exports = function makeGame(api) {
       if ('ascension' in p) { const n = String(p.ascension ?? '').trim(); cfg.ascension = n === '' || !Number.isFinite(Number(n)) ? '' : Math.max(0, Math.min(20, Math.round(Number(n)))); ascWarned = false; }
       saveCfg(); if (!timer) schedule(50); push(); return view();
     },
+    // 直觉：检查 AlphaDefect 目录、引擎、Python 都准备好了没
+    testIntuition: async () => { const r = await intuition.hello().catch(e => ({ ok: false, text: e.message })); push(); return r; },
     test: async () => { try { const h = await client.hello(); const s = await client.state(); conn = { ok: true, text: '连上了', hello: h }; cur = s; curFp = S.fingerprint(s); push(); return { ok: true, text: `${h}（${client.mp ? '多人联机局' : '单人'}，现在在 ${s.state_type}）` }; } catch (e) { conn = { ok: false, text: friendly(e), hello: '' }; push(); return { ok: false, text: conn.text }; } },
     // 心得：看、手动改、退回上一版、清空
     notes: () => ({ ...notes, defaults: C.DEFAULT_INSTR }),

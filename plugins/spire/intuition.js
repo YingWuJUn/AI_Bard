@@ -1,0 +1,238 @@
+// 小克爬塔的「直觉」（用户 2026-11-25：「把它写成小克的「直觉」」）。
+//
+// AlphaDefect（https://github.com/hmty-CHEN/AlphaDefect-Public ，MIT）是《杀戮尖塔2》的强化学习网络。用户自己下载它的仓库和权重、
+// 编译它的无头引擎；这里开一个 Python 旁路进程（intuition/alphadefect_bridge.py），在无头引擎里跟着真游戏走同一局（同种子、同角色、同进阶），
+// 每次轮到她想的时候问网络「这一步你觉得该怎么走」，把前三个选项和概率写进她的提示里。她自己拿主意：可以不照直觉，不照的话在 plan 里说为什么。
+//
+// 只在 STS2-Agent 底层、她来玩（play）时有：要真游戏这局的种子（STS2-Agent 的 run_id）和每一步的内部 ID，
+// 「你玩她看」时你手动点的步子插件看不到，引擎就跟不上了。
+// 引擎和真游戏对不上（中途接上的局、解锁进度不同导致奖励不同、你手动点了一下……）这一局余下就不给直觉，记录里说一声。
+// 每一局走过的步子（引擎里的候选编号）存在 <数据目录>/intuition/<种子>.json：桌宠重开以后照着重放，接着给直觉。
+const fs = require('fs');
+const path = require('path');
+const { spawn } = require('child_process');
+
+// 打包后的程序在 app.asar 里，外面的 Python 读不到：桥文件解包放在 app.asar.unpacked（package.json 的 asarUnpack）
+const BRIDGE = path.join(__dirname, 'intuition', 'alphadefect_bridge.py').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
+// 默认权重（相对 AlphaDefect 目录；按它 README 的 gh release download 放法）。都能在游戏 v0.113.1 上用；储君（Regent）只有 v0.111.0 的网络，不给
+const DEFAULT_WEIGHTS = {
+  IRONCLAD: 'weights/files_v6/ironclad_ema_v24782.pt',
+  NECROBINDER: 'weights/files_v6/necrobinder_raw_v25875.pt',
+  FOOL: 'weights/files_v5/fool_ema_v24181.pt',
+  DEFECT: 'weights/files_v1/student_e_v165018.pt',
+  SILENT: 'weights/files_v4/silent_ema_v26428.pt',
+};
+const OBS_FORMAT = { SILENT: 23 };   // AlphaDefect README 附录 E：静默猎手的网络在 v0.113.1 上要用 obs_format 23
+const DEFAULTS = { on: false, adDir: '', gameDir: '', python: '', dll: '', dotnet: '', weights: {}, topK: 3 };
+
+const bare = x => String(x == null ? '' : x).replace(/^.*\./, '').toUpperCase();   // CHARACTER.IRONCLAD → IRONCLAD
+const pct = p => `${Math.round(Number(p) * 100)}%`;
+
+// 真游戏（STS2-Agent 原始状态）的简况：引擎用它核对两边是不是同一个局面
+function realOf(raw) {
+  if (!raw) return {};
+  const run = raw.run || {}, c = raw.combat, cp = c && c.player;
+  const r = { screen: String(raw.screen || '').toUpperCase(), hp: cp ? cp.current_hp : run.current_hp, max_hp: cp ? cp.max_hp : run.max_hp, gold: run.gold };
+  if (c && String(raw.screen || '').toUpperCase() === 'COMBAT') {
+    r.hand = (c.hand || []).map(x => bare(x.card_id));
+    r.enemies = (c.enemies || []).filter(e => e.is_alive !== false).map(e => ({ id: bare(e.enemy_id), hp: e.current_hp }));
+  }
+  return r;
+}
+
+// 敌人下标 → { id, 同 ID 里第几只 }（按全部敌人、含死了的数，和引擎那边一样）
+function nthEnemy(raw, idx) {
+  const all = (raw.combat && raw.combat.enemies) || [];
+  const i = all.findIndex(e => (e.index ?? -1) === idx);
+  const k = i >= 0 ? i : idx;
+  if (k == null || k < 0 || k >= all.length) return null;
+  const id = bare(all[k].enemy_id);
+  return { id, nth: all.slice(0, k).filter(e => bare(e.enemy_id) === id).length };
+}
+const at = (list, i) => (list || []).find(x => (x.index ?? -1) === i) || (list || [])[i];
+
+// 发给 STS2-Agent 的一个动作 → 引擎里要找的那一步（bridge 的 match()）；不影响引擎的（开商店、菜单）返回 { k: 'noop' }
+function wantOf(raw, body) {
+  const b = body || {}, i = b.option_index;
+  switch (b.action) {
+    case 'play_card': return { k: 'play', hand: b.card_index, target: b.target_index != null ? nthEnemy(raw, b.target_index) : null };
+    case 'end_turn': return { k: 'end_turn' };
+    case 'use_potion': case 'discard_potion': {
+      const p = at((raw.run || {}).potions, i) || {};
+      return { k: b.action === 'use_potion' ? 'potion' : 'discard_potion', slot: i, id: bare(p.potion_id), target: b.target_index != null ? nthEnemy(raw, b.target_index) : null };
+    }
+    case 'select_deck_card': {
+      const cards = (raw.selection || {}).cards || [], c = at(cards, i) || {};
+      const k = cards.indexOf(c);
+      return { k: 'select', id: bare(c.card_id), up: !!c.upgraded, nth: cards.slice(0, Math.max(0, k)).filter(x => bare(x.card_id) === bare(c.card_id) && !!x.upgraded === !!c.upgraded).length };
+    }
+    case 'confirm_selection': case 'confirm_bundle': return { k: 'confirm' };
+    case 'choose_map_node': { const n = at((raw.map || {}).available_nodes, i) || {}; return { k: 'map', row: n.row, col: n.col }; }
+    case 'claim_reward': {
+      const list = (raw.reward || {}).rewards || [], it = at(list, i) || {}, k = list.indexOf(it);
+      return { k: 'reward', type: bare(it.reward_type), nth: list.slice(0, Math.max(0, k)).filter(x => bare(x.reward_type) === bare(it.reward_type)).length };
+    }
+    case 'choose_reward_card': { const c = at((raw.reward || {}).card_options, i) || {}; return { k: 'card_reward', id: bare(c.card_id), up: !!c.upgraded }; }
+    case 'skip_reward_cards': return { k: 'card_skip' };
+    case 'choose_event_option': { const o = at((raw.event || {}).options, i) || {}; return { k: 'event', text_key: o.text_key || '', index: i }; }
+    case 'choose_rest_option': { const o = at((raw.rest || {}).options, i) || {}; return { k: 'rest', id: bare(o.option_id) }; }
+    case 'buy_card': case 'buy_relic': case 'buy_potion': {
+      const cat = b.action.slice(4), list = (raw.shop || {})[cat + 's'] || [], x = at(list, i) || {};
+      return { k: 'buy', cat: cat.toUpperCase(), id: bare(x.card_id || x.relic_id || x.potion_id) };
+    }
+    case 'remove_card_at_shop': return { k: 'buy', cat: 'REMOVAL' };
+    case 'choose_treasure_relic': { const r = at((raw.chest || {}).relic_options, i) || {}; return { k: 'relic', id: bare(r.relic_id) }; }
+    case 'choose_bundle': return { k: 'bundle', index: i };
+    case 'proceed': case 'collect_rewards_and_proceed': return { k: 'proceed' };
+    case 'crystal_set_tool': case 'crystal_clear_cell': return { k: 'unsupported' };   // 水晶球小游戏：引擎那边对不上，这局不跟了
+    default: return { k: 'noop' };
+  }
+}
+
+// 写进她提示里的一段
+function hintText(top) {
+  if (!top || !top.length) return '';
+  return top.map((t, i) => `${i + 1}. ${t.label || (t.canon ? JSON.stringify(t.canon) : '?')}（${pct(t.p)}）`).join('\n');
+}
+
+module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImpl = spawn }) {
+  const dir = path.join(dataDir, 'intuition');
+  const conf = () => ({ ...DEFAULTS, ...(cfg() || {}) });
+  let proc = null, buf = '', seq = 0, pending = new Map(), chain = Promise.resolve();
+  let run = { seed: '', off: '', ready: null, tape: [] };   // ready：start 的 Promise
+  let last = null;      // 上一次的直觉 { fp, top, text }
+  let status = '没开';
+
+  const tapeFile = seed => path.join(dir, `${String(seed).replace(/[^\w-]/g, '_')}.json`);
+  const readTape = seed => { try { const j = JSON.parse(fs.readFileSync(tapeFile(seed), 'utf8')); return Array.isArray(j.tape) ? j.tape.map(Number) : null; } catch { return null; } };
+  const saveTape = () => { if (!run.seed) return; try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(tapeFile(run.seed), JSON.stringify({ seed: run.seed, character: run.character, ascension: run.ascension, tape: run.tape, t: Date.now() })); } catch {} };
+
+  function pythonOf(c) {
+    if (c.python) return c.python;
+    const venv = c.adDir && path.join(c.adDir, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+    if (venv && fs.existsSync(venv)) return venv;
+    return process.platform === 'win32' ? 'python' : 'python3';
+  }
+
+  function ensure() {
+    if (proc) return proc;
+    const c = conf();
+    const args = ['-u', BRIDGE, '--ad', c.adDir, '--game', c.gameDir];
+    if (c.dll) args.push('--dll', c.dll);
+    if (c.dotnet) args.push('--dotnet', c.dotnet);
+    const p = spawnImpl(pythonOf(c), args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    proc = p; buf = '';
+    p.stdout.setEncoding('utf8');
+    p.stdout.on('data', d => {
+      buf += d; let k;
+      while ((k = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, k).trim(); buf = buf.slice(k + 1);
+        if (!line) continue;
+        let j; try { j = JSON.parse(line); } catch { continue; }
+        const w = pending.get(j.id); if (w) { pending.delete(j.id); clearTimeout(w.timer); w.resolve(j); }
+      }
+    });
+    let errTail = '';
+    if (p.stderr) { p.stderr.setEncoding('utf8'); p.stderr.on('data', d => { errTail = (errTail + d).slice(-2000); }); }
+    const dead = why => {
+      if (proc !== p) return; proc = null;
+      for (const w of pending.values()) { clearTimeout(w.timer); w.resolve({ ok: false, error: why }); }
+      pending.clear();
+      if (run.seed && !run.off) run.off = why;
+    };
+    p.on('error', e => dead(`直觉进程开不起来：${e.message}（Python 路径对吗？）`));
+    p.on('exit', code => dead(`直觉进程退出了（${code}）${errTail ? '：' + errTail.trim().split('\n').slice(-1)[0] : ''}`));
+    return p;
+  }
+
+  // 一问一答：按顺序排队（引擎是一步一步走的）
+  function req(op, body = {}, timeout = 30000) {
+    const r = chain.then(() => new Promise(resolve => {
+      let p; try { p = ensure(); } catch (e) { return resolve({ ok: false, error: e.message }); }
+      const id = ++seq;
+      const timer = setTimeout(() => { pending.delete(id); resolve({ ok: false, error: `直觉没回话（${op} 超时）` }); }, timeout);
+      pending.set(id, { resolve, timer });
+      try { p.stdin.write(JSON.stringify({ id, op, ...body }) + '\n'); } catch (e) { pending.delete(id); clearTimeout(timer); resolve({ ok: false, error: e.message }); }
+    }));
+    chain = r.catch(() => {});
+    return r;
+  }
+
+  function stopRun(why) { if (run.seed && !run.off) { run.off = why; log(`这局没有直觉了：${why}`); } status = why; }
+
+  // 每次读到画面都调一下：看是不是新的一局，是就在引擎里开同一局
+  function sync(raw, { canStartFresh = false } = {}) {
+    const c = conf();
+    if (!c.on) { status = '没开'; return; }
+    if (!raw || !raw.run) return;
+    const seed = String(raw.run_id || raw.run.seed || '');
+    if (!seed || seed === run.seed) return;
+    const me = ((raw.run.players || []).find(p => p && p.is_local)) || (raw.run.players || [])[0] || {};
+    const character = bare(me.character_id || raw.run.character_id), ascension = Number(raw.run.ascension) || 0;
+    run = { seed, character, ascension, off: '', ready: null, tape: [] };
+    last = null;
+    if (raw.session && raw.session.mode === 'multiplayer') return stopRun('多人联机局没有直觉（网络只学过单人）');
+    const w = (c.weights || {})[character] || DEFAULT_WEIGHTS[character];
+    if (!w) return stopRun(`${character || '这个角色'}还没有能用的网络`);
+    const weights = path.isAbsolute(w) ? w : path.join(c.adDir || '', w);
+    if (!fs.existsSync(weights)) return stopRun(`找不到 ${character} 的网络权重（${weights}）`);
+    const tape = readTape(seed);
+    const fresh = canStartFresh || (Number(raw.run.floor) <= 1 && String(raw.screen || '').toUpperCase() === 'EVENT');
+    if (!tape && !fresh) return stopRun('中途接上的局（没记下这局前面的步子），这局没有直觉');
+    status = tape ? `重放这局前面的 ${tape.length} 步…` : '在引擎里开同一局…';
+    const obs = (c.obsFormat || {})[character] || OBS_FORMAT[character];
+    run.ready = req('start', { character, ascension, seed, weights, replay: tape || [], ...(obs ? { obs_format: obs } : {}) }, 180000).then(r => {
+      if (run.seed !== seed) return false;
+      if (!r.ok) { stopRun(r.error || r.off || '引擎没开起来'); return false; }
+      run.tape = tape || []; status = '跟着这局'; saveTape(); return true;
+    });
+  }
+
+  // 现在这一步的直觉（前 K 个）；没有就返回 null
+  async function advise(raw, fp) {
+    if (!conf().on || !run.ready || run.off) return null;
+    if (last && last.fp === fp) return last;
+    if (!(await run.ready) || run.off) return null;
+    const r = await req('advise', { real: realOf(raw), k: conf().topK || 3 }, 20000);
+    if (!r.ok) { if (r.off || r.error) stopRun(r.off || r.error); return null; }
+    if (!r.top || !r.top.length) return null;
+    last = { fp, top: r.top, text: hintText(r.top), value: r.value };
+    return last;
+  }
+
+  // 插件每发给游戏一个动作（成功了）就调一下：引擎里走同一步
+  function observe(rawBefore, body) {
+    if (!conf().on || !run.ready || run.off || !rawBefore) return;
+    const want = wantOf(rawBefore, body);
+    if (want.k === 'noop') return;
+    if (want.k === 'unsupported') return stopRun('水晶球小游戏引擎跟不上');
+    const real = realOf(rawBefore), seed = run.seed;
+    last = null;
+    run.ready.then(ok => ok && run.seed === seed && !run.off && req('step', { want, real }).then(r => {
+      if (run.seed !== seed) return;
+      if (!r.ok) return stopRun(r.off || r.error || '引擎没跟上');
+      if (Array.isArray(r.tape)) { run.tape = r.tape.map(Number); saveTape(); }
+    }));
+  }
+
+  async function hello() {
+    const c = conf();
+    if (!c.adDir) return { ok: false, text: '还没填 AlphaDefect 目录' };
+    const r = await req('hello', {}, 60000);
+    if (!r.ok) return { ok: false, text: r.error || (r.problems || []).join('；') || '没准备好' };
+    return { ok: true, text: `准备好了（Python ${r.python}${r.engine_game_version ? `，引擎对应游戏 ${r.engine_game_version}` : ''}）` };
+  }
+
+  function close() { const p = proc; if (!p) return; try { p.stdin.write(JSON.stringify({ id: ++seq, op: 'close' }) + '\n'); } catch {} setTimeout(() => { try { p.kill(); } catch {} }, 3000); proc = null; }
+
+  return {
+    sync, advise, observe, hello, close,
+    reset: () => { close(); run = { seed: '', off: '', ready: null, tape: [] }; last = null; status = conf().on ? '等新的一局' : '没开'; },
+    view: () => ({ on: !!conf().on, status: run.off ? `这局没有：${run.off}` : status, seed: run.seed, steps: run.tape.length }),
+  };
+};
+module.exports.wantOf = wantOf;
+module.exports.realOf = realOf;
+module.exports.hintText = hintText;
+module.exports.DEFAULT_WEIGHTS = DEFAULT_WEIGHTS;
+module.exports.DEFAULTS = DEFAULTS;

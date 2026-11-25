@@ -1,4 +1,5 @@
-// 爬塔插件：连上《杀戮尖塔2》的 STS2MCP 模组，让角色玩游戏、当队友、出主意。怎么玩见 game.js，和模组说话见 sts2.js。
+// 爬塔插件：连上《杀戮尖塔2》的模组（默认 STS2-Agent，可切回 STS2MCP），让角色玩游戏、当队友、出主意。
+// 怎么玩见 game.js；和模组说话见 sts2agent.js / sts2.js；AlphaDefect 直觉见 intuition.js。
 const makeGame = require('./game');
 
 module.exports = function activate(api) {
@@ -15,6 +16,7 @@ module.exports = function activate(api) {
   api.handle('say', ({ text } = {}) => game.say(text));
   api.handle('cfg', patch => game.setCfg(patch || {}));
   api.handle('test', () => game.test());
+  api.handle('testIntuition', () => game.testIntuition());
   api.handle('notes', () => game.notes());
   api.handle('editNotes', patch => game.editNotes(patch));
   api.handle('undoNotes', () => game.undoNotes());

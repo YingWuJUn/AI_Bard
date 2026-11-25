@@ -21,7 +21,7 @@ for (const [id, c] of [['lifestyle', { nightQuiet: false, awaySeconds: 99999 }],
 (async () => {
   const srv = await fake.start();
   fs.mkdirSync(DATA + '/plugin-data/spire', { recursive: true });
-  fs.writeFileSync(DATA + '/plugin-data/spire/config.json', JSON.stringify({ url: srv.url, delay: 150, perMinute: 60, pet: 'p2' }));
+  fs.writeFileSync(DATA + '/plugin-data/spire/config.json', JSON.stringify({ backend: 'sts2mcp', url: srv.url, delay: 150, perMinute: 60, pet: 'p2' }));
   const app = await electron.launch({ executablePath: require('electron'), args: [APP, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, XIAOKE_PET_DATA: DATA }, cwd: APP });
   app.process().stderr.on('data', d => fs.appendFileSync(OUT + '/app.log', d)); app.process().stdout.on('data', d => fs.appendFileSync(OUT + '/app.log', d));
   let pet = await app.firstWindow(); await sleep(4000);
@@ -31,7 +31,7 @@ for (const [id, c] of [['lifestyle', { nightQuiet: false, awaySeconds: 99999 }],
   const t = app.windows().find(w => w.url().includes('spire.html'));
   check('爬塔窗口打开了', !!t);
   await t.setViewportSize({ width: 1000, height: 760 }).catch(() => {});
-  check('第一次打开：写着怎么装模组', (await t.textContent('#log')).includes('STS2_MCP.dll'));
+  check('第一次打开：写着怎么装模组', (await t.textContent('#log')).includes('STS2AIAgent.dll'));
   check('自动连上假游戏', (await t.textContent('#meta')).includes('连上了'));
   check('右边能选谁来（早苗）', (await t.$eval('#pet', s => [...s.options].map(o => o.textContent).join())).includes('早苗') && await t.inputValue('#pet') === 'p2');
   await t.click('#optBtn');

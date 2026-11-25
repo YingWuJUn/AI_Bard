@@ -1,0 +1,391 @@
+"""小克爬塔的「直觉」：用 AlphaDefect 的网络给当前局面的候选打分（用户 2026-11-25：「把它写成小克的直觉」）。
+
+AlphaDefect（https://github.com/hmty-CHEN/AlphaDefect-Public ，MIT）是《杀戮尖塔2》的强化学习网络，用户自己下载仓库、权重、编译它的无头引擎；
+这里不带它的任何代码，运行时从用户给的目录 import。
+
+做法（同 AlphaDefect 直播用的「镜像」，见它的 python/sts2rl/headless_search.py）：
+  网络读的观测只有它的无头引擎（跑游戏自己的代码）编得出来，所以开一个无头引擎进程，用真游戏这局的种子、角色、进阶开同一局，
+  真游戏里每走一步，这里在引擎里走对应的那一步；引擎的局面和真游戏一样时，网络在引擎的观测上给候选打分，就是真游戏这一步的直觉。
+  对不上（中途接上的局、玩家手动点了、模组和引擎的流程不一样、解锁进度不同导致奖励池不同……）这一局余下就不给直觉。
+
+协议：标准输入一行一个 JSON 请求，标准输出一行一个 JSON 回答（带同样的 id）。日志只写标准错误。
+  {"id":1,"op":"hello"}
+  {"id":2,"op":"start","character":"IRONCLAD","ascension":10,"seed":"WXJVZBQFK2","weights":"…/ironclad_ema_v24782.pt","replay":[3,0,…]}
+  {"id":3,"op":"advise","real":{…},"k":3}             → {"ok":true,"top":[{"canon":[…],"p":0.62,"label":"出 STRIKE_IRONCLAD → CULTIST"}],…}
+  {"id":4,"op":"step","want":{"k":"play","hand":0,"target":{"id":"CULTIST","nth":0}},"real":{…}}   → {"ok":true,"index":3,"tape":[…]}
+  {"id":5,"op":"close"}
+real 是插件从真游戏读到的简况：screen、hp、max_hp、gold，战斗里再有 hand（卡牌 ID 列表）、enemies（[{id, hp}]）。
+用法：python -I alphadefect_bridge.py --ad <AlphaDefect 目录> --game <游戏程序集目录> [--dll …] [--dotnet dotnet]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import struct
+import subprocess
+import sys
+import traceback
+from pathlib import Path
+
+MODE_RUN = 1
+# 引擎的决策类型（sts2env.protocol.DecisionKind）→ 真游戏（STS2-Agent）里可能出现的屏幕
+KIND_SCREENS = {
+    "COMBAT": {"COMBAT"}, "CARD_SELECT": {"CARD_SELECTION", "COMBAT"}, "CARD_REWARD": {"REWARD"}, "BUNDLE": {"BUNDLE_SELECTION"},
+    "REWARDS": {"REWARD"}, "EVENT": {"EVENT"}, "REST_SITE": {"REST"}, "SHOP": {"SHOP", "FAKE_MERCHANT"}, "TREASURE": {"CHEST"},
+    "MINIGAME": {"CRYSTAL_SPHERE"}, "MAP": {"MAP"}, "GAME_OVER": {"GAME_OVER"},
+}
+LEAVE_FORMS = {"leave", "cancel", "skip_relic"}
+
+
+def n_(x) -> str:
+    """ID 统一写法：去掉 CARD. / MONSTER. 这类前缀和升级的 +，大写（模组和引擎写法可能不一样）。"""
+    return str(x if x is not None else "").rsplit(".", 1)[-1].rstrip("+").upper()
+
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+class Engine:
+    """AlphaDefect 的无头引擎进程（engine/Sts2Headless serve）：一行 JSON 请求，回长度前缀的二进制。"""
+
+    def __init__(self, dotnet: str, dll: Path, game: Path):
+        env = dict(os.environ, STS2_GAME_DIR=str(game), DOTNET_CLI_TELEMETRY_OPTOUT="1")
+        self.p = subprocess.Popen([dotnet, str(dll), "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=sys.stderr, env=env, bufsize=0)
+
+    def ask(self, req: dict) -> bytes:
+        self.p.stdin.write((json.dumps(req, ensure_ascii=False) + "\n").encode("utf-8"))
+        self.p.stdin.flush()
+        (n,) = struct.unpack("<i", self._read(4))
+        body = self._read(n)
+        if n >= 4 and struct.unpack_from("<i", body)[0] == -1:
+            raise RuntimeError("引擎：" + body[4:].decode("utf-8", "replace"))
+        return body
+
+    def _read(self, n: int) -> bytes:
+        out = b""
+        while len(out) < n:
+            c = self.p.stdout.read(n - len(out))
+            if not c:
+                raise RuntimeError(f"引擎进程退出了（返回码 {self.p.poll()}）")
+            out += c
+        return out
+
+    def close(self):
+        try:
+            self.p.stdin.write(b'{"op":"close"}\n'); self.p.stdin.flush(); self.p.wait(timeout=5)
+        except Exception:
+            self.p.kill()
+
+
+class Bridge:
+    def __init__(self, a):
+        self.ad = Path(a.ad).expanduser().resolve()
+        self.game = Path(a.game).expanduser().resolve() if a.game else None
+        self.dll = Path(a.dll).expanduser().resolve() if a.dll else self.ad / "engine" / "Sts2Headless" / "bin" / "Release" / "net9.0" / "Sts2Headless.dll"
+        self.dotnet = a.dotnet or "dotnet"
+        self.engine: Engine | None = None
+        self.nets: dict[str, object] = {}
+        self.net = None
+        self.obs = None
+        self.reset_req: dict | None = None
+        self.tape: list[int] = []
+        self.off = ""          # 这一局对不上了：原因（空 = 还跟着）
+        self.mods = None
+
+    # ---- 准备
+
+    def _import(self):
+        if self.mods:
+            return self.mods
+        sys.path.insert(0, str(self.ad / "python"))
+        import numpy as np  # noqa: F401
+        import torch
+        from sts2env.protocol import parse, DecisionKind
+        from sts2rl.model import ModelConfig, PolicyValueNet, load_state
+        from sts2rl.features import Ragged, collate_ragged
+        from sts2rl.greedy import equivalence_classes
+        torch.set_num_threads(max(1, min(4, os.cpu_count() or 1)))
+        self.mods = dict(np=__import__("numpy"), torch=torch, parse=parse, DecisionKind=DecisionKind, ModelConfig=ModelConfig,
+                         PolicyValueNet=PolicyValueNet, load_state=load_state, Ragged=Ragged, collate=collate_ragged, eq=equivalence_classes)
+        return self.mods
+
+    def hello(self, req):
+        problems = []
+        if not (self.ad / "python" / "sts2rl").is_dir():
+            problems.append(f"AlphaDefect 目录不对（找不到 {self.ad / 'python' / 'sts2rl'}）")
+        if not self.dll.is_file():
+            problems.append(f"还没编译无头引擎（找不到 {self.dll}）")
+        if not self.game or not (self.game / "sts2.dll").is_file():
+            problems.append(f"游戏程序集目录不对（{self.game or '没填'} 里没有 sts2.dll）")
+        ver = ""
+        try:
+            ver = (self.ad / "engine" / "game_version.txt").read_text("utf-8").strip()
+        except Exception:
+            pass
+        try:
+            self._import()
+        except Exception as e:
+            problems.append(f"Python 里缺东西（要 numpy 和 torch）：{e}")
+        return {"ok": not problems, "problems": problems, "engine_game_version": ver, "python": sys.version.split()[0]}
+
+    def _load_net(self, path: str):
+        if path in self.nets:
+            return self.nets[path]
+        m = self._import()
+        blob = m["torch"].load(path, map_location="cpu", weights_only=True)
+        net = m["PolicyValueNet"](m["ModelConfig"](**blob["config"]["model"])).eval()
+        m["load_state"](net, blob["state"], blob.get("content_names"))
+        self.nets[path] = (net, int(blob.get("obs_format") or 0))
+        return self.nets[path]
+
+    # ---- 一局
+
+    def start(self, req):
+        net, fmt = self._load_net(req["weights"])
+        self.net = net
+        if self.engine is None:
+            self.engine = Engine(self.dotnet, self.dll, self.game)
+        self.reset_req = {"op": "reset", "mode": "run", "character": req["character"], "ascension": int(req.get("ascension") or 0),
+                          "seed": str(req["seed"]), "labels": True, "auto_relics": False, "auto_gold": False}
+        fmt = int(req.get("obs_format") or 0) or fmt     # 有的网络换游戏版本要指定观测格式（静默猎手在 v0.113.1 上用 23）
+        if fmt:
+            self.reset_req["obs_format"] = fmt
+        replay = [int(x) for x in (req.get("replay") or [])]
+        r = dict(self.reset_req)
+        if replay:
+            r["replay"] = replay
+        self.obs = self._parse(self.engine.ask(r))
+        self.tape = replay
+        self.off = ""
+        return {"ok": True, "decision": self._kind(), "floor": int(self.obs.floor), "steps": len(self.tape)}
+
+    def _parse(self, body: bytes):
+        return self._import()["parse"](body)
+
+    def _kind(self) -> str:
+        return self._import()["DecisionKind"](int(self.obs.header[1])).name
+
+    def _state(self) -> dict:
+        return json.loads(self.engine.ask({"op": "state"}).decode("utf-8"))
+
+    def _step(self, idx: int):
+        self.obs = self._parse(self.engine.ask({"op": "step", "action": int(idx)}))
+        self.tape.append(int(idx))
+
+    # 引擎停在真游戏已经过去的画面（比如奖励只剩「离开」、宝箱拿完、事件结束）：替它点掉，最多几步
+    def _catch_up(self, real: dict, st: dict) -> dict:
+        screen = str(real.get("screen") or "").upper()
+        for _ in range(6):
+            if not screen or screen in KIND_SCREENS.get(self._kind(), set()):
+                return st
+            ch = st.get("choices") or []
+            leave = [i for i, c in enumerate(ch) if c and c[0] in LEAVE_FORMS]
+            if len(ch) == 1:
+                self._step(0)
+            elif len(leave) == 1:
+                self._step(leave[0])
+            else:
+                return st
+            st = self._state()
+        return st
+
+    def _check(self, real: dict, st: dict) -> str:
+        """引擎和真游戏对得上吗？对不上返回原因。"""
+        screen = str(real.get("screen") or "").upper()
+        if screen and screen not in KIND_SCREENS.get(self._kind(), {screen}):
+            return f"画面不一样（引擎在 {self._kind()}，游戏在 {screen}）"
+        if st.get("in_combat"):
+            p = st.get("player") or {}
+            hp, gold = p.get("hp"), p.get("gold")
+        else:
+            p = st.get("run") or {}
+            hp, gold = p.get("hp"), p.get("gold")
+        for k, v in (("hp", hp), ("gold", gold)):
+            rv = real.get(k)
+            if rv is not None and v is not None and int(rv) != int(v):
+                return f"{'血量' if k == 'hp' else '金币'}不一样（引擎 {v}，游戏 {rv}）"
+        if st.get("in_combat") and real.get("hand") is not None:
+            eh = [n_(c.get("id")) for c in st.get("hand") or []]
+            if sorted(eh) != sorted(n_(x) for x in real["hand"]):
+                return f"手牌不一样（引擎 {eh}，游戏 {real['hand']}）"
+        if st.get("in_combat") and real.get("enemies") is not None:
+            ee = sorted((n_(e.get("id")), e.get("hp")) for e in st.get("enemies") or [] if e.get("alive"))
+            re_ = sorted((n_(e.get("id")), e.get("hp")) for e in real["enemies"])
+            if ee != re_:
+                return f"敌人不一样（引擎 {ee}，游戏 {re_}）"
+        return ""
+
+    def advise(self, req):
+        if self.engine is None or self.net is None or self.obs is None:
+            return {"ok": False, "off": "还没在引擎里开局"}
+        if self.off:
+            return {"ok": False, "off": self.off}
+        real = req.get("real") or {}
+        st = self._catch_up(real, self._state())
+        why = self._check(real, st)
+        if why:
+            self.off = why
+            return {"ok": False, "off": why}
+        m = self._import()
+        o = self.obs
+        n = o.num_actions
+        if n <= 1:
+            return {"ok": True, "top": [], "kind": self._kind(), "single": True}
+        r = m["Ragged"].from_obs([o], m["np"].array([MODE_RUN]))
+        r.tok_priv[:] = 0          # 不给网络看隐藏信息（AlphaDefect 实机也是这样）
+        with m["torch"].no_grad():
+            logits, values = self.net(m["collate"](r).to("cpu"))
+        p = m["torch"].softmax(logits[0, :n].float(), -1).numpy()
+        # 一模一样的候选（两张一样的打击）合成一类，概率加起来（同 AlphaDefect 的 greedy.merged_argmax）
+        cls = m["eq"](o)
+        tot: dict[int, float] = {}
+        for i, c in enumerate(cls):
+            tot[c] = tot.get(c, 0.0) + float(p[i])
+        choices = st.get("choices") or []
+        labels = o.labels or []
+        k = max(1, min(8, int(req.get("k") or 3)))
+        top = sorted(tot.items(), key=lambda x: -x[1])[:k]
+        return {"ok": True, "kind": self._kind(), "value": float(values[0]) if values is not None else None,
+                "top": [{"index": i, "p": round(v, 4), "canon": choices[i] if i < len(choices) else None, "label": labels[i] if i < len(labels) else ""} for i, v in top]}
+
+    def step(self, req):
+        if self.engine is None or self.net is None or self.obs is None:
+            return {"ok": False, "off": "还没在引擎里开局"}
+        if self.off:
+            return {"ok": False, "off": self.off}
+        want = req.get("want") or {}
+        if want.get("k") == "noop":
+            return {"ok": True, "index": None, "steps": len(self.tape)}
+        st = self._state()
+        ch = st.get("choices") or []
+        idx = match(want, ch, st)
+        if idx is None:
+            # 引擎还停在上一个画面（真游戏自己点掉的）：先追一下再找
+            st = self._catch_up(req.get("real") or {}, st)
+            ch = st.get("choices") or []
+            idx = match(want, ch, st)
+        if idx is None:
+            self.off = f"引擎里找不到这一步（{json.dumps(want, ensure_ascii=False)}；引擎的候选 {json.dumps(ch[:12], ensure_ascii=False)}）"
+            return {"ok": False, "off": self.off}
+        self._step(idx)
+        return {"ok": True, "index": idx, "steps": len(self.tape), "tape": self.tape}
+
+    def close(self, req=None):
+        if self.engine:
+            self.engine.close()
+            self.engine = None
+        return {"ok": True}
+
+
+def _nth_enemy(enemies: list, idx):
+    """敌人下标 → (ID, 同 ID 里第几只)；和真游戏那边一样按全部敌人（含死了的）的顺序数。"""
+    if idx is None or idx < 0 or idx >= len(enemies):
+        return None
+    eid = n_(enemies[idx].get("id"))
+    return (eid, sum(1 for e in enemies[:idx] if n_(e.get("id")) == eid))
+
+
+def match(want: dict, ch: list, st: dict):
+    """插件发来的真游戏动作（want）→ 引擎候选的下标；找不到返回 None。候选的规范形式见 AlphaDefect 的 engine/Sts2Headless/Engine/StateProbe.cs。"""
+    k = want.get("k")
+    enemies = st.get("enemies") or []
+    tgt = want.get("target")
+    tkey = (n_(tgt.get("id")), int(tgt.get("nth") or 0)) if isinstance(tgt, dict) else None
+    wid = n_(want.get("id"))
+    up = lambda x: 1 if x else 0  # noqa: E731
+    found = []
+    for i, c in enumerate(ch):
+        if not c:
+            continue
+        f = c[0]
+        if k == "play" and f == "play" and c[1] == want.get("hand") and _nth_enemy(enemies, c[2]) == tkey:
+            found.append(i)
+        elif k == "end_turn" and f == "end_turn":
+            found.append(i)
+        elif k == "potion" and f == "potion" and (c[1] == want.get("slot") or n_(c[1]) == wid) and (not st.get("in_combat") or _nth_enemy(enemies, c[2]) == tkey):
+            found.append(i)
+        elif k == "discard_potion" and f == "discard_potion" and (c[1] == want.get("slot") or n_(c[1]) == wid):
+            found.append(i)
+        elif k == "select" and f == "select" and n_(c[1]) == wid and up(c[2]) == up(want.get("up")) and c[3] == int(want.get("nth") or 0):
+            found.append(i)
+        elif k == "confirm" and f == "confirm":
+            found.append(i)
+        elif k == "map" and f == "map" and c[1] == want.get("row") and c[2] == want.get("col"):
+            found.append(i)
+        elif k == "card_reward" and f == "card_reward" and n_(c[1]) == wid and up(c[2]) == up(want.get("up")):
+            found.append(i)
+        elif k == "rest" and f == "rest" and str(c[1]).upper() == str(want.get("id") or "").upper():
+            found.append(i)
+        elif k == "relic" and f == "relic" and n_(c[1]) == wid:
+            found.append(i)
+        elif k == "skip_relic" and f == "skip_relic":
+            found.append(i)
+        elif k == "bundle" and f == "bundle" and c[1] == want.get("index"):
+            found.append(i)
+        elif k == "buy" and f == "buy" and str(c[1]).upper() == str(want.get("cat") or "").upper() and (want.get("cat") == "REMOVAL" or n_(c[2]) == wid):
+            found.append(i)
+        elif k == "event" and f == "event" and want.get("text_key") and c[1] == want.get("text_key"):
+            found.append(i)
+    if found:
+        return found[0]
+    if k == "reward":            # 同类奖励里的第几个（STS2-Agent 不给药水、遗物奖励的 ID）
+        same = [i for i, c in enumerate(ch) if c and c[0] == "reward" and n_(c[1]) == n_(want.get("type"))]
+        n = int(want.get("nth") or 0)
+        return same[n] if n < len(same) else None
+    if k == "card_skip":
+        alts = [i for i, c in enumerate(ch) if c and c[0] == "card_alt"]
+        skip = [i for i in alts if "skip" in str(ch[i][1]).lower()]
+        return (skip or alts or [None])[0]
+    if k == "event":             # 没有 text_key：按事件选项的顺序
+        evs = [i for i, c in enumerate(ch) if c and c[0] == "event"]
+        n = want.get("index")
+        return evs[n] if isinstance(n, int) and 0 <= n < len(evs) else None
+    if k == "proceed":
+        lv = [i for i, c in enumerate(ch) if c and c[0] in LEAVE_FORMS]
+        if lv:
+            return lv[0]
+        evs = [i for i, c in enumerate(ch) if c and c[0] == "event" and "PROCEED" in str(c[1]).upper()]
+        if evs:
+            return evs[0]
+        return 0 if len(ch) == 1 else None
+    if k == "cancel":
+        lv = [i for i, c in enumerate(ch) if c and c[0] == "cancel"]
+        return lv[0] if lv else None
+    return None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ad", required=True)
+    ap.add_argument("--game", default="")
+    ap.add_argument("--dll", default="")
+    ap.add_argument("--dotnet", default="")
+    b = Bridge(ap.parse_args())
+    out = sys.stdout
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        rid = None
+        try:
+            req = json.loads(line)
+            rid = req.get("id")
+            op = req.get("op")
+            if op == "close":
+                res = b.close(req)
+                out.write(json.dumps({"id": rid, **res}, ensure_ascii=False) + "\n"); out.flush()
+                break
+            fn = {"hello": b.hello, "start": b.start, "advise": b.advise, "step": b.step}.get(op)
+            res = fn(req) if fn else {"ok": False, "error": f"不认识 {op}"}
+        except Exception as e:
+            log(traceback.format_exc())
+            res = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        out.write(json.dumps({"id": rid, **res}, ensure_ascii=False) + "\n")
+        out.flush()
+    b.close()
+
+
+if __name__ == "__main__":
+    main()
