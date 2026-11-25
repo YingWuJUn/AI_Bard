@@ -205,6 +205,12 @@ rl.on('line', l => {
   check('作弊：要目标的牌每个敌人一个', cc.filter(b => b.action === 'play_card' && b.target_index != null).every(b => (combat.combat.enemies || []).some(e => e.index === b.target_index)));
   check('作弊：地图、奖励、事件各自列出', cm.length === (map.map.available_nodes || []).length && cr.some(b => b.action === 'claim_reward') && cr.some(b => b.action === 'proceed') && ce.length === 2);
   check('作弊：商店没开时先列「打开货架」', cs.some(b => b.action === 'open_shop_inventory') && makeIntuition.wantOf(shop, { action: 'open_shop_inventory' }).k === 'noop');
+  // 双人推演：选牌、商店画面才推演，选项里有「跳过 / 不买」
+  const dOpt = makeIntuition.duoOptions;
+  check('双人推演：选牌画面列出跳过和每张牌', dOpt(cardReward).length === 3 && dOpt(cardReward)[0].label === '跳过' && dOpt(cardReward)[1].add[0].id === 'BASH' && dOpt(cardReward)[1].add[0].up === 1);
+  check('双人推演：商店只列买得起的', dOpt(shop).length === 2 && dOpt(shop)[1].add[0].id === 'ANGER');
+  check('双人推演：地图画面不推演', dOpt(map).length === 0);
+  check('双人推演：结果按胜率排', /^- 拿 B/m.test(makeIntuition.duoText([{ label: '拿 A', fights: 4, wins: 1, hp_lost: 9 }, { label: '拿 B', fights: 4, wins: 3, hp_lost: 9 }], 2).split('\n')[1]));
   gut.close(); gut2.close(); gut3.close();
   fs.rmSync(tmp, { recursive: true, force: true });
 

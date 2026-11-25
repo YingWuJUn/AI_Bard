@@ -127,6 +127,8 @@ module.exports = function makeGame(api) {
   const gutOn = () => !!(cfg.intuition && cfg.intuition.on && client.backend === 'sts2agent' && cfg.mode === 'play' && !client.mp);
   // 作弊模式（用户 2026-11-25）：开局先在后台用种子推演出一条通关路线，再照着一步步走；推演没找到或者路线断了，她就自己打
   const cheatOn = () => gutOn() && !!cfg.intuition.cheat;
+  // 双人局推演（用户 2026-11-25）：双人局没有直觉，改成在选牌、商店画面拿她自己的牌组单人试打，比较选项
+  const duoOn = () => !!(cfg.intuition && cfg.intuition.on && cfg.intuition.duo && client.backend === 'sts2agent' && cfg.mode === 'play' && client.mp);
 
   let running = false, timer = null, busy = false, calling = null, cur = null, curFp = '', lastFp = '', actFp = '', actAt = 0, decidedFp = '', prevType = '', prevRound = 0;
   // 同一层接着一段对话（用户 2026-11-14：「每打完一局或每一层再开新对话」）：这一层里前几步的局面（简版）和她的回答带上，换层、换局重开
@@ -365,8 +367,17 @@ module.exports = function makeGame(api) {
   }
 
   // 直觉（AlphaDefect 网络）：问一下这一步的前几个选项；没开、跟不上、超时都当没有
-  const gutText = g => `你的直觉（一个打了很多局的强化学习网络，只看这一步；概率是它觉得每个选项该选的程度）：\n${g.text}\n直觉只是参考，你自己拿主意；和直觉不一样的话，在 plan 里说一句为什么。`;
+  const gutText = g => g.duo ? `${g.text}\n这只是参考，你自己拿主意；和推演最好的不一样的话，在 plan 里说一句为什么。` : `你的直觉（一个打了很多局的强化学习网络，只看这一步；概率是它觉得每个选项该选的程度）：\n${g.text}\n直觉只是参考，你自己拿主意；和直觉不一样的话，在 plan 里说一句为什么。`;
   async function gutFor(s, fp) {
+    if (duoOn() && running) {
+      try {
+        if (!makeIntuition.duoOptions(client.raw).length) return null;
+        status = '推演中：拿自己的牌组试打各个选项'; push();
+        const g = await intuition.duo(client.raw, fp, pr => { status = `推演中（${pr.done}/${pr.of} 个选项，${pr.secs} 秒）`; push(); });
+        if (g && gutShown !== fp) { gutShown = fp; add('gut', `推演：${g.text.split('\n').slice(1).map(l => l.replace(/^- /, '')).join('；')}`); }
+        return g;
+      } catch (e) { api.log('推演出错', e.message); return null; }
+    }
     if (!gutOn() || !running) return null;
     try {
       const g = await intuition.advise(client.raw, fp);
@@ -420,7 +431,7 @@ module.exports = function makeGame(api) {
 
   // 选择题交给判断模型：按名字回概率，挑最高的。出错或回答对不上就返回 false，改用语言模型
   async function byJudge(p, s, fp, ch, advise, gut) {
-    const state = [S.brief(s, client.mp), gut ? `直觉（强化学习网络）的看法：\n${gut.text}` : '', (s.player && (s.player.relics || []).length) ? '遗物：' + s.player.relics.map(r => r.name).join('、') : '',
+    const state = [S.brief(s, client.mp), gut ? (gut.duo ? gut.text : `直觉（强化学习网络）的看法：\n${gut.text}`) : '', (s.player && (s.player.relics || []).length) ? '遗物：' + s.player.relics.map(r => r.name).join('、') : '',
       L.pick(notes.lessons, L.catsForChoice(ch.type)).length ? '经验：\n' + L.pick(notes.lessons, L.catsForChoice(ch.type)).map(x => '- ' + x).join('\n') : '', userNote ? '用户说：' + userNote : ''].filter(Boolean).join('\n');
     status = `${p.name}在用判断模型挑…`; busy = true; calling = p.id; phase = 'judge'; push();
     let ans = null;
@@ -603,6 +614,7 @@ module.exports = function makeGame(api) {
         const str = (k, n = 400) => (k in x ? String(x[k] || '').trim().slice(0, n) : o[k] || '');
         const next = { ...makeIntuition.DEFAULTS, ...o, on: 'on' in x ? !!x.on : !!o.on, adDir: str('adDir'), engine: 'engine' in x ? (makeIntuition.ENGINES.includes(x.engine) ? x.engine : '') : o.engine || '', gameDir: str('gameDir'), python: str('python'), dll: str('dll'), dotnet: str('dotnet'),
           topK: 'topK' in x ? Math.max(1, Math.min(5, Math.round(Number(x.topK) || 3))) : o.topK || 3,
+          duo: 'duo' in x ? !!x.duo : !!o.duo, duoFights: 'duoFights' in x ? Math.max(1, Math.min(20, Math.round(Number(x.duoFights) || 5))) : o.duoFights || 5,
           cheat: 'cheat' in x ? !!x.cheat : !!o.cheat, cheatMinutes: 'cheatMinutes' in x ? Math.max(1, Math.min(240, Math.round(Number(x.cheatMinutes) || 20))) : o.cheatMinutes || 20,
           weights: 'weights' in x && x.weights && typeof x.weights === 'object' ? Object.fromEntries(Object.entries(x.weights).map(([k, v]) => [String(k).toUpperCase().slice(0, 40), String(v || '').trim().slice(0, 400)]).filter(([, v]) => v)) : o.weights || {} };
         const moved = ['adDir', 'engine', 'gameDir', 'python', 'dll', 'dotnet'].some(k => next[k] !== o[k]);

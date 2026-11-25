@@ -155,6 +155,7 @@
     <span>Python</span><input id="gutPython" placeholder="不填：先找 AlphaDefect 目录里的 .venv，再用系统的 python" aria-label="Python 路径">
     <span>前几个</span><span><input class="num" type="number" min="1" max="5" id="gutK" aria-label="直觉给几个选项"> 个选项 <button class="secondary" type="button" id="gutTest">检查直觉</button></span>
     <span>作弊模式</span><label class="row"><input type="checkbox" id="gutCheat"> 开局先用这局的种子在后台反复推演，找到通关路线后她照着一步步走（要先开直觉；最多推演 <input class="num" type="number" min="1" max="240" id="gutCheatMin" aria-label="最多推演几分钟"> 分钟，没找到就她自己打）</label>
+    <span>双人推演</span><label class="row"><input type="checkbox" id="gutDuo"> 双人局里没有直觉：改成在选牌、商店时拿她自己的牌组单人试打本幕精英和 Boss 各 <input class="num" type="number" min="1" max="20" id="gutDuoN" aria-label="每个选项试打几场"> 场，比较各选项（没有队友帮忙，只当相对参考）</label>
     <span></span><div class="hint" id="gutOut"></div>
     <span>找思路用</span><div class="row"><select id="searchConn" aria-label="找思路用哪个连接" style="flex:1"></select><input id="searchModel" list="searchModels" placeholder="模型（留空用默认）" aria-label="找思路用的模型" style="width:11em"><datalist id="searchModels"></datalist></div>
     <span></span><label class="row"><input type="checkbox" id="searchAuto"> 她拿不准、或者输了的时候，自己在后台联网查（每局最多 <input class="num" type="number" min="0" max="10" id="searchPerRun" aria-label="每局最多查几次"> 次）</label>

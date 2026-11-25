@@ -29,7 +29,7 @@ const DEFAULT_WEIGHTS = {
 const OBS_FORMAT = { SILENT: 23 };   // AlphaDefect README 附录 E：静默猎手的网络在 v0.113.1 上要用 obs_format 23
 // engine：用 AlphaDefect 哪一版的引擎和代码。'' = 顶层（游戏 v0.113.1）；'v0.114.0' = 仓库里的 game-v0.114.0/（2026-11-25 公测版，作者说能载 v0.113 的网络）
 const ENGINES = ['', 'v0.114.0'];
-const DEFAULTS = { on: false, adDir: '', engine: '', gameDir: '', python: '', dll: '', dotnet: '', weights: {}, topK: 3, cheat: false, cheatMinutes: 20 };
+const DEFAULTS = { on: false, adDir: '', engine: '', gameDir: '', python: '', dll: '', dotnet: '', weights: {}, topK: 3, cheat: false, cheatMinutes: 20, duo: false, duoFights: 5 };
 
 const bare = x => String(x == null ? '' : x).replace(/^.*\./, '').toUpperCase();   // CHARACTER.IRONCLAD → IRONCLAD
 const pct = p => `${Math.round(Number(p) * 100)}%`;
@@ -135,6 +135,29 @@ function candidates(raw) {
   for (const a of ['open_chest', 'open_shop_inventory']) if (has(a)) out.push({ action: a });
   for (const a of ['proceed', 'collect_rewards_and_proceed']) if (has(a)) out.push({ action: a });
   return out;
+}
+
+// 双人局的推演（用户 2026-11-25：「尝试用直觉制作一个用于双人模式的推演」）：引擎只能开单人局、你的步子插件看不到，
+// 所以不跟整局；在选牌、商店这类画面，拿她自己现在的牌组在引擎里单人试打本幕的精英和 Boss，比较每个选项的胜率和掉血（没有队友帮忙，只当相对参考）
+function duoOptions(raw) {
+  const scr = String((raw && raw.screen) || '').toUpperCase(), r = raw.reward || {}, sh = raw.shop || {};
+  const card = (x, i, how) => ({ label: `${how}${x.name || bare(x.card_id)}${x.upgraded ? '+' : ''}`, add: [{ id: bare(x.card_id), up: x.upgraded ? 1 : 0 }] });
+  if (scr === 'REWARD' && r.pending_card_choice) return [{ label: '跳过' }, ...(r.card_options || []).map((x, i) => card(x, i, '拿 '))];
+  if (scr === 'SHOP' || scr === 'FAKE_MERCHANT') {
+    const ok = x => x && x.is_stocked !== false && x.enough_gold !== false;
+    const cards = (sh.cards || []).filter(ok).map((x, i) => ({ ...card(x, i, '买 '), label: `买 ${x.name || bare(x.card_id)}（${x.price} 金）` }));
+    const relics = (sh.relics || []).filter(ok).map(x => ({ label: `买 ${x.name || bare(x.relic_id)}（${x.price} 金）`, relics_add: [bare(x.relic_id)] }));
+    const opts = [...cards, ...relics].slice(0, 6);
+    return opts.length ? [{ label: '不买' }, ...opts] : [];
+  }
+  return [];
+}
+
+function duoText(res, fights) {
+  const rows = (res || []).map(r => ({ ...r, rate: r.fights ? r.wins / r.fights : 0, avg: r.fights ? r.hp_lost / r.fights : 0 }))
+    .sort((a, b) => b.rate - a.rate || a.avg - b.avg);
+  const lines = rows.map(r => `- ${r.label}：赢 ${r.wins}/${r.fights}，平均净掉 ${Math.round(r.avg)} 血`);
+  return `推演（拿你自己现在的牌组，在引擎里单人试打本幕精英和 Boss 各 ${fights} 场，网络替你出牌；没有队友帮忙，只看选项之间谁好）：\n${lines.join('\n')}`;
 }
 
 // 写进她提示里的一段
@@ -299,6 +322,37 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     return { body: cands[r.pick], label: r.label || '' };
   }
 
+  // 双人局推演：这个画面值得推演就试打一轮，结果按画面缓存；不值得或没开返回 null
+  const duoCache = new Map();
+  async function duo(raw, fp, onProgress) {
+    const c = conf();
+    if (!c.on || !c.duo || !raw || !raw.run) return null;
+    if (duoCache.has(fp)) return duoCache.get(fp);
+    const options = duoOptions(raw);
+    if (options.length < 2) return null;
+    const run = raw.run, me = ((run.players || []).find(p => p && p.is_local)) || {};
+    const character = bare(me.character_id || run.character_id);
+    const w = (c.weights || {})[character] || DEFAULT_WEIGHTS[character];
+    if (!w) return null;
+    const weights = path.isAbsolute(w) ? w : path.join(c.adDir || '', w);
+    const fights = Math.max(1, Math.min(20, Number(c.duoFights) || 5));
+    const obs = (c.obsFormat || {})[character] || OBS_FORMAT[character];
+    const body = {
+      character, weights, ascension: Number(run.ascension) || 0, act: Number(run.act_id ?? run.act) || 0, hp: run.current_hp, max_hp: run.max_hp,
+      deck: (run.deck || []).map(x => ({ id: bare(x.card_id), up: x.upgraded ? 1 : 0 })),
+      relics: (run.relics || []).map(x => bare(x.relic_id)), potions: (run.potions || []).filter(p => p && p.occupied).map(p => bare(p.potion_id)),
+      options, n: fights, budget: 150, ...(obs ? { obs_format: obs } : {}),
+    };
+    const boss = run.boss_id ? `ENCOUNTER.${bare(run.boss_id)}` : 'boss';
+    let r = await req('trial', { ...body, encounters: ['elite', boss] }, 240000, onProgress);
+    if (!r.ok && boss !== 'boss') r = await req('trial', { ...body, encounters: ['elite', 'boss'] }, 240000, onProgress);
+    if (!r.ok) { log(`推演没做成：${r.error || r.off || ''}`); duoCache.set(fp, null); return null; }
+    const out = { text: duoText(r.results, fights), results: r.results, secs: r.secs, duo: true };
+    duoCache.set(fp, out);
+    if (duoCache.size > 50) duoCache.delete(duoCache.keys().next().value);
+    return out;
+  }
+
   async function hello() {
     const c = conf();
     if (!c.adDir) return { ok: false, text: '还没填 AlphaDefect 目录' };
@@ -310,7 +364,7 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
   function close() { const p = proc; if (!p) return; try { p.stdin.write(JSON.stringify({ id: ++seq, op: 'close' }) + '\n'); } catch {} setTimeout(() => { try { p.kill(); } catch {} }, 3000); proc = null; }
 
   return {
-    sync, advise, observe, hello, close, solve, pick,
+    sync, advise, observe, hello, close, solve, pick, duo,
     cheat: () => ({ ...(run.cheat || { state: 'idle' }), ready: !!run.ready && !run.off, steps: run.tape.length, route: run.route ? run.route.length : 0 }),
     reset: () => { close(); run = { seed: '', off: '', ready: null, tape: [] }; last = null; status = conf().on ? '等新的一局' : '没开'; },
     view: () => ({ on: !!conf().on, status: run.off ? `这局没有：${run.off}` : status, seed: run.seed, steps: run.tape.length, cheat: run.cheat || null }),
@@ -318,6 +372,8 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
 };
 module.exports.wantOf = wantOf;
 module.exports.candidates = candidates;
+module.exports.duoOptions = duoOptions;
+module.exports.duoText = duoText;
 module.exports.realOf = realOf;
 module.exports.hintText = hintText;
 module.exports.DEFAULT_WEIGHTS = DEFAULT_WEIGHTS;
