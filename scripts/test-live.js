@@ -205,7 +205,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   // ---------- OBS 画面网页 ----------
   const ended = [], fwd = [];
-  const sprite = require('path').join(__dirname, '..', 'characters', 'xiaoke', 'sprites', '09_lute_smile.png');
+  const sprite = require('path').join(__dirname, '..', 'characters', 'xiaoke', 'sprites', 'calm_smile.png');
   const L2 = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'live-l2d-'));
   require('fs').mkdirSync(L2 + '/model/expressions', { recursive: true });
   require('fs').writeFileSync(L2 + '/model/x.model3.json', '{"Version":3,"FileReferences":{"Moc":"x.moc3","Expressions":[{"Name":"happy","File":"expressions/happy.exp3.json"}]}}');

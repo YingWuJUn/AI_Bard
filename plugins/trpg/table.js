@@ -788,6 +788,12 @@ module.exports = function makeTable(api) {
     for (const id of [g.kp, ...g.players.map(p => p.id)]) {
       if (id === USER) continue; const pet = petById(id);
       if (pet) pet.noteRoom({ topic: `跑团：${g.title}`, content: `一起跑完了《${g.title}》（KP 是${kpName(g)}）。${g.epilogue.slice(0, 300)} 最后：${fates}`, summary: true });
+      // 插件记忆：每局一条（设置「角色与记忆」→「插件记忆」能看，聊天时她读得到）
+      if (pet && api.memory) try {
+        const mine = g.players.find(p => p.id === id), role = id === g.kp ? '我当 KP' : mine && mine.sheet ? `我扮演${mine.sheet.name}（${mine.sheet.occupation}）` : '我参加了';
+        api.memory.note(pet, { keywords: ['跑团', '克苏鲁', 'COC', 'KP', '调查员', g.title].filter(Boolean) });
+        api.memory.log(pet, '跑过的团', `${new Date().toLocaleDateString('zh-CN')}《${g.title}》${role}，KP 是${kpName(g)}。${g.epilogue.slice(0, 300)} 最后：${fates}`, { max: 30 });
+      } catch (e) { api.log('插件记忆没写上', e.message); }
     }
     save(); push(); finish();
   }

@@ -73,6 +73,20 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
       check('导出前问用不用主力模型复核', /用主力模型复核吗/.test(ask) && /claude-opus-5-5/.test(ask) && /claude-haiku-5-5/.test(ask) || (console.log(ask), false));
       await sw.evaluate(() => [...document.querySelectorAll('dialog[open] button')].find(b => b.textContent.trim() === '取消').click()); await sleep(400);
       check('取消后不导出', await sw.evaluate(() => !document.querySelector('dialog[open]')));
+      // 插件记忆（用户 2026-11-25：直播、爬塔这些插件的记忆放进角色的记忆子页面，桌宠读得到）
+      const pm = await app.evaluate(() => {
+        const ctx = process.mainModule.require(Object.keys(process.mainModule.constructor._cache).find(k => /[\\/]src[\\/]app[\\/]ctx\.js$/.test(k)));
+        const pet = ctx.pets.get('main');
+        pet.memory.setPluginNote('spire', { title: '爬塔', brief: '《杀戮尖塔2》玩过 2 局', keywords: ['杀戮尖塔'], sections: [{ title: '心得', items: ['构筑：前期多拿攻击牌'] }] });
+        pet.memory.logPluginNote('live', '直播日记', '第一次开播，聊了猫', { title: '直播' });
+        return { plain: pet.brain.systemPrompt('你好'), focus: pet.brain.systemPrompt('杀戮尖塔玩得怎么样') };
+      });
+      check('聊天时带上插件记忆的摘要，提到爬塔时带整页', /你在插件里的经历/.test(pm.plain) && /玩过 2 局/.test(pm.plain) && /聊了猫/.test(pm.plain) && !/前期多拿攻击牌/.test(pm.plain) && /前期多拿攻击牌/.test(pm.focus) || (console.log(pm.plain.slice(-600)), false));
+      await sw.reload(); await sleep(1200);
+      await sw.evaluate(() => { [...document.querySelectorAll('nav button')].find(b => /角色与记忆/.test(b.textContent)).click(); }); await sleep(600);
+      await sw.evaluate(() => { const h = [...document.querySelectorAll('h2')].find(x => /插件记忆/.test(x.textContent)); h.scrollIntoView(); for (const d of h.nextElementSibling.querySelectorAll('details')) d.open = true; }); await sleep(300);
+      await sw.screenshot({ path: path.join(OUT, 'settings-plugin-memory.png') });
+      check('「角色与记忆」里有插件记忆，能看到爬塔心得和直播日记', await sw.evaluate(() => { const h = [...document.querySelectorAll('h2')].find(x => /插件记忆/.test(x.textContent)); const t = h ? h.nextElementSibling.textContent : ''; return /爬塔/.test(t) && /前期多拿攻击牌/.test(t) && /聊了猫/.test(t); }));
       await sw.evaluate(() => { [...document.querySelectorAll('nav button')].find(b => /模型/.test(b.textContent)).click(); }); await sleep(400);
       await P(id => window.pet.settings.removeProvider(id), pv.providers[0].id);
       await sw.reload(); await sw.waitForLoadState(); await sleep(600);

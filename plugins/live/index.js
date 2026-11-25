@@ -242,8 +242,14 @@ module.exports = function activate(api) {
     const dir = path.join(api.dataDir, 'sessions'); fs.mkdirSync(dir, { recursive: true });
     const stamp = new Date(startedAt).toISOString().replace(/[:.]/g, '-').slice(0, 19);
     writeAtomic(path.join(dir, `${stamp}${cfg.source === 'rehearsal' ? '-彩排' : ''}.json`), JSON.stringify({ source: cfg.source, startedAt, endedAt: Date.now(), stats: director.view().stats, transcript: tr }, null, 2));
-    if (!cfg.diary || cfg.source === 'rehearsal' || tr.filter(x => x.mine).length < 3) return;
+    if (cfg.source === 'rehearsal' || tr.filter(x => x.mine).length < 3) return;
     const p = pet(); if (!p) return;
+    // 插件记忆：每场一行（多久、多少弹幕），日记写好了再记一条（设置「角色与记忆」→「插件记忆」能看，聊天时她读得到）
+    const st = director.view().stats || {}, mins = Math.max(1, Math.round((Date.now() - startedAt) / 60000));
+    const mem = (section, text) => { try { if (api.memory) api.memory.log(p, section, text, { max: 30 }); } catch (e) { api.log('插件记忆没写上', e.message); } };
+    try { if (api.memory) api.memory.note(p, { keywords: ['直播', '开播', '下播', '弹幕', '观众'] }); } catch {}
+    mem('最近几场', `${new Date(startedAt).toLocaleString('zh-CN', { hour12: false })} 播了 ${mins} 分钟，弹幕 ${st.dm || 0} 条、回了 ${st.replied || 0} 条${st.yuan ? `，礼物 ${Math.round(st.yuan)} 元` : ''}`);
+    if (!cfg.diary) return;
     const r = await p.actAs({
       task: '你刚下播。用第一人称写一小段直播日记（100~200 字）：聊了什么、有什么好玩的事、印象深的观众（只写昵称，不写别的个人信息）。',
       content: tr.slice(-80).map(x => `${x.mine ? '我' : x.who}：${x.text}`).join('\n'),
@@ -251,6 +257,7 @@ module.exports = function activate(api) {
       useChat: false, sayKeys: ['diary'], label: 'live', persona: pack().text || undefined,
     });
     if (r && r.diary && p.noteRoom) p.noteRoom({ topic: '直播', summary: true, content: String(r.diary).slice(0, 600) });
+    if (r && r.diary) mem('直播日记', `${new Date(startedAt).toLocaleDateString('zh-CN')}：${String(r.diary).slice(0, 580)}`);
   }
 
   // ---------- 控制台 ----------

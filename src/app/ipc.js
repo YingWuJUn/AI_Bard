@@ -171,6 +171,13 @@ function registerMemoryIpc() {
   H('memory:undo', (pet, id) => { pet.memory.undoChange(id); return settingsPayload(pet); });
   H('memory:entry-remove', (pet, e) => { pet.memory.removeEntry({ t: Number(e && e.t), content: String((e && e.content) ?? '') }); send(pet.chatWin, 'chat:changed', null); return settingsPayload(pet); });
   H('memory:compressed-set', (pet, text) => { pet.memory.setCompressed(text); return settingsPayload(pet); });
+  // 插件记忆：整页删掉，或者删一栏里的一条
+  H('memory:plugin-remove', (pet, id) => { pet.memory.removePluginNote(String(id || '')); return settingsPayload(pet); });
+  H('memory:plugin-item-remove', (pet, { id, section, text } = {}) => {
+    const n = pet.memory.pluginNote(String(id || '')), sec = n && n.sections.find(s => s.title === section);
+    if (sec) pet.memory.setPluginNote(n.id, { sections: [{ title: sec.title, items: sec.items.filter(x => x !== text) }] });
+    return settingsPayload(pet);
+  });
   H('memory:review', async pet => { try { const b = await pet.reflector.run({ manual: true }); return { ok: true, brief: b }; } catch (e) { return { ok: false, text: e.message }; } });
   // 按日期看：还没审视的日记和归档都算（同一天两边都有就合在一起按时间排）；不带日期返回有记录的日期
   const uniq = list => { const seen = new Set(); return list.filter(m => { const k = `${m.t}|${m.role}|${m.content}`; if (seen.has(k)) return false; seen.add(k); return true; }); };

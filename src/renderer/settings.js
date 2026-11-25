@@ -378,6 +378,15 @@
       const compMsg = h('span', { class: 'help', style: 'margin:0', 'aria-live': 'polite' });
       const compBox = h('div', {}, compArea, h('div', { class: 'controls', style: 'margin-top:6px' }, btn('secondary', '保存修改', async () => { D = await S.memory.setCompressed(compArea.value); compMsg.textContent = '存好了'; }), compMsg));
 
+      // 插件记忆：爬塔、直播、跑团这些插件替她记下的经历，一个插件一块，默认收起
+      const plugMem = h('div', { class: 'list' }, (M.plugins || []).length ? M.plugins.map(n => h('div', { class: 'item' }, h('details', {},
+        h('summary', {}, h('b', {}, n.title), ' ', h('small', { class: 'muted' }, `${n.sections.reduce((k, x) => k + x.items.length, 0)} 条 · ${fmtT(n.t)}`)),
+        n.brief ? h('p', { class: 'help', style: 'margin:8px 0 0' }, '聊天时带上：' + n.brief) : null,
+        ...n.sections.map(sec => h('div', { style: 'margin-top:8px' }, h('div', { class: 'k muted' }, sec.title),
+          h('ul', { class: 'lines' }, sec.items.map(x => h('li', {}, h('span', {}, x), h('span', { class: 'acts' },
+            btn('quiet danger', '', async () => { if (confirm('删掉这一条？')) { D = await S.memory.removePluginItem(n.id, sec.title, x); draw(); } }, 'trash', { 'aria-label': '删掉这条', 'data-tip': '删掉这条' }))))))),
+        h('div', { class: 'controls', style: 'margin-top:8px' }, btn('quiet danger', '清掉这个插件的记忆', async () => { if (confirm(`清掉「${n.title}」记下的全部内容？插件下次整理时会重新写入它自己还留着的部分（比如爬塔心得）。`)) { D = await S.memory.removePlugin(n.id); draw(); } }, 'trash'))))) : h('div', { class: 'empty' }, '还没有。玩过爬塔、开过直播或跑过团以后，那边的心得、日记和结局会记到这里。'));
+
       // 归档浏览
       const arcOut = h('div', { class: 'archive' });
       const q = h('input', { placeholder: '搜索日记', 'aria-label': '搜索日记', style: 'flex:1' });
@@ -399,6 +408,7 @@
         h('h2', {}, '眼前的对话', info('最近的 40 条，每次聊天都会带上。删掉的句子她就不会再读到（日记里也一起删）。聊天窗里也能「撤回」最后一轮。')), recentBox,
         h('h2', {}, '压缩记忆', info('不太重要但可能用得上的事，压成一段，每次聊天都会带上。下次审视时她会在这个基础上重写；你改过的内容她会接着用。')),
         h('div', { class: 'list' }, h('div', { class: 'item' }, compBox, h('div', { class: 'help' }, `约 ${k(M.compressedTokens)} token，上限约 ${k(cfg.compressedSize)}`))),
+        h('h2', {}, '插件记忆', info('她在插件里的经历：爬塔的心得和每局结果、直播日记、跑团的结局等，由各个插件整理好放在她自己的记忆里。聊天时每个插件只带一两句；你提到「爬塔」「直播」「跑团」这些词时，那个插件的整页都会带上。爬塔心得的原本在爬塔窗口里改。')), plugMem,
         h('h2', {}, '日记', info('所有聊过的原话：还没审视的在「新日记」里，审视过的在归档里。可以按日期看、搜索，每一句都能删。')), h('div', { class: 'list' }, diary, arc),
         h('div', { class: 'controls', style: 'margin-top:14px' }, btn('quiet danger', '清空全部记忆', async () => { if (confirm('清空重点记忆、压缩记忆、日记和归档？性格变化保留。清空后不能恢复。')) { D = await S.clearMemory(); draw(); } }, 'trash'))];
     },

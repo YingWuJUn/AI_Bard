@@ -215,6 +215,18 @@ function makePluginApi(p, mgr) {
       },
     },
     dataDir: path.join(ctx.UD(), 'plugin-data', p.id),
+    // 插件记忆：把她在这个插件里的经历（心得、复盘、日记、结局）写进她自己的记忆文件夹 memory/…/plugins/<插件id>.json。
+    //   设置「角色与记忆」→「插件记忆」里能看能删；聊天时每次带上 brief（没写就带第一栏最新一条），用户提到 title 或 keywords 时整页带上。
+    //   pet：桌宠 id 或 api.pets 给的句柄。note(pet, { brief, keywords, sections: [{ title, items }] }) 按栏目替换；
+    //   log(pet, 栏目, 一句话, { max }) 往这一栏最前面加一条；read(pet) 读回来。找不到这个桌宠返回 null
+    memory: (() => {
+      const mem = pet => { const q = ctx.pets.get(pet && typeof pet === 'object' ? pet.id : String(pet || 'main')); return q && q.memory ? q.memory : null; };
+      return {
+        note: (pet, patch = {}) => { const m = mem(pet); return m ? m.setPluginNote(p.id, { title: p.name, ...(patch || {}) }) : null; },
+        log: (pet, section, text, opts = {}) => { const m = mem(pet); return m ? m.logPluginNote(p.id, section, text, { ...(opts || {}), title: p.name }) : null; },
+        read: pet => { const m = mem(pet); return m ? m.pluginNote(p.id) : null; },
+      };
+    })(),
     // 用户自己的角色包放在这里（characters/<id>/），放进来就会出现在角色包列表里
     charactersDir: path.join(ctx.UD(), 'characters'),
     // 工坊（决策 #82，先留接口）：enabled() 设置里填了投稿页才为 true；submit 打开投稿页（预填）并打开 file 所在文件夹
