@@ -115,6 +115,7 @@ module.exports = function makeGame(api) {
     if (!old.backend) cfg.backend = 'sts2agent';
   } catch {}
   if (!BACKENDS[cfg.backend]) cfg.backend = 'sts2agent';
+  cfg.mode = 'play';   // 用户 2026-11-25：爬塔就是她自己玩，不要「你玩她看 / 出主意」
   cfg.url = cfg.urls[cfg.backend] || BACKENDS[cfg.backend].url;
   const saveCfg = () => { try { writeAtomic(cfgFile, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
   const intuition = makeIntuition({ cfg: () => cfg.intuition, dataDir: api.dataDir, log: t => add('sys', t) });
@@ -128,7 +129,7 @@ module.exports = function makeGame(api) {
   // 作弊模式（用户 2026-11-25）：开局先在后台用种子推演出一条通关路线，再照着一步步走；推演没找到或者路线断了，她就自己打
   const cheatOn = () => gutOn() && !!cfg.intuition.cheat;
   // 双人局推演（用户 2026-11-25）：双人局没有直觉，改成在选牌、商店画面拿她自己的牌组单人试打，比较选项
-  const duoOn = () => !!(cfg.intuition && cfg.intuition.on && cfg.intuition.duo && client.backend === 'sts2agent' && cfg.mode === 'play' && client.mp);
+  const duoOn = () => !!(cfg.intuition && cfg.intuition.on && client.backend === 'sts2agent' && cfg.mode === 'play' && client.mp);
 
   let running = false, timer = null, busy = false, calling = null, cur = null, curFp = '', lastFp = '', actFp = '', actAt = 0, decidedFp = '', prevType = '', prevRound = 0;
   // 同一层接着一段对话（用户 2026-11-14：「每打完一局或每一层再开新对话」）：这一层里前几步的局面（简版）和她的回答带上，换层、换局重开
@@ -628,7 +629,7 @@ module.exports = function makeGame(api) {
         cfg.intuition = next; if (moved || !next.on) intuition.reset();
       }
       if ('pet' in p) cfg.pet = String(p.pet);
-      if ('mode' in p) { cfg.mode = p.mode === 'advise' ? 'advise' : 'play'; proposal = null; decidedFp = ''; }
+      cfg.mode = 'play';
       if ('advise' in p) cfg.advise = ['off', 'key', 'all'].includes(p.advise) ? p.advise : 'key';
       if ('model' in p) cfg.model = p.model === 'idle' ? 'idle' : 'chat';
       if ('perMinute' in p) cfg.perMinute = Math.max(1, Math.min(60, Math.round(Number(p.perMinute) || DEFAULTS.perMinute)));

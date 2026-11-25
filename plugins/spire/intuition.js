@@ -348,7 +348,7 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
   const duoCache = new Map();
   async function duo(raw, fp, onProgress) {
     const c = conf();
-    if (!c.on || !c.duo || !raw || !raw.run) return null;
+    if (!c.on || !raw || !raw.run) return null;
     if (duoCache.has(fp)) return duoCache.get(fp);
     const options = duoOptions(raw);
     if (options.length < 2) return null;
@@ -379,7 +379,7 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
   const fightCache = new Map();
   async function duoFight(raw, room, onProgress) {
     const c = conf();
-    if (!c.on || !c.duo || !raw || !raw.run || !raw.combat || !['elite', 'boss'].includes(room)) return null;
+    if (!c.on || !raw || !raw.run || !raw.combat || !['elite', 'boss'].includes(room)) return null;
     const run = raw.run, key = `${run.seed || ''}:${run.act_id ?? run.act}:${run.floor}:${room}`;
     if (fightCache.has(key)) return fightCache.get(key);
     const p = (async () => {

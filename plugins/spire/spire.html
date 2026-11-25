@@ -6,69 +6,81 @@
 <style>
   [hidden] { display: none !important; }
   body { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; overflow: hidden; }
-  header { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--panel); min-width: 0; flex-wrap: wrap; }
-  header h1 { margin: 0; font-size: 16px; }
+
+  /* 顶栏 */
+  header { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: linear-gradient(180deg, color-mix(in srgb, var(--accent-weak) 55%, var(--panel)), var(--panel)); min-width: 0; }
+  header h1 { margin: 0; font-size: 17px; letter-spacing: .04em; display: flex; align-items: center; gap: 8px; }
+  header h1::before { content: ""; width: 10px; height: 18px; border-radius: 3px; background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 45%, transparent)); }
   header .meta { font-size: 12px; color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  main { display: grid; grid-template-columns: 1fr 290px; min-height: 0; }
+  header .modepill { font-size: 12px; padding: 2px 10px; border-radius: 999px; background: var(--accent-weak); color: var(--accent); font-weight: 600; white-space: nowrap; }
+  #go { min-width: 76px; justify-content: center; }
+
+  main { display: grid; grid-template-columns: 1fr 300px; min-height: 0; }
   @media (max-width: 760px) { main { grid-template-columns: 1fr; } aside { display: none; } }
 
-  #log { overflow-y: auto; padding: 14px 16px 20px; display: flex; flex-direction: column; gap: 8px; }
+  /* 记录 */
+  #log { overflow-y: auto; padding: 16px 18px 22px; display: flex; flex-direction: column; gap: 8px; }
   .e { max-width: 720px; width: 100%; align-self: center; }
-  .say { display: flex; gap: 10px; align-items: flex-start; }
-  .av { width: 36px; height: 36px; border-radius: 50%; flex: none; background: var(--side) center 8% / 190% auto no-repeat; border: 2px solid var(--panel); box-shadow: 0 1px 3px rgba(60, 35, 15, .2); }
-  .say .text { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; padding: 7px 12px; white-space: pre-wrap; flex: 1; }
+  .say { display: flex; gap: 10px; align-items: flex-start; margin-top: 4px; }
+  .av { width: 36px; height: 36px; border-radius: 50%; flex: none; background: var(--side) center 8% / 190% auto no-repeat; border: 2px solid var(--panel); box-shadow: 0 1px 4px rgba(60, 35, 15, .25); }
+  .say .text { background: var(--panel); border: 1px solid var(--line); border-radius: 4px 14px 14px 14px; padding: 7px 12px; white-space: pre-wrap; flex: 1; box-shadow: 0 1px 2px rgba(60, 35, 15, .06); }
   .who { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
   .plan { font-size: 13px; color: var(--muted); padding: 0 12px 0 46px; white-space: pre-wrap; }
-  .plan b { color: var(--accent); font-weight: 600; }
-  .act { font-size: 13px; padding: 3px 12px; border-radius: 8px; border: 1px dashed var(--line-strong); font-variant-numeric: tabular-nums; }
-  .err { font-size: 13px; padding: 3px 12px; border-radius: 8px; border: 1px dashed color-mix(in srgb, var(--err) 55%, transparent); color: var(--err); }
-  .sys { font-size: 12.5px; color: var(--muted); text-align: center; white-space: pre-wrap; }
-  .user { font-size: 13px; text-align: right; color: var(--accent); }
+  .plan b { color: var(--accent); font-weight: 600; margin-right: 4px; }
+  .act, .err, .gut, .jev { font-size: 12.5px; padding: 4px 12px; border-radius: 8px; white-space: pre-wrap; font-variant-numeric: tabular-nums; }
+  .act { background: color-mix(in srgb, var(--side) 60%, transparent); color: var(--ink); }
+  .err { background: color-mix(in srgb, var(--err) 10%, transparent); color: var(--err); }
+  .gut { background: color-mix(in srgb, #b38a5a 14%, transparent); border-left: 3px solid #b38a5a; }
+  .jev { background: color-mix(in srgb, #5a6fb3 12%, transparent); border-left: 3px solid #5a6fb3; }
+  .sys { font-size: 12px; color: var(--muted); text-align: center; white-space: pre-wrap; display: flex; align-items: center; gap: 10px; }
+  .sys::before, .sys::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+  .user { font-size: 13px; align-self: flex-end; max-width: 70%; background: var(--me); padding: 5px 12px; border-radius: 14px 4px 14px 14px; width: auto; }
+  .learn { font-size: 13px; padding: 6px 12px; border-radius: 8px; background: var(--accent-weak); white-space: pre-wrap; }
   .typing { color: var(--muted); font-size: 12px; text-align: center; }
-  .empty { margin: auto; max-width: 500px; color: var(--muted); line-height: 1.8; font-size: 13.5px; }
-  .empty ol { padding-left: 1.3em; margin: 6px 0; }
-  .empty code { font-size: 12px; }
+  .src { font-size: 11.5px; color: var(--muted); }
+  .empty { margin: auto; text-align: center; color: var(--muted); display: grid; gap: 10px; justify-items: center; }
+  .empty .big { font-size: 40px; line-height: 1; opacity: .85; }
+  .empty b { color: var(--ink); font-size: 15px; }
 
+  /* 侧栏 */
   aside { border-left: 1px solid var(--line); background: var(--side); overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
-  aside h2 { font-size: 13px; margin: 4px 2px 0; color: var(--muted); font-weight: 600; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13px; display: grid; gap: 6px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 13px; display: grid; gap: 7px; box-shadow: 0 1px 2px rgba(60, 35, 15, .05); }
+  .card > h2, details > summary { font-size: 12px; margin: 0; color: var(--muted); font-weight: 600; letter-spacing: .06em; display: flex; align-items: center; gap: 6px; }
   .card .name { font-weight: 600; font-size: 14px; }
   .sub { color: var(--muted); font-size: 12px; }
   .bar { height: 6px; border-radius: 6px; background: var(--line); overflow: hidden; }
-  .bar i { display: block; height: 100%; background: var(--err); }
+  .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--err), color-mix(in srgb, var(--err) 70%, #f0a050)); }
   .tags { display: flex; flex-wrap: wrap; gap: 4px; }
   .tags span { font-size: 11.5px; padding: 1px 7px; border-radius: 10px; background: var(--accent-weak); }
   .tags span.off { opacity: .5; }
-  .prop { border-color: var(--accent); }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .ok { color: var(--ok); } .bad { color: var(--err); }
+  .ok { color: var(--ok); } .bad { color: var(--err); } .warn { color: var(--warn); }
   select { max-width: 100%; }
+  details.card > summary { cursor: pointer; list-style: none; user-select: none; }
+  details.card > summary::-webkit-details-marker { display: none; }
+  details.card > summary::after { content: ""; margin-left: auto; width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform .15s ease-out; }
+  details.card[open] > summary::after { transform: rotate(45deg); }
+  details.card > summary .cnt { font-weight: 400; letter-spacing: 0; color: var(--muted); }
+  details.card:not([open]) { gap: 0; }
 
-  footer { border-top: 1px solid var(--line); background: var(--panel); padding: 8px 14px 10px; display: grid; gap: 6px; }
-  #status { font-size: 13px; color: var(--muted); }
+  /* 玩法：三选一 */
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--side); border-radius: 10px; padding: 3px; gap: 3px; }
+  .seg button { height: 30px; justify-content: center; padding: 0 6px; background: transparent; color: var(--muted); border-radius: 8px; font-size: 13px; }
+  .seg button:hover { color: var(--ink); }
+  .seg button[aria-pressed="true"] { background: var(--panel); color: var(--accent); font-weight: 600; box-shadow: 0 1px 3px rgba(60, 35, 15, .18); }
+
+  /* 说明：一个感叹号，鼠标挪上去才显示 */
+  .i { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; border-radius: 50%; border: 1.5px solid var(--muted); color: var(--muted); font: 700 10.5px/1 system-ui, sans-serif; cursor: help; vertical-align: middle; opacity: .75; }
+  .i:hover, .i:focus-visible { opacity: 1; color: var(--accent); border-color: var(--accent); }
+
+  /* 底栏 */
+  footer { border-top: 1px solid var(--line); background: var(--panel); padding: 8px 16px 10px; display: grid; gap: 6px; }
+  #status { font-size: 12.5px; color: var(--muted); }
+  #status:empty { display: none; }
   form { display: flex; gap: 8px; }
   #input { flex: 1; }
   #err { color: var(--err); font-size: 12.5px; }
   #err:empty { display: none; }
-
-  .sheet { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: rgba(30, 20, 12, .35); padding: 16px; }
-  .sheet > div { background: var(--panel); border-radius: 14px; box-shadow: var(--shadow); padding: 18px 20px; width: min(560px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; display: grid; gap: 12px; }
-  .sheet h2 { margin: 0; font-size: 16px; }
-  .grid { display: grid; grid-template-columns: 7.5em 1fr; gap: 10px 12px; align-items: center; font-size: 13px; }
-  .hint { font-size: 12px; color: var(--muted); line-height: 1.6; }
-  .acts { display: flex; justify-content: flex-end; gap: 8px; }
-  input.num { width: 70px; }
-  .gut { font-size: 13px; padding: 3px 12px; border-radius: 8px; border: 1px dashed #b38a5a; white-space: pre-wrap; }
-  .jev { font-size: 13px; padding: 3px 12px; border-radius: 8px; border: 1px dashed #5a6fb3; white-space: pre-wrap; }
-  .src { font-size: 11.5px; color: var(--muted); }
-  .enemy { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 4px; font-size: 13px; }
-  .enemy textarea { width: 100%; min-height: 48px; resize: vertical; }
-  .tool pre { margin: 0; font-size: 11.5px; white-space: pre-wrap; word-break: break-all; background: var(--side); border-radius: 8px; padding: 6px 8px; max-height: 180px; overflow: auto; }
-  .seq { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-  #rq { flex: 1; min-width: 0; }
-  .learn { font-size: 13px; padding: 6px 12px; border-radius: 8px; background: var(--accent-weak); white-space: pre-wrap; }
-  #notesSheet textarea { width: 100%; min-height: 64px; resize: vertical; }
-  #notesSheet .big { min-height: 150px; }
   .ind { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12px; }
   .ind:empty { display: none; }
   .ind .dot { width: 8px; height: 8px; border-radius: 50%; background: #d9a62a; }
@@ -78,115 +90,134 @@
   .ind .tag { font-size: 11px; padding: 0 7px; border-radius: 8px; background: #3a8fc9; color: #fff; }
   .ind .t { color: var(--muted); }
   @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .4; } }
+
+  /* 二级界面：点外面就关 */
+  .sheet { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: rgba(30, 20, 12, .4); padding: 16px; animation: fade .12s ease-out; }
+  .sheet > div { background: var(--panel); border-radius: 16px; box-shadow: var(--shadow); padding: 18px 20px; width: min(580px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; display: grid; gap: 12px; animation: pop .14s ease-out; }
+  .sheet h2 { margin: 0; font-size: 16px; }
+  .sheet .top { display: flex; align-items: center; gap: 8px; }
+  .sheet .top h2 { flex: 1; }
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+  .grid { display: grid; grid-template-columns: 7em 1fr; gap: 10px 12px; align-items: center; font-size: 13px; }
+  .grid > span:first-child, .grid > .lab { color: var(--muted); }
+  .lab { display: flex; align-items: center; gap: 5px; color: var(--muted); }
+  .chk { display: flex; align-items: center; gap: 8px; }
+  .grp { border: 1px solid var(--line); border-radius: 12px; padding: 0 12px; }
+  .grp > summary { cursor: pointer; list-style: none; padding: 10px 0; font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 8px; user-select: none; }
+  .grp > summary::-webkit-details-marker { display: none; }
+  .grp > summary::after { content: ""; margin-left: auto; width: 7px; height: 7px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); transition: transform .15s ease-out; }
+  .grp[open] > summary::after { transform: rotate(45deg); }
+  .grp > summary small { font-weight: 400; color: var(--muted); font-size: 12px; }
+  .grp[open] { padding-bottom: 12px; }
+  .hint { font-size: 12px; color: var(--muted); line-height: 1.6; }
+  .acts { display: flex; justify-content: flex-end; gap: 8px; }
+  input.num { width: 70px; }
+  .enemy { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 4px; font-size: 13px; }
+  .enemy textarea { width: 100%; min-height: 48px; resize: vertical; }
+  .tool pre { margin: 0; font-size: 11.5px; white-space: pre-wrap; word-break: break-all; background: var(--side); border-radius: 8px; padding: 6px 8px; max-height: 180px; overflow: auto; }
+  .seq { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #rq { flex: 1; min-width: 0; }
+  #notesSheet textarea { width: 100%; min-height: 64px; resize: vertical; }
+  #notesSheet .big { min-height: 150px; }
 </style></head>
 <body>
 <header>
-  <h1>爬塔</h1><span class="meta" id="meta"></span>
+  <h1>爬塔</h1><span class="modepill" id="modePill"></span><span class="meta" id="meta"></span>
   <button class="primary" type="button" id="go">开始</button>
-  <button class="secondary" type="button" id="askBtn" title="现在就让她看看局面、出个主意">问她</button>
-  <button class="quiet" type="button" id="optBtn">设置</button>
+  <button class="quiet" type="button" id="optBtn" aria-label="设置">设置</button>
 </header>
 <main>
   <div id="log" aria-live="polite"></div>
   <aside id="side">
-    <h2>谁来</h2>
     <div class="card">
+      <h2>谁来爬</h2>
       <select id="pet" aria-label="让谁来"></select>
-      <select id="mode" aria-label="玩法">
-        <option value="play">她来玩（单人她自己爬，联机时当你的队友）</option>
-        <option value="advise">你玩她看（出主意，你点了才照做）</option>
-      </select>
-      <div class="sub" id="modeHelp"></div>
+      <h2>玩法 <span class="i" tabindex="0" id="styleTip" data-tip="独立：全靠她自己想。直觉：AlphaDefect 网络每一步给她几个选项和概率，她自己拿主意；联机房间里换成拿她的牌组单人试打来比较选牌、商店，精英和 Boss 战前先试打一遍。作弊：开局先用这局的种子在后台反复推演，找到通关路线后照着走。直觉和作弊要先在设置里装好 AlphaDefect。">!</span></h2>
+      <div class="seg" role="group" aria-label="玩法">
+        <button type="button" data-style="solo">独立</button>
+        <button type="button" data-style="gut">直觉</button>
+        <button type="button" data-style="cheat">作弊</button>
+      </div>
+      <div class="sub" id="styleNote"></div>
     </div>
-    <div id="prop"></div>
-    <h2>游戏</h2>
-    <div id="game"></div>
-    <h2>找思路</h2>
-    <div class="card"><div id="research" style="display:grid;gap:6px"></div>
-      <form class="row" id="rform"><input id="rq" placeholder="想查什么，比如：静默猎手怎么组毒流" aria-label="要查的问题"><button class="secondary" type="submit" id="rgo">找思路</button></form></div>
-    <h2>心得</h2>
-    <div id="notes"></div>
-    <h2>怪物图鉴</h2>
-    <div id="bestiary"></div>
-    <h2>她的工具</h2>
-    <div id="tools"></div>
-    <h2>往期</h2>
-    <div id="hist"></div>
+    <div class="card" id="gameCard"><h2>局面</h2><div id="game"></div></div>
+    <details class="card" data-k="notes"><summary>心得 <span class="cnt" id="notesCnt"></span></summary><div id="notes"></div></details>
+    <details class="card" data-k="research"><summary>找思路 <span class="i" tabindex="0" data-tip="她拿不准或输了的时候会在后台联网查攻略，查到的合并进心得，不耽误她玩。你也可以在这里直接问。">!</span></summary>
+      <div id="research" style="display:grid;gap:6px"></div>
+      <form class="row" id="rform"><input id="rq" placeholder="比如：静默猎手怎么组毒流" aria-label="要查的问题"><button class="secondary" type="submit" id="rgo">查</button></form></details>
+    <details class="card" data-k="bestiary"><summary>怪物图鉴 <span class="cnt" id="bestCnt"></span></summary><div id="bestiary"></div></details>
+    <details class="card" data-k="tools"><summary>她的工具 <span class="cnt" id="toolCnt"></span></summary><div id="tools"></div></details>
+    <details class="card" data-k="hist"><summary>往期 <span class="cnt" id="histCnt"></span></summary><div id="hist" style="display:grid;gap:4px"></div></details>
   </aside>
 </main>
 <footer>
   <div id="ind" class="ind" aria-live="polite"></div>
   <div id="status"></div>
-  <form id="form"><input id="input" placeholder="对她说点什么，比如：这把我坦，你负责输出。她下次想的时候会看到" aria-label="对她说"><button class="primary" type="submit">发送</button></form>
+  <form id="form"><input id="input" placeholder="对她说点什么，她下次想的时候会看到" aria-label="对她说"><button class="primary" type="submit">发送</button></form>
   <div id="err" role="alert"></div>
 </footer>
 
 <div class="sheet" id="optSheet" hidden><div>
-  <h2>爬塔设置</h2>
+  <div class="top"><h2>爬塔设置</h2><span class="sub">点外面或按 Esc 保存并关掉</span></div>
   <div class="grid">
-    <span>底层模组</span><select id="backend" aria-label="用哪个模组连游戏">
-      <option value="sts2agent">STS2-Agent（推荐，游戏 v0.113 以上，能接直觉）</option>
-      <option value="sts2mcp">STS2MCP（旧的，游戏版本对得上才行）</option>
+    <span class="lab">底层模组 <span class="i" tabindex="0" data-tip="默认用 STS2-Agent 模组：Steam 创意工坊订阅「STS2-Agent」，或者从 github.com/CharTyr/STS2-Agent 的 Release 下载 STS2AIAgent.dll、STS2AIAgent.pck、mod_id.json 放进 <游戏目录>/mods/。模组在本机开一个接口（默认 http://127.0.0.1:8080，被占用会换端口，游戏里按 F8 看），只有这台电脑能连。还在用 STS2MCP（默认 http://127.0.0.1:15526）的话选回它。模组作者提醒：接口能读写你的游戏，最好拿不心疼的存档玩；她不会点退出游戏、放弃存档、切换存档槽。">!</span></span>
+    <select id="backend" aria-label="用哪个模组连游戏">
+      <option value="sts2agent">STS2-Agent（推荐）</option>
+      <option value="sts2mcp">STS2MCP（旧）</option>
     </select>
-    <span>游戏地址</span><div class="row"><input id="url" aria-label="游戏地址" style="flex:1"><button class="secondary" type="button" id="testBtn">测试连接</button></div>
+    <span class="lab">游戏地址</span><div class="row"><input id="url" aria-label="游戏地址" style="flex:1"><button class="secondary" type="button" id="testBtn">测试连接</button></div>
     <span></span><div class="hint" id="testOut"></div>
-    <span>出主意</span><select id="advise" aria-label="多久出一次主意">
-      <option value="key">关键时候（选牌、走地图、商店、事件、篝火、精英和 Boss）</option>
-      <option value="all">关键时候 + 每个战斗回合</option>
-      <option value="off">不主动说，点「问她」才说</option>
-    </select>
-    <span>用哪个模型</span><select id="model" aria-label="用哪个模型"><option value="chat">她的语言模型（推荐，打牌要动脑）</option><option value="idle">她的待机模型（便宜）</option></select>
-    <span>每分钟最多</span><span><input class="num" type="number" min="1" max="60" id="perMinute" aria-label="每分钟最多想几次"> 次（战斗里一回合想一次）</span>
-    <span>每步间隔</span><span><input class="num" type="number" min="0" max="10000" step="100" id="delay" aria-label="每步间隔毫秒"> 毫秒（慢一点你看得清她怎么出牌）</span>
-    <span>开新局选</span><input id="character" placeholder="不写就让她自己挑，比如 IRONCLAD" aria-label="开新局选哪个角色">
-    <span>进阶</span><span><input class="num" type="number" min="0" max="20" id="ascension" placeholder="不改" aria-label="开新局用的进阶等级"> 不填就用游戏里上次选的（要新编译的模组才能改）</span>
-    <span></span><label class="row"><input type="checkbox" id="bubble"> 她说的话也在桌面上冒气泡</label>
-    <span></span><label class="row"><input type="checkbox" id="indicator"> 在她脚边挂状态牌（她在干什么：思考中、出手中、等画面……，还有这局的层数和血量）</label>
-    <span></span><label class="row"><input type="checkbox" id="keepGoing"> 一局打完接着开下一局（不勾就停下）</label>
-    <span>判断模型</span><label class="row"><input type="checkbox" id="jev"> 选择题交给判断模型（比如 Jev）：选牌、走地图、篝火、事件、选遗物</label>
-    <span></span><div class="hint" id="jevHint">用她自己「模型」页里设的判断模型。Jev 只给每个选项打分、不写理由，很便宜；战斗、商店、战利品还是交给语言模型。</div>
-    <span>复盘</span><label class="row"><input type="checkbox" id="learn"> 打完一局她自己复盘：更新心得，调整给判断模型的说明</label>
-    <span>她的工具</span><label class="row"><input type="checkbox" id="toolsOn"> 复盘时让她自己写小工具，画面变了在隔离环境里跑，帮她记录和算东西</label>
-    <span></span><label class="row"><input type="checkbox" id="toolAsk"> 新写或改过的工具，要我点「启用」才跑（不勾就自动启用）</label>
-    <span>直觉</span><label class="row"><input type="checkbox" id="gutOn"> 用 AlphaDefect 网络当她的直觉：每一步给她前几个选项和概率，她自己拿主意（只在 STS2-Agent、她来玩、单人局时有）</label>
-    <span>AlphaDefect 目录</span><input id="gutAd" placeholder="比如 E:\AI\AlphaDefect-Public" aria-label="AlphaDefect 目录">
-    <span>游戏版本</span><select id="gutEngine" aria-label="直觉用哪一版的引擎"><option value="">v0.113.1（仓库顶层的引擎）</option><option value="v0.114.0">v0.114.0 公测版（仓库里的 game-v0.114.0，用 v0.113 的网络）</option></select>
-    <span>游戏程序集</span><input id="gutGame" placeholder="游戏目录里的 data_sts2_windows_x86_64（拷一份出来更好）" aria-label="游戏程序集目录">
-    <span>Python</span><input id="gutPython" placeholder="不填：先找 AlphaDefect 目录里的 .venv，再用系统的 python" aria-label="Python 路径">
-    <span>前几个</span><span><input class="num" type="number" min="1" max="5" id="gutK" aria-label="直觉给几个选项"> 个选项 <button class="secondary" type="button" id="gutTest">检查直觉</button></span>
-    <span>作弊模式</span><label class="row"><input type="checkbox" id="gutCheat"> 开局先用这局的种子在后台反复推演，找到通关路线后她照着一步步走（要先开直觉；最多推演 <input class="num" type="number" min="1" max="240" id="gutCheatMin" aria-label="最多推演几分钟"> 分钟，没找到就她自己打）</label>
-    <span>双人推演</span><label class="row"><input type="checkbox" id="gutDuo"> 双人局里没有直觉：改成在选牌、商店时拿她自己的牌组单人试打本幕精英和 Boss 各 <input class="num" type="number" min="1" max="20" id="gutDuoN" aria-label="每个选项试打几场"> 场，比较各选项（没有队友帮忙，只当相对参考）</label>
+  </div>
+
+  <details class="grp"><summary>出手 <small>模型、速度、开新局</small></summary><div class="grid">
+    <span class="lab">用哪个模型</span><select id="model" aria-label="用哪个模型"><option value="chat">她的语言模型（推荐）</option><option value="idle">她的待机模型（便宜）</option></select>
+    <span class="lab">每分钟最多 <span class="i" tabindex="0" data-tip="战斗里一回合想一次，限一下免得太费。">!</span></span><span><input class="num" type="number" min="1" max="60" id="perMinute" aria-label="每分钟最多想几次"> 次</span>
+    <span class="lab">每步间隔 <span class="i" tabindex="0" data-tip="慢一点你看得清她怎么出牌。">!</span></span><span><input class="num" type="number" min="0" max="10000" step="100" id="delay" aria-label="每步间隔毫秒"> 毫秒</span>
+    <span class="lab">开新局选</span><input id="character" placeholder="不写让她自己挑，比如 IRONCLAD" aria-label="开新局选哪个角色">
+    <span class="lab">进阶 <span class="i" tabindex="0" data-tip="不填就用游戏里上次选的（要新编译的模组才能改）。">!</span></span><input class="num" type="number" min="0" max="20" id="ascension" placeholder="不改" aria-label="开新局用的进阶等级">
+    <span></span><label class="chk"><input type="checkbox" id="keepGoing"> 一局打完接着开下一局</label>
+  </div></details>
+
+  <details class="grp"><summary>显示</summary><div class="grid">
+    <span></span><label class="chk"><input type="checkbox" id="bubble"> 她说的话也在桌面上冒气泡</label>
+    <span></span><label class="chk"><input type="checkbox" id="indicator"> 在她脚边挂状态牌 <span class="i" tabindex="0" data-tip="她在干什么（思考中、出手中、等画面……），还有这局的层数和血量。">!</span></label>
+  </div></details>
+
+  <details class="grp"><summary>学习 <small>判断模型、复盘、工具、找思路</small></summary><div class="grid">
+    <span class="lab">判断模型</span><label class="chk"><input type="checkbox" id="jev"> 选择题交给判断模型 <span class="i" tabindex="0" data-tip="选牌、走地图、篝火、事件、选遗物交给她「模型」页里设的判断模型（比如 Jev）。Jev 只给每个选项打分、不写理由，很便宜；战斗、商店、战利品还是交给语言模型。">!</span></label>
+    <span class="lab">复盘</span><label class="chk"><input type="checkbox" id="learn"> 打完一局自己复盘 <span class="i" tabindex="0" data-tip="更新心得，调整给判断模型的说明。">!</span></label>
+    <span class="lab">她的工具</span><label class="chk"><input type="checkbox" id="toolsOn"> 复盘时让她写小工具 <span class="i" tabindex="0" data-tip="一小段 JavaScript，画面变了在隔离环境里跑，帮她记录和算东西（不能读写文件、联网、运行程序，每次最多 0.2 秒）。">!</span></label>
+    <span></span><label class="chk"><input type="checkbox" id="toolAsk"> 新写或改过的工具要我点「启用」才跑</label>
+    <span class="lab">找思路用 <span class="i" tabindex="0" data-tip="用能联网搜索的连接查攻略，查到的在后台合并进心得。Claude Code 用它自带的网页搜索和网页读取（走你的 Claude 订阅额度）；Gemini API 用 Google 搜索、Claude API 用网页搜索工具，可能另收一点费用。">!</span></span><div class="row"><select id="searchConn" aria-label="找思路用哪个连接" style="flex:1"></select><input id="searchModel" list="searchModels" placeholder="模型（留空默认）" aria-label="找思路用的模型" style="width:10em"><datalist id="searchModels"></datalist></div>
+    <span></span><label class="chk"><input type="checkbox" id="searchAuto"> 拿不准或输了时自己查，每局最多 <input class="num" type="number" min="0" max="10" id="searchPerRun" aria-label="每局最多查几次"> 次</label>
+  </div></details>
+
+  <details class="grp" id="gutGrp"><summary>直觉和作弊 <small>AlphaDefect</small> <span class="i" tabindex="0" data-tip="怎么装见插件目录里的 INTUITION.md：要下载 AlphaDefect 的仓库和网络权重、装 .NET 9 编译它的无头引擎、装带 torch 的 Python。只在 STS2-Agent 模组下有。">!</span></summary><div class="grid">
+    <span class="lab">AlphaDefect</span><input id="gutAd" placeholder="比如 E:\AI\AlphaDefect-Public" aria-label="AlphaDefect 目录">
+    <span class="lab">游戏版本</span><select id="gutEngine" aria-label="直觉用哪一版的引擎"><option value="">v0.113.1</option><option value="v0.114.0">v0.114.0 公测版</option></select>
+    <span class="lab">游戏程序集 <span class="i" tabindex="0" data-tip="游戏目录里的 data_sts2_windows_x86_64，拷一份出来更好。">!</span></span><input id="gutGame" placeholder="游戏程序集目录" aria-label="游戏程序集目录">
+    <span class="lab">Python <span class="i" tabindex="0" data-tip="不填：先找 AlphaDefect 目录里的 .venv，再用系统的 python。">!</span></span><input id="gutPython" placeholder="不填自动找" aria-label="Python 路径">
+    <span class="lab">直觉给</span><span class="row"><span><input class="num" type="number" min="1" max="5" id="gutK" aria-label="直觉给几个选项"> 个选项</span><button class="secondary" type="button" id="gutTest">检查</button></span>
+    <span class="lab">作弊推演 <span class="i" tabindex="0" data-tip="作弊模式开局最多推演这么久，没找到通关路线就她自己打。">!</span></span><span><input class="num" type="number" min="1" max="240" id="gutCheatMin" aria-label="最多推演几分钟"> 分钟</span>
+    <span class="lab">联机试打 <span class="i" tabindex="0" data-tip="联机房间里没法跟整局：直觉模式改成拿她自己的牌组单人试打，比较选牌和商店的选项，精英、Boss 战前也试打一遍看危险程度和药水。没有队友帮忙，只当参考。">!</span></span><span>每种 <input class="num" type="number" min="1" max="20" id="gutDuoN" aria-label="每种试打几场"> 场</span>
     <span></span><div class="hint" id="gutOut"></div>
-    <span>找思路用</span><div class="row"><select id="searchConn" aria-label="找思路用哪个连接" style="flex:1"></select><input id="searchModel" list="searchModels" placeholder="模型（留空用默认）" aria-label="找思路用的模型" style="width:11em"><datalist id="searchModels"></datalist></div>
-    <span></span><label class="row"><input type="checkbox" id="searchAuto"> 她拿不准、或者输了的时候，自己在后台联网查（每局最多 <input class="num" type="number" min="0" max="10" id="searchPerRun" aria-label="每局最多查几次"> 次）</label>
-    <span></span><div class="hint">用能联网搜索的连接去查攻略，查到的在后台合并进心得，不耽误她玩。Claude Code 用它自带的网页搜索和网页读取（走你的 Claude 订阅额度，只放行这两个工具）；Gemini API 用 Google 搜索、Claude API 用网页搜索工具，可能另收一点费用。</div>
-  </div>
-  <div class="hint">
-    默认用 <b>STS2-Agent</b> 模组：Steam 创意工坊订阅「STS2-Agent」，或者从 github.com/CharTyr/STS2-Agent 的 Release 下载 <code>STS2AIAgent.dll</code>、<code>STS2AIAgent.pck</code>、<code>mod_id.json</code> 放进 <code>&lt;游戏目录&gt;/mods/</code>。模组在本机开一个接口（默认 http://127.0.0.1:8080，被占用会换端口，游戏里按 F8 看），只有这台电脑能连。<br>
-    还在用 <b>STS2MCP</b>（github.com/Gennadiyev/STS2MCP，<code>STS2_MCP.dll</code> 和 <code>STS2_MCP.json</code>，默认 http://127.0.0.1:15526）的话，上面「底层模组」选回 STS2MCP。<br>
-    直觉怎么装见插件目录里的 <code>INTUITION.md</code>（要下载 AlphaDefect 的仓库和网络权重、装 .NET 9 编译它的无头引擎、装带 torch 的 Python）。<br>
-    双排：游戏的多人联机要两个游戏客户端。她操作的是装了模组、这里填的那个游戏；你在另一个客户端（另一台电脑 / 另一个 Steam 账号）里玩，大家进同一个联机房间就行。<br>
-    模组作者提醒：这个接口能读写你的游戏，最好拿不心疼的存档玩。她不会点退出游戏、放弃存档、切换存档槽。
-  </div>
-  <div class="acts"><button class="primary" type="button" id="optOk">好</button></div>
+  </div></details>
 </div></div>
 <div class="sheet" id="notesSheet" hidden><div>
-  <div class="row"><h2 id="notesTitle" style="flex:1">爬塔心得</h2><button class="quiet" type="button" id="notesClose">关掉</button></div>
-  <div class="hint" id="notesInfo"></div>
-  <label class="hint" for="lessons">她的心得（一行一条，开头写「构筑：」「战斗：」「路线：」分类，没写的算通用。做决定时只带上和画面有关的那类：战斗看战斗的，地图看路线的，选牌商店看构筑的；判断模型也看得到）</label>
+  <div class="top"><h2 id="notesTitle">爬塔心得</h2><span class="i" tabindex="0" id="notesInfo" data-tip="">!</span><button class="quiet" type="button" data-close>关掉</button></div>
+  <label class="lab" for="lessons">她的心得 <span class="i" tabindex="0" data-tip="一行一条，开头写「构筑：」「战斗：」「路线：」分类，没写的算通用。做决定时只带上和画面有关的那类：战斗看战斗的，地图看路线的，选牌商店看构筑的；判断模型也看得到。">!</span></label>
   <textarea id="lessons" class="big" aria-label="心得"></textarea>
-  <div class="hint">给判断模型的说明（它只看这段说明和局面给选项打分）。留空就用默认的。</div>
+  <div class="lab">给判断模型的说明 <span class="i" tabindex="0" data-tip="判断模型只看这段说明和局面给选项打分。留空就用默认的。">!</span></div>
   <div id="jevInstr" style="display:grid;gap:8px"></div>
   <div class="acts"><button class="quiet danger" type="button" id="notesReset">清空</button><button class="quiet" type="button" id="notesUndo">退回上一版</button><button class="primary" type="button" id="notesSave">保存</button></div>
 </div></div>
 <div class="sheet" id="bestSheet" hidden><div>
-  <div class="row"><h2 style="flex:1">怪物图鉴</h2><button class="quiet" type="button" id="bestClose">关掉</button></div>
-  <div class="hint">她打每场战斗时程序自动记下敌人每回合的意图、血量和特性；打这个敌人时才带给她看。打法笔记一行一条，复盘和找思路会自己补，你也可以改。</div>
+  <div class="top"><h2>怪物图鉴</h2><span class="i" tabindex="0" data-tip="她打每场战斗时程序自动记下敌人每回合的意图、血量和特性；打这个敌人时才带给她看。打法笔记一行一条，复盘和找思路会自己补，你也可以改。">!</span><button class="quiet" type="button" data-close>关掉</button></div>
   <div id="bestList" style="display:grid;gap:10px"></div>
 </div></div>
 <div class="sheet" id="toolSheet" hidden><div>
-  <div class="row"><h2 style="flex:1">她写的工具</h2><button class="quiet" type="button" id="toolClose">关掉</button></div>
-  <div class="hint">打完一局复盘时她可以写或改小工具（一小段 JavaScript），每次画面变了在隔离环境里跑一下（不能读写文件、联网、运行程序，每次最多 0.2 秒），算出来的结果在她下次想的时候给她看。连着出错 3 次会自动停用。</div>
+  <div class="top"><h2>她写的工具</h2><span class="i" tabindex="0" data-tip="打完一局复盘时她可以写或改小工具（一小段 JavaScript），每次画面变了在隔离环境里跑一下（不能读写文件、联网、运行程序，每次最多 0.2 秒），算出来的结果在她下次想的时候给她看。连着出错 3 次会自动停用。">!</span><button class="quiet" type="button" data-close>关掉</button></div>
   <div id="toolList" style="display:grid;gap:10px"></div>
 </div></div>
 <script src="../../src/renderer/icons.js"></script>
