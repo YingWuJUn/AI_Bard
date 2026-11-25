@@ -194,7 +194,8 @@ function makeDirector(deps, cfg0 = {}) {
         if (Array.isArray(ps) && ps.length === cands.length) {
           let best = 0; for (let i = 1; i < ps.length; i++) if (Number(ps[i]) > Number(ps[best])) best = i;
           chosen = cands[best];
-          if (Number(ps[best]) < 0.15) { add('skip', '判断模型觉得这几条都不太值得回'); for (const c of cands) queue.splice(queue.indexOf(c), 1); stats.skipped += cands.length; return null; }
+          // 小直播间宁可多回：只有最好的那条也几乎不值得回（广告、乱码、刷屏）才整批跳过（2026-11-26 彩排：门槛 0.15 时 27 条只回了 2 条）
+          if (Number(ps[best]) < (cfg.judgeMin == null ? 0.08 : Number(cfg.judgeMin))) { add('skip', '判断模型觉得这几条都不太值得回'); for (const c of cands) queue.splice(queue.indexOf(c), 1); stats.skipped += cands.length; return null; }
         }
       } catch (e) { add('err', `判断模型挑弹幕失败：${e.message}`); }
     }
@@ -211,7 +212,7 @@ function makeDirector(deps, cfg0 = {}) {
       `政治、色情、引战、别人的隐私、要钱要礼物这类话题轻轻带过、换个话题。不确定的事别装懂。` +
       (() => { const c = deps.context && deps.context(); return c ? `\n\n直播间里现在的情况：${c}` : ''; })();
     if (item.kind === 'open') return head + `\n刚开播。跟进来的观众打个招呼，用一两句说说今天要干什么，可以顺手抛一个大家能接的小问题。`;
-    if (item.kind === 'topic') return head + (item.ev && item.ev.text ? `\n现在没什么弹幕，你主动聊聊这个：${item.ev.text}。像随口分享，别念稿。` : `\n现在直播间有一会儿没人说话了，你自己起个轻松的话题或者分享一件小事，别说「怎么没人说话」。`);
+    if (item.kind === 'topic') return head + (item.ev && item.ev.text ? `\n现在没什么弹幕，你主动聊聊这个：${item.ev.text}。像随口分享，别念稿。` : `\n现在直播间有一会儿没人说话了，你自己起个轻松的话题或者分享一件小事，别说「怎么没人说话」。`) + `别重复你刚才说过的内容（看「最近直播间里」），换个新角度或新话题。`;
     if (item.kind === 'sc') return head + `\n有人发了 SC（醒目留言），先真诚地谢谢，再回应 SC 的内容。`;
     return head + `\n回应下面这条弹幕。`;
   }
