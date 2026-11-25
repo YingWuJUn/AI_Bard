@@ -67,6 +67,18 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check('回完弹幕接着念实况', said.at(-1).text === '第三句实况');
     const box = w.inbox.find(x => x.text === '血够吗');
     check('收到的弹幕都记着（回没回、隔了几秒回的），下播存进场次记录', box && box.replied === true && box.after >= 13 && w.inbox.length >= 1);
+    // 回弹幕的模型很慢：想的时候实况照念，想好了再说回话
+    {
+      let release; const slowPet = { id: 'main', name: '小克', actAs: o => new Promise(r => { release = () => r({ say: '慢慢想好的回话', mood: '' }); }) };
+      const s2 = []; const v = makeDirector({ pet: () => slowPet, now, show: async l => { s2.push(l.text); }, tick: false }, { warmup: false, minGap: 0, useJudge: false });
+      v.start(); v.ingest(dm('橘猫', '小克在干嘛')); clock += 1e3;
+      const first = v.step(); await sleep(10);
+      v.ingest({ kind: 'game', text: '想的时候念的实况' }); await v.step();
+      check('模型在想回话时，游戏实况照样先念', s2.includes('想的时候念的实况') && !s2.includes('慢慢想好的回话'));
+      release(); await first;
+      check('想好了再把回话说出来', s2.at(-1) === '慢慢想好的回话');
+      v.stop();
+    }
     w.stop();
   }
 

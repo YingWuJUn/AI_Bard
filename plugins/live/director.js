@@ -53,6 +53,8 @@ function fill(tpl, ev) {
   return String(tpl || '').replace(/\{(name|gift|num|yuan)\}/g, (_, k) => (k === 'name' ? (ev.user && ev.user.name) || '这位朋友' : ev[k] != null ? String(ev[k]) : ''));
 }
 
+const QUICK = new Set(['game', 'gift', 'guard', 'enter']);   // 不用模型、直接能说的
+
 function makeDirector(deps, cfg0 = {}) {
   const now = deps.now || (() => Date.now());
   const cfg = { ...DEFAULTS, ...cfg0, templates: { ...DEFAULTS.templates, ...(cfg0.templates || {}) } };
@@ -66,7 +68,7 @@ function makeDirector(deps, cfg0 = {}) {
   const recentText = [];    // 最近的弹幕原文（重复）
   const thanked = new Map();// 某人某礼物最近答谢的时间
   let seq = 0, lastSpoke = now(), lastActivity = now(), lastWelcome = 0, startedAt = now(), warmNext = 0;
-  let paused = false, busy = false, current = null, onAir = false, timer = null;
+  let paused = false, busy = false, thinking = null, current = null, onAir = false, timer = null;
   const stats = { dm: 0, replied: 0, thanked: 0, skipped: 0, filtered: 0, topics: 0, usd: 0, unknownCost: false, yuan: 0, likes: 0, enters: 0 };
   let changed = () => {};
 
@@ -162,10 +164,16 @@ function makeDirector(deps, cfg0 = {}) {
   }
 
   // ---------- 挑一条 ----------
-  async function pick() {
+  // quick：她正在想别的回话（模型还没回来）时只挑不用模型的（游戏实况、礼物答谢、欢迎）
+  async function pick(quick = false) {
     const t = now();
     for (let i = queue.length - 1; i >= 0; i--) if ((queue[i].kind === 'dm' && t - queue[i].t > cfg.maxAge * 1000) || (queue[i].kind === 'game' && t - queue[i].t > 25e3)) { queue.splice(i, 1); stats.skipped++; }
     if (!queue.length) return null;
+    if (quick) {
+      const q = queue.filter(x => QUICK.has(x.kind)).sort((a, b) => b.prio - a.prio || a.seq - b.seq)[0];
+      if (q) queue.splice(queue.indexOf(q), 1);
+      return q || null;
+    }
     // 答谢、SC 先来（按优先级、先来后到）
     // 游戏实况一直有：连着说了两句游戏、又有弹幕等了一会儿，先回弹幕（2026-11-26 彩排：53 条弹幕只回了 1 条，全被游戏实况挤掉了）
     const mineLast = transcript.filter(x => x.mine).slice(-2);
@@ -225,7 +233,14 @@ function makeDirector(deps, cfg0 = {}) {
     const say = String(r.say || '').replace(/[（(][^）)]{0,30}[）)]/g, '').trim().slice(0, 120);
     return say ? { say, mood: r.mood, ms: now() - t0 } : null;
   }
+  // 一句一句说：想回话的那一步和念实况的那一步可能同时要说，排着来
+  let speaking = null;
   async function speak(line) {
+    while (speaking) await speaking;
+    let done; speaking = new Promise(r => { done = r; });
+    try { await say1(line); } finally { speaking = null; done(); }
+  }
+  async function say1(line) {
     current = line; changed();
     transcript.push({ t: now(), who: petName(), text: line.text, mine: true, kind: line.kind });
     if (transcript.length > 200) transcript.splice(0, transcript.length - 200);
@@ -238,12 +253,12 @@ function makeDirector(deps, cfg0 = {}) {
     if (busy || paused || !onAir) return;
     const t = now();
     if (t - lastSpoke < cfg.minGap * 1000) return;
-    busy = true;
+    busy = true; let own = true;
     try {
-      let item = await pick();
+      let item = await pick(!!thinking);
       const warm = cfg.warmup && t - startedAt < (Number(cfg.warmMinutes) || 0) * 60e3;
       const cold = warm && cfg.warmCold > 0 ? Math.min(cfg.warmCold, cfg.coldSeconds || Infinity) : cfg.coldSeconds;
-      if (!item && cold > 0 && t - lastActivity > cold * 1000 && !overBudget() && !tooFast()) {
+      if (!item && !thinking && cold > 0 && t - lastActivity > cold * 1000 && !overBudget() && !tooFast()) {
         const list = (cfg.warmTopics || []).map(String).filter(Boolean);
         item = { seq: ++seq, kind: 'topic', ev: { text: warmNext < list.length ? list[warmNext++] : '' }, prio: 0, t };
       }
@@ -262,7 +277,9 @@ function makeDirector(deps, cfg0 = {}) {
         if (item.kind === 'sc' && (overBudget() || !ev.text)) { text = fill(cfg.templates.sc, ev); stats.thanked++; mood = 'happy'; }
         else {
           add('think', item.kind === 'topic' ? '冷场了，她在想个话题…' : item.kind === 'open' ? '刚开播，她在想开场白…' : `在想怎么回 ${(ev.user && ev.user.name) || ''}…`);
-          const r = await generate(item).catch(e => { add('err', `她没想出来：${e.message}`); return null; });
+          // 等模型的时候把这一步让出来：别的步子可以先念游戏实况、答谢礼物（2026-11-26 彩排：回一条弹幕要等 90 秒，这期间实况全堵着）
+          thinking = item; own = false; busy = false; changed();
+          const r = await generate(item).catch(e => { add('err', `她没想出来：${e.message}`); return null; }).finally(() => { thinking = null; });
           if (!r) { if (item.kind === 'sc') { text = fill(cfg.templates.sc, ev); stats.thanked++; } else { stats.skipped++; lastActivity = now(); return; } }
           else { text = r.say; mood = r.mood; if (item.kind === 'topic' || item.kind === 'open') stats.topics++; else stats.replied++; }
         }
@@ -270,7 +287,7 @@ function makeDirector(deps, cfg0 = {}) {
       if (paused || !onAir) return;
       if (item.kind === 'dm') { const b = inbox.find(x => x.seq === item.seq); if (b) { b.replied = true; b.after = Math.round((now() - b.t) / 1000); } }
       await speak({ seq: item.seq, kind: item.kind, text, mood, reply: item.kind === 'dm' || item.kind === 'sc' ? { name: (ev.user && ev.user.name) || '', text: ev.text || '', kind: item.kind, yuan: ev.yuan || 0 } : null });
-    } finally { busy = false; changed(); }
+    } finally { if (own) busy = false; changed(); }
   }
 
   return {
