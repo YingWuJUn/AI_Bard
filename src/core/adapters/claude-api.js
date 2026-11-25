@@ -40,16 +40,19 @@ module.exports = {
     const tools = webSearch ? [{ type: searchType(model), name: 'web_search', max_uses: Math.max(1, Math.min(10, Number(webSearch.maxUses) || 5)) }] : null;
     let msgs = messages.length ? messages : [{ role: 'user', content: '（开始）' }];
     const used = { input: 0, output: 0, searches: 0, cacheRead: 0, cacheWrite: 0 };
-    let data, blocks = [];
+    let data, blocks = [], noCache = o.promptCache === false;
     // 联网搜索时服务端可能中途停下（pause_turn），把它已经说的原样带回去让它接着做，最多接 4 次
     for (let round = 0; round < 5; round++) {
       const res = await fetchT(`${o.baseUrl.replace(/\/$/, '')}/v1/messages`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', ...(o.workspaceId ? { 'anthropic-workspace-id': o.workspaceId } : {}) },
         // 选了档位时把输出上限放宽：先想的部分也占输出上限，不放宽的话高档位容易想到一半就被截断（只按实际用的收费）
-        body: JSON.stringify({ model, max_tokens: (maxTokens || 1024) + (effort ? 16000 : 0), system: sys, messages: msgs, ...(effort ? { output_config: { effort } } : {}), ...(tools ? { tools } : {}) }),
+        // 提示缓存（2026-11-26 查出来爬塔 400 多次调用一次都没读到缓存）：人设和说明那段单独标一个断点，
+        // 再在顶层开自动缓存（标在最后一条消息上），下一次调用前面的对话一样就按十分之一的价钱读。中转不认就去掉重发
+        body: JSON.stringify({ model, max_tokens: (maxTokens || 1024) + (effort ? 16000 : 0), ...(noCache ? { system: sys } : { system: [{ type: 'text', text: sys, cache_control: { type: 'ephemeral' } }], cache_control: { type: 'ephemeral' } }), messages: msgs, ...(effort ? { output_config: { effort } } : {}), ...(tools ? { tools } : {}) }),
       }, tools ? IMAGE_MS : undefined);
       data = await jsonT(res);
+      if (res.status === 400 && !noCache && /cache_control/.test(JSON.stringify(data.error || ''))) { noCache = true; round--; continue; }
       if (!res.ok) throw new Error(res.status === 401 ? `Claude API 拒绝了这个 key（401）：${o.apiKeyEnv} 的 key 不对或已经作废，去 Console 的 API keys 页面看看它是不是过期、停用或被删除了` : `Claude API ${res.status}: ${data.error?.message || ''}`);
       const u = data.usage || {};
       used.input += (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0); used.output += u.output_tokens || 0;

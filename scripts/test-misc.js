@@ -180,6 +180,11 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: J
     check('被截断时报「回答太长」，不是「不是有效的 JSON」', /太长.*截断/.test(err));
     await A.chat({ system: 's', messages: [{ role: 'user', content: 'x' }], options: o }).catch(() => {});
     check('不指定时还是 1024', sent.max_tokens === 1024);
+    check('开了提示缓存：人设那段和顶层都标了断点', sent.cache_control && sent.cache_control.type === 'ephemeral' && Array.isArray(sent.system) && sent.system[0].text.startsWith('s') && sent.system[0].cache_control.type === 'ephemeral');
+    const bodies = [];
+    global.fetch = async (u, r) => { const b = JSON.parse(r.body); bodies.push(b); return b.cache_control ? { ok: false, status: 400, json: async () => ({ error: { message: 'cache_control: Extra inputs are not permitted' } }) } : { ok: true, status: 200, json: async () => ({ content: [{ type: 'text', text: 'hi' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }) }; };
+    const t = await A.chat({ system: 's', messages: [{ role: 'user', content: 'x' }], options: o });
+    check('中转不认缓存参数：去掉重发一次', t === 'hi' && bodies.length === 2 && !bodies[1].cache_control && bodies[1].system === 's');
     global.fetch = realFetch;
   }
   { // 调度者的模型和努力度：空的连同前面的开关一起去掉

@@ -159,19 +159,21 @@ rl.on('line', l => {
   if (q.op === 'start') { tape = q.replay || []; r = { ok: true, steps: tape.length, got: q }; require('fs').writeFileSync(process.env.GUT_LOG, JSON.stringify(q)); }
   else if (q.op === 'advise') r = q.real.screen === 'MAP' ? { ok: false, off: '画面不一样' } : { ok: true, top: [{ index: 0, p: 0.62, label: 'Play Strike → Cultist' }, { index: 3, p: 0.2, label: 'End turn' }] };
   else if (q.op === 'step') { tape.push(tape.length); r = { ok: true, index: 0, tape }; }
+  else if (q.op === 'resync') { require('fs').writeFileSync(process.env.GUT_LOG + '.resync', JSON.stringify(q)); r = q.save.includes('SEED123') ? { ok: true, floor: 7, steps: q.wants.length } : { ok: false, off: '对不上' }; }
   else if (q.op === 'hello') r = { ok: true, python: 'fake', engine_game_version: 'v0.113.1' };
   else r = { ok: true };
   process.stdout.write(JSON.stringify({ id: q.id, ...r }) + '\\n');
   if (q.op === 'close') process.exit(0);
 });`);
   const logs = [], gutLog = path.join(tmp, 'start.json');
-  const cfg = { on: true, adDir, gameDir: tmp, topK: 3 };
+  const saveFile = path.join(tmp, 'current_run.save');
+  const cfg = { on: true, adDir, gameDir: tmp, topK: 3, saveFile };
   const spawnImpl = (cmd, args, o) => spawn(process.execPath, [fakeBridge], { ...o, env: { ...process.env, GUT_LOG: gutLog } });
   const gut = makeIntuition({ cfg: () => cfg, dataDir: tmp, log: t => logs.push(t), spawnImpl });
   check('直觉：检查准备好了没', (await gut.hello()).ok);
   // 中途接上的局：不给
   gut.sync({ ...combat, run_id: 'MIDRUN' });
-  check('直觉：中途接上的局（没记下前面的步子）不给', /中途/.test(gut.view().status) && (await gut.advise(combat, 'fp0')) === null);
+  check('直觉：中途接上的局（没记下前面的步子），没有存档时先不给', (await gut.advise(combat, 'fp0')) === null && /中途/.test(gut.view().status));
   // 新的一局（涅奥事件，第 1 层）
   gut.sync(event);
   const g = await gut.advise(combat, 'fp1');
@@ -189,7 +191,16 @@ rl.on('line', l => {
   await gut2.advise(combat, 'fpA');
   check('直觉：重开以后照存下的步子重放', JSON.parse(fs.readFileSync(gutLog, 'utf8')).replay.length === 1);
   // 引擎说对不上：这局余下不给
-  check('直觉：对不上以后这局不给了', (await gut2.advise(map, 'fpB')) === null && (await gut2.advise(combat, 'fpC')) === null && logs.some(t => /画面不一样/.test(t)));
+  check('直觉：对不上以后（还没有存档）先不给', (await gut2.advise(map, 'fpB')) === null && (await gut2.advise(combat, 'fpC')) === null && logs.some(t => /画面不一样/.test(t)) && /跟丢了/.test(gut2.view().status));
+  // 用户 2026-11-26：直觉断了立刻按现在的状态接着判断：读游戏存档在引擎里重开，补上存档以后做过的动作
+  fs.writeFileSync(saveFile, '{"seed":"SEED123"}');
+  gut2.observe(combat, { action: 'play_card', card_index: 0, target_index: 2 });
+  const back = await gut2.advise(combat, 'fpD');
+  const rq = JSON.parse(fs.readFileSync(gutLog + '.resync', 'utf8'));
+  check('直觉：跟丢以后按存档接上，接着给', back && /Play Strike/.test(back.text) && rq.wants.length === 1 && rq.wants[0].k === 'play' && /存档接上/.test(gut2.view().status));
+  const tapeBefore = fs.readFileSync(path.join(tmp, 'intuition', 'SEED123.json'), 'utf8');
+  gut2.observe(combat, { action: 'end_turn' }); await sleep(300);
+  check('直觉：按存档接上以后不拿新步子覆盖开局重放的记录', fs.readFileSync(path.join(tmp, 'intuition', 'SEED123.json'), 'utf8') === tapeBefore);
   // 没有网络的角色
   gut.sync({ ...event, run_id: 'REGENT1', run: { ...event.run, players: [{ character_id: 'CHARACTER.REGENT', is_local: true }] } });
   check('直觉：没有网络的角色说一声', /REGENT/.test(gut.view().status));

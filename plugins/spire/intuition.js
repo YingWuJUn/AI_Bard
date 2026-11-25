@@ -6,13 +6,16 @@
 //
 // 只在 STS2-Agent 底层、她来玩（play）时有：要真游戏这局的种子（STS2-Agent 的 run_id）和每一步的内部 ID，
 // 「你玩她看」时你手动点的步子插件看不到，引擎就跟不上了。
-// 引擎和真游戏对不上（中途接上的局、解锁进度不同导致奖励不同、你手动点了一下……）这一局余下就不给直觉，记录里说一声。
+// 引擎和真游戏对不上（中途接上的局、解锁进度不同导致奖励不同、你手动点了一下……）就按真游戏的整局存档（current_run.save，进房间时写）
+// 在引擎里重开，补上进房间以后做过的动作，接着给直觉（用户 2026-11-26：「以后如果直觉断了，立刻按现在的状态继续判断」）。
+// 这要给 AlphaDefect 的引擎打一个小补丁（intuition/engine_patch.py）；没打补丁就和以前一样，这一局余下不给直觉。
 // 每一局走过的步子（引擎里的候选编号）存在 <数据目录>/intuition/<种子>.json：桌宠重开以后照着重放，接着给直觉。
 //
 // 作弊模式（用户 2026-11-25：「先用种子在后台无限重开跑完全流程，再一步一步的沿着成功通关的道路前进」）：
 // 开局后先在另一个无头引擎里用这局的种子反复推演（solve），找到一条通关的动作序列；然后真游戏每一步问 pick：
 // 把真游戏现在能点的每个动作（candidates）翻成引擎的写法，看哪一个是路线的下一步，照着点。路线也存在 <种子>.json 里。
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
@@ -29,7 +32,28 @@ const DEFAULT_WEIGHTS = {
 const OBS_FORMAT = { SILENT: 23 };   // AlphaDefect README 附录 E：静默猎手的网络在 v0.113.1 上要用 obs_format 23
 // engine：用 AlphaDefect 哪一版的引擎和代码。'' = 顶层（游戏 v0.113.1）；'v0.114.0' = 仓库里的 game-v0.114.0/（2026-11-25 公测版，作者说能载 v0.113 的网络）
 const ENGINES = ['', 'v0.114.0'];
-const DEFAULTS = { on: false, adDir: '', engine: '', gameDir: '', python: '', dll: '', dotnet: '', weights: {}, topK: 3, cheat: false, cheatMinutes: 20, duo: false, duoFights: 5 };
+// 真游戏的整局存档在哪：各平台的存档目录里最近写过的 current_run.save（设置里填了 saveFile 就用它）
+function saveRoots() {
+  const h = os.homedir();
+  return [process.env.APPDATA && path.join(process.env.APPDATA, 'SlayTheSpire2'), path.join(h, 'Library', 'Application Support', 'SlayTheSpire2'), path.join(h, '.local', 'share', 'SlayTheSpire2')].filter(Boolean);
+}
+function findSave(file, roots = saveRoots()) {
+  if (file) return fs.existsSync(file) ? file : '';
+  let best = '', bt = 0;
+  const walk = (d, depth) => {
+    if (depth > 6) return;
+    let es; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of es) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p, depth + 1);
+      else if (e.name === 'current_run.save') { try { const t = fs.statSync(p).mtimeMs; if (t > bt) { bt = t; best = p; } } catch {} }
+    }
+  };
+  for (const r of roots) walk(r, 0);
+  return best;
+}
+
+const DEFAULTS = { on: false, resync: true, saveFile: '', adDir: '', engine: '', gameDir: '', python: '', dll: '', dotnet: '', weights: {}, topK: 3, cheat: false, cheatMinutes: 20, duo: false, duoFights: 5 };
 
 const bare = x => String(x == null ? '' : x).replace(/^.*\./, '').toUpperCase();   // CHARACTER.IRONCLAD → IRONCLAD
 const pct = p => `${Math.round(Number(p) * 100)}%`;
@@ -225,12 +249,14 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
   let proc = null, buf = '', seq = 0, pending = new Map(), chain = Promise.resolve();
   let run = { seed: '', off: '', ready: null, tape: [] };   // ready：start 的 Promise；route：作弊模式推演出来的通关路线
   let last = null;      // 上一次的直觉 { fp, top, text }
+  let room = { mtime: 0, wants: [] };   // 真游戏上一次写存档以后做过的动作（跟丢了按存档重开时补上）
   let status = '没开';
 
   const tapeFile = seed => path.join(dir, `${String(seed).replace(/[^\w-]/g, '_')}.json`);
   const readTape = seed => { try { const j = JSON.parse(fs.readFileSync(tapeFile(seed), 'utf8')); return Array.isArray(j.tape) ? j.tape.map(Number) : null; } catch { return null; } };
   const readRoute = seed => { try { const j = JSON.parse(fs.readFileSync(tapeFile(seed), 'utf8')); return Array.isArray(j.route) ? j.route.map(Number) : null; } catch { return null; } };
-  const saveTape = () => { if (!run.seed) return; try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(tapeFile(run.seed), JSON.stringify({ seed: run.seed, character: run.character, ascension: run.ascension, tape: run.tape, ...(run.route ? { route: run.route } : {}), t: Date.now() })); } catch {} };
+  // 按存档接上以后（fromSave）的步子是从存档算的，不能拿来从开局重放
+  const saveTape = () => { if (!run.seed || run.fromSave) return; try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(tapeFile(run.seed), JSON.stringify({ seed: run.seed, character: run.character, ascension: run.ascension, tape: run.tape, ...(run.route ? { route: run.route } : {}), t: Date.now() })); } catch {} };
 
   function pythonOf(c) {
     if (c.python) return c.python;
@@ -286,7 +312,47 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     return r;
   }
 
-  function stopRun(why) { if (run.seed && !run.off) { run.off = why; log(`这局没有直觉了：${why}`); } status = why; }
+  // lost：引擎跟丢了（不是没网络、多人局这种），可以按存档接上
+  function stopRun(why, lost = false) {
+    if (run.seed && !run.off) { run.off = why; run.lost = lost && conf().resync !== false; log(run.lost ? `直觉跟丢了：${why}，等按游戏存档接上` : `这局没有直觉了：${why}`); }
+    status = why;
+  }
+
+  const saveMtime = () => { try { return run.savePath ? fs.statSync(run.savePath).mtimeMs : 0; } catch { return 0; } };
+  function noteWant(want) {
+    if (!run.seed) return;
+    if (!run.savePath) run.savePath = findSave(conf().saveFile);
+    const m = saveMtime();
+    if (m !== room.mtime) room = { mtime: m, wants: [] };
+    if (want && want.k !== 'noop') room.wants.push(want);
+  }
+
+  // 跟丢了：读真游戏现在的整局存档，在引擎里按它重开，补上存档以后做过的动作。同一个存档、同样的动作只试一次
+  let resyncing = null;
+  function tryResync(raw) {
+    if (resyncing) return resyncing;
+    resyncing = (async () => {
+      if (!run.lost || !run.ready || !(await run.ready)) return false;
+      if (!run.savePath) run.savePath = findSave(conf().saveFile);
+      const m = saveMtime(); if (!m) return false;
+      const wants = room.mtime === m ? room.wants : [];
+      const key = `${m}:${wants.length}`;
+      if (run.resyncTried === key) return false;
+      run.resyncTried = key;
+      let save; try { save = fs.readFileSync(run.savePath, 'utf8'); } catch { return false; }
+      if (!save.includes(run.seed)) return false;   // 不是这一局的存档（还没写新的）
+      const seed = run.seed;
+      const r = await req('resync', { save, wants, real: realOf(raw) }, 120000);
+      if (run.seed !== seed) return false;
+      if (!r.ok) { status = `跟丢了，等下一个存档再接（${r.error || r.off || ''}）`; if (r.error && /补丁/.test(r.error)) { run.lost = false; log(`这局没有直觉了：${r.error}`); } return false; }
+      run.off = ''; run.lost = false; run.fromSave = true; run.tape = []; run.route = null; last = null;
+      if (run.cheat && run.cheat.state !== 'off') run.cheat = { ...run.cheat, state: 'off', why: '按存档接上以后没法从开局推演' };
+      status = '跟丢后按存档接上了';
+      log(`直觉按游戏存档接上了（第 ${r.floor} 层）`);
+      return true;
+    })().finally(() => { resyncing = null; });
+    return resyncing;
+  }
 
   // 每次读到画面都调一下：看是不是新的一局，是就在引擎里开同一局
   function sync(raw, { canStartFresh = false } = {}) {
@@ -298,7 +364,7 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     const me = ((raw.run.players || []).find(p => p && p.is_local)) || (raw.run.players || [])[0] || {};
     const character = bare(me.character_id || raw.run.character_id), ascension = Number(raw.run.ascension) || 0;
     run = { seed, character, ascension, off: '', ready: null, tape: [], route: null, cheat: { state: 'idle' } };
-    last = null;
+    last = null; room = { mtime: 0, wants: [] };
     if (raw.session && raw.session.mode === 'multiplayer') return stopRun('多人联机局没有直觉（网络只学过单人）');
     const w = (c.weights || {})[character] || DEFAULT_WEIGHTS[character];
     if (!w) return stopRun(`${character || '这个角色'}还没有能用的网络`);
@@ -306,13 +372,15 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     if (!fs.existsSync(weights)) return stopRun(`找不到 ${character} 的网络权重（${weights}）`);
     const tape = readTape(seed), route = readRoute(seed);
     const fresh = canStartFresh || (Number(raw.run.floor) <= 1 && String(raw.screen || '').toUpperCase() === 'EVENT');
-    if (!tape && !fresh) return stopRun('中途接上的局（没记下这局前面的步子），这局没有直觉');
+    const midway = !tape && !fresh;   // 中途接上的局（没记下这局前面的步子）：先开局，再按存档接上
+    if (midway && c.resync === false) return stopRun('中途接上的局（没记下这局前面的步子），这局没有直觉');
     status = tape ? `重放这局前面的 ${tape.length} 步…` : '在引擎里开同一局…';
     const obs = (c.obsFormat || {})[character] || OBS_FORMAT[character];
     run.ready = req('start', { character, ascension, seed, weights, replay: tape || [], ...(route ? { route } : {}), ...(obs ? { obs_format: obs } : {}) }, 180000).then(r => {
       if (run.seed !== seed) return false;
       if (!r.ok) { stopRun(r.error || r.off || '引擎没开起来'); return false; }
       run.tape = tape || []; status = '跟着这局';
+      if (midway) { stopRun('中途接上的局', true); return true; }
       if (route) { run.route = route; run.cheat = { state: 'found', tries: 0 }; }
       saveTape(); return true;
     });
@@ -320,11 +388,12 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
 
   // 现在这一步的直觉（前 K 个）；没有就返回 null
   async function advise(raw, fp) {
-    if (!conf().on || !run.ready || run.off) return null;
+    if (!conf().on || !run.ready) return null;
+    if (run.off && !(run.lost && await tryResync(raw))) return null;
     if (last && last.fp === fp) return last;
     if (!(await run.ready) || run.off) return null;
     const r = await req('advise', { real: realOf(raw), k: conf().topK || 3 }, 20000);
-    if (!r.ok) { if (r.off || r.error) stopRun(r.off || r.error); return null; }
+    if (!r.ok) { if (r.off || r.error) stopRun(r.off || r.error, !!r.off); return null; }
     if (!r.top || !r.top.length) return null;
     last = { fp, top: r.top, text: hintText(r.top), value: r.value };
     return last;
@@ -332,15 +401,16 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
 
   // 插件每发给游戏一个动作（成功了）就调一下：引擎里走同一步
   function observe(rawBefore, body) {
-    if (!conf().on || !run.ready || run.off || !rawBefore) return;
+    if (!conf().on || !run.ready || !rawBefore) return;
     const want = wantOf(rawBefore, body);
-    if (want.k === 'noop') return;
+    noteWant(want);
+    if (run.off || want.k === 'noop') return;
     if (want.k === 'unsupported') return stopRun('水晶球小游戏引擎跟不上');
     const real = realOf(rawBefore), seed = run.seed;
     last = null;
     run.ready.then(ok => ok && run.seed === seed && !run.off && req('step', { want, real }).then(r => {
       if (run.seed !== seed) return;
-      if (!r.ok) return stopRun(r.off || r.error || '引擎没跟上');
+      if (!r.ok) return stopRun(r.off || r.error || '引擎没跟上', !!r.off);
       if (Array.isArray(r.tape)) { run.tape = r.tape.map(Number); saveTape(); }
     }));
   }
@@ -457,7 +527,7 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     if (!c.adDir) return { ok: false, text: '还没填 AlphaDefect 目录' };
     const r = await req('hello', {}, 60000);
     if (!r.ok) return { ok: false, text: r.error || (r.problems || []).join('；') || '没准备好' };
-    return { ok: true, text: `准备好了（Python ${r.python}${r.engine_game_version ? `，引擎对应游戏 ${r.engine_game_version}` : ''}）` };
+    return { ok: true, text: `准备好了（Python ${r.python}${r.engine_game_version ? `，引擎对应游戏 ${r.engine_game_version}` : ''}${r.resync ? '，跟丢了能按存档接上' : '，引擎没打存档补丁：跟丢了这局就停'}）` };
   }
 
   function close() { const p = proc; if (!p) return; try { p.stdin.write(JSON.stringify({ id: ++seq, op: 'close' }) + '\n'); } catch {} setTimeout(() => { try { p.kill(); } catch {} }, 3000); proc = null; }
@@ -466,7 +536,7 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     sync, advise, observe, hello, close, solve, pick, duo, duoFight,
     cheat: () => ({ ...(run.cheat || { state: 'idle' }), ready: !!run.ready && !run.off, steps: run.tape.length, route: run.route ? run.route.length : 0 }),
     reset: () => { close(); run = { seed: '', off: '', ready: null, tape: [] }; last = null; status = conf().on ? '等新的一局' : '没开'; },
-    view: () => ({ on: !!conf().on, status: !conf().on ? '没开' : run.off ? `这局没有：${run.off}` : !run.seed ? '等开局' : status, seed: run.seed, steps: run.tape.length, cheat: run.cheat || null }),
+    view: () => ({ on: !!conf().on, status: !conf().on ? '没开' : run.off ? (run.lost ? `跟丢了，等存档接上：${run.off}` : `这局没有：${run.off}`) : !run.seed ? '等开局' : status, seed: run.seed, steps: run.tape.length, cheat: run.cheat || null }),
   };
 };
 module.exports.wantOf = wantOf;
@@ -478,6 +548,7 @@ module.exports.fightText = fightText;
 module.exports.fightEncounters = fightEncounters;
 module.exports.fightOptions = fightOptions;
 module.exports.realOf = realOf;
+module.exports.findSave = findSave;
 module.exports.hintText = hintText;
 module.exports.DEFAULT_WEIGHTS = DEFAULT_WEIGHTS;
 module.exports.DEFAULTS = DEFAULTS;

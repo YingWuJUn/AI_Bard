@@ -417,7 +417,8 @@ module.exports = function makeGame(api) {
     if (r && ckey) {
       const acts = (Array.isArray(r.actions) ? r.actions : []).slice(0, 12).map(a => describe(a, s));
       convo.turns.push({ q: `（之前的局面）\n${S.brief(s, client.mp)}`, a: JSON.stringify({ plan: r.plan || '', say: r.say || '', actions: acts }), plan: String(r.plan || '').trim(), acts });
-      if (convo.turns.length > CONVO_MAX) convo.turns.shift();
+      // 超了一次去掉一半（不是每步挪一格）：前面的对话不变，提示缓存才接得上
+      if (convo.turns.length > CONVO_MAX) convo.turns.splice(0, convo.turns.length - Math.ceil(CONVO_MAX / 2));
       // 一层里走了很多步（长的精英、Boss 战）：对话太长每步读缓存也不少，每 10 步重开一次，带上简版的前 10 步
       if (++convo.steps % CONVO_MAX === 0) convo.session = { id: '' };
     }
