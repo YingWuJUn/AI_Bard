@@ -47,3 +47,17 @@ input[type=number] { font-variant-numeric: tabular-nums; }
 
 .tip { position: fixed; z-index: 100; max-width: 280px; padding: 8px 10px; border-radius: var(--radius); background: var(--ink); color: var(--bg); font-size: 12.5px; line-height: 1.5; box-shadow: var(--shadow); pointer-events: none; opacity: 0; transform: translateY(2px); transition: opacity .12s ease-out, transform .12s ease-out; }
 .tip.show { opacity: 1; transform: none; }
+.tip { white-space: pre-line; }
+
+/* 说明统一收进感叹号（用户 2026-11-25）：<span class="i" tabindex="0" data-tip="…">!</span>，鼠标挪上去才显示 */
+.i { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; border-radius: 50%; border: 1.5px solid var(--muted); color: var(--muted); font: 700 10.5px/1 system-ui, sans-serif; cursor: help; vertical-align: middle; opacity: .75; margin-left: 4px; }
+.i:hover, .i:focus-visible { opacity: 1; color: var(--accent); border-color: var(--accent); }
+
+/* 详细设置收起来：<details class="more"><summary>更多设置</summary>…</details> */
+details.more { border: 1px solid var(--line); border-radius: 12px; padding: 0 12px; }
+details.more > summary { cursor: pointer; list-style: none; padding: 9px 0; font-weight: 600; font-size: 13px; display: flex; align-items: center; gap: 8px; user-select: none; color: var(--ink); }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary::after { content: ""; margin-left: auto; width: 7px; height: 7px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); transition: transform .15s ease-out; }
+details.more[open] > summary::after { transform: rotate(45deg); }
+details.more > summary small { font-weight: 400; color: var(--muted); font-size: 12px; }
+details.more[open] { padding-bottom: 12px; }

@@ -34,8 +34,8 @@
           return h('tr', {}, h('td', {}, r.model, r.matched ? h('div', { class: 'muted' }, `按 ${r.matched} 的价`) : null), h('td', {}, inp(0, '输入')), h('td', {}, inp(1, '输出')), h('td', { class: 'muted' }, r.source || '没有公开价，填了才算'), h('td', {}, r.user ? btn('quiet', r.custom ? '删除' : '恢复默认', async () => { await call('setPrice', { model: r.matched || r.model, price: null }); redraw(); }) : null)); })))
         : h('div', { class: 'help', style: 'margin:0' }, '这段时间没有用到带名字的模型。'),
         (() => {
-          // 自定义：任意模型名填价（比如 OpenRouter 上的 typesafe/jev-1.13）
-          const name = h('input', { id: 'customModel', placeholder: '模型名，比如 typesafe/jev-1.13', 'aria-label': '自定义单价的模型名', style: 'flex:1;min-width:180px' });
+          // 自定义：任意模型名填价（比如 OpenRouter 上的 typesafe/jev-1.14）
+          const name = h('input', { id: 'customModel', placeholder: '模型名，比如 typesafe/jev-1.14', 'aria-label': '自定义单价的模型名', style: 'flex:1;min-width:180px' });
           const a = h('input', { id: 'customIn', type: 'number', min: '0', step: 'any', placeholder: '输入', 'aria-label': '自定义输入单价', style: 'width:80px' });
           const b = h('input', { id: 'customOut', type: 'number', min: '0', step: 'any', placeholder: '输出', 'aria-label': '自定义输出单价', style: 'width:80px' });
           const msg = h('span', { class: 'muted', 'aria-live': 'polite' });
@@ -47,7 +47,7 @@
           return h('div', { style: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px' }, h('b', { style: 'font-size:13px' }, '自定义单价'), name, a, b, btn('secondary', '添加', add, 'plus'), msg);
         })(),
         h('details', { style: 'margin-top:10px' }, h('summary', {}, '全部内置单价'), h('table', { class: 'usage' }, h('tbody', {}, S.prices.map(p => h('tr', {}, h('td', {}, p.model), h('td', {}, `$${p.price[0]} / $${p.price[1]}`), h('td', { class: 'muted' }, p.source + (p.next ? `；${p.next[0]} 起 $${p.next[1]} / $${p.next[2]}` : ''))))))))),
-      h('div', { class: 'hint', style: 'margin-top:14px' }, h('div', {}, '有真实数字的：Claude、OpenAI 兼容（DeepSeek 等）、Gemini、Ollama 的 API 都会返回用量。Codex 命令行只告诉总数（含它自己的系统提示，所以偏大）。自定义命令等不返回用量的，按字数估算（中文约 1.2 token/字）。JEV 不返回时也按字数估算。')),
+      h('div', { class: 'hint', 'data-merge': '', style: 'margin-top:14px' }, h('div', {}, '有真实数字的：Claude、OpenAI 兼容（DeepSeek 等）、Gemini、Ollama 的 API 都会返回用量。Codex 命令行只告诉总数（含它自己的系统提示，所以偏大）。自定义命令等不返回用量的，按字数估算（中文约 1.2 token/字）。JEV 不返回时也按字数估算。')),
       h('div', { class: 'controls', style: 'margin-top:14px' }, btn('secondary', '打开记录文件夹', () => call('openFolder'), 'folder'),
         btn('quiet danger', '清空记录', async () => { if (confirm('清空全部用量记录？')) { await call('clear'); redraw(); } }, 'trash'))];
   });

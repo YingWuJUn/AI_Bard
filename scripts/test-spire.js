@@ -1,4 +1,4 @@
-// 爬塔插件的回归测试：接口小工具（sts2.js）+ 用假游戏（fake-sts2.js）和假模型（fake-llm.js）跑完一整局：单人她来玩、多人联机当队友、你玩她看。
+// 爬塔插件的回归测试：接口小工具（sts2.js）+ 用假游戏（fake-sts2.js）和假模型（fake-llm.js）跑完一整局：单人她来玩、多人联机当队友（「你玩她看」2026-11-25 按用户要求删了）。
 // node scripts/test-spire.js
 const fs = require('fs'), os = require('os'), path = require('path');
 const { execFileSync } = require('child_process');
@@ -130,28 +130,6 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('双排：结束回合是投票，等队友时不重复投', ends >= 1 && !srv.actions.some((a, i) => a.action === 'end_turn' && srv.actions[i + 1] && srv.actions[i + 1].action === 'end_turn') || (console.log(srv.actions.map(a => a.action)), false));
     check('双排：日记写的是和用户双排', /双排/.test(notes[0] && notes[0].content) && rounds >= 1);
     srv.close();
-  }
-  {
-    const srv = await fake.start();
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), said = [], notes = [];
-    const game = require('../plugins/spire/game')(fakeApi(tmp, said, notes));
-    game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60, mode: 'advise' });
-    // 用户自己点到第一场战斗前
-    for (const b of [{ action: 'menu_select', option: 'singleplayer' }, { action: 'menu_select', option: 'standard' }, { action: 'menu_select', option: 'SILENT' }, { action: 'menu_select', option: 'embark' }]) srv.game.act(b);
-    game.start();
-    const ok = await runUntil(game, v => !!v.proposal, 15000);
-    check('你玩她看：到地图这种关键时候出主意', ok && game.view().proposal.actions[0].action === 'choose_map_node');
-    check('你玩她看：她自己不动手', srv.actions.length === 0);
-    const r = await game.follow();
-    check('点「照做」才替你走', r && r.ok !== false && srv.actions.length === 1 && srv.game.raw.type === 'monster');
-    await sleep(1500);
-    check('普通战斗不主动打扰（关键时候才说）', !game.view().proposal);
-    const a = await game.askNow();
-    check('点「问她」随时出主意（出牌顺序）', a && a.proposal && a.proposal.actions.some(x => x.action === 'play_card') && srv.actions.length === 1);
-    srv.game.act({ action: 'end_turn' });
-    const f = await game.follow();
-    check('画面变了，过时的主意不照做', f && f.ok === false && /过时/.test(f.text));
-    game.stop(); srv.close();
   }
   {
     // 选择题交给判断模型 + 打完复盘改心得、调说明

@@ -8,8 +8,8 @@ AlphaDefect（https://github.com/hmty-CHEN/AlphaDefect-Public ，代码和网络
 
 - 底层模组要用 STS2-Agent，因为要用到这局的种子和卡牌、事件的内部 ID。
 - 要是她来玩的单人局。「你玩她看」时你自己点的步子插件看不到，引擎会跟不上。多人联机局没有直觉，网络只学过单人。
-- 这局要从头开始跟。插件在后台开一个无头引擎，用同样的种子、角色和进阶开同一局，真游戏每走一步，引擎也走一步。中途接上的局没有直觉，因为插件没记下前面的步子。桌宠重开没关系，走过的步子存在插件数据目录的 `intuition/<种子>.json` 里，会照着重放。
-- 引擎和真游戏要对得上。画面、血量、金币、手牌、敌人任何一样不一样，这局余下就不给直觉了，记录里会说原因。常见的原因有：游戏版本不对、解锁进度和引擎不一样（奖励池不同）、你手动点了一下、水晶球小游戏。
+- 这局要从头开始跟。插件在后台开一个无头引擎，用同样的种子、角色和进阶开同一局，真游戏每走一步，引擎也走一步。中途接上的局插件没记下前面的步子，打了存档补丁（见下面装法 1.5）就按游戏存档接上，没打就没有直觉。桌宠重开没关系，走过的步子存在插件数据目录的 `intuition/<种子>.json` 里，会照着重放。
+- 引擎和真游戏要对得上。血量、金币、手牌、敌人任何一样不一样就算跟丢了（只差一步画面不算）：打了存档补丁的话，插件读游戏的存档 `current_run.save` 在引擎里按存档重开，接着给直觉；没打补丁这局余下就不给了。记录里都会说原因。常见的原因有：游戏版本不对、解锁进度和引擎不一样（奖励池不同）、你手动点了一下、水晶球小游戏。
 - 网络锁游戏版本。下面这几个角色的网络能在 **v0.113.1** 上用：
 
 | 角色 | 权重（放在 AlphaDefect 目录下） | Release |
@@ -43,6 +43,9 @@ $V = "E:\AI\sts2-game\v0.113.1"
 robocopy "$G\data_sts2_windows_x86_64" $V /E
 python tools\extract_pck.py "$G\SlayTheSpire2.pck" "$V\res" localization/eng/ localization/zhs/ localization/completion.json
 
+# 1.5（建议）给引擎打「从存档开局」的补丁：直觉跟丢了能按游戏存档接上（中途接上的局也能有直觉）。重复运行不会重复改
+python <桌宠目录>\plugins\spire\intuition\engine_patch.py E:\AI\AlphaDefect-Public   # 游戏 v0.114.0 就写 ...\AlphaDefect-Public\game-v0.114.0
+
 # 2. 编译无头引擎，再自检一下（游戏是 v0.114.0 的话，第 1 步的目录换成 v0.114.0，这里换成 cd game-v0.114.0\engine\Sts2Headless; 编译完 cd ..\..\..）
 cd engine\Sts2Headless; dotnet build -c Release -p:Sts2GameDir=$V; cd ..\..
 $env:STS2_GAME_DIR = $V; dotnet engine\Sts2Headless\bin\Release\net9.0\Sts2Headless.dll selfcheck
@@ -59,7 +62,7 @@ gh release download weights-v6 -R hmty-CHEN/AlphaDefect-Public -D weights/files_
 
 1. 「底层模组」选 STS2-Agent。
 2. 勾上「直觉」。「AlphaDefect 目录」填 `E:\AI\AlphaDefect-Public`，「游戏程序集」填上面的 `$V`（`E:\AI\sts2-game\v0.113.1`）。「Python」可以不填。
-3. 点「检查直觉」，看到「准备好了」就可以了。第一次要载入 torch，会慢一点。
+3. 点「检查直觉」，看到「准备好了」就可以了（后面写着「跟丢了能按存档接上」说明补丁打上了）。第一次要载入 torch，会慢一点。
 4. 开一局新的（从主菜单开始，让她点「出发」最稳），记录里出现 ✦ 开头的行就说明直觉在工作。
 
 ## 说明

@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const PERMS = {
   models: '调用你的 AI 模型（会花钱）',
   adapters: '注册新的 AI 连接类型',
-  pets: '管理桌面上的角色、让她们说话走动（含调用她们的模型）',
+  pets: '管理桌面上的角色、让她们说话走动（含调用她们的模型、往她们的「插件记忆」里写东西）',
   desktop: '读桌面上的窗口标题和位置、鼠标位置',
   capture: '截取窗口画面',
   windows: '打开自己的窗口',
@@ -20,7 +20,7 @@ const PERMS = {
   fs: '读写插件文件夹和自己数据文件夹以外的文件',
 };
 // 程序能拦住的：没声明就拿不到对应的 api
-const GATES = { models: ['models'], adapters: ['registerAdapter'], pets: ['pets'], desktop: ['desktop'], windows: ['openWindow', 'window'], notify: ['notify'], files: ['pickFile', 'openPath'] };
+const GATES = { models: ['models'], adapters: ['registerAdapter'], pets: ['pets', 'memory'], desktop: ['desktop'], windows: ['openWindow', 'window'], notify: ['notify'], files: ['pickFile', 'openPath'] };
 const RISKS = ['low', 'medium', 'high'];
 const RISK_NAMES = { low: '低', medium: '中', high: '高' };
 

@@ -45,15 +45,20 @@
   };
   const icon = (n, label) => h('span', { html: ICON(n), style: 'display:inline-flex', ...(label ? {} : { 'aria-hidden': 'true' }) });
   const btn = (cls, label, onclick, ic, extra = {}) => h('button', { class: cls, onclick, type: 'button', ...extra }, ic ? icon(ic) : null, label);
-  const info = text => h('button', { class: 'info', type: 'button', 'data-tip': text, 'aria-label': '说明：' + text, html: ICON('info') });
+  // 说明：感叹号，鼠标挪上去（或用 Tab 选中）才显示（用户 2026-11-25，和爬塔界面一样）
+  const info = text => h('span', { class: 'i', tabindex: '0', role: 'note', 'data-tip': text, 'aria-label': '说明：' + text }, '!');
   const set = async patch => { await S.set(patch); };
-  const field = (label, control, help, tip) => h('div', {}, h('div', { class: 'field' }, h('label', { class: 'k' }, label, tip ? info(tip) : null), h('div', { class: 'controls' }, control)), help ? h('div', { class: 'help', style: 'margin-left:162px' }, help) : null);
+  // 说明文字一律收进标签旁的感叹号（用户 2026-11-25）：help 和 tip 合在一起，鼠标挪上去才显示
+  const field = (label, control, help, tip) => { const t = [tip, help].filter(x => typeof x === 'string' && x).join('\n'); return h('div', {}, h('div', { class: 'field' }, h('label', { class: 'k' }, label, t ? info(t) : null), h('div', { class: 'controls' }, control)), help && typeof help !== 'string' ? h('div', { class: 'help', style: 'margin-left:162px' }, help) : null); };
+  // 页面标题旁的说明：h1 后面紧跟的 <p class="lead"> 收进标题的感叹号（插件页也一样）
+  const leadsToInfo = root => { for (const p of [...root.querySelectorAll('p.lead')]) { const t = p.previousElementSibling; if (!t || !/^H[12]$/.test(t.tagName) || p.querySelector('button,a,input,select')) continue; t.append(info(p.textContent.trim())); p.remove(); } };
   const check = (path, val, label, tip) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!val, onchange: e => set({ [path]: e.target.checked }) }), label, tip ? info(tip) : null);
   const num = (path, val, attrs = {}) => h('input', { type: 'number', class: 'num', value: val, ...attrs, onchange: e => set({ [path]: Number(e.target.value) }) });
   // 以 K（千）为单位显示和填写，存的还是原数
   const numK = (path, val, attrs = {}) => h('input', { type: 'number', class: 'num', value: Math.round(val / 100) / 10, ...attrs, onchange: e => set({ [path]: Math.round(Number(e.target.value) * 1000) }) });
 
   // ---------- 连接选项（给模型下拉用） ----------
+const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或 '!' + id 表示手动收起）
   const fitConns = kinds => D.providers.filter(p => p.kinds.some(x => kinds.includes(x)));
   const modelCache = {}, tagCache = {};  // 连接 id → 服务商实时模型列表；模型名 → latest / old / other
   const CUSTOM = '__custom__';
@@ -149,7 +154,7 @@
     const desc = m => [['chat', '聊天'], ['idle', '待机'], ['judge', '判断'], ['image', '绘图']].filter(([r]) => m[r] && !(r === 'image' && keepImage)).map(([r, n]) => {
       const c = D.providers.find(p => p.id === m[r].adapter); return `${n}：${c ? c.name : '?'}${m[r].model ? ' / ' + m[r].model : ''}`;
     });
-    return h('div', { class: 'presets' }, h('div', { class: 'presets-head' }, h('b', {}, '一键套用预设'), info('按你添加过的连接自动挑模型。只认得常用模型的档次，认不出的按中档算。绘图模型已经选了的不会改。套用后觉得不对，可以点左下角「撤销上一次修改」。')),
+    return h('details', { class: 'presets more' }, h('summary', { class: 'presets-head' }, '一键套用预设', info('按你添加过的连接自动挑模型。只认得常用模型的档次，认不出的按中档算。绘图模型已经选了的不会改。套用后觉得不对，可以点左下角「撤销上一次修改」。')),
       h('div', { class: 'preset-cards' }, ps.map(p => h('button', { type: 'button', class: 'preset', onclick: async () => { D = await S.preset(p.key); draw(); } },
         h('b', {}, p.label), h('small', {}, p.desc), h('span', { class: 'pv' }, desc(p.models).join('\n'))))));
   }
@@ -199,7 +204,7 @@
         list.append(h('div', { class: 'item' }, h('div', { class: 'role' + (conns.length ? '' : ' empty-role') }, h('div', { class: 'name' }, name, info(tip)), ctl, out)));
       }
       return [h('h1', {}, '模型'), h('p', { class: 'lead' }, D.scope.isMain ? '四件事分别用哪个模型。左边选「连接」里添加过的服务，右边选这个服务的模型。' : `${D.scope.name}用的模型。选「跟随${D.scope.mainName}」就和主角色一样，主角色换了她也跟着换；也可以单独选。连接在主程序设置里添加。`),
-        h('div', { class: 'hint' }, icon('info'), h('div', {}, '左边只列出你添加过、能做这件事的连接。右边的「常用」是推荐的模型；能联网查到时，还会列出服务商提供的模型（只列各家最新的，旧模型要打开下面的开关）。列表里没有的，选最后一项「自己填…」。')),
+        h('div', { class: 'hint', 'data-merge': '' }, icon('info'), h('div', {}, '左边只列出你添加过、能做这件事的连接。右边的「常用」是推荐的模型；能联网查到时，还会列出服务商提供的模型（只列各家最新的，旧模型要打开下面的开关）。列表里没有的，选最后一项「自己填…」。')),
         latestBox(), presetBox(), list];
     },
 
@@ -251,7 +256,8 @@
           h('div', { class: 'conn-head' },
             h('div', { class: 'title' }, h('input', { value: p.name, 'aria-label': '连接名称', 'data-tip': '名字可以随便改，只是方便你认', onchange: async e => { D = await S.updateProvider(p.id, { name: e.target.value.trim() || t.name }); draw(); } }), h('div', { class: 'type' }, t.name)),
             status, btn('quiet danger', '', async () => { if (confirm(`删除连接「${p.name}」？用到它的模型会变成"未选择"。`)) { D = await S.removeProvider(p.id); draw(); } }, 'trash', { 'aria-label': '删除连接', 'data-tip': '删除这个连接' })),
-          body));
+          // 细节收起来（用户 2026-11-25）：还不能用的默认展开；展开状态在重画时保留
+          h('details', { class: 'conn-fold', open: connOpen.has(p.id) || (!connOpen.has('!' + p.id) && !p.available), ontoggle: e => { connOpen.delete(p.id); connOpen.delete('!' + p.id); connOpen.add((e.target.open ? '' : '!') + p.id); } }, h('summary', {}, '设置和测试'), body)));
       }
       return [h('h1', {}, '连接'), h('p', { class: 'lead' }, '她能用的 AI 服务和命令行工具，全部要自己添加。API key 可以直接填在连接里（加密存在这台电脑，不同步），也可以放在环境变量里。'), add, h('h2', {}, '我添加的'), list];
     },
@@ -378,6 +384,15 @@
       const compMsg = h('span', { class: 'help', style: 'margin:0', 'aria-live': 'polite' });
       const compBox = h('div', {}, compArea, h('div', { class: 'controls', style: 'margin-top:6px' }, btn('secondary', '保存修改', async () => { D = await S.memory.setCompressed(compArea.value); compMsg.textContent = '存好了'; }), compMsg));
 
+      // 插件记忆：爬塔、直播、跑团这些插件替她记下的经历，一个插件一块，默认收起
+      const plugMem = h('div', { class: 'list' }, (M.plugins || []).length ? M.plugins.map(n => h('div', { class: 'item' }, h('details', {},
+        h('summary', {}, h('b', {}, n.title), ' ', h('small', { class: 'muted' }, `${n.sections.reduce((k, x) => k + x.items.length, 0)} 条 · ${fmtT(n.t)}`)),
+        n.brief ? h('p', { class: 'help', style: 'margin:8px 0 0' }, '聊天时带上：' + n.brief) : null,
+        ...n.sections.map(sec => h('div', { style: 'margin-top:8px' }, h('div', { class: 'k muted' }, sec.title),
+          h('ul', { class: 'lines' }, sec.items.map(x => h('li', {}, h('span', {}, x), h('span', { class: 'acts' },
+            btn('quiet danger', '', async () => { if (confirm('删掉这一条？')) { D = await S.memory.removePluginItem(n.id, sec.title, x); draw(); } }, 'trash', { 'aria-label': '删掉这条', 'data-tip': '删掉这条' }))))))),
+        h('div', { class: 'controls', style: 'margin-top:8px' }, btn('quiet danger', '清掉这个插件的记忆', async () => { if (confirm(`清掉「${n.title}」记下的全部内容？插件下次整理时会重新写入它自己还留着的部分（比如爬塔心得）。`)) { D = await S.memory.removePlugin(n.id); draw(); } }, 'trash'))))) : h('div', { class: 'empty' }, '还没有。玩过爬塔、开过直播或跑过团以后，那边的心得、日记和结局会记到这里。'));
+
       // 归档浏览
       const arcOut = h('div', { class: 'archive' });
       const q = h('input', { placeholder: '搜索日记', 'aria-label': '搜索日记', style: 'flex:1' });
@@ -399,6 +414,7 @@
         h('h2', {}, '眼前的对话', info('最近的 40 条，每次聊天都会带上。删掉的句子她就不会再读到（日记里也一起删）。聊天窗里也能「撤回」最后一轮。')), recentBox,
         h('h2', {}, '压缩记忆', info('不太重要但可能用得上的事，压成一段，每次聊天都会带上。下次审视时她会在这个基础上重写；你改过的内容她会接着用。')),
         h('div', { class: 'list' }, h('div', { class: 'item' }, compBox, h('div', { class: 'help' }, `约 ${k(M.compressedTokens)} token，上限约 ${k(cfg.compressedSize)}`))),
+        h('h2', {}, '插件记忆', info('她在插件里的经历：爬塔的心得和每局结果、直播日记、跑团的结局等，由各个插件整理好放在她自己的记忆里。聊天时每个插件只带一两句；你提到「爬塔」「直播」「跑团」这些词时，那个插件的整页都会带上。爬塔心得的原本在爬塔窗口里改。')), plugMem,
         h('h2', {}, '日记', info('所有聊过的原话：还没审视的在「新日记」里，审视过的在归档里。可以按日期看、搜索，每一句都能删。')), h('div', { class: 'list' }, diary, arc),
         h('div', { class: 'controls', style: 'margin-top:14px' }, btn('quiet danger', '清空全部记忆', async () => { if (confirm('清空重点记忆、压缩记忆、日记和归档？性格变化保留。清空后不能恢复。')) { D = await S.clearMemory(); draw(); } }, 'trash'))];
     },
@@ -463,12 +479,12 @@
           h('div', { class: 'item' }, check('proactive.enabled', s.proactive.enabled, '主动搭话'),
             h('div', { class: 'field', style: 'margin-top:10px' }, h('label', { class: 'k' }, '间隔'), h('div', { class: 'controls' }, num('proactive.minMinutes', s.proactive.minMinutes, { min: 1 }), '到', num('proactive.maxMinutes', s.proactive.maxMinutes, { min: 1 }), '分钟')),
             h('div', { style: 'margin-top:10px' }, check('proactive.useModel', s.proactive.useModel, '用 AI 想要说的话', '开启时先问判断模型现在适不适合开口，再让待机模型想一句；关掉就只从预设台词里挑。')))),
-        h('h2', {}, '免打扰和快捷键', info('免打扰时她们全部藏起来，后台也不再主动调用模型（不自言自语、不闲聊、不看应用、不走动、不朗读）。你自己打开的聊天窗和快速提问照常能用。')),
+        h('details', { class: 'more', style: 'margin-top:20px' }, h('summary', {}, '免打扰和快捷键', info('免打扰时她们全部藏起来，后台也不再主动调用模型（不自言自语、不闲聊、不看应用、不走动、不朗读）。你自己打开的聊天窗和快速提问照常能用。')),
         h('div', { class: 'list' },
           h('div', { class: 'item' }, check('dnd.autoFullscreen', (s.dnd || {}).autoFullscreen, '全屏的时候自动免打扰', '玩全屏游戏、放幻灯片、全屏看视频、投屏时自动藏起来，退出全屏几秒后自己回来。'),
             D.quiet && D.quiet.on ? h('div', { class: 'help' }, `现在是免打扰（${D.quiet.why === 'fullscreen' ? '全屏中' : '你手动开的'}）。点托盘 / 菜单栏图标，或者再按一次快捷键回来。`) : null),
           h('div', { class: 'item' }, hotkeyField('hide', '藏起来 / 回来', '老板键：按一下全部藏起来并进入免打扰，再按一下回来。'), hotkeyField('quick', '快速提问', '在屏幕上方弹出一个输入框，问完按 Esc 收起。也能把图片、文件拖进去。'),
-            h('div', { class: 'help' }, '点输入框，按下想用的组合键（要带 Ctrl / Alt / Shift' + (D.mac ? ' / ⌘' : '') + ' 里的至少一个）。按退格键清空就是不用这个快捷键。')))];
+            h('div', { class: 'help' }, '怎么设快捷键', info('点输入框，按下想用的组合键（要带 Ctrl / Alt / Shift' + (D.mac ? ' / ⌘' : '') + ' 里的至少一个）。按退格键清空就是不用这个快捷键。')))))];
     },
 
     plugins() {
@@ -512,8 +528,8 @@
       const canCheck = p => p.builtin || ['reviewed', 'trusted'].includes((p.review || {}).state);
       const ext = !!(D.settings.plugins || {}).allowExternal;
       const WARN = '外部插件和这个程序本身权限一样大：能读写你电脑上的文件、联网、运行命令、读到环境变量里的 API key。\n\n插件声明的权限只管它通过插件接口做的事，程序关不住它直接做别的；AI 审查是帮你读一遍代码，也可能看漏。\n\n只装你信得过的人写的插件。确定打开吗？';
-      const extSwitch = h('div', { class: 'item' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'allowExternal', checked: ext, onchange: e => { if (e.target.checked && !confirm(WARN)) { e.target.checked = false; return; } set({ 'plugins.allowExternal': e.target.checked }); } }), h('b', {}, '允许运行外部插件（别人写的）')),
-        h('div', { class: 'help', style: 'margin-left:24px' }, '默认关着。外部插件跑起来和程序本身权限一样大，没有沙箱能关住它，所以要你自己打开这个总开关；关着的时候，下面标着「外部」的插件一个都不会运行。自带的插件不受影响。重启后生效。'));
+      const extSwitch = h('div', { class: 'item', style: 'display:flex;align-items:center;gap:4px' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'allowExternal', checked: ext, onchange: e => { if (e.target.checked && !confirm(WARN)) { e.target.checked = false; return; } set({ 'plugins.allowExternal': e.target.checked }); } }), h('b', {}, '允许运行外部插件（别人写的）')),
+        info('默认关着。外部插件跑起来和程序本身权限一样大，没有沙箱能关住它，所以要你自己打开这个总开关；关着的时候，下面标着「外部」的插件一个都不会运行。自带的插件不受影响。重启后生效。'));
       return [h('h1', {}, '插件'), h('p', { class: 'lead' }, '插件能给她加菜单项、新的 AI 连接和各种小功能。改动重启后生效。'),
         h('div', { class: 'list', style: 'margin-bottom:14px' }, extSwitch),
         h('div', { class: 'list' }, D.plugins.length ? D.plugins.map(p => h('div', { class: 'item' },
@@ -523,7 +539,7 @@
           report(p), reviewBtn(p)))
           : h('div', { class: 'empty' }, '没有插件。')),
         h('div', { class: 'controls', style: 'margin-top:14px' }, btn('secondary', '打开插件文件夹', () => window.pet.openFolder('plugins'), 'folder'),
-          h('span', { class: 'help', style: 'margin:0' }, '别人写的插件要先打开上面的总开关，再让 AI 读一遍代码、写出报告，你看过点信任才会运行；插件文件一改就要重新审。审查只是帮你看代码，不是保证，只装你信得过的。'))];
+          info('别人写的插件要先打开上面的总开关，再让 AI 读一遍代码、写出报告，你看过点信任才会运行；插件文件一改就要重新审。审查只是帮你看代码，不是保证，只装你信得过的。'))];
     },
   };
 
@@ -564,6 +580,8 @@
     if (D.current.avatar) document.getElementById('avatar').style.backgroundImage = `url("${D.current.avatar}")`;
     const scroll = main.scrollTop, active = document.activeElement && document.activeElement.getAttribute('aria-label');
     main.replaceChildren(...[pages[page] ? pages[page]() : pluginPage(page)].flat(2).filter(Boolean));
+    leadsToInfo(main);
+    for (const x of [...main.querySelectorAll('[data-merge]')]) { const t = main.querySelector('h1'); if (!t) continue; const i = t.querySelector('.i'); if (i) { i.dataset.tip += '\n\n' + x.textContent.trim(); i.setAttribute('aria-label', '说明：' + i.dataset.tip); } else t.append(info(x.textContent.trim())); x.remove(); }
     main.scrollTop = scroll;
     if (active) { const el = main.querySelector(`[aria-label="${CSS.escape(active)}"]`); if (el) el.focus(); }
   }

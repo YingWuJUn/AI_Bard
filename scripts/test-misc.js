@@ -180,6 +180,11 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: J
     check('被截断时报「回答太长」，不是「不是有效的 JSON」', /太长.*截断/.test(err));
     await A.chat({ system: 's', messages: [{ role: 'user', content: 'x' }], options: o }).catch(() => {});
     check('不指定时还是 1024', sent.max_tokens === 1024);
+    check('开了提示缓存：人设那段和顶层都标了断点', sent.cache_control && sent.cache_control.type === 'ephemeral' && Array.isArray(sent.system) && sent.system[0].text.startsWith('s') && sent.system[0].cache_control.type === 'ephemeral');
+    const bodies = [];
+    global.fetch = async (u, r) => { const b = JSON.parse(r.body); bodies.push(b); return b.cache_control ? { ok: false, status: 400, json: async () => ({ error: { message: 'cache_control: Extra inputs are not permitted' } }) } : { ok: true, status: 200, json: async () => ({ content: [{ type: 'text', text: 'hi' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }) }; };
+    const t = await A.chat({ system: 's', messages: [{ role: 'user', content: 'x' }], options: o });
+    check('中转不认缓存参数：去掉重发一次', t === 'hi' && bodies.length === 2 && !bodies[1].cache_control && bodies[1].system === 's');
     global.fetch = realFetch;
   }
   { // 调度者的模型和努力度：空的连同前面的开关一起去掉
@@ -215,10 +220,10 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: J
     check('有 JEV 时判断用 JEV', plans([...P, { id: 'j', type: 'jev', kinds: ['judge'], models: ['typesafe/jev'] }]).every(p => p.models.judge.adapter === 'j'));
     check('key 没配好的 JEV 不选', plans([...P, { id: 'j', type: 'jev', kinds: ['judge'], models: ['typesafe/jev'], available: false }]).every(p => p.models.judge.adapter !== 'j'));
     const Q = [{ id: 'q', type: 'openai-api', kinds: ['llm', 'image'], models: ['qwen-plus'], imageModels: [] }];
-    check('没有画图模型的 OpenAI 兼容连接不当绘图模型', !plans(Q)[0].models.image && plans([...Q, { id: 'g', type: 'gemini-api', kinds: ['llm', 'image'], models: ['gemini-3.8-flash'], imageModels: ['gemini-3.1-flash-image-preview'] }])[0].models.image.adapter === 'g');
-    const X = [{ id: 'x', type: 'codex-cli', kinds: ['llm', 'image'], models: ['gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-astra'], imageModels: [] }];
+    check('没有画图模型的 OpenAI 兼容连接不当绘图模型', !plans(Q)[0].models.image && plans([...Q, { id: 'g', type: 'gemini-api', kinds: ['llm', 'image'], models: ['gemini-3.8-flash'], imageModels: ['gemini-3.1-flash-image'] }])[0].models.image.adapter === 'g');
+    const X = [{ id: 'x', type: 'codex-cli', kinds: ['llm', 'image'], models: ['gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol'], imageModels: [] }];
     const xb = k => plans(X).find(p => p.key === k).models;
-    check('Codex 按档次选，不选 astra', xb('balanced').chat.model === 'gpt-6.1-sol' && xb('balanced').idle.model === 'gpt-6-luna' && xb('save').chat.model === 'gpt-6.1-terra' && !plans(X).some(p => Object.values(p.models).some(m => m.model === 'gpt-6-astra')));
+    check('Codex 按档次选，不选 astra', xb('balanced').chat.model === 'gpt-6.2-sol' && xb('balanced').idle.model === 'gpt-6-luna' && xb('save').chat.model === 'gpt-6.1-terra' && !plans(X).some(p => Object.values(p.models).some(m => /astra/.test(m.model))));
     const O = { id: 'o', type: 'ollama', kinds: ['llm'], models: ['qwen3:8b', 'llama3.2'] };
     check('有别的连接时不选本机 Ollama，只有它时才用', plans([...P, O]).every(p => p.models.chat.adapter !== 'o' && p.models.idle.adapter !== 'o') && plans([O])[0].models.chat.adapter === 'o');
     check('没有能聊天的连接时不出方案', !plans([{ id: 'j', type: 'jev', kinds: ['judge'], models: [] }]).some(p => p.models.chat));

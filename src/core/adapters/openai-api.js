@@ -4,7 +4,7 @@ const { getEnv, keyFields } = require('../env');
 const { fetchT, jsonT, IMAGE_MS } = require('../net');
 
 const PRESETS = {
-  openai:     { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY', models: ['gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6-astra'], imageModel: 'gpt-image-2', imageModels: ['gpt-image-2', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-1-mini'], site: 'platform.openai.com' },   // 画图模型 2026-11-09 按 OpenAI 文档核对（gpt-image-1 已于 10-23 下线）
+  openai:     { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY', models: ['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-astra'], imageModel: 'gpt-image-2', imageModels: ['gpt-image-2', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-1-mini'], site: 'platform.openai.com' },   // 画图模型 2026-11-09 按 OpenAI 文档核对（gpt-image-1 已于 10-23 下线）
   openrouter: { label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', apiKeyEnv: 'OPENROUTER_API_KEY', models: [], site: 'openrouter.ai' },
   siliconflow:{ label: '硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', apiKeyEnv: 'SILICONFLOW_API_KEY', models: ['deepseek-ai/DeepSeek-V3'], site: 'cloud.siliconflow.cn' },
   dashscope:  { label: '通义千问（百炼）', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiKeyEnv: 'DASHSCOPE_API_KEY', models: ['qwen-plus', 'qwen-turbo', 'qwen-max'], site: 'bailian.console.aliyun.com' },
@@ -90,7 +90,7 @@ module.exports = [
     fixed: { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com', apiKeyEnv: 'DEEPSEEK_API_KEY', models: ['deepseek-flash', 'deepseek-v4-pro'] },
     setup: ['在 platform.deepseek.com 充值，然后在 API keys 页面创建 key', '把 key 粘贴到下面的「Key」里（加密存在这台电脑；也可以存成环境变量 DEEPSEEK_API_KEY）', 'deepseek-flash 便宜快，适合待机和判断；deepseek-v4-pro 更聪明，适合聊天', '回来点"测试连接"'] }),
   make({ id: 'commandcode-api', name: 'Command Code API', description: 'Command Code 的接口，一个 key 能用很多家模型（OpenAI 格式）。',
-    fixed: { label: 'Command Code', baseUrl: 'https://api.commandcode.ai/provider/v1', apiKeyEnv: 'COMMAND_CODE_API_KEY', models: ['deepseek/deepseek-v4-flash'] },
+    fixed: { label: 'Command Code', baseUrl: 'https://api.commandcode.ai/provider/v1', apiKeyEnv: 'COMMAND_CODE_API_KEY', models: ['deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4-pro'] },
     setup: ['登录 commandcode.ai，在 Settings → API keys（commandcode.ai/settings/keys）创建 key', '把 key 粘贴到下面的「Key」里（加密存在这台电脑；也可以存成环境变量 COMMAND_CODE_API_KEY）', '模型名在 Command Code 的模型列表里查，写成 服务商/模型 的形式，比如 deepseek/deepseek-v4-flash', '判断用的 JEV 是单独的一种连接，用同一个 key'] }),
   make({ id: 'opencode-zen', name: 'OpenCode Zen API', description: 'opencode 官方的模型网关，一个 key 用很多家模型（OpenAI 格式）。',
     fixed: { label: 'OpenCode Zen', baseUrl: 'https://opencode.ai/zen/v1', apiKeyEnv: 'OPENCODE_API_KEY', models: [] },

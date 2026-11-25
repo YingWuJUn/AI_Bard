@@ -34,6 +34,5 @@ window.registerSettingsPage('tts:main', async ({ h, btn, field, info, call, redr
         field('语速', h('input', { type: 'number', class: 'num', min: 0.5, max: 2, step: 0.1, value: c.rate, onchange: e => set({ rate: Number(e.target.value) || 1 }) })),
         field('音量', h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: c.volume, 'aria-label': '音量', onchange: e => set({ volume: Number(e.target.value) }) })),
         h('div', { class: 'controls', style: 'margin-top:10px' }, btn('secondary', '试读一句', async e => { const b = e.currentTarget; b.disabled = true; out.style.color = ''; out.textContent = '读着…'; const r = await call('test', {}); out.textContent = r.text; out.style.color = r.ok ? 'var(--ok)' : 'var(--err)'; b.disabled = false; }, 'play'), out),
-        S.lastError ? h('div', { class: 'help', style: 'color:var(--err)' }, '上次没读成：' + S.lastError) : null)),
-    h('p', { class: 'help' }, 'Edge 的在线语音和语音输入以后再加。')];
+        S.lastError ? h('div', { class: 'help', style: 'color:var(--err)' }, '上次没读成：' + S.lastError) : null))];
 });

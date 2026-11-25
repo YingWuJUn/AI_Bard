@@ -137,7 +137,11 @@ class Bridge:
             self._import()
         except Exception as e:
             problems.append(f"Python 里缺东西（要 numpy 和 torch）：{e}")
-        return {"ok": not problems, "problems": problems, "engine_game_version": ver, "python": sys.version.split()[0]}
+        try:   # 打过「从存档开局」的补丁没有（engine_patch.py）：打过了跟丢能按存档接上
+            resync = "小克爬塔插件补丁" in (self.ad / "engine" / "Sts2Headless" / "Server.cs").read_text("utf-8-sig")
+        except Exception:
+            resync = False
+        return {"ok": not problems, "problems": problems, "engine_game_version": ver, "python": sys.version.split()[0], "resync": resync}
 
     def _load_net(self, path: str):
         if path in self.nets:
@@ -171,6 +175,47 @@ class Bridge:
         self.route = [int(x) for x in (req.get("route") or [])]
         return {"ok": True, "decision": self._kind(), "floor": int(self.obs.floor), "steps": len(self.tape)}
 
+    def resync(self, req):
+        """跟丢了以后按真游戏现在的样子接着来：用真游戏的整局存档（进房间时存的）在引擎里重新开局，
+        再补上进房间以后已经做过的动作（wants），对得上就接着给直觉。要先给引擎打补丁（engine_patch.py）。"""
+        if self.engine is None or self.net is None:
+            return {"ok": False, "error": "还没在引擎里开局"}
+        save = req.get("save")
+        if not save:
+            return {"ok": False, "error": "没有存档"}
+        r = {"op": "reset", "mode": "save", "save": save if isinstance(save, str) else json.dumps(save, ensure_ascii=False),
+             "labels": True, "auto_relics": False, "auto_gold": False}
+        fmt = (self.reset_req or {}).get("obs_format")
+        if fmt:
+            r["obs_format"] = fmt
+        try:
+            self.obs = self._parse(self.engine.ask(r))
+        except RuntimeError as e:
+            if "character" in str(e) or "KeyNotFound" in str(e):
+                return {"ok": False, "error": "引擎还没打「从存档开局」的补丁（运行 plugins/spire/intuition/engine_patch.py 再重新编译）"}
+            raise
+        self.tape = []
+        self.route = []
+        real = req.get("real") or {}
+        for want in req.get("wants") or []:
+            if (want or {}).get("k") == "noop":
+                continue
+            st = self._state()
+            idx = match(want, st.get("choices") or [], st)
+            if idx is None:
+                if _passes(want):
+                    continue
+                self.off = f"按存档重开以后补不上这一步（{json.dumps(want, ensure_ascii=False)}）"
+                return {"ok": False, "off": self.off}
+            self._step(idx)
+        st = self._catch_up(real, self._state())
+        why = "" if not _same_screen(real, self._kind()) else self._check(real, st)
+        if why:
+            self.off = "按存档重开了也对不上：" + why
+            return {"ok": False, "off": self.off}
+        self.off = ""
+        return {"ok": True, "decision": self._kind(), "floor": int(self.obs.floor), "steps": len(self.tape)}
+
     def _parse(self, body: bytes):
         return self._import()["parse"](body)
 
@@ -189,6 +234,10 @@ class Bridge:
         screen = str(real.get("screen") or "").upper()
         for _ in range(6):
             if not screen or screen in KIND_SCREENS.get(self._kind(), set()):
+                return st
+            # 引擎在选路线：说明引擎已经走在真游戏前面了（真游戏还停在奖励 / 事件上点「继续」），选路线要等真游戏自己选，不能替它点。
+            # （第 7 层断线就是这里：领完药水引擎直接到了地图，真游戏还在奖励界面，这里替它走了唯一的路线，引擎跑到了第 8 层。）
+            if self._kind() == "MAP":
                 return st
             ch = st.get("choices") or []
             leave = [i for i, c in enumerate(ch) if c and c[0] in LEAVE_FORMS]
@@ -234,6 +283,9 @@ class Bridge:
             return {"ok": False, "off": self.off}
         real = req.get("real") or {}
         st = self._catch_up(real, self._state())
+        if not _same_screen(real, self._kind()):
+            # 画面不一样多半是一边快了一步（真游戏还在点「继续」），等下一步对上再说，不算跟丢
+            return {"ok": True, "top": [], "kind": self._kind(), "behind": f"画面不一样（引擎在 {self._kind()}，游戏在 {real.get('screen')}）"}
         why = self._check(real, st)
         if why:
             self.off = why
@@ -625,7 +677,7 @@ def main():
                 res = b.close(req)
                 out.write(json.dumps({"id": rid, **res}, ensure_ascii=False) + "\n"); out.flush()
                 break
-            fn = {"hello": b.hello, "start": b.start, "advise": b.advise, "step": b.step, "solve": b.solve, "pick": b.pick, "trial": b.trial}.get(op)
+            fn = {"hello": b.hello, "start": b.start, "advise": b.advise, "step": b.step, "solve": b.solve, "pick": b.pick, "trial": b.trial, "resync": b.resync}.get(op)
             res = fn(req) if fn else {"ok": False, "error": f"不认识 {op}"}
         except Exception as e:
             log(traceback.format_exc())

@@ -20,7 +20,7 @@ module.exports = {
   description: 'Anthropic 官方 API，按用量计费。',
   setup: ['在 console.anthropic.com 的 API Keys 页面创建一个 key', '把 key 粘贴到下面的「Key」里（加密存在这台电脑；也可以存成环境变量 ANTHROPIC_API_KEY）（方法见"Key 的变量名"旁边的说明）', '回到这里点"测试连接"'],
   kinds: ['llm'], vision: true,
-  models: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5', 'claude-fable-5-2'],   // 2026-11-11 按 Anthropic 模型列表核对；Fable 5.2 最强也最贵
+  models: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5', 'claude-fable-5-2'],   // 2026-11-25 按 Anthropic 模型列表核对（没有新模型）；Fable 5.2 最强也最贵
   fields: [...keyFields('ANTHROPIC_API_KEY'),
     { key: 'workspaceId', label: '工作区 ID', placeholder: '一般留空', tip: '只有"个人 key / 服务账号 key"在创建时没有限定工作区，才需要填。\n在 Console 的 Workspaces 页面 ID 一列能看到，形如 wrkspc_…。\n不填时调用报"must include the anthropic-workspace-id header"就是要填这个。' },
     { key: 'baseUrl', label: '接口地址', default: 'https://api.anthropic.com', tip: '一般不用改。用了中转服务时才填中转商给的地址。' }],
@@ -40,16 +40,19 @@ module.exports = {
     const tools = webSearch ? [{ type: searchType(model), name: 'web_search', max_uses: Math.max(1, Math.min(10, Number(webSearch.maxUses) || 5)) }] : null;
     let msgs = messages.length ? messages : [{ role: 'user', content: '（开始）' }];
     const used = { input: 0, output: 0, searches: 0, cacheRead: 0, cacheWrite: 0 };
-    let data, blocks = [];
+    let data, blocks = [], noCache = o.promptCache === false;
     // 联网搜索时服务端可能中途停下（pause_turn），把它已经说的原样带回去让它接着做，最多接 4 次
     for (let round = 0; round < 5; round++) {
       const res = await fetchT(`${o.baseUrl.replace(/\/$/, '')}/v1/messages`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', ...(o.workspaceId ? { 'anthropic-workspace-id': o.workspaceId } : {}) },
         // 选了档位时把输出上限放宽：先想的部分也占输出上限，不放宽的话高档位容易想到一半就被截断（只按实际用的收费）
-        body: JSON.stringify({ model, max_tokens: (maxTokens || 1024) + (effort ? 16000 : 0), system: sys, messages: msgs, ...(effort ? { output_config: { effort } } : {}), ...(tools ? { tools } : {}) }),
+        // 提示缓存（2026-11-26 查出来爬塔 400 多次调用一次都没读到缓存）：人设和说明那段单独标一个断点，
+        // 再在顶层开自动缓存（标在最后一条消息上），下一次调用前面的对话一样就按十分之一的价钱读。中转不认就去掉重发
+        body: JSON.stringify({ model, max_tokens: (maxTokens || 1024) + (effort ? 16000 : 0), ...(noCache ? { system: sys } : { system: [{ type: 'text', text: sys, cache_control: { type: 'ephemeral' } }], cache_control: { type: 'ephemeral' } }), messages: msgs, ...(effort ? { output_config: { effort } } : {}), ...(tools ? { tools } : {}) }),
       }, tools ? IMAGE_MS : undefined);
       data = await jsonT(res);
+      if (res.status === 400 && !noCache && /cache_control/.test(JSON.stringify(data.error || ''))) { noCache = true; round--; continue; }
       if (!res.ok) throw new Error(res.status === 401 ? `Claude API 拒绝了这个 key（401）：${o.apiKeyEnv} 的 key 不对或已经作废，去 Console 的 API keys 页面看看它是不是过期、停用或被删除了` : `Claude API ${res.status}: ${data.error?.message || ''}`);
       const u = data.usage || {};
       used.input += (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0); used.output += u.output_tokens || 0;
