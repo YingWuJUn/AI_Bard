@@ -357,6 +357,12 @@ def match(want: dict, ch: list, st: dict):
 
 
 def main():
+    # Windows 上默认编码是系统代码页（日文系统 cp932、中文系统 gbk），中文写不出来：统一用 UTF-8
+    for s, kw in ((sys.stdin, {}), (sys.stdout, {}), (sys.stderr, {"errors": "replace"})):
+        try:
+            s.reconfigure(encoding="utf-8", **kw)
+        except Exception:
+            pass
     ap = argparse.ArgumentParser()
     ap.add_argument("--ad", required=True)
     ap.add_argument("--game", default="")
@@ -365,7 +371,7 @@ def main():
     b = Bridge(ap.parse_args())
     out = sys.stdout
     for line in sys.stdin:
-        line = line.strip()
+        line = line.strip().lstrip("\ufeff")
         if not line:
             continue
         rid = None
