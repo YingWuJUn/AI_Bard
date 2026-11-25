@@ -2,3 +2,4 @@ node_modules/
 dist/
 work-*/
 e2e-out/
+__pycache__/

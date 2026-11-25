@@ -85,6 +85,7 @@ const PY = py();
 if (PY) {
   const code = `
 import sys, json
+sys.dont_write_bytecode = True
 sys.path.insert(0, ${JSON.stringify(path.join(__dirname, '..', 'plugins', 'spire', 'intuition'))})
 from alphadefect_bridge import match
 st = {"in_combat": True, "enemies": [{"id": "LOUSE", "alive": False}, {"id": "LOUSE", "alive": True}, {"id": "CULTIST", "alive": True}]}
