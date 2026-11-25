@@ -51,7 +51,7 @@ function settingsPayload(pet) {
     memoryInfo: {
       core: memory.data.core, coreTokens: memory.coreTokens(), compressed: memory.data.compressed, compressedTokens: est(memory.data.compressed),
       recent: memory.data.recent.slice(-40).map(({ role, content, t }) => ({ role, content, t })), diaryDays: memory.diaryDays().reverse(),
-      diaryTokens: memory.diaryTokens, lastReview: memory.data.lastReview, reviewing: reflector.running, archiveDays: memory.archiveDays().length,
+      plugins: memory.pluginNotes(), diaryTokens: memory.diaryTokens, lastReview: memory.data.lastReview, reviewing: reflector.running, archiveDays: memory.archiveDays().length,
     },
     growth: { patches: memory.data.patches, changes: memory.data.changes.slice(0, 100), reviews: memory.data.reviews.slice(0, 20), personality: c.personalityText },
     page: pet.settingsPage,

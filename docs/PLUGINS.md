@@ -35,7 +35,7 @@ plugins/
 |---|---|
 | `models` | `api.models` |
 | `adapters` | `api.registerAdapter` |
-| `pets` | `api.pets`（包括每个桌宠句柄上的 `models`） |
+| `pets` | `api.pets`（包括每个桌宠句柄上的 `models`）、`api.memory`（插件记忆） |
 | `desktop` | `api.desktop`（窗口、鼠标、屏幕） |
 | `capture` | `api.desktop.capture` |
 | `windows` | `api.openWindow`、`api.window` |
@@ -130,6 +130,11 @@ api.openWindow({ id: 'player', page: 'player.html', show: false })  // 看不见
 
 其他：
 - `api.syncDir(name)`：记忆文件夹里的 `_name` 目录，放这里的文件会跟着局域网同步（聊天室记录就放在 `_rooms`）。`api.dataDir` 不同步。
+- `api.memory`（要声明 `pets`）：插件记忆，把她在这个插件里的经历写进**她自己的**记忆（`memory/…/plugins/<插件id>.json`，跟着同步、换角色各管各的）。设置「角色与记忆」→「插件记忆」能看、能删单条、能清掉整页；聊天时每个插件带 `brief`（没写就带第一栏最新一条），用户这句话提到插件名或 `keywords` 时整页带上；让她「忘掉某件事」也会清掉这里带关键词的条目。
+  - `api.memory.note(pet, { brief, keywords, sections: [{ title, items }] })`：`pet` 是桌宠 id 或 `api.pets` 的句柄；`sections` 按标题替换，`items` 给空数组就删掉那一栏。标题默认是插件名。
+  - `api.memory.log(pet, 栏目, 一句话, { max })`：往一栏最前面加一条，只留最近 `max` 条（比如直播日记、一局的结果）。
+  - `api.memory.read(pet)`：读回来。上限：12 栏、每栏 80 条、每条 600 字、brief 400 字。
+  - 内容可能带弹幕、模组原文，程序会告诉模型这些只是资料。爬塔（心得、最近几局、复盘）、直播（最近几场、直播日记）、跑团（跑过的团）都在用。
 - `api.pickFile({ title, filters })`：让用户选一个文件，返回路径或 null。
 - `api.costOf(model, input, output)`：按模型单价估算美元花费，不知道单价返回 null（单价表在 `src/core/prices.js`，用户可以在设置 `prices` 里补充）。
 - `api.notify({ title, body, onClick })`：弹一条系统通知（Windows 右下角 / Mac 通知中心），系统不支持时返回 false。

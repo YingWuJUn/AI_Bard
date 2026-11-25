@@ -96,6 +96,7 @@ module.exports = function makeGame(api) {
     try { writeAtomic(notesHist, JSON.stringify(old.slice(-20), null, 1)); } catch {}
     notes = { rev: (notes.rev || 0) + 1, lessons: (next.lessons || []).map(L.norm).filter(Boolean).slice(0, NOTES_MAX), jev: Object.fromEntries(C.TYPES.map(t => [t, String((next.jev || {})[t] || '').trim().slice(0, 600)]).filter(([, v]) => v)), changes: String(why || '').slice(0, 300), t: Date.now() };
     try { writeAtomic(notesFile, JSON.stringify(notes, null, 1)); } catch (e) { api.log('心得没存上', e.message); }
+    remember();
   };
   const bestiary = makeBestiary(path.join(dir, 'bestiary.json'));   // 怪物图鉴（跟着同步）
   const tools = makeTools({ file: path.join(dir, 'tools.json'), cfg: () => cfg, log: t => add('sys', t) });   // 她写的工具（跟着同步）
@@ -177,6 +178,24 @@ module.exports = function makeGame(api) {
   });
 
   const history = () => { try { return JSON.parse(fs.readFileSync(histFile, 'utf8')); } catch { return []; } };
+  // 插件记忆：心得、最近几局、复盘也写进她自己的记忆（设置「角色与记忆」→「插件记忆」能看，聊天时她读得到）。
+  // 心得的原本还是 notes.json（大家共用、跟着同步），这里是给她看的一份
+  function remember(p = pet(), recap = '') {
+    if (!p || !api.memory) return;
+    try {
+      const mine = history().filter(x => !x.pet || x.pet === p.name), n = L.count(notes.lessons);
+      if (!mine.length && !notes.lessons.length && !recap) return;   // 还没玩过：不建空页
+      const best = mine.reduce((b, x) => (!b || (x.act || 0) * 100 + (x.floor || 0) > (b.act || 0) * 100 + (b.floor || 0) ? x : b), null);
+      const line = x => `${new Date(x.t).toLocaleDateString('zh-CN')} ${x.character || '?'} 第 ${x.act || '?'} 幕第 ${x.floor || '?'} 层${x.died ? '倒下' : '结束'}${x.mp ? '（双人）' : ''}`;
+      if (recap) api.memory.log(p, '复盘', recap, { max: 20 });
+      api.memory.note(p, {
+        keywords: ['爬塔', '杀戮尖塔', '尖塔', 'Spire'],
+        brief: mine.length || notes.lessons.length ? `《杀戮尖塔2》玩过 ${mine.length} 局${best ? `，最远到 ${best.character || '?'} 第 ${best.act || '?'} 幕第 ${best.floor || '?'} 层` : ''}；心得 ${notes.lessons.length} 条（构筑 ${n.构筑}、战斗 ${n.战斗}、路线 ${n.路线}、通用 ${n.通用}）` : '',
+        sections: [{ title: '心得', items: notes.lessons }, { title: '最近几局', items: mine.slice(-15).reverse().map(line) }],
+      });
+    } catch (e) { api.log('插件记忆没写上', e.message); }
+  }
+  setTimeout(() => remember(), 8000);   // 开程序时把已有的心得同步过去一次（桌宠窗口要先起来）
 
   function view() {
     const p = pet();
@@ -533,6 +552,7 @@ module.exports = function makeGame(api) {
 
   async function gameOver(s) {
     const info = runInfo || {}, p = pet();
+    let recap = '';
     const died = s.player && s.player.hp <= 0;
     bestiary.commit(died ? '这场之后倒下了' : '');
     const result = `${info.character || '?'} 到第 ${info.act || '?'} 幕第 ${info.floor || '?'} 层${died ? '倒下了' : '，这局结束了'}`;
@@ -565,10 +585,12 @@ module.exports = function makeGame(api) {
       // 输了：在后台查查怎么改进（不挡回主菜单、开下一局）
       if (died && learn) research.ask(`${info.character || '这个角色'}在第 ${info.act || '?'} 幕第 ${info.floor || '?'} 层倒下了，这种情况下怎么打得更好`, base.slice(0, 2500), { cooldown: false });
       try { p.noteRoom({ topic: '爬塔', content: `${cfg.mode === 'advise' ? '看用户玩' : client.mp ? '和用户双排' : '自己玩'}《杀戮尖塔2》：${result}。${r && r.diary ? r.diary : ''}`, summary: true }); } catch {}
+      recap = `${new Date().toLocaleDateString('zh-CN')} ${result}。${r && r.diary ? r.diary : ''}${r && r.changes ? `（心得改动：${r.changes}）` : ''}`;
     }
     research.newRun(); convo = { key: '', turns: [], steps: 0, session: { id: '' } }; past = []; embarked = false;
     const h = history(); h.push({ t: Date.now(), pet: p ? p.name : '', mode: cfg.mode, mp: client.mp, character: info.character || '', act: info.act || 0, floor: info.floor || 0, died: !!died });
     try { writeAtomic(histFile, JSON.stringify(h.slice(-200), null, 1)); } catch {}
+    if (p) remember(p, recap);
     if (cfg.mode === 'play') {
       await sleep(cfg.delay);
       const res = await client.act({ action: 'menu_select', option: 'main_menu' }).catch(e => ({ ok: false, text: e.message }));

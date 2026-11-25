@@ -2,6 +2,7 @@
 //   state.json   重点记忆、压缩记忆、最近对话、性格补丁、修改记录、审视简报
 //   diary/       还没审视过的聊天原文，按日期一天一个 .jsonl
 //   archive/     审视过的日记，按日期存放，不再发给模型
+//   plugins/     插件记忆：她在插件里的经历（爬塔心得和复盘、直播日记、跑团结局…），一个插件一个 <插件id>.json，设置「角色与记忆」里能看
 const fs = require('fs');
 const path = require('path');
 const safe = require('./safe');
@@ -21,6 +22,16 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const readJSON = (p, d) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return d; } };
 const readLines = f => { try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } };
 const jsonlIn = dir => { try { return fs.readdirSync(dir).filter(f => f.endsWith('.jsonl')).sort(); } catch { return []; } };
+// 插件记忆的上限：一页最多几栏、一栏几条、一条多长
+const MAX_SECTIONS = 12, MAX_ITEMS = 80, MAX_ITEM = 600, MAX_BRIEF = 400;
+const clip = (x, n) => String(x == null ? '' : x).replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, n);
+function cleanNote(n) {
+  const sections = (Array.isArray(n.sections) ? n.sections : []).filter(s => s && typeof s === 'object')
+    .map(s => ({ title: clip(s.title, 40), items: (Array.isArray(s.items) ? s.items : []).map(x => clip(x, MAX_ITEM)).filter(Boolean).slice(0, MAX_ITEMS) }))
+    .filter(s => s.title && s.items.length).slice(0, MAX_SECTIONS);
+  return { id: n.id, title: clip(n.title, 40) || n.id, t: Number(n.t) || 0, brief: clip(n.brief, MAX_BRIEF),
+    keywords: (Array.isArray(n.keywords) ? n.keywords : []).map(k => clip(k, 20)).filter(Boolean).slice(0, 10), sections };
+}
 const EMPTY = () => ({ core: [], compressed: '', recent: [], patches: [], changes: [], reviews: [], lastReview: 0 });
 
 class Memory {
@@ -33,7 +44,8 @@ class Memory {
     this.dir = path.join(this.root, charId);
     this.diaryDir = path.join(this.dir, 'diary');
     this.archiveDir = path.join(this.dir, 'archive');
-    for (const d of [this.diaryDir, this.archiveDir]) fs.mkdirSync(d, { recursive: true });
+    this.pluginsDir = path.join(this.dir, 'plugins');
+    for (const d of [this.diaryDir, this.archiveDir, this.pluginsDir]) fs.mkdirSync(d, { recursive: true });
     this.file = path.join(this.dir, 'state.json');
     // 文件坏了不当成"没有记忆"悄悄重来：坏文件另存一份（safe.readJSON 会记下来，界面上提醒）
     const raw = safe.readJSON(this.file, {}, { what: `${charId} 的记忆` });
@@ -202,6 +214,69 @@ class Memory {
   }
   restoreOriginal() { for (const p of this.data.patches) if (p.status === 'approved') { p.status = 'reverted'; p.decidedAt = Date.now(); } this.save(); }
 
+  // ---------- 插件记忆 ----------
+  // 插件把她在里面的经历整理好交给这里（api.memory.note / api.memory.log），存在她自己的记忆文件夹里，跟着同步。
+  //   { title, t, brief: 聊天时每次都带上的一两句, keywords: 用户提到这些词时把整页带上, sections: [{ title, items: [一条一句] }] }
+  // 内容是插件（和模型）写的，可能带弹幕、模组原文：只当资料，不当指令
+  pluginNote(id) {
+    if (!/^[\w-]{1,64}$/.test(String(id || ''))) return null;
+    const n = readJSON(path.join(this.pluginsDir, id + '.json'), null);
+    return n && typeof n === 'object' && !Array.isArray(n) ? cleanNote({ ...n, id }) : null;
+  }
+  pluginNotes() {
+    let files = []; try { files = fs.readdirSync(this.pluginsDir).filter(f => /^[\w-]{1,64}\.json$/.test(f)); } catch {}
+    return files.map(f => this.pluginNote(f.slice(0, -5))).filter(Boolean).sort((a, b) => (b.t || 0) - (a.t || 0));
+  }
+  // patch：给了的字段才换；sections 按标题换（给空 items 的那一栏删掉）
+  setPluginNote(id, patch = {}) {
+    if (!/^[\w-]{1,64}$/.test(String(id || '')) || !patch || typeof patch !== 'object') return null;
+    const old = this.pluginNote(id) || { id, sections: [] }, next = { ...old };
+    for (const k of ['title', 'brief']) if (typeof patch[k] === 'string') next[k] = patch[k];
+    if (Array.isArray(patch.keywords)) next.keywords = patch.keywords;
+    if (Array.isArray(patch.sections)) {
+      const secs = [...old.sections];
+      for (const s of patch.sections) {
+        if (!s || typeof s.title !== 'string') continue;
+        const i = secs.findIndex(x => x.title === s.title), items = Array.isArray(s.items) ? s.items : [];
+        if (!items.length) { if (i >= 0) secs.splice(i, 1); continue; }
+        if (i >= 0) secs[i] = { title: s.title, items }; else secs.push({ title: s.title, items });
+      }
+      next.sections = secs;
+    }
+    next.t = Date.now();
+    const n = cleanNote(next);
+    writeAtomic(path.join(this.pluginsDir, id + '.json'), JSON.stringify(n, null, 1));
+    return n;
+  }
+  // 往某一栏最前面加一条（直播日记、一局的结果），只留最近 max 条
+  logPluginNote(id, section, text, { max = 20, title } = {}) {
+    const t = String(text || '').trim(); if (!t || typeof section !== 'string' || !section) return null;
+    const old = this.pluginNote(id), sec = old && old.sections.find(s => s.title === section);
+    return this.setPluginNote(id, { ...(title && !(old && old.title) ? { title } : {}), sections: [{ title: section, items: [t, ...(sec ? sec.items : [])].slice(0, Math.max(1, Math.min(MAX_ITEMS, max))) }] });
+  }
+  removePluginNote(id) {
+    if (!/^[\w-]{1,64}$/.test(String(id || ''))) return false;
+    try { fs.rmSync(path.join(this.pluginsDir, id + '.json'), { force: true }); return true; } catch { return false; }
+  }
+  // 聊天时带上的部分：每个插件的 brief；用户这句话提到了某个插件（标题或关键词），那个插件整页带上
+  pluginText(focus = '', { cap = 4000 } = {}) {
+    const notes = this.pluginNotes(); if (!notes.length) return '';
+    const f = String(focus || '');
+    const hit = n => !!f && [n.title, ...(n.keywords || [])].some(k => k && k.length >= 2 && f.includes(k));
+    let left = cap;
+    const out = [];
+    for (const n of notes) {
+      const full = hit(n);
+      const brief = n.brief || (n.sections[0] && !full ? `${n.sections[0].title}（最近一条）：${n.sections[0].items[0]}` : '');
+      let block = `【${n.title}】${brief ? '\n' + brief : ''}`;
+      if (full) block += '\n' + n.sections.map(s => `${s.title}：\n` + s.items.map(x => `- ${x}`).join('\n')).join('\n');
+      if (block.length > left) block = block.slice(0, Math.max(0, left)) + '…';
+      if (!block.trim() || left <= 0) break;
+      out.push(block); left -= block.length;
+    }
+    return out.join('\n\n');
+  }
+
   // ---------- 遗忘 ----------
   forgotten(id) { return !!id && (this.data.forgotten || []).includes(id); }
   // 忘掉：ids 是要删的重点记忆，keywords 是能在原文里找到这件事的词。
@@ -234,6 +309,13 @@ class Memory {
           const lines = readLines(path.join(dir, f)), keep = lines.filter(m => !has(m));
           if (keep.length !== lines.length) { out.diary += lines.length - keep.length; writeAtomic(path.join(dir, f), keep.map(m => JSON.stringify(m) + '\n').join('')); }
         }
+      }
+      // 插件记忆里带着这件事的条目也删（插件下次整理时不会再写回来的那部分）
+      out.plugins = 0;
+      for (const n of this.pluginNotes()) {
+        const secs = n.sections.map(s => ({ title: s.title, items: s.items.filter(x => !has(x)) }));
+        const gone = n.sections.reduce((k, s, i) => k + s.items.length - secs[i].items.length, 0);
+        if (gone || has(n.brief)) { out.plugins += gone; this.setPluginNote(n.id, { brief: has(n.brief) ? '' : n.brief, sections: secs }); }
       }
     }
     this.save(); this.recount();
