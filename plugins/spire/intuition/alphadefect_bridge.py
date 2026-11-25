@@ -16,7 +16,9 @@ AlphaDefect（https://github.com/hmty-CHEN/AlphaDefect-Public ，MIT）是《杀
   {"id":5,"op":"solve","budget":900}   → 作弊模式：另开一个引擎从现在这一步起反复推演，找一条通关路线
       推演中会先回几行 {"id":5,"progress":{…}}，最后 {"ok":true,"win":true,"tape":[…],"tries":12,…}
   {"id":6,"op":"pick","cands":[want…],"real":{…}}   → 照通关路线，真游戏这一步该点 cands 里的哪一个：{"ok":true,"pick":2,"label":"…"}
-  {"id":7,"op":"close"}
+  {"id":7,"op":"trial","character":"IRONCLAD","weights":"…","deck":[{"id":"BASH","up":0},…],"options":[{"label":"拿旋风斩","add":[{"id":"WHIRLWIND"}]},…],
+      "encounters":["elite","ENCOUNTER.XXX"],"n":8}   → 双人局用：拿她自己的牌组在引擎里单人试打几场，比较各个选项的胜率和掉血
+  {"id":8,"op":"close"}
 real 是插件从真游戏读到的简况：screen、hp、max_hp、gold，战斗里再有 hand（卡牌 ID 列表）、enemies（[{id, hp}]）。
 用法：python -I alphadefect_bridge.py --ad <AlphaDefect 目录> --game <游戏程序集目录> [--dll …] [--dotnet dotnet]
 """
@@ -97,6 +99,7 @@ class Bridge:
         self.off = ""          # 这一局对不上了：原因（空 = 还跟着）
         self.mods = None
         self.solver: Engine | None = None   # 作弊模式推演用的第二个引擎（不打扰跟着真游戏的那个）
+        self.trialer: Engine | None = None  # 双人局试打用的引擎（单场战斗模式）
         self.route: list[int] = []          # 推演出来的通关路线（从开局起的整条动作序列）
         self.emit = lambda rid, obj: None   # 推演进度：main() 换成往标准输出写一行
 
@@ -343,6 +346,70 @@ class Bridge:
             res["tape"] = best["tape"]
         return res
 
+    # ---- 双人局的推演：引擎只能开单人局，所以拿她自己的牌组单人试打本幕的精英 / Boss，比较选项（只当相对参考）
+
+    def trial(self, req):
+        import time
+        net, fmt = self._load_net(req["weights"])
+        m = self._import()
+        if self.trialer is None:
+            self.trialer = Engine(self.dotnet, self.dll, self.game)
+        t0 = time.time()
+        budget = max(5.0, float(req.get("budget") or 120))
+        n = max(1, min(40, int(req.get("n") or 8)))
+        rid = req.get("id")
+        fmt = int(req.get("obs_format") or 0) or fmt
+        base = [{"id": n_(c.get("id")), "up": int(c.get("up") or 0)} for c in req.get("deck") or []]
+        encounters = [str(e) for e in (req.get("encounters") or ["elite"])][:4]
+        old_net, self.net = self.net, net
+        results = []
+        try:
+            for oi, opt in enumerate(req.get("options") or [{"label": "现在的牌组"}]):
+                deck = [dict(c) for c in base]
+                for c in opt.get("remove") or []:
+                    k = next((i for i, x in enumerate(deck) if x["id"] == n_(c)), None)
+                    if k is not None:
+                        deck.pop(k)
+                for c in opt.get("upgrade") or []:
+                    k = next((i for i, x in enumerate(deck) if x["id"] == n_(c) and x["up"] == 0), None)
+                    if k is not None:
+                        deck[k]["up"] = 1
+                for c in opt.get("add") or []:
+                    deck.append({"id": n_(c.get("id") if isinstance(c, dict) else c), "up": int((c.get("up") if isinstance(c, dict) else 0) or 0)})
+                row = {"label": opt.get("label") or f"选项 {oi + 1}", "fights": 0, "wins": 0, "hp_lost": 0, "by": {}}
+                for enc in encounters:
+                    w = lost = cnt = 0
+                    for k in range(n):
+                        if time.time() - t0 > budget:
+                            break
+                        spec = {"character": req["character"], "ascension": int(req.get("ascension") or 0), "seed": f"T{k}", "act": int(req.get("act") or 0),
+                                "encounter": enc, "deck": [{"id": c["id"], "upgrades": c["up"]} for c in deck],
+                                "relics": [n_(x) for x in req.get("relics") or []] or None, "potions": [n_(x) for x in req.get("potions") or []],
+                                "hp": int(req.get("hp") or 0) or None, "max_hp": int(req.get("max_hp") or 0) or None}
+                        r = {"op": "reset", "mode": "combat", "spec": spec, "labels": False}
+                        if fmt:
+                            r["obs_format"] = fmt
+                        o = m["parse"](self.trialer.ask(r))
+                        hp0 = int(o.hp)
+                        for _ in range(3000):
+                            if o.done:
+                                break
+                            a = self._choose(o, 0.0, None)
+                            o = m["parse"](self.trialer.ask({"op": "step", "action": int(a)}))
+                        won = bool(o.done and o.victory)
+                        cnt += 1
+                        w += won
+                        lost += (hp0 - int(o.hp)) if won else hp0
+                    row["by"][enc] = {"fights": cnt, "wins": w, "hp_lost": lost}
+                    row["fights"] += cnt
+                    row["wins"] += w
+                    row["hp_lost"] += lost
+                results.append(row)
+                self.emit(rid, {"done": oi + 1, "of": len(req.get("options") or [1]), "secs": round(time.time() - t0)})
+        finally:
+            self.net = old_net
+        return {"ok": True, "results": results, "secs": round(time.time() - t0)}
+
     def pick(self, req):
         """照通关路线：真游戏这一步该点哪一个候选（cands 是插件把真游戏能点的每个动作翻成的 want）。"""
         if self.engine is None or self.obs is None:
@@ -405,9 +472,10 @@ class Bridge:
         if self.engine:
             self.engine.close()
             self.engine = None
-        if self.solver:
-            self.solver.close()
-            self.solver = None
+        for k in ("solver", "trialer"):
+            if getattr(self, k):
+                getattr(self, k).close()
+                setattr(self, k, None)
         return {"ok": True}
 
 
@@ -542,7 +610,7 @@ def main():
                 res = b.close(req)
                 out.write(json.dumps({"id": rid, **res}, ensure_ascii=False) + "\n"); out.flush()
                 break
-            fn = {"hello": b.hello, "start": b.start, "advise": b.advise, "step": b.step, "solve": b.solve, "pick": b.pick}.get(op)
+            fn = {"hello": b.hello, "start": b.start, "advise": b.advise, "step": b.step, "solve": b.solve, "pick": b.pick, "trial": b.trial}.get(op)
             res = fn(req) if fn else {"ok": False, "error": f"不认识 {op}"}
         except Exception as e:
             log(traceback.format_exc())
