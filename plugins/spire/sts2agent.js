@@ -321,9 +321,19 @@ function makeClient(base = DEFAULT_URL, { timeout = 8000 } = {}) {
       if (!raw || !st) await readRaw();
       const t = toActions(body, raw, st, mem);
       if (t.error) return { ok: false, text: t.error };
-      if (!t.list.length) return { ok: true, text: '不用动' };
+      return send(t.list);
+    },
+    // 直接发 STS2-Agent 的动作（作弊模式照路线点的就是这种写法）
+    async actRaw(x) {
+      if (!raw || !st) await readRaw();
+      if (x && x.action === 'choose_map_node') { const n = ((raw.map || {}).available_nodes || []).find(k => k.index === x.option_index); if (n) mem.room = lower(n.node_type); }
+      return send([x]);
+    },
+  };
+  async function send(list) {
+      if (!list.length) return { ok: true, text: '不用动' };
       let last = 'ok';
-      for (const x of t.list) {
+      for (const x of list) {
         const before = raw;
         let r = null;
         for (let i = 0; i < 4; i++) {   // 上一个动作还没做完（action_in_flight）：等一下再试，最多 4 次
@@ -338,8 +348,7 @@ function makeClient(base = DEFAULT_URL, { timeout = 8000 } = {}) {
         last = d.message || 'ok';
       }
       return { ok: true, text: last };
-    },
-  };
+  }
   return client;
 }
 

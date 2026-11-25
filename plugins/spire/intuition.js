@@ -8,6 +8,10 @@
 // 「你玩她看」时你手动点的步子插件看不到，引擎就跟不上了。
 // 引擎和真游戏对不上（中途接上的局、解锁进度不同导致奖励不同、你手动点了一下……）这一局余下就不给直觉，记录里说一声。
 // 每一局走过的步子（引擎里的候选编号）存在 <数据目录>/intuition/<种子>.json：桌宠重开以后照着重放，接着给直觉。
+//
+// 作弊模式（用户 2026-11-25：「先用种子在后台无限重开跑完全流程，再一步一步的沿着成功通关的道路前进」）：
+// 开局后先在另一个无头引擎里用这局的种子反复推演（solve），找到一条通关的动作序列；然后真游戏每一步问 pick：
+// 把真游戏现在能点的每个动作（candidates）翻成引擎的写法，看哪一个是路线的下一步，照着点。路线也存在 <种子>.json 里。
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -25,7 +29,7 @@ const DEFAULT_WEIGHTS = {
 const OBS_FORMAT = { SILENT: 23 };   // AlphaDefect README 附录 E：静默猎手的网络在 v0.113.1 上要用 obs_format 23
 // engine：用 AlphaDefect 哪一版的引擎和代码。'' = 顶层（游戏 v0.113.1）；'v0.114.0' = 仓库里的 game-v0.114.0/（2026-11-25 公测版，作者说能载 v0.113 的网络）
 const ENGINES = ['', 'v0.114.0'];
-const DEFAULTS = { on: false, adDir: '', engine: '', gameDir: '', python: '', dll: '', dotnet: '', weights: {}, topK: 3 };
+const DEFAULTS = { on: false, adDir: '', engine: '', gameDir: '', python: '', dll: '', dotnet: '', weights: {}, topK: 3, cheat: false, cheatMinutes: 20, duo: false, duoFights: 5 };
 
 const bare = x => String(x == null ? '' : x).replace(/^.*\./, '').toUpperCase();   // CHARACTER.IRONCLAD → IRONCLAD
 const pct = p => `${Math.round(Number(p) * 100)}%`;
@@ -54,6 +58,37 @@ function nthEnemy(raw, idx) {
 const at = (list, i) => (list || []).find(x => (x.index ?? -1) === i) || (list || [])[i];
 
 // 发给 STS2-Agent 的一个动作 → 引擎里要找的那一步（bridge 的 match()）；不影响引擎的（开商店、菜单）返回 { k: 'noop' }
+// 作弊模式记录里用的中文说明：按真游戏的候选动作和画面上的名字写（引擎的标签是英文 ID）
+const ROOM = { monster: '普通怪', elite: '精英', boss: 'Boss', rest_site: '篝火', restsite: '篝火', shop: '商店', treasure: '宝箱', event: '问号', unknown: '问号', ancient: '古神' };
+function candLabel(raw, body) {
+  const b = body || {}, i = b.option_index, nm = x => (x && (x.name || x.title)) || '';
+  const pick = (list, j) => (list || []).find(x => x && x.index === j) || (list || [])[j];
+  const foe = j => nm(pick(((raw.combat || {}).enemies), j));
+  switch (b.action) {
+    case 'play_card': { const h = pick(((raw.combat || {}).hand), b.card_index); return `出 ${nm(h) || '一张牌'}${b.target_index != null ? ` → ${foe(b.target_index)}` : ''}`; }
+    case 'end_turn': return '结束回合';
+    case 'use_potion': return `喝 ${nm(pick((raw.run || {}).potions, i)) || '药水'}${b.target_index != null ? ` → ${foe(b.target_index)}` : ''}`;
+    case 'discard_potion': return `扔掉 ${nm(pick((raw.run || {}).potions, i)) || '药水'}`;
+    case 'select_deck_card': return `选 ${nm(pick((raw.selection || {}).cards, i))}`;
+    case 'confirm_selection': case 'confirm_bundle': return '确认';
+    case 'choose_map_node': { const n = pick((raw.map || {}).available_nodes, i) || {}; return `走 ${ROOM[String(n.node_type || '').toLowerCase()] || '下一格'}`; }
+    case 'claim_reward': { const r = pick((raw.reward || {}).rewards, i) || {}; return `领 ${r.description || '奖励'}`; }
+    case 'choose_reward_card': return `拿 ${nm(pick((raw.reward || {}).card_options, i))}`;
+    case 'skip_reward_cards': return '不拿牌';
+    case 'choose_event_option': return `选「${nm(pick((raw.event || {}).options, i)) || '这个选项'}」`;
+    case 'choose_rest_option': return `篝火：${nm(pick((raw.rest || {}).options, i)) || '这个'}`;
+    case 'buy_card': return `买 ${nm(pick((raw.shop || {}).cards, i))}`;
+    case 'buy_relic': return `买 ${nm(pick((raw.shop || {}).relics, i))}`;
+    case 'buy_potion': return `买 ${nm(pick((raw.shop || {}).potions, i))}`;
+    case 'remove_card_at_shop': return '删牌';
+    case 'choose_treasure_relic': return `拿 ${nm(pick((raw.chest || {}).relic_options, i))}`;
+    case 'choose_bundle': return `选第 ${(i || 0) + 1} 个卡包`;
+    case 'open_chest': return '开宝箱';
+    case 'open_shop_inventory': return '打开货架';
+    default: return '继续';
+  }
+}
+
 function wantOf(raw, body) {
   const b = body || {}, i = b.option_index;
   switch (b.action) {
@@ -91,6 +126,93 @@ function wantOf(raw, body) {
   }
 }
 
+// 真游戏（STS2-Agent 原始状态）现在能点的每一个动作（STS2-Agent 的写法）：作弊模式从里面挑路线的下一步
+function candidates(raw) {
+  if (!raw) return [];
+  const A = raw.available_actions || [], has = a => A.includes(a), out = [];
+  const idx = (x, i) => (x && x.index != null ? x.index : i);
+  const c = raw.combat, foes = ((c && c.enemies) || []).filter(e => e.is_alive !== false && e.is_hittable !== false);
+  if (has('play_card') && c) (c.hand || []).forEach((h, i) => {
+    if (h.playable === false) return;
+    const base = { action: 'play_card', card_index: idx(h, i), ...(h.combat_card_id != null ? { card_cid: h.combat_card_id } : {}) };
+    if (h.requires_target) foes.forEach(e => out.push({ ...base, target_index: e.index })); else out.push(base);
+  });
+  if (has('end_turn')) out.push({ action: 'end_turn' });
+  const pots = ((raw.run || {}).potions || []).filter(p => p && p.occupied);
+  if (has('use_potion')) pots.forEach(p => {
+    if (p.can_use === false) return;
+    if (p.requires_target && c) foes.forEach(e => out.push({ action: 'use_potion', option_index: p.index, target_index: e.index }));
+    else out.push({ action: 'use_potion', option_index: p.index });
+  });
+  if (has('discard_potion')) pots.forEach(p => out.push({ action: 'discard_potion', option_index: p.index }));
+  const list = (a, items, ok = () => true) => { if (has(a)) (items || []).forEach((x, i) => { if (ok(x)) out.push({ action: a, option_index: idx(x, i) }); }); };
+  list('select_deck_card', (raw.selection || {}).cards);
+  if (has('confirm_selection')) out.push({ action: 'confirm_selection' });
+  list('choose_map_node', (raw.map || {}).available_nodes);
+  list('claim_reward', (raw.reward || {}).rewards, x => x.claimable !== false);
+  list('choose_reward_card', (raw.reward || {}).card_options);
+  if (has('skip_reward_cards')) out.push({ action: 'skip_reward_cards' });
+  list('choose_event_option', (raw.event || {}).options, x => !x.is_locked);
+  list('choose_rest_option', (raw.rest || {}).options, x => x.is_enabled !== false);
+  const sh = raw.shop || {};
+  list('buy_card', sh.cards, x => x.is_stocked !== false && x.enough_gold !== false);
+  list('buy_relic', sh.relics, x => x.is_stocked !== false && x.enough_gold !== false);
+  list('buy_potion', sh.potions, x => x.is_stocked !== false && x.enough_gold !== false);
+  if (has('remove_card_at_shop')) out.push({ action: 'remove_card_at_shop' });
+  list('choose_treasure_relic', (raw.chest || {}).relic_options);
+  list('choose_bundle', raw.bundles);
+  if (has('confirm_bundle')) out.push({ action: 'confirm_bundle' });
+  // 引擎里没有、真游戏要先点一下的（开宝箱、打开商店货架）
+  for (const a of ['open_chest', 'open_shop_inventory']) if (has(a)) out.push({ action: a });
+  for (const a of ['proceed', 'collect_rewards_and_proceed']) if (has(a)) out.push({ action: a });
+  return out;
+}
+
+// 双人局的推演（用户 2026-11-25：「尝试用直觉制作一个用于双人模式的推演」）：引擎只能开单人局、你的步子插件看不到，
+// 所以不跟整局；在选牌、商店这类画面，拿她自己现在的牌组在引擎里单人试打本幕的精英和 Boss，比较每个选项的胜率和掉血（没有队友帮忙，只当相对参考）
+function duoOptions(raw) {
+  const scr = String((raw && raw.screen) || '').toUpperCase(), r = raw.reward || {}, sh = raw.shop || {};
+  const card = (x, i, how) => ({ label: `${how}${x.name || bare(x.card_id)}${x.upgraded ? '+' : ''}`, add: [{ id: bare(x.card_id), up: x.upgraded ? 1 : 0 }] });
+  if (scr === 'REWARD' && r.pending_card_choice) return [{ label: '跳过' }, ...(r.card_options || []).map((x, i) => card(x, i, '拿 '))];
+  if (scr === 'SHOP' || scr === 'FAKE_MERCHANT') {
+    const ok = x => x && x.is_stocked !== false && x.enough_gold !== false;
+    const cards = (sh.cards || []).filter(ok).map((x, i) => ({ ...card(x, i, '买 '), label: `买 ${x.name || bare(x.card_id)}（${x.price} 金）` }));
+    const relics = (sh.relics || []).filter(ok).map(x => ({ label: `买 ${x.name || bare(x.relic_id)}（${x.price} 金）`, relics_add: [bare(x.relic_id)] }));
+    const opts = [...cards, ...relics].slice(0, 6);
+    return opts.length ? [{ label: '不买' }, ...opts] : [];
+  }
+  return [];
+}
+
+function duoText(res, fights) {
+  const rows = (res || []).map(r => ({ ...r, rate: r.fights ? r.wins / r.fights : 0, avg: r.fights ? r.hp_lost / r.fights : 0 }))
+    .sort((a, b) => b.rate - a.rate || a.avg - b.avg);
+  const lines = rows.map(r => `- ${r.label}：赢 ${r.wins}/${r.fights}，平均净掉 ${Math.round(r.avg)} 血`);
+  return `推演（拿你自己现在的牌组，在引擎里单人试打本幕精英和 Boss 各 ${fights} 场，网络替你出牌；没有队友帮忙，只看选项之间谁好）：\n${lines.join('\n')}`;
+}
+
+// 战前推演：进精英、Boss 那一场时，拿她现在的牌组和血量单人试打这一场，带药水和不带药水各打几场，
+// 告诉她危险程度和药水该不该交（双人局有队友分担，单人结果偏保守）
+function fightOptions(potions) {
+  return potions && potions.length ? [{ label: '用药水' }, { label: '不用药水', potions: [] }] : [{ label: '这场' }];
+}
+function fightEncounters(raw, room) {
+  const run = (raw && raw.run) || {}, ids = [...new Set((((raw && raw.combat) || {}).enemies || []).map(e => bare(e && e.enemy_id)).filter(Boolean))];
+  if (room === 'boss') return [run.boss_id ? `ENCOUNTER.${bare(run.boss_id)}` : '', ...ids.map(x => `ENCOUNTER.${x}_BOSS`), 'boss'].filter((x, i, a) => x && a.indexOf(x) === i);
+  return [...ids.map(x => `ENCOUNTER.${x}_ELITE`), ...ids.map(x => `ENCOUNTER.${x}`), 'elite'].filter((x, i, a) => a.indexOf(x) === i);
+}
+function fightText(res, fights, room, hp, exact) {
+  const rows = (res || []).map(r => ({ ...r, rate: r.fights ? r.wins / r.fights : 0, avg: r.fights ? Math.max(0, r.hp_lost / r.fights) : 0 }));
+  if (!rows.length || !rows[0].fights) return '';
+  const a = rows[0], b = rows[1];
+  const danger = a.rate < 0.5 ? '很危险' : (a.rate < 0.8 || a.avg > (hp || 0) * 0.5) ? '有点危险' : '比较稳';
+  const line = r => `${r.label}：赢 ${r.wins}/${r.fights}，平均掉 ${Math.round(r.avg)} 血`;
+  let pot = '';
+  if (b && b.fights) pot = (b.rate >= a.rate && b.avg <= a.avg + 5) ? '不用药水也差不多，药水可以留着（队友吃紧时再给）' : '用药水明显更好，这场该喝（或交给更需要的队友）';
+  const what = room === 'boss' ? 'Boss' : '精英';
+  return `战前推演（拿你现在的牌组和 ${hp} 血，在引擎里单人试打这场${what}${exact ? '' : '（没对上具体是哪一场，用的是本幕同类的怪）'}，每种打 ${fights} 场，网络替你出牌；有队友分担时会轻松些）：\n- ${[a, b].filter(Boolean).map(line).join('\n- ')}\n- 危险程度：${danger}${pot ? `\n- 药水：${pot}` : ''}`;
+}
+
 // 写进她提示里的一段
 function hintText(top) {
   if (!top || !top.length) return '';
@@ -101,13 +223,14 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
   const dir = path.join(dataDir, 'intuition');
   const conf = () => ({ ...DEFAULTS, ...(cfg() || {}) });
   let proc = null, buf = '', seq = 0, pending = new Map(), chain = Promise.resolve();
-  let run = { seed: '', off: '', ready: null, tape: [] };   // ready：start 的 Promise
+  let run = { seed: '', off: '', ready: null, tape: [] };   // ready：start 的 Promise；route：作弊模式推演出来的通关路线
   let last = null;      // 上一次的直觉 { fp, top, text }
   let status = '没开';
 
   const tapeFile = seed => path.join(dir, `${String(seed).replace(/[^\w-]/g, '_')}.json`);
   const readTape = seed => { try { const j = JSON.parse(fs.readFileSync(tapeFile(seed), 'utf8')); return Array.isArray(j.tape) ? j.tape.map(Number) : null; } catch { return null; } };
-  const saveTape = () => { if (!run.seed) return; try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(tapeFile(run.seed), JSON.stringify({ seed: run.seed, character: run.character, ascension: run.ascension, tape: run.tape, t: Date.now() })); } catch {} };
+  const readRoute = seed => { try { const j = JSON.parse(fs.readFileSync(tapeFile(seed), 'utf8')); return Array.isArray(j.route) ? j.route.map(Number) : null; } catch { return null; } };
+  const saveTape = () => { if (!run.seed) return; try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(tapeFile(run.seed), JSON.stringify({ seed: run.seed, character: run.character, ascension: run.ascension, tape: run.tape, ...(run.route ? { route: run.route } : {}), t: Date.now() })); } catch {} };
 
   function pythonOf(c) {
     if (c.python) return c.python;
@@ -132,7 +255,9 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
         const line = buf.slice(0, k).trim(); buf = buf.slice(k + 1);
         if (!line) continue;
         let j; try { j = JSON.parse(line); } catch { continue; }
-        const w = pending.get(j.id); if (w) { pending.delete(j.id); clearTimeout(w.timer); w.resolve(j); }
+        const w = pending.get(j.id);
+        if (w && j.progress) { try { if (w.onProgress) w.onProgress(j.progress); } catch {} continue; }
+        if (w) { pending.delete(j.id); clearTimeout(w.timer); w.resolve(j); }
       }
     });
     let errTail = '';
@@ -149,12 +274,12 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
   }
 
   // 一问一答：按顺序排队（引擎是一步一步走的）
-  function req(op, body = {}, timeout = 30000) {
+  function req(op, body = {}, timeout = 30000, onProgress = null) {
     const r = chain.then(() => new Promise(resolve => {
       let p; try { p = ensure(); } catch (e) { return resolve({ ok: false, error: e.message }); }
       const id = ++seq;
       const timer = setTimeout(() => { pending.delete(id); resolve({ ok: false, error: `直觉没回话（${op} 超时）` }); }, timeout);
-      pending.set(id, { resolve, timer });
+      pending.set(id, { resolve, timer, onProgress });
       try { p.stdin.write(JSON.stringify({ id, op, ...body }) + '\n'); } catch (e) { pending.delete(id); clearTimeout(timer); resolve({ ok: false, error: e.message }); }
     }));
     chain = r.catch(() => {});
@@ -172,22 +297,24 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     if (!seed || seed === run.seed) return;
     const me = ((raw.run.players || []).find(p => p && p.is_local)) || (raw.run.players || [])[0] || {};
     const character = bare(me.character_id || raw.run.character_id), ascension = Number(raw.run.ascension) || 0;
-    run = { seed, character, ascension, off: '', ready: null, tape: [] };
+    run = { seed, character, ascension, off: '', ready: null, tape: [], route: null, cheat: { state: 'idle' } };
     last = null;
     if (raw.session && raw.session.mode === 'multiplayer') return stopRun('多人联机局没有直觉（网络只学过单人）');
     const w = (c.weights || {})[character] || DEFAULT_WEIGHTS[character];
     if (!w) return stopRun(`${character || '这个角色'}还没有能用的网络`);
     const weights = path.isAbsolute(w) ? w : path.join(c.adDir || '', w);
     if (!fs.existsSync(weights)) return stopRun(`找不到 ${character} 的网络权重（${weights}）`);
-    const tape = readTape(seed);
+    const tape = readTape(seed), route = readRoute(seed);
     const fresh = canStartFresh || (Number(raw.run.floor) <= 1 && String(raw.screen || '').toUpperCase() === 'EVENT');
     if (!tape && !fresh) return stopRun('中途接上的局（没记下这局前面的步子），这局没有直觉');
     status = tape ? `重放这局前面的 ${tape.length} 步…` : '在引擎里开同一局…';
     const obs = (c.obsFormat || {})[character] || OBS_FORMAT[character];
-    run.ready = req('start', { character, ascension, seed, weights, replay: tape || [], ...(obs ? { obs_format: obs } : {}) }, 180000).then(r => {
+    run.ready = req('start', { character, ascension, seed, weights, replay: tape || [], ...(route ? { route } : {}), ...(obs ? { obs_format: obs } : {}) }, 180000).then(r => {
       if (run.seed !== seed) return false;
       if (!r.ok) { stopRun(r.error || r.off || '引擎没开起来'); return false; }
-      run.tape = tape || []; status = '跟着这局'; saveTape(); return true;
+      run.tape = tape || []; status = '跟着这局';
+      if (route) { run.route = route; run.cheat = { state: 'found', tries: 0 }; }
+      saveTape(); return true;
     });
   }
 
@@ -218,6 +345,113 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     }));
   }
 
+  // 作弊模式：在后台推演这局，找一条通关路线（onDone({ win, tries, secs, floor, act })）
+  function solve(onDone = () => {}) {
+    if (!conf().on || !run.ready || run.off || (run.cheat || {}).state !== 'idle') return false;
+    const seed = run.seed, minutes = Math.max(1, Math.min(240, Number(conf().cheatMinutes) || 20));
+    const resolve = (run.cheat || {}).resolve || 0;
+    run.cheat = { state: 'solving', tries: 0, floor: 0, act: 0, secs: 0, resolve };
+    status = '作弊：推演中';
+    run.ready.then(ok => {
+      if (!ok || run.seed !== seed) return { ok: false, error: '引擎没开起来' };
+      return req('solve', { budget: minutes * 60 }, (minutes * 60 + 300) * 1000, pr => { if (run.seed === seed) Object.assign(run.cheat, pr); });
+    }).then(r => {
+      if (run.seed !== seed) return;
+      if (r.ok && r.win && Array.isArray(r.tape)) {
+        run.route = r.tape.map(Number); run.cheat = { state: 'found', tries: r.tries, secs: r.secs, floor: r.floor, act: r.act, resolve }; status = '作弊：照通关路线走'; saveTape();
+      } else run.cheat = { state: 'failed', resolve, tries: r.tries || 0, secs: r.secs || 0, floor: r.floor || 0, act: r.act || 0, why: r.error || r.off || '' };
+      try { onDone({ win: run.cheat.state === 'found', ...run.cheat }); } catch {}
+    });
+    return true;
+  }
+
+  // 作弊模式：照通关路线，真游戏这一步该点什么。返回 { body（STS2-Agent 的动作）, label }；路线断了返回 { off }
+  async function pick(raw) {
+    if (!run.route || run.off || (run.cheat || {}).state !== 'found') return null;
+    if (!(await run.ready)) return null;
+    const cands = candidates(raw);
+    if (!cands.length) return null;
+    const r = await req('pick', { cands: cands.map(b => wantOf(raw, b)), real: realOf(raw), route: run.route }, 20000);
+    if (!r.ok) {
+      // 用户 2026-11-26：路线断了就从当前位置重新推演。先走一步两边都有的（引擎跟得上），再回到「还没推演」让游戏那边重新开推
+      const why = r.off || r.error || '';
+      if (Number.isInteger(r.detour) && cands[r.detour] && (run.cheat.resolve || 0) < 8) {
+        run.route = null; run.cheat = { state: 'idle', resolve: (run.cheat.resolve || 0) + 1, why };
+        const label = candLabel(raw, cands[r.detour]);
+        log(`作弊路线断了，先走「${label}」，再从这里重新推演`);
+        return { body: cands[r.detour], label, detour: '真游戏和推演对不上' };
+      }
+      run.cheat = { ...run.cheat, state: 'off', why }; log(`作弊模式停了：${why}，这局余下她自己打`); return { off: why };
+    }
+    return { body: cands[r.pick], label: candLabel(raw, cands[r.pick]) };
+  }
+
+  // 双人局推演：这个画面值得推演就试打一轮，结果按画面缓存；不值得或没开返回 null
+  const duoCache = new Map();
+  async function duo(raw, fp, onProgress) {
+    const c = conf();
+    if (!c.on || !raw || !raw.run) return null;
+    if (duoCache.has(fp)) return duoCache.get(fp);
+    const options = duoOptions(raw);
+    if (options.length < 2) return null;
+    const run = raw.run, me = ((run.players || []).find(p => p && p.is_local)) || {};
+    const character = bare(me.character_id || run.character_id);
+    const w = (c.weights || {})[character] || DEFAULT_WEIGHTS[character];
+    if (!w) return null;
+    const weights = path.isAbsolute(w) ? w : path.join(c.adDir || '', w);
+    const fights = Math.max(1, Math.min(20, Number(c.duoFights) || 5));
+    const obs = (c.obsFormat || {})[character] || OBS_FORMAT[character];
+    const body = {
+      character, weights, ascension: Number(run.ascension) || 0, act: Number(run.act_id ?? run.act) || 0, hp: run.current_hp, max_hp: run.max_hp,
+      deck: (run.deck || []).map(x => ({ id: bare(x.card_id), up: x.upgraded ? 1 : 0 })),
+      relics: (run.relics || []).map(x => bare(x.relic_id)), potions: (run.potions || []).filter(p => p && p.occupied).map(p => bare(p.potion_id)),
+      options, n: fights, budget: 150, ...(obs ? { obs_format: obs } : {}),
+    };
+    const boss = run.boss_id ? `ENCOUNTER.${bare(run.boss_id)}` : 'boss';
+    let r = await req('trial', { ...body, encounters: ['elite', boss] }, 240000, onProgress);
+    if (!r.ok && boss !== 'boss') r = await req('trial', { ...body, encounters: ['elite', 'boss'] }, 240000, onProgress);
+    if (!r.ok) { log(`推演没做成：${r.error || r.off || ''}`); duoCache.set(fp, null); return null; }
+    const out = { text: duoText(r.results, fights), results: r.results, secs: r.secs, duo: true };
+    duoCache.set(fp, out);
+    if (duoCache.size > 50) duoCache.delete(duoCache.keys().next().value);
+    return out;
+  }
+
+  // 战前推演：一场精英/Boss 只做一次（按层缓存），结果每回合都放进提示
+  const fightCache = new Map();
+  async function duoFight(raw, room, onProgress) {
+    const c = conf();
+    if (!c.on || !raw || !raw.run || !raw.combat || !['elite', 'boss'].includes(room)) return null;
+    const run = raw.run, key = `${run.seed || ''}:${run.act_id ?? run.act}:${run.floor}:${room}`;
+    if (fightCache.has(key)) return fightCache.get(key);
+    const p = (async () => {
+      const me = ((run.players || []).find(x => x && x.is_local)) || {};
+      const character = bare(me.character_id || run.character_id);
+      const w = (c.weights || {})[character] || DEFAULT_WEIGHTS[character];
+      if (!w) return null;
+      const fights = Math.max(1, Math.min(20, Number(c.duoFights) || 5));
+      const obs = (c.obsFormat || {})[character] || OBS_FORMAT[character];
+      const potions = (run.potions || []).filter(x => x && x.occupied).map(x => bare(x.potion_id));
+      const body = {
+        character, weights: path.isAbsolute(w) ? w : path.join(c.adDir || '', w), ascension: Number(run.ascension) || 0, act: Number(run.act_id ?? run.act) || 0,
+        hp: run.current_hp, max_hp: run.max_hp, deck: (run.deck || []).map(x => ({ id: bare(x.card_id), up: x.upgraded ? 1 : 0 })),
+        relics: (run.relics || []).map(x => bare(x.relic_id)), potions, options: fightOptions(potions), n: fights, budget: 90, ...(obs ? { obs_format: obs } : {}),
+      };
+      const encs = fightEncounters(raw, room);
+      for (const [i, enc] of encs.entries()) {
+        const r = await req('trial', { ...body, encounters: [enc] }, 150000, onProgress);
+        if (!r.ok) continue;
+        const text = fightText(r.results, fights, room, run.current_hp, i < encs.length - 1);
+        return text ? { text, results: r.results, secs: r.secs, duo: true, fight: true, encounter: enc } : null;
+      }
+      log('战前推演没做成：引擎里对不上这场的怪');
+      return null;
+    })();
+    fightCache.set(key, p);
+    if (fightCache.size > 20) fightCache.delete(fightCache.keys().next().value);
+    return p;
+  }
+
   async function hello() {
     const c = conf();
     if (!c.adDir) return { ok: false, text: '还没填 AlphaDefect 目录' };
@@ -229,12 +463,20 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
   function close() { const p = proc; if (!p) return; try { p.stdin.write(JSON.stringify({ id: ++seq, op: 'close' }) + '\n'); } catch {} setTimeout(() => { try { p.kill(); } catch {} }, 3000); proc = null; }
 
   return {
-    sync, advise, observe, hello, close,
+    sync, advise, observe, hello, close, solve, pick, duo, duoFight,
+    cheat: () => ({ ...(run.cheat || { state: 'idle' }), ready: !!run.ready && !run.off, steps: run.tape.length, route: run.route ? run.route.length : 0 }),
     reset: () => { close(); run = { seed: '', off: '', ready: null, tape: [] }; last = null; status = conf().on ? '等新的一局' : '没开'; },
-    view: () => ({ on: !!conf().on, status: run.off ? `这局没有：${run.off}` : status, seed: run.seed, steps: run.tape.length }),
+    view: () => ({ on: !!conf().on, status: !conf().on ? '没开' : run.off ? `这局没有：${run.off}` : !run.seed ? '等开局' : status, seed: run.seed, steps: run.tape.length, cheat: run.cheat || null }),
   };
 };
 module.exports.wantOf = wantOf;
+module.exports.candidates = candidates;
+module.exports.duoOptions = duoOptions;
+module.exports.duoText = duoText;
+module.exports.candLabel = candLabel;
+module.exports.fightText = fightText;
+module.exports.fightEncounters = fightEncounters;
+module.exports.fightOptions = fightOptions;
 module.exports.realOf = realOf;
 module.exports.hintText = hintText;
 module.exports.DEFAULT_WEIGHTS = DEFAULT_WEIGHTS;
