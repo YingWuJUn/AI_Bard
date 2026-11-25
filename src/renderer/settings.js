@@ -45,7 +45,8 @@
   };
   const icon = (n, label) => h('span', { html: ICON(n), style: 'display:inline-flex', ...(label ? {} : { 'aria-hidden': 'true' }) });
   const btn = (cls, label, onclick, ic, extra = {}) => h('button', { class: cls, onclick, type: 'button', ...extra }, ic ? icon(ic) : null, label);
-  const info = text => h('button', { class: 'info', type: 'button', 'data-tip': text, 'aria-label': '说明：' + text, html: ICON('info') });
+  // 说明：感叹号，鼠标挪上去（或用 Tab 选中）才显示（用户 2026-11-25，和爬塔界面一样）
+  const info = text => h('span', { class: 'i', tabindex: '0', role: 'note', 'data-tip': text, 'aria-label': '说明：' + text }, '!');
   const set = async patch => { await S.set(patch); };
   // 说明文字一律收进标签旁的感叹号（用户 2026-11-25）：help 和 tip 合在一起，鼠标挪上去才显示
   const field = (label, control, help, tip) => { const t = [tip, help].filter(x => typeof x === 'string' && x).join('\n'); return h('div', {}, h('div', { class: 'field' }, h('label', { class: 'k' }, label, t ? info(t) : null), h('div', { class: 'controls' }, control)), help && typeof help !== 'string' ? h('div', { class: 'help', style: 'margin-left:162px' }, help) : null); };
@@ -570,7 +571,7 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
     const scroll = main.scrollTop, active = document.activeElement && document.activeElement.getAttribute('aria-label');
     main.replaceChildren(...[pages[page] ? pages[page]() : pluginPage(page)].flat(2).filter(Boolean));
     leadsToInfo(main);
-    for (const x of [...main.querySelectorAll('[data-merge]')]) { const t = main.querySelector('h1'); if (t) { t.append(info(x.textContent.trim())); x.remove(); } }
+    for (const x of [...main.querySelectorAll('[data-merge]')]) { const t = main.querySelector('h1'); if (!t) continue; const i = t.querySelector('.i'); if (i) { i.dataset.tip += '\n\n' + x.textContent.trim(); i.setAttribute('aria-label', '说明：' + i.dataset.tip); } else t.append(info(x.textContent.trim())); x.remove(); }
     main.scrollTop = scroll;
     if (active) { const el = main.querySelector(`[aria-label="${CSS.escape(active)}"]`); if (el) el.focus(); }
   }

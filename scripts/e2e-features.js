@@ -114,7 +114,7 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/config.json', JSON.stringify({ t
       await sw.screenshot({ path: OUT + '/settings-conn-key.png' });
       const go = async label => { await sw.evaluate(l => [...document.querySelectorAll('nav button')].find(b => b.textContent.includes(l)).click(), label); await sleep(900); };
       await go('桌面');
-      check('桌面页有免打扰和快捷键', await sw.evaluate(() => /全屏的时候自动免打扰/.test(document.body.innerText) && /快速提问/.test(document.body.innerText)));
+      check('桌面页有免打扰和快捷键（收起的细节展开后）', await sw.evaluate(() => (document.querySelectorAll('details').forEach(d => { d.open = true; }), true) && /全屏的时候自动免打扰/.test(document.body.innerText) && /快速提问/.test(document.body.innerText)));
       await sw.screenshot({ path: OUT + '/settings-desk.png', fullPage: true });
       await go('角色与记忆');
       check('记忆页有眼前的对话和可以改的压缩记忆', await sw.evaluate(() => /眼前的对话/.test(document.body.innerText) && !!document.querySelector('textarea[aria-label="压缩记忆"]')));

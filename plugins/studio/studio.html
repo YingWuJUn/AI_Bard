@@ -84,19 +84,21 @@
     </div>
   </section>
   <section><h2>团队分工</h2><div class="card" id="team"></div></section>
-  <section><details class="more card" id="otherCard"><summary>其他设置</summary>
-    <div style="display:grid;gap:6px">
-      <label class="small">花费显示成</label>
-      <select id="currency" aria-label="币种"></select>
-      <div class="muted" id="fx"></div>
+  <section><h2>其他</h2>
+    <div class="card">
       <label class="small"><input type="checkbox" id="swarm"> 蜂群模式 <span class="i" tabindex="0" data-tip="照 Antigravity /swarm：大家在公屏上 @ 着协作，能同时做的一起做，验证员检查改动。">!</span></label>
       <label class="small"><input type="checkbox" id="branches"> 每人一个分支 <span class="i" tabindex="0" data-tip="各自在「项目/.studio/自己名字」子文件夹里干活，做完由指挥者决定合并哪些（项目不是 git 仓库的会先 git init）。">!</span></label>
       <label class="small" for="parallel" id="parallelLabel">最多几个任务同时做</label>
       <select id="parallel"></select>
+      <details class="more" id="otherMore"><summary>更多设置</summary><div style="display:grid;gap:6px">
+      <label class="small">花费显示成</label>
+      <select id="currency" aria-label="币种"></select>
+      <div class="muted" id="fx"></div>
       <label class="small"><input type="checkbox" id="persona"> 带上她们的人设 <span class="i" tabindex="0" data-tip="默认不带：工作室里用的是这些工具自己的记忆和规则。">!</span></label>
+      </div></details>
       <select id="history" aria-label="以前的工作"></select>
     </div>
-  </details></section>
+  </section>
 </aside>
 <main>
   <div class="top"><h1 id="title">工作室</h1><span class="cost" id="cost"></span></div>

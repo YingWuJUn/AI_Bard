@@ -65,3 +65,6 @@ window.ICON = (() => {
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
   });
 })();
+
+// 感叹号只是说明：点它不要顺带勾选所在的复选框、也不要展开 / 收起所在的折叠
+document.addEventListener('click', e => { if (e.target.closest && e.target.closest('.i[data-tip]')) e.preventDefault(); });
