@@ -193,7 +193,12 @@ rl.on('line', l => {
   // 没有网络的角色
   gut.sync({ ...event, run_id: 'REGENT1', run: { ...event.run, players: [{ character_id: 'CHARACTER.REGENT', is_local: true }] } });
   check('直觉：没有网络的角色说一声', /REGENT/.test(gut.view().status));
-  gut.close(); gut2.close();
+  // 游戏 v0.114.0：用仓库里 game-v0.114.0/ 的代码和引擎，权重还在顶层
+  let seenArgs = null;
+  const gut3 = makeIntuition({ cfg: () => ({ ...cfg, engine: 'v0.114.0' }), dataDir: tmp, spawnImpl: (cmd, args, o) => { seenArgs = args; return spawnImpl(cmd, args, o); } });
+  await gut3.hello();
+  check('直觉：v0.114.0 用 game-v0.114.0 的代码', seenArgs && seenArgs[seenArgs.indexOf('--ad') + 1] === path.join(adDir, 'game-v0.114.0'));
+  gut.close(); gut2.close(); gut3.close();
   fs.rmSync(tmp, { recursive: true, force: true });
 
   console.log(failed ? `\n${failed} 项失败` : '\n全部通过');

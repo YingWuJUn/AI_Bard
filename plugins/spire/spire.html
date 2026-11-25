@@ -150,6 +150,7 @@
     <span></span><label class="row"><input type="checkbox" id="toolAsk"> 新写或改过的工具，要我点「启用」才跑（不勾就自动启用）</label>
     <span>直觉</span><label class="row"><input type="checkbox" id="gutOn"> 用 AlphaDefect 网络当她的直觉：每一步给她前几个选项和概率，她自己拿主意（只在 STS2-Agent、她来玩、单人局时有）</label>
     <span>AlphaDefect 目录</span><input id="gutAd" placeholder="比如 E:\AI\AlphaDefect-Public" aria-label="AlphaDefect 目录">
+    <span>游戏版本</span><select id="gutEngine" aria-label="直觉用哪一版的引擎"><option value="">v0.113.1（仓库顶层的引擎）</option><option value="v0.114.0">v0.114.0 公测版（仓库里的 game-v0.114.0，用 v0.113 的网络）</option></select>
     <span>游戏程序集</span><input id="gutGame" placeholder="游戏目录里的 data_sts2_windows_x86_64（拷一份出来更好）" aria-label="游戏程序集目录">
     <span>Python</span><input id="gutPython" placeholder="不填：先找 AlphaDefect 目录里的 .venv，再用系统的 python" aria-label="Python 路径">
     <span>前几个</span><span><input class="num" type="number" min="1" max="5" id="gutK" aria-label="直觉给几个选项"> 个选项 <button class="secondary" type="button" id="gutTest">检查直觉</button></span>

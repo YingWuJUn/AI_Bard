@@ -571,10 +571,10 @@ module.exports = function makeGame(api) {
       if ('intuition' in p) {
         const x = p.intuition || {}, o = cfg.intuition || {};
         const str = (k, n = 400) => (k in x ? String(x[k] || '').trim().slice(0, n) : o[k] || '');
-        const next = { ...makeIntuition.DEFAULTS, ...o, on: 'on' in x ? !!x.on : !!o.on, adDir: str('adDir'), gameDir: str('gameDir'), python: str('python'), dll: str('dll'), dotnet: str('dotnet'),
+        const next = { ...makeIntuition.DEFAULTS, ...o, on: 'on' in x ? !!x.on : !!o.on, adDir: str('adDir'), engine: 'engine' in x ? (makeIntuition.ENGINES.includes(x.engine) ? x.engine : '') : o.engine || '', gameDir: str('gameDir'), python: str('python'), dll: str('dll'), dotnet: str('dotnet'),
           topK: 'topK' in x ? Math.max(1, Math.min(5, Math.round(Number(x.topK) || 3))) : o.topK || 3,
           weights: 'weights' in x && x.weights && typeof x.weights === 'object' ? Object.fromEntries(Object.entries(x.weights).map(([k, v]) => [String(k).toUpperCase().slice(0, 40), String(v || '').trim().slice(0, 400)]).filter(([, v]) => v)) : o.weights || {} };
-        const moved = ['adDir', 'gameDir', 'python', 'dll', 'dotnet'].some(k => next[k] !== o[k]);
+        const moved = ['adDir', 'engine', 'gameDir', 'python', 'dll', 'dotnet'].some(k => next[k] !== o[k]);
         cfg.intuition = next; if (moved || !next.on) intuition.reset();
       }
       if ('pet' in p) cfg.pet = String(p.pet);

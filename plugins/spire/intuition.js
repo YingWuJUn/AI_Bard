@@ -23,7 +23,9 @@ const DEFAULT_WEIGHTS = {
   SILENT: 'weights/files_v4/silent_ema_v26428.pt',
 };
 const OBS_FORMAT = { SILENT: 23 };   // AlphaDefect README 附录 E：静默猎手的网络在 v0.113.1 上要用 obs_format 23
-const DEFAULTS = { on: false, adDir: '', gameDir: '', python: '', dll: '', dotnet: '', weights: {}, topK: 3 };
+// engine：用 AlphaDefect 哪一版的引擎和代码。'' = 顶层（游戏 v0.113.1）；'v0.114.0' = 仓库里的 game-v0.114.0/（2026-11-25 公测版，作者说能载 v0.113 的网络）
+const ENGINES = ['', 'v0.114.0'];
+const DEFAULTS = { on: false, adDir: '', engine: '', gameDir: '', python: '', dll: '', dotnet: '', weights: {}, topK: 3 };
 
 const bare = x => String(x == null ? '' : x).replace(/^.*\./, '').toUpperCase();   // CHARACTER.IRONCLAD → IRONCLAD
 const pct = p => `${Math.round(Number(p) * 100)}%`;
@@ -117,7 +119,8 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
   function ensure() {
     if (proc) return proc;
     const c = conf();
-    const args = ['-u', BRIDGE, '--ad', c.adDir, '--game', c.gameDir];
+    const code = c.engine && ENGINES.includes(c.engine) ? path.join(c.adDir, `game-${c.engine}`) : c.adDir;   // 网络权重还在仓库顶层的 weights/
+    const args = ['-u', BRIDGE, '--ad', code, '--game', c.gameDir];
     if (c.dll) args.push('--dll', c.dll);
     if (c.dotnet) args.push('--dotnet', c.dotnet);
     const p = spawnImpl(pythonOf(c), args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
@@ -236,3 +239,4 @@ module.exports.realOf = realOf;
 module.exports.hintText = hintText;
 module.exports.DEFAULT_WEIGHTS = DEFAULT_WEIGHTS;
 module.exports.DEFAULTS = DEFAULTS;
+module.exports.ENGINES = ENGINES;

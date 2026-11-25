@@ -20,7 +20,12 @@ AlphaDefect（https://github.com/hmty-CHEN/AlphaDefect-Public ，代码和网络
 | 故障机器人 DEFECT | `weights/files_v1/student_e_v165018.pt` | weights-v1 |
 | 静默猎手 SILENT | `weights/files_v4/silent_ema_v26428.pt`（插件会自动用 obs_format 23） | weights-v4 |
 
-储君（Regent）只有 v0.111.0 的网络，所以没有直觉。v0.114.0 公测版还没有训练好的网络。游戏要切到 Steam 的 v0.113.1 公测分支（public-beta），否则同一个种子开出来的局不一样，引擎跟不上。
+储君（Regent）只有 v0.111.0 的网络，所以没有直觉。
+
+引擎版本要和游戏版本一致，否则同一个种子开出来的局不一样，引擎跟不上：
+
+- 游戏是 **v0.113.1**：用仓库顶层的引擎，设置里「游戏版本」选 v0.113.1。
+- 游戏是 **v0.114.0**（2026-11-25 的公测版）：用仓库里 `game-v0.114.0/` 的引擎，设置里「游戏版本」选 v0.114.0。目前还没有在 v0.114.0 上训练过的网络，用的还是上面那些 v0.113 的网络。AlphaDefect 作者说明它能正确载入旧网络。这次更新主要改的是愚者（约四十张牌重做，新增一张牌），另外改了伤害的结算方式，所以铁甲、亡灵、故障机器人、静默猎手的直觉应该和以前差不多，愚者的直觉会弱一些，因为网络没见过新牌。
 
 ## 装法（Windows，PowerShell）
 
@@ -38,7 +43,7 @@ $V = "E:\AI\sts2-game\v0.113.1"
 robocopy "$G\data_sts2_windows_x86_64" $V /E
 python tools\extract_pck.py "$G\SlayTheSpire2.pck" "$V\res" localization/eng/ localization/zhs/ localization/completion.json
 
-# 2. 编译无头引擎，再自检一下
+# 2. 编译无头引擎，再自检一下（游戏是 v0.114.0 的话，第 1 步的目录换成 v0.114.0，这里换成 cd game-v0.114.0\engine\Sts2Headless; 编译完 cd ..\..\..）
 cd engine\Sts2Headless; dotnet build -c Release -p:Sts2GameDir=$V; cd ..\..
 $env:STS2_GAME_DIR = $V; dotnet engine\Sts2Headless\bin\Release\net9.0\Sts2Headless.dll selfcheck
 
