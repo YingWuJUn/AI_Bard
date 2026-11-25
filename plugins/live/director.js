@@ -29,6 +29,7 @@ const DEFAULTS = {
   coldSeconds: 10,         // 上一句说完以后这么多秒没新弹幕，就自己想个话题（0 = 不找；用户 2026-11-15 定 10 秒）
   maxAge: 90,              // 弹幕排队超过这么多秒就不回了（过时了）
   maxQueue: 40,
+  dmWait: 12,              // 游戏实况连着说了两句以后，等了这么多秒的弹幕先回
   useJudge: true,          // 弹幕多的时候让判断模型挑最值得回的
   thanks: true,            // 礼物、上舰用模板答谢（不花模型钱）
   thankFree: false,        // 免费礼物也答谢
@@ -164,10 +165,15 @@ function makeDirector(deps, cfg0 = {}) {
     for (let i = queue.length - 1; i >= 0; i--) if ((queue[i].kind === 'dm' && t - queue[i].t > cfg.maxAge * 1000) || (queue[i].kind === 'game' && t - queue[i].t > 25e3)) { queue.splice(i, 1); stats.skipped++; }
     if (!queue.length) return null;
     // 答谢、SC 先来（按优先级、先来后到）
-    const urgent = queue.filter(x => x.kind !== 'dm').sort((a, b) => b.prio - a.prio || a.seq - b.seq)[0];
+    // 游戏实况一直有：连着说了两句游戏、又有弹幕等了一会儿，先回弹幕（2026-11-26 彩排：53 条弹幕只回了 1 条，全被游戏实况挤掉了）
+    const mineLast = transcript.filter(x => x.mine).slice(-2);
+    const dmWaiting = queue.some(x => x.kind === 'dm' && t - x.t > (Number(cfg.dmWait) || 12) * 1000);
+    const starving = dmWaiting && mineLast.length === 2 && mineLast.every(x => x.kind === 'game');
+    const urgent = queue.filter(x => x.kind !== 'dm' && !(starving && x.kind === 'game')).sort((a, b) => b.prio - a.prio || a.seq - b.seq)[0];
     if (urgent) { queue.splice(queue.indexOf(urgent), 1); return urgent; }
-    if (overBudget() || tooFast()) return null;
-    const cands = queue.slice().sort((a, b) => b.prio - a.prio || b.seq - a.seq).slice(0, 6);
+    const game = queue.find(x => x.kind === 'game');
+    if (overBudget() || tooFast()) { if (game) queue.splice(queue.indexOf(game), 1); return game || null; }   // 回不了弹幕就还是念实况
+    const cands = queue.filter(x => x.kind === 'dm').sort((a, b) => b.prio - a.prio || b.seq - a.seq).slice(0, 6);
     let chosen = cands[0];
     if (cfg.useJudge && deps.judge && cands.length > 1) {
       try {

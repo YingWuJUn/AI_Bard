@@ -56,6 +56,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check('游戏里的话直接念，不花模型钱', said.at(-1).kind === 'game' && said.at(-1).text === '先打意图攻击的那个' && asked.length === calls);
     w.ingest({ kind: 'game', text: '过时的话' }); clock += 30e3; await w.step();
     check('游戏里的话过了 25 秒就不念了', !said.some(x => x.text === '过时的话'));
+    // 游戏实况连着两句、弹幕等了 12 秒以上：先回弹幕，不让实况一直挤掉弹幕
+    w.ingest({ kind: 'game', text: '第一句实况' }); await w.step();
+    w.ingest({ kind: 'dm', user: { name: '咸鱼本鱼' }, text: '血够吗' }); clock += 1e3;
+    w.ingest({ kind: 'game', text: '第二句实况' }); await w.step();
+    check('弹幕刚来、实况还没连着两句：先念实况', said.at(-1).text === '第二句实况');
+    clock += 13e3; w.ingest({ kind: 'game', text: '第三句实况' }); await w.step();
+    check('实况连着两句、弹幕等了 12 秒：先回弹幕', said.at(-1).kind === 'dm' && said.at(-1).reply.name === '咸鱼本鱼');
+    await w.step();
+    check('回完弹幕接着念实况', said.at(-1).text === '第三句实况');
     w.stop();
   }
 
