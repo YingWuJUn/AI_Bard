@@ -363,13 +363,15 @@ module.exports = function makeGame(api) {
       `规则：actions 只能用「现在能做的动作」里的；index 用画面上写的编号（出牌用手牌编号，药水用 slot）；要选目标的牌和药水在 target 写敌人的 entity_id。` +
       `战斗里一次把这回合要出的牌按顺序写好（程序出完一张会按牌名找回下一张的编号），能量用完或者不想出了最后写 end_turn。别的画面一般一步。` +
       `主要决策分三类：构筑（拿什么牌和遗物、删牌升级、商店，整副牌往哪个方向走）、战斗（出牌顺序、打谁、格挡、药水）、路线（地图怎么走、篝火、事件）。心得也按这三类给你，只给和现在画面有关的那类。\n` +
-      `say 是你想对用户说的话，用你自己的口吻，像朋友打游戏时随口说的那样，不用每次都说。` +
+      `say 是你想对用户说的话，用你自己的口吻，像朋友打游戏时随口说的那样，不用每次都说。别念屏幕上一眼就看得到的事（捡金币、打开奖励）；要做选择、算斩杀、遇到危险的时候才值得说：说说在纠结什么、为什么这么选，偶尔问一句看的人怎么想。` +
       (cfg.character && !advise ? `\n开新局选角色时选 ${cfg.character}。` : '') +
       `\n别点退出游戏、放弃存档、切换存档槽这类菜单。`;
     const cats = L.catsFor(s), mine = L.pick(notes.lessons, cats);
     const recent = log.filter(e => e.kind === 'act' || e.kind === 'plan' || e.kind === 'user').slice(-8).map(e => `- ${e.kind === 'user' ? '用户说：' : ''}${e.text}`).join('\n');
+    // 她刚说过的话：别老用同一个口头禅（2026-11-26 直播彩排：4 分钟里说了 4 次「收工」）
+    const said = log.filter(e => e.kind === 'say').slice(-6).map(e => `- ${e.text}`).join('\n');
     const content = `现在能做的动作：${S.allowedActions(s, mp).join(', ')}\n\n${S.brief(s, mp)}\n\n游戏画面：\n${String(md || '').slice(0, 14000)}` +
-      (recent ? `\n\n刚才：\n${recent}` : '') + (lastFail ? `\n\n上一次没做成：${lastFail}（换个做法）` : '') + (userNote ? `\n\n用户刚对你说：${userNote}` : '') +
+      (recent ? `\n\n刚才：\n${recent}` : '') + (said ? `\n\n你刚说过（say 别重复这些说法和口头禅）：\n${said}` : '') + (lastFail ? `\n\n上一次没做成：${lastFail}（换个做法）` : '') + (userNote ? `\n\n用户刚对你说：${userNote}` : '') +
       (mine.length ? `\n\n你以前打出来的心得（${cats.length ? cats.join('、') + '，加上通用的' : '通用的'}）：\n${mine.map(x => '- ' + x).join('\n')}` : '') +
       (S.isCombat(s) && bestiary.hint(s) ? `\n\n怪物图鉴（你以前记下的，这场的敌人）：\n${bestiary.hint(s)}` : '') +
       (cfg.tools && tools.hint() ? `\n\n你的工具算出来的：\n${tools.hint()}` : '') +
