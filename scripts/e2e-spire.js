@@ -31,10 +31,11 @@ for (const [id, c] of [['lifestyle', { nightQuiet: false, awaySeconds: 99999 }],
   const t = app.windows().find(w => w.url().includes('spire.html'));
   check('爬塔窗口打开了', !!t);
   await t.setViewportSize({ width: 1000, height: 760 }).catch(() => {});
-  check('第一次打开：写着怎么装模组', (await t.textContent('#log')).includes('STS2AIAgent.dll'));
+  check('第一次打开：怎么装模组在感叹号里', !!(await t.$('#log [data-tip*="STS2AIAgent.dll"]')));
   check('自动连上假游戏', (await t.textContent('#meta')).includes('连上了'));
   check('右边能选谁来（早苗）', (await t.$eval('#pet', s => [...s.options].map(o => o.textContent).join())).includes('早苗') && await t.inputValue('#pet') === 'p2');
   await t.click('#optBtn');
+  await t.evaluate(() => document.querySelectorAll('#optSheet details.grp').forEach(d => { d.open = true; }));
   check('设置里有游戏地址', (await t.inputValue('#url')) === srv.url);
   await t.click('#testBtn'); await sleep(800);
   check('测试连接：说清楚连上了', (await t.textContent('#testOut')).includes('Hello from STS2 MCP'));
@@ -42,13 +43,15 @@ for (const [id, c] of [['lifestyle', { nightQuiet: false, awaySeconds: 99999 }],
   check('设置里能选找思路用哪个连接（Gemini）、自动查默认开', (await t.$eval('#searchConn', s => [...s.options].map(o => o.textContent).join())).includes('Gemini') && await t.isChecked('#searchAuto'));
   await t.check('#jev');
   await t.screenshot({ path: OUT + '/spire-settings.png' });
-  await t.click('#optOk');
+  await t.mouse.click(5, 5); await sleep(300);
+  check('设置：点外面就保存并关掉', await t.isHidden('#optSheet'));
+  await t.evaluate(() => document.querySelectorAll('aside details').forEach(d => { d.open = true; }));
   await t.screenshot({ path: OUT + '/spire-empty.png' });
 
   // 她来玩：从主菜单一直打到结算
   await t.fill('#input', '这把你先走小怪练练手');
   await t.press('#input', 'Enter'); await sleep(300);
-  check('对她说的话进了记录', (await t.textContent('#log')).includes('你：这把你先走小怪练练手'));
+  check('对她说的话进了记录', (await t.textContent('#log')).includes('这把你先走小怪练练手'));
   await t.click('#go');
   let ok = false, shot = false;
   for (let i = 0; i < 90 && !ok; i++) {
@@ -70,12 +73,12 @@ for (const [id, c] of [['lifestyle', { nightQuiet: false, awaySeconds: 99999 }],
   await t.click('#bestBtn'); await sleep(300);
   check('图鉴页：每回合的意图', (await t.textContent('#bestList')).includes('Attack 5'));
   await t.screenshot({ path: OUT + '/spire-bestiary.png' });
-  await t.click('#bestClose');
+  await t.click('#bestSheet [data-close]');
   check('她的工具：复盘时写了一个，自动启用', (await t.textContent('#tools')).includes('画面计数（启用）'));
   await t.click('#toolBtn'); await sleep(300);
   check('工具页：看得到代码', (await t.textContent('#toolList')).includes('memory.n'));
   await t.screenshot({ path: OUT + '/spire-tools.png' });
-  await t.click('#toolClose');
+  await t.click('#toolSheet [data-close]');
   await t.screenshot({ path: OUT + '/spire-done.png' });
   await t.click('#notesBtn'); await sleep(300);
   check('心得页：她写的心得和改过的选牌说明', (await t.inputValue('#lessons')).includes('血量不到一半') && (await t.inputValue('#jevInstr textarea[data-t="card_reward"]')).includes('易伤'));
@@ -84,25 +87,12 @@ for (const [id, c] of [['lifestyle', { nightQuiet: false, awaySeconds: 99999 }],
   await t.click('#notesSave'); await sleep(300);
   check('手动改心得保存成第 2 版', (await t.textContent('#notes')).includes('2 条（路线 1、通用 1）· 第 2 版'));
 
-  // 你玩她看
-  await t.selectOption('#mode', 'advise'); await sleep(300);
-  check('换成你玩她看：按钮变成「开始看」', (await t.textContent('#go')) === '开始看');
-  for (const b of [{ action: 'menu_select', option: 'singleplayer' }, { action: 'menu_select', option: 'standard' }, { action: 'menu_select', option: 'SILENT' }, { action: 'menu_select', option: 'embark' }]) srv.game.act(b);
-  const n0 = srv.actions.length;
-  await t.click('#go');
-  ok = false;
-  for (let i = 0; i < 30 && !ok; i++) { await sleep(500); ok = await t.isVisible('#follow'); }
-  check('到地图时出主意，有「照做」按钮', ok);
-  check('出主意时她不动手', srv.actions.length === n0);
-  await t.screenshot({ path: OUT + '/spire-advise.png' });
-  await t.click('#follow'); await sleep(800);
-  check('点「照做」替你走了一步', srv.actions.length === n0 + 1 && srv.game.raw.type === 'monster');
-  await t.click('#askBtn');
-  ok = false;
-  for (let i = 0; i < 30 && !ok; i++) { await sleep(500); ok = await t.isVisible('#follow'); }
-  check('「问她」随时出主意', ok && (await t.textContent('#prop')).includes('出 Strike'));
-  await t.click('#go');
-  check('停下', (await t.textContent('#go')) === '开始看');
+  // 玩法三选一
+  await t.click('.seg button[data-style="cheat"]'); await sleep(300);
+  check('玩法：点「作弊」顶上显示作弊模式', (await t.textContent('#modePill')) === '作弊模式' && (await t.getAttribute('.seg button[data-style="cheat"]', 'aria-pressed')) === 'true');
+  await t.click('.seg button[data-style="solo"]'); await sleep(300);
+  check('玩法：换回「独立」', (await t.textContent('#modePill')) === '独立模式');
+  check('没有出主意的模式了', !(await t.$('#mode')) && !(await t.$('#askBtn')));
 
   // 右键菜单：默认没有爬塔，生活方式页打开开关才有
   await app.evaluate(({ Menu }) => { Menu.prototype.popup = function () { global.__top = this.items.map(i => i.label); }; });
