@@ -17,6 +17,7 @@
   "build": {
     "appId": "local.xiaoke.pet",
     "productName": "AI Bard：Fantastic Journey",
+    "asarUnpack": ["plugins/spire/intuition/**"],
     "files": [
       "src/**/*",
       "assets/**/*",

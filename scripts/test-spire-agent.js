@@ -1,0 +1,206 @@
+// 爬塔：STS2-Agent 底层（plugins/spire/sts2agent.js）和 AlphaDefect 直觉（plugins/spire/intuition.js、intuition/alphadefect_bridge.py）的测试。
+// 不要真游戏、不要 AlphaDefect：用一个假的 STS2-Agent 接口和一个假的直觉进程。
+// node scripts/test-spire-agent.js
+const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
+const { spawn, execFileSync } = require('child_process');
+const A = require('../plugins/spire/sts2agent');
+const S = require('../plugins/spire/sts2');
+const makeIntuition = require('../plugins/spire/intuition');
+const C = require('../plugins/spire/choice');
+let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// ---- 几个 STS2-Agent 的画面（照 docs/api.md 的字段）----
+const run = { character_id: 'CHARACTER.IRONCLAD', floor: 3, act_id: 1, ascension: 10, current_hp: 70, max_hp: 80, gold: 99, max_energy: 3,
+  players: [{ character_id: 'CHARACTER.IRONCLAD', character_name: 'Ironclad', is_local: true, current_hp: 70, max_hp: 80 }],
+  potions: [{ index: 0, occupied: true, potion_id: 'POTION.FIRE_POTION', name: 'Fire Potion', requires_target: true }, { index: 1, occupied: false }],
+  relics: [{ relic_id: 'RELIC.BURNING_BLOOD', name: 'Burning Blood' }] };
+const combat = { run_id: 'SEED123', screen: 'COMBAT', turn: 2, session: { mode: 'singleplayer' }, run,
+  available_actions: ['play_card', 'end_turn', 'use_potion'],
+  combat: { player: { current_hp: 70, max_hp: 80, block: 0, energy: 3 }, action_readiness: { can_use_combat_actions: true, player_action_phase: true },
+    hand: [{ index: 0, card_id: 'CARD.STRIKE_IRONCLAD', name: 'Strike', energy_cost: 1, playable: true, requires_target: true, target_type: 'AnyEnemy', combat_card_id: 11 },
+      { index: 1, card_id: 'CARD.DEFEND_IRONCLAD', name: 'Defend', energy_cost: 1, playable: true, combat_card_id: 12 }],
+    enemies: [{ index: 0, enemy_id: 'MONSTER.LOUSE', name: 'Louse', current_hp: 0, max_hp: 10, is_alive: false },
+      { index: 1, enemy_id: 'MONSTER.LOUSE', name: 'Louse', current_hp: 8, max_hp: 10, is_alive: true, intents: [{ intent_type: 'Attack', damage: 6, hits: 1 }] },
+      { index: 2, enemy_id: 'MONSTER.CULTIST', name: 'Cultist', current_hp: 48, max_hp: 48, is_alive: true }] } };
+const map = { run_id: 'SEED123', screen: 'MAP', run, available_actions: ['choose_map_node'],
+  map: { current_node: { row: 2, col: 3 }, nodes: [{ row: 2, col: 3, node_type: 'Monster', visited: true, children: [{ row: 3, col: 2 }, { row: 3, col: 4 }] }, { row: 3, col: 2, node_type: 'Elite' }, { row: 3, col: 4, node_type: 'RestSite' }],
+    available_nodes: [{ index: 0, row: 3, col: 2, node_type: 'Elite' }, { index: 1, row: 3, col: 4, node_type: 'RestSite' }] } };
+const reward = { run_id: 'SEED123', screen: 'REWARD', run, available_actions: ['claim_reward', 'proceed'],
+  reward: { rewards: [{ index: 0, reward_type: 'Gold', description: '25 Gold' }, { index: 1, reward_type: 'Potion', description: 'Potion', claimable: false }, { index: 2, reward_type: 'Card', description: 'Add a card' }] } };
+const cardReward = { ...reward, available_actions: ['choose_reward_card', 'skip_reward_cards'], reward: { pending_card_choice: true, card_options: [{ index: 0, card_id: 'CARD.BASH', name: 'Bash', upgraded: true }, { index: 1, card_id: 'CARD.ANGER', name: 'Anger' }] } };
+const shop = { run_id: 'SEED123', screen: 'SHOP', run, available_actions: ['open_shop_inventory', 'proceed'],
+  shop: { is_open: false, cards: [{ index: 0, card_id: 'CARD.ANGER', name: 'Anger', price: 50, enough_gold: true, is_stocked: true }], relics: [{ index: 0, relic_id: 'RELIC.VAJRA', name: 'Vajra', price: 150, enough_gold: false, is_stocked: true }], potions: [], card_removal: { price: 75, available: true, used: false, enough_gold: true } } };
+const event = { run_id: 'SEED123', screen: 'EVENT', run: { ...run, floor: 1 }, available_actions: ['choose_event_option'], event: { event_id: 'EVENT.NEOW', title: 'Neow', options: [{ index: 0, title: 'A', text_key: 'NEOW.pages.INITIAL.options.A' }, { index: 1, title: 'B', text_key: 'NEOW.pages.INITIAL.options.B' }] } };
+const rest = { run_id: 'SEED123', screen: 'REST', run, available_actions: ['choose_rest_option'], rest: { options: [{ index: 0, option_id: 'HEAL', title: 'Rest' }, { index: 1, option_id: 'SMITH', title: 'Smith' }] } };
+const charSel = { screen: 'CHARACTER_SELECT', available_actions: ['select_character', 'embark', 'increase_ascension'], character_select: { ascension: 3, max_ascension: 10, can_embark: true, characters: [{ index: 0, character_id: 'CHARACTER.IRONCLAD' }, { index: 1, character_id: 'CHARACTER.SILENT', is_locked: true }] } };
+const over = { screen: 'GAME_OVER', run, available_actions: ['return_to_main_menu'], game_over: { is_victory: false, floor: 9, character_id: 'CHARACTER.IRONCLAD' } };
+
+// ---- 画面转换 ----
+const mem = { room: 'elite' };
+const st = A.toState(combat, mem);
+check('战斗：进的是精英房就是 elite', st.state_type === 'elite');
+check('战斗：死了的敌人不列出来，编号照全部敌人数（LOUSE_1）', st.battle.enemies.length === 2 && st.battle.enemies[0].entity_id === 'MONSTER.LOUSE_1' && st.battle.enemies[0].index === 1);
+check('战斗：手牌、能量、血量、药水', st.player.hand.length === 2 && st.player.hand[0].cid === 11 && st.player.energy === 3 && st.player.hp === 70 && st.player.potions.length === 1 && st.player.potions[0].slot === 0);
+check('战斗：插件的出牌顺序判断照常用（不是敌人回合）', !S.waiting(st));
+check('战斗：敌人回合', S.waiting(A.toState({ ...combat, combat: { ...combat.combat, action_readiness: { player_action_phase: false } } })) === '敌人回合');
+check('地图：下一步的选项和后面通到哪', (() => { const m = A.toState(map).map; return m.next_options.length === 2 && m.next_options[0].type === 'Elite' && m.current_position.row === 2 && m.visited.length === 1; })());
+check('奖励：领不了的药水标出来', A.toState(reward).rewards.items[1].claimable === false);
+check('选牌奖励：变成 card_reward', A.toState(cardReward).state_type === 'card_reward' && A.toState(cardReward).card_reward.cards[0].is_upgraded === true);
+check('商店：卡牌、遗物、删牌摊平，编号连着', (() => { const s = A.toState(shop).shop; return s.items.length === 3 && s.items[2].category === 'card_removal' && s.items[1].can_afford === false; })());
+check('事件：选项带 text_key', A.toState(event).event.options[1].text_key === 'NEOW.pages.INITIAL.options.B');
+check('篝火', A.toState(rest).rest_site.options[1].id === 'SMITH');
+check('选角色：锁着的不给选，带进阶', (() => { const s = A.toState(charSel); return s.state_type === 'menu' && s.menu_screen === 'character_select' && s.options.map(o => o.name).join() === 'IRONCLAD,embark' && s.ascension === 3; })());
+check('结算：输了血量记 0（插件按这个判断倒下）', A.toState(over).player.hp === 0 && A.toState(over).state_type === 'game_over');
+check('选择题（choice.js）能照常整理地图', (C.build(A.toState(map)) || {}).type === 'map');
+
+// ---- 动作转换 ----
+const act = (b, raw, m = {}) => A.toActions(b, raw, A.toState(raw, m), m);
+check('出牌：带目标在全部敌人里的下标和卡牌 cid', JSON.stringify(act({ action: 'play_card', card_index: 0, target: 'MONSTER.CULTIST_0' }, combat).list) === '[{"action":"play_card","card_index":0,"target_index":2,"card_cid":11}]');
+check('药水：slot → option_index，带目标', JSON.stringify(act({ action: 'use_potion', slot: 0, target: 'MONSTER.LOUSE_1' }, combat).list) === '[{"action":"use_potion","option_index":0,"target_index":1}]');
+const m2 = {};
+check('走地图：记下进的是什么房间', act({ action: 'choose_map_node', index: 0 }, map, m2).list[0].option_index === 0 && m2.room === 'elite');
+check('领不了的奖励直接说为什么', !!act({ action: 'claim_reward', index: 1 }, reward).error);
+check('商店没开：先开再买', JSON.stringify(act({ action: 'shop_purchase', index: 0 }, shop).list) === '[{"action":"open_shop_inventory"},{"action":"buy_card","option_index":0}]');
+check('商店：买不起的不买', !!act({ action: 'shop_purchase', index: 1 }, shop).error);
+check('设进阶：连点几下', act({ action: 'set_ascension', ascension: 5 }, charSel).list.length === 2 && act({ action: 'set_ascension', ascension: 5 }, charSel).list[0].action === 'increase_ascension');
+check('选角色', JSON.stringify(act({ action: 'menu_select', option: 'ironclad' }, charSel).list) === '[{"action":"select_character","option_index":0}]');
+check('结算：回主菜单', act({ action: 'menu_select', option: 'main_menu' }, over).list[0].action === 'return_to_main_menu');
+check('撤回结束回合：说不支持', !!act({ action: 'undo_end_turn' }, combat).error);
+
+// ---- 直觉：真游戏动作 → 引擎里要找的那一步 ----
+const W = makeIntuition.wantOf;
+check('直觉：出牌的目标记成（ID, 第几只，含死了的）', JSON.stringify(W(combat, { action: 'play_card', card_index: 0, target_index: 1 })) === '{"k":"play","hand":0,"target":{"id":"LOUSE","nth":1}}');
+check('直觉：地图记行列', JSON.stringify(W(map, { action: 'choose_map_node', option_index: 1 })) === '{"k":"map","row":3,"col":4}');
+check('直觉：奖励记类型和同类里第几个', JSON.stringify(W(reward, { action: 'claim_reward', option_index: 2 })) === '{"k":"reward","type":"CARD","nth":0}');
+check('直觉：选牌奖励记卡牌 ID 和升级', JSON.stringify(W(cardReward, { action: 'choose_reward_card', option_index: 0 })) === '{"k":"card_reward","id":"BASH","up":true}');
+check('直觉：事件记 text_key', W(event, { action: 'choose_event_option', option_index: 1 }).text_key === 'NEOW.pages.INITIAL.options.B');
+check('直觉：篝火、商店、删牌', W(rest, { action: 'choose_rest_option', option_index: 1 }).id === 'SMITH' && W(shop, { action: 'buy_relic', option_index: 0 }).id === 'VAJRA' && W(shop, { action: 'remove_card_at_shop' }).cat === 'REMOVAL');
+check('直觉：开商店这类不影响引擎', W(shop, { action: 'open_shop_inventory' }).k === 'noop');
+check('直觉：战斗简况只算活着的敌人，ID 去掉前缀', JSON.stringify(makeIntuition.realOf(combat).enemies) === '[{"id":"LOUSE","hp":8},{"id":"CULTIST","hp":48}]' && makeIntuition.realOf(combat).hand.join() === 'STRIKE_IRONCLAD,DEFEND_IRONCLAD');
+
+// ---- Python 那边：match() 认得引擎的候选 ----
+function py() { for (const p of ['python3', 'python']) { try { execFileSync(p, ['--version'], { stdio: 'ignore' }); return p; } catch {} } return null; }
+const PY = py();
+if (PY) {
+  const code = `
+import sys, json
+sys.dont_write_bytecode = True
+sys.path.insert(0, ${JSON.stringify(path.join(__dirname, '..', 'plugins', 'spire', 'intuition'))})
+from alphadefect_bridge import match
+st = {"in_combat": True, "enemies": [{"id": "LOUSE", "alive": False}, {"id": "LOUSE", "alive": True}, {"id": "CULTIST", "alive": True}]}
+ch = [["play", 0, 1], ["play", 0, 2], ["play", 1, None], ["end_turn"], ["potion", "FIRE_POTION", 2]]
+out = [
+  match({"k": "play", "hand": 0, "target": {"id": "MONSTER.CULTIST", "nth": 0}}, ch, st),
+  match({"k": "play", "hand": 1, "target": None}, ch, st),
+  match({"k": "end_turn"}, ch, st),
+  match({"k": "potion", "slot": 0, "id": "FIRE_POTION", "target": {"id": "CULTIST", "nth": 0}}, ch, st),
+  match({"k": "map", "row": 3, "col": 4}, [["map", 3, 2], ["map", 3, 4]], {}),
+  match({"k": "reward", "type": "CARD", "nth": 0}, [["reward", "GOLD", 25], ["reward", "CARD", None], ["leave"]], {}),
+  match({"k": "card_reward", "id": "BASH", "up": True}, [["card_reward", "ANGER", 0], ["card_reward", "CARD.BASH", 1], ["card_alt", "skip"]], {}),
+  match({"k": "card_skip"}, [["card_reward", "ANGER", 0], ["card_alt", "skip"]], {}),
+  match({"k": "buy", "cat": "RELIC", "id": "VAJRA"}, [["buy", "CARD", "ANGER", 50], ["buy", "RELIC", "VAJRA", 150], ["leave"]], {}),
+  match({"k": "proceed"}, [["buy", "CARD", "ANGER", 50], ["leave"]], {}),
+  match({"k": "event", "text_key": "B", "index": 1}, [["event", "A"], ["event", "B"]], {}),
+  match({"k": "play", "hand": 5, "target": None}, ch, st),
+]
+print(json.dumps(out))`;
+  const out = JSON.parse(execFileSync(PY, ['-c', code], { encoding: 'utf8' }).trim());
+  check('Python match()：出牌带目标（按含死了的敌人数）', out[0] === 1);
+  check('Python match()：不要目标的牌、结束回合、药水', out[1] === 2 && out[2] === 3 && out[3] === 4);
+  check('Python match()：地图、奖励、选牌（ID 前缀不一样也认）、不拿牌', out[4] === 1 && out[5] === 1 && out[6] === 1 && out[7] === 1);
+  check('Python match()：商店、离开、事件', out[8] === 1 && out[9] === 1 && out[10] === 1);
+  check('Python match()：找不到返回 None', out[11] === null);
+} else console.log('（没有 Python，跳过 match() 的测试）');
+
+(async () => {
+  // ---- 假 STS2-Agent 接口：动作做到一半（409 action_in_flight）要重试，做完调 onAct ----
+  let state = { ...map }, posts = [], busyOnce = true;
+  const srv = http.createServer((q, r) => {
+    let body = ''; q.on('data', d => { body += d; }); q.on('end', () => {
+      const send = (code, j) => { r.writeHead(code, { 'content-type': 'application/json' }); r.end(JSON.stringify(j)); };
+      if (q.url === '/health') return send(200, { ok: true, data: { mod_version: '0.9.0', game_version: 'v0.113.1' } });
+      if (q.url === '/state') return send(200, { ok: true, data: state });
+      if (q.url === '/decision-snapshot') return send(200, { ok: true, data: { state: { screen: state.screen, note: 'compact' } } });
+      if (q.url === '/action') {
+        const b = JSON.parse(body); posts.push(b);
+        if (busyOnce) { busyOnce = false; return send(409, { ok: false, error: { code: 'action_in_flight', message: 'busy' } }); }
+        if (b.action === 'choose_map_node') { state = { ...combat }; return send(200, { ok: true, data: { status: 'completed', message: 'moved', state } }); }
+        return send(200, { ok: false, error: { code: 'invalid_action', message: '现在不能这么做' } });
+      }
+      send(404, { ok: false, error: { code: 'not_found', message: 'no' } });
+    });
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const c = A.makeClient(`http://127.0.0.1:${srv.address().port}`);
+  const seen = [];
+  c.onAct = (before, body) => seen.push([before.screen, body.action]);
+  check('假接口：hello 说清楚模组和游戏版本', /STS2-Agent 0\.9\.0（游戏 v0\.113\.1）/.test(await c.hello()));
+  check('假接口：读画面', (await c.state()).state_type === 'map');
+  check('假接口：给模型看的是紧凑版', JSON.parse(await c.state({ markdown: true })).note === 'compact');
+  const res = await c.act({ action: 'choose_map_node', index: 0 });
+  check('假接口：409 等一下再试，做成了', res.ok && posts.length === 2);
+  check('假接口：做成以后调 onAct（带做之前的画面）', JSON.stringify(seen) === '[["MAP","choose_map_node"]]');
+  check('假接口：动作回来的新画面直接用上，进的是精英房', c.raw.screen === 'COMBAT' && (await c.state()).state_type === 'elite');
+  const bad = await c.act({ action: 'end_turn' });
+  check('假接口：做不成说清楚为什么', !bad.ok && bad.text === '现在不能这么做' && seen.length === 1);
+  srv.close();
+
+  // ---- 直觉进程：用一个假的（node 写的，照桥的协议回话）----
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-gut-'));
+  const adDir = path.join(tmp, 'ad'); fs.mkdirSync(path.join(adDir, 'weights', 'files_v6'), { recursive: true });
+  fs.writeFileSync(path.join(adDir, 'weights', 'files_v6', 'ironclad_ema_v24782.pt'), 'x');
+  const fakeBridge = path.join(tmp, 'fake-bridge.js');
+  fs.writeFileSync(fakeBridge, `
+const rl = require('readline').createInterface({ input: process.stdin });
+let tape = [];
+rl.on('line', l => {
+  const q = JSON.parse(l); let r;
+  if (q.op === 'start') { tape = q.replay || []; r = { ok: true, steps: tape.length, got: q }; require('fs').writeFileSync(process.env.GUT_LOG, JSON.stringify(q)); }
+  else if (q.op === 'advise') r = q.real.screen === 'MAP' ? { ok: false, off: '画面不一样' } : { ok: true, top: [{ index: 0, p: 0.62, label: 'Play Strike → Cultist' }, { index: 3, p: 0.2, label: 'End turn' }] };
+  else if (q.op === 'step') { tape.push(tape.length); r = { ok: true, index: 0, tape }; }
+  else if (q.op === 'hello') r = { ok: true, python: 'fake', engine_game_version: 'v0.113.1' };
+  else r = { ok: true };
+  process.stdout.write(JSON.stringify({ id: q.id, ...r }) + '\\n');
+  if (q.op === 'close') process.exit(0);
+});`);
+  const logs = [], gutLog = path.join(tmp, 'start.json');
+  const cfg = { on: true, adDir, gameDir: tmp, topK: 3 };
+  const spawnImpl = (cmd, args, o) => spawn(process.execPath, [fakeBridge], { ...o, env: { ...process.env, GUT_LOG: gutLog } });
+  const gut = makeIntuition({ cfg: () => cfg, dataDir: tmp, log: t => logs.push(t), spawnImpl });
+  check('直觉：检查准备好了没', (await gut.hello()).ok);
+  // 中途接上的局：不给
+  gut.sync({ ...combat, run_id: 'MIDRUN' });
+  check('直觉：中途接上的局（没记下前面的步子）不给', /中途/.test(gut.view().status) && (await gut.advise(combat, 'fp0')) === null);
+  // 新的一局（涅奥事件，第 1 层）
+  gut.sync(event);
+  const g = await gut.advise(combat, 'fp1');
+  check('直觉：开同一局（种子、角色、进阶、权重）', (() => { const q = JSON.parse(fs.readFileSync(gutLog, 'utf8')); return q.seed === 'SEED123' && q.character === 'IRONCLAD' && q.ascension === 10 && /ironclad_ema_v24782\.pt$/.test(q.weights); })());
+  check('直觉：给前几个选项和概率', g && /1\. Play Strike → Cultist（62%）\n2\. End turn（20%）/.test(g.text));
+  check('直觉：同一个画面不重复问', (await gut.advise(combat, 'fp1')) === g);
+  gut.observe(combat, { action: 'play_card', card_index: 0, target_index: 2 });
+  gut.observe(combat, { action: 'open_shop_inventory' });
+  await sleep(300);
+  const tape = JSON.parse(fs.readFileSync(path.join(tmp, 'intuition', 'SEED123.json'), 'utf8'));
+  check('直觉：走过的步子存下来（开商店这类不算）', tape.tape.length === 1 && tape.character === 'IRONCLAD');
+  // 桌宠重开：照着存下的步子重放
+  const gut2 = makeIntuition({ cfg: () => cfg, dataDir: tmp, log: t => logs.push(t), spawnImpl });
+  gut2.sync({ ...combat });
+  await gut2.advise(combat, 'fpA');
+  check('直觉：重开以后照存下的步子重放', JSON.parse(fs.readFileSync(gutLog, 'utf8')).replay.length === 1);
+  // 引擎说对不上：这局余下不给
+  check('直觉：对不上以后这局不给了', (await gut2.advise(map, 'fpB')) === null && (await gut2.advise(combat, 'fpC')) === null && logs.some(t => /画面不一样/.test(t)));
+  // 没有网络的角色
+  gut.sync({ ...event, run_id: 'REGENT1', run: { ...event.run, players: [{ character_id: 'CHARACTER.REGENT', is_local: true }] } });
+  check('直觉：没有网络的角色说一声', /REGENT/.test(gut.view().status));
+  // 游戏 v0.114.0：用仓库里 game-v0.114.0/ 的代码和引擎，权重还在顶层
+  let seenArgs = null;
+  const gut3 = makeIntuition({ cfg: () => ({ ...cfg, engine: 'v0.114.0' }), dataDir: tmp, spawnImpl: (cmd, args, o) => { seenArgs = args; return spawnImpl(cmd, args, o); } });
+  await gut3.hello();
+  check('直觉：v0.114.0 用 game-v0.114.0 的代码', seenArgs && seenArgs[seenArgs.indexOf('--ad') + 1] === path.join(adDir, 'game-v0.114.0'));
+  gut.close(); gut2.close(); gut3.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
+
+  console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
+  process.exit(failed ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });

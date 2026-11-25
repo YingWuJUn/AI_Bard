@@ -2,7 +2,7 @@
   "id": "spire",
   "name": "爬塔",
   "version": "0.1.0",
-  "description": "和桌面上的角色一起玩《杀戮尖塔2》：她自己爬塔、多人联机时当你的队友，或者看你玩、给你出主意。要先在游戏里装 STS2MCP 模组（本机接口 http://127.0.0.1:15526）。",
+  "description": "和桌面上的角色一起玩《杀戮尖塔2》：她自己爬塔、多人联机时当你的队友，或者看你玩、给你出主意。要先在游戏里装 STS2-Agent 模组（本机接口 http://127.0.0.1:8080；也能切回 STS2MCP）。可选：用 AlphaDefect 网络当她的直觉（要自己下载、编译）。",
   "main": "index.js",
-  "permissions": ["pets", "windows", "network"]
+  "permissions": ["pets", "windows", "network", "commands"]
 }

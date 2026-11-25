@@ -35,7 +35,7 @@
     const log = $('log');
     if (!S.log.length) {
       log.innerHTML = `<div class="empty"><b>和她一起玩《杀戮尖塔2》</b><ol>
-        <li>在游戏里装 STS2MCP 模组：Release 里的 <code>STS2_MCP.dll</code>、<code>STS2_MCP.json</code> 放进 <code>&lt;游戏目录&gt;/mods/</code>，游戏设置里打开模组。</li>
+        <li>在游戏里装 STS2-Agent 模组：Steam 创意工坊订阅，或者把 Release 里的 <code>STS2AIAgent.dll</code>、<code>STS2AIAgent.pck</code>、<code>mod_id.json</code> 放进 <code>&lt;游戏目录&gt;/mods/</code>（还用 STS2MCP 的话在「设置」里换回去）。</li>
         <li>开着游戏，右上角「设置」里点「测试连接」。</li>
         <li>右边选谁来、怎么玩，按「开始」。</li></ol>
         她来玩：她自己出牌、选路、拿牌；联机时当你的队友。你玩她看：关键时候她出主意，你点了才照做。下面的输入框可以跟她说话。</div>`;
@@ -45,6 +45,7 @@
         if (e.kind === 'plan') return `<div class="e plan"><b>${e.advice ? '主意' : '打算'}</b> ${esc(e.text)}</div>`;
         if (e.kind === 'act') return `<div class="e act">▸ ${esc(e.text)}</div>`;
         if (e.kind === 'err') return `<div class="e err">✕ ${esc(e.text)}</div>`;
+        if (e.kind === 'gut') return `<div class="e gut">✦ ${esc(e.text)}</div>`;
         if (e.kind === 'jev') return `<div class="e jev">⚖ ${esc(e.text)}</div>`;
         if (e.kind === 'learn') return `<div class="e learn">✎ ${esc(e.text)}${srcs(e.sources)}</div>`;
         if (e.kind === 'user') return `<div class="e user">你：${esc(e.text)}</div>`;
@@ -165,16 +166,26 @@
     sc.onchange = fillModels; fillModels();
     $('toolsOn').checked = c.tools !== false; $('toolAsk').checked = c.toolApproval === 'ask';
     $('searchAuto').checked = !!c.searchAuto; $('searchPerRun').value = c.searchPerRun;
+    $('backend').value = c.backend || 'sts2agent';
+    $('backend').onchange = () => { $('url').value = (c.urls || {})[$('backend').value] || ''; };
+    const G = c.intuition || {}; $('gutOn').checked = !!G.on; $('gutAd').value = G.adDir || ''; $('gutEngine').value = G.engine || ''; $('gutGame').value = G.gameDir || ''; $('gutPython').value = G.python || ''; $('gutK').value = G.topK || 3;
+    $('gutOut').textContent = S.intuition ? `现在：${S.intuition.status}` : '';
     $('bubble').checked = !!c.bubble; $('keepGoing').checked = !!c.keepGoing; $('jev').checked = !!c.jev; $('learn').checked = !!c.learn; $('indicator').checked = c.indicator !== false; $('testOut').textContent = '';
     $('optSheet').hidden = false;
   };
-  const collect = () => { const p = {}; for (const k of fields) p[k] = $(k).value; p.bubble = $('bubble').checked; p.keepGoing = $('keepGoing').checked; p.jev = $('jev').checked; p.learn = $('learn').checked; p.indicator = $('indicator').checked;
+  const collect = () => { const p = { backend: $('backend').value }; for (const k of fields) p[k] = $(k).value;
+    p.intuition = { on: $('gutOn').checked, adDir: $('gutAd').value, engine: $('gutEngine').value, gameDir: $('gutGame').value, python: $('gutPython').value, topK: $('gutK').value }; p.bubble = $('bubble').checked; p.keepGoing = $('keepGoing').checked; p.jev = $('jev').checked; p.learn = $('learn').checked; p.indicator = $('indicator').checked;
     p.tools = $('toolsOn').checked; p.toolApproval = $('toolAsk').checked ? 'ask' : 'auto';
     p.search = { adapter: $('searchConn').value, model: $('searchModel').value }; p.searchAuto = $('searchAuto').checked; p.searchPerRun = $('searchPerRun').value; return p; };
   $('testBtn').onclick = async () => {
     $('testOut').textContent = '连接中…';
-    const r0 = await call('cfg', { url: $('url').value }); if (r0 && r0.ok === false) { $('testOut').textContent = r0.text; return; }
+    const r0 = await call('cfg', { backend: $('backend').value, url: $('url').value }); if (r0 && r0.ok === false) { $('testOut').textContent = r0.text; return; }
     const r = await call('test'); $('testOut').innerHTML = `<span class="${r.ok ? 'ok' : 'bad'}">${esc(r.text)}</span>`;
+  };
+  $('gutTest').onclick = async () => {
+    $('gutOut').textContent = '检查中…（第一次要载入 torch，慢一点）';
+    const c = collect(); await call('cfg', { intuition: c.intuition });
+    const r = await call('testIntuition'); $('gutOut').innerHTML = `<span class="${r.ok ? 'ok' : 'bad'}">${esc(r.text)}</span>`;
   };
   $('optOk').onclick = async () => { const r = await call('cfg', collect()); if (r && r.ok === false) { $('testOut').textContent = r.text; return; } $('optSheet').hidden = true; refresh(); };
 
