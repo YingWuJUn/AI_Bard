@@ -215,10 +215,10 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: J
     check('有 JEV 时判断用 JEV', plans([...P, { id: 'j', type: 'jev', kinds: ['judge'], models: ['typesafe/jev'] }]).every(p => p.models.judge.adapter === 'j'));
     check('key 没配好的 JEV 不选', plans([...P, { id: 'j', type: 'jev', kinds: ['judge'], models: ['typesafe/jev'], available: false }]).every(p => p.models.judge.adapter !== 'j'));
     const Q = [{ id: 'q', type: 'openai-api', kinds: ['llm', 'image'], models: ['qwen-plus'], imageModels: [] }];
-    check('没有画图模型的 OpenAI 兼容连接不当绘图模型', !plans(Q)[0].models.image && plans([...Q, { id: 'g', type: 'gemini-api', kinds: ['llm', 'image'], models: ['gemini-3.8-flash'], imageModels: ['gemini-3.1-flash-image-preview'] }])[0].models.image.adapter === 'g');
-    const X = [{ id: 'x', type: 'codex-cli', kinds: ['llm', 'image'], models: ['gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-astra'], imageModels: [] }];
+    check('没有画图模型的 OpenAI 兼容连接不当绘图模型', !plans(Q)[0].models.image && plans([...Q, { id: 'g', type: 'gemini-api', kinds: ['llm', 'image'], models: ['gemini-3.8-flash'], imageModels: ['gemini-3.1-flash-image'] }])[0].models.image.adapter === 'g');
+    const X = [{ id: 'x', type: 'codex-cli', kinds: ['llm', 'image'], models: ['gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol'], imageModels: [] }];
     const xb = k => plans(X).find(p => p.key === k).models;
-    check('Codex 按档次选，不选 astra', xb('balanced').chat.model === 'gpt-6.1-sol' && xb('balanced').idle.model === 'gpt-6-luna' && xb('save').chat.model === 'gpt-6.1-terra' && !plans(X).some(p => Object.values(p.models).some(m => m.model === 'gpt-6-astra')));
+    check('Codex 按档次选，不选 astra', xb('balanced').chat.model === 'gpt-6.2-sol' && xb('balanced').idle.model === 'gpt-6-luna' && xb('save').chat.model === 'gpt-6.1-terra' && !plans(X).some(p => Object.values(p.models).some(m => /astra/.test(m.model))));
     const O = { id: 'o', type: 'ollama', kinds: ['llm'], models: ['qwen3:8b', 'llama3.2'] };
     check('有别的连接时不选本机 Ollama，只有它时才用', plans([...P, O]).every(p => p.models.chat.adapter !== 'o' && p.models.idle.adapter !== 'o') && plans([O])[0].models.chat.adapter === 'o');
     check('没有能聊天的连接时不出方案', !plans([{ id: 'j', type: 'jev', kinds: ['judge'], models: [] }]).some(p => p.models.chat));

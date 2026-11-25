@@ -53,3 +53,15 @@ window.ICON = (() => {
   document.addEventListener('focusout', hide);
   document.addEventListener('scroll', hide, true);
 })();
+
+// 弹出的对话框（<dialog>）：点外面的暗处就关（用户 2026-11-25：二级界面点外面就关；Esc 浏览器本来就会关）
+(() => {
+  let down = null;
+  document.addEventListener('mousedown', e => { down = e.target; }, true);
+  document.addEventListener('click', e => {
+    const d = e.target;
+    if (!d || d.tagName !== 'DIALOG' || !d.open || down !== d || d.dataset.sticky != null) return;
+    const r = d.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+  });
+})();

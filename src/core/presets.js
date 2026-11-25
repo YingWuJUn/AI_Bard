@@ -6,10 +6,11 @@
 const TIERS = [
   [/fable|mythos/i, -1],   // 最强也最贵，不自动选
   [/opus/i, 3], [/sonnet/i, 2], [/haiku/i, 1],
-  [/argon-high|gemini-4-argon$/i, 3], [/argon-medium|pro/i, 2], [/argon-low|flash|lite/i, 1],
+  // Gemini 4（2026-11-25）：Carbon 最强，Neon / Argon 中档，Hydrogen 便宜；反重力的模型名带 -high / -medium / -low
+  [/carbon(-x?high)?$/i, 3], [/carbon|neon|argon/i, 2], [/hydrogen/i, 1], [/pro/i, 2], [/flash|lite/i, 1],
   [/-mini\b|turbo|nano/i, 1], [/-max\b/i, 3], [/plus/i, 2],
   // Codex CLI（按公开单价排，见 prices.js）：astra 是很贵的审查模型，不自动选
-  [/^gpt-6\.1-sol$/i, 3], [/^gpt-6-sol$|^gpt-6\.1-terra$/i, 2], [/^gpt-6-luna$/i, 1], [/astra/i, -1],
+  [/^gpt-6\.2-sol$/i, 3], [/^gpt-6\.1-sol$|^gpt-6-sol$|^gpt-6\.1-terra$/i, 2], [/^gpt-6-luna$/i, 1], [/astra/i, -1],
 ];
 const tierOf = m => { for (const [re, t] of TIERS) if (re.test(m)) return t; return 0; };
 // 本机模型（Ollama）看不出开没开、也多半较弱：只有没有别的连接时才选

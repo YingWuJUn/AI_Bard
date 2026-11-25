@@ -4,11 +4,11 @@
 // 价格会变：每条都写了来源和核对日期；有计划中的调价就写成多段，按调用时间选。
 // 用户可以在设置里补充或改（settings.prices：{ 模型名: [输入, 输出] }），用户填的优先。
 const SOURCES = {
-  anthropic: { name: 'Anthropic 官方模型文档', checked: '2026-11-11' },
-  openai: { name: 'morphllm.com / cloudzero.com 汇总的 OpenAI 标准价', checked: '2026-11-11' },
-  google: { name: 'benchlm.ai / justinmckelvey.com 汇总的 Gemini API 价（对照 ai.google.dev）', checked: '2026-11-11' },
-  deepseek: { name: 'benchlm.ai / nxcode.io 汇总的 DeepSeek 价（高峰时段价）', checked: '2026-11-11' },
-  typesafe: { name: 'OpenRouter 上 TypeSafe: Jev 1.13 的报价（只收输入，输出免费）', checked: '2026-11-09' },
+  anthropic: { name: 'Anthropic 官方模型文档（platform.claude.com/docs/en/models/overview）', checked: '2026-11-25' },
+  openai: { name: 'OpenAI 官方 API 价格页（developers.openai.com/api/docs/pricing，272K 以内的标准价）', checked: '2026-11-25' },
+  google: { name: 'Google 官方 Gemini API 价格页（aistudio.google.com/docs/pricing，标准付费价）', checked: '2026-11-25' },
+  deepseek: { name: 'DeepSeek 官方价格页（api-docs.deepseek.com，高峰时段价；闲时半价）', checked: '2026-11-25' },
+  typesafe: { name: 'TypeSafe 官方模型页 / OpenRouter 上 Jev 1.14 的报价（只收输入，输出免费）', checked: '2026-11-25' },
 };
 // [输入, 输出]，或者 [[生效日期, 输入, 输出], …]（按日期从早到晚）
 const BUILTIN = {
@@ -17,11 +17,16 @@ const BUILTIN = {
   'claude-opus-5-5': [4, 20], 'claude-opus-5': [5, 25], 'claude-opus-4-8': [5, 25],
   'claude-sonnet-5-5': [2, 10], 'claude-sonnet-5': [2, 10],
   'claude-haiku-5-5': [0.1, 0.5], 'claude-haiku-4-5': [1, 5],
+  'claude-opus-4-7': [5, 25], 'claude-opus-4-6': [5, 25], 'claude-opus-4-5': [5, 25], 'claude-sonnet-4-6': [3, 15], 'claude-sonnet-4-5': [3, 15],
   // OpenAI
+  'gpt-6.2-astra': [8, 40], 'gpt-6.2-sol': [2, 10],
   'gpt-6-astra': [10, 50], 'gpt-6.1-sol': [2, 10], 'gpt-6-sol': [2, 10], 'gpt-6.1-terra': [1, 5], 'gpt-6-luna': [0.1, 0.5],
   'gpt-5.6-sol': [4, 20], 'gpt-5.6-terra': [2, 12], 'gpt-5.6-luna': [0.2, 1.2],
+  'gpt-5.5': [5, 30], 'gpt-5.4': [2.5, 15], 'gpt-5.4-mini': [0.75, 4.5], 'gpt-5.4-nano': [0.2, 1.25],
   // Google
+  'gemini-4-carbon': [['2000-01-01', 2, 10], ['2026-12-01', 4, 20]],
   'gemini-4-argon': [['2000-01-01', 2, 10], ['2026-12-01', 4, 20]],
+  'gemini-4-neon': [3, 15], 'gemini-4-hydrogen': [1.5, 7.5],
   'gemini-3.8-flash': [['2000-01-01', 0.75, 3.75], ['2027-01-01', 1.5, 7.5]],
   'gemini-3.7-flash': [['2000-01-01', 0.75, 3.75], ['2027-01-01', 1.5, 7.5]],   // 3.7 是指向 3.8 的旧别名
   'gemini-3.6-flash': [['2000-01-01', 0.75, 3.75], ['2027-01-01', 1.5, 7.5]],
@@ -31,7 +36,7 @@ const BUILTIN = {
   // DeepSeek
   'deepseek-v4-pro': [1.32, 3.96], 'deepseek-flash': [0.3, 1.2], 'deepseek-v4.1-flash': [0.3, 1.2], 'deepseek-v4-flash': [0.3, 1.2],
   // TypeSafe JEV（判断模型）：jev-latest、jev-preview 等按最长前缀落到 jev
-  'jev-1.13': [0.042, 0], 'jev': [0.042, 0],
+  'jev-1.14': [0.042, 0], 'jev-1.13': [0.042, 0], 'jev': [0.042, 0],
 };
 const sourceOf = k => k.startsWith('claude') ? 'anthropic' : k.startsWith('gpt') ? 'openai' : k.startsWith('gemini') ? 'google' : k.startsWith('deepseek') ? 'deepseek' : k.startsWith('jev') ? 'typesafe' : null;
 

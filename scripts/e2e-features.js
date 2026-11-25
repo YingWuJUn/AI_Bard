@@ -153,7 +153,7 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/config.json', JSON.stringify({ t
     check('旧的 mode 不再接受', !('mode' in lc) || (console.log(lc), false));
 
     // ---- 聚合中转站的模型列表：默认只列各家最新的，「显示旧模型」打开才列旧的（用户 2026-11-11）----
-    const srv = require('http').createServer((q, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ data: ['claude-opus-5-5', 'anthropic/claude-opus-4.5', 'gpt-5.5', 'gpt-6.1-sol', 'gemini-2.5-pro', 'meta-llama/llama-4'].map(id => ({ id })) })); });
+    const srv = require('http').createServer((q, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ data: ['claude-opus-5-5', 'anthropic/claude-opus-4.5', 'gpt-5.5', 'gpt-6.2-sol', 'gemini-2.5-pro', 'meta-llama/llama-4'].map(id => ({ id })) })); });
     await new Promise(r => srv.listen(0, '127.0.0.1', r));
     s = await P(() => window.pet.settings.addProvider('openai-api'));
     const agg = s.providers.filter(p => p.type === 'openai-api').at(-1);
@@ -166,7 +166,7 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/config.json', JSON.stringify({ t
     if (sw2) {
       await sw2.evaluate(() => [...document.querySelectorAll('nav button')].find(b => b.textContent.includes('模型')).click()); await sleep(1500);
       let o = await judgeOpts();
-      check('默认只列最新的和认不出的，旧的藏起来', o.includes('claude-opus-5-5') && o.includes('gpt-6.1-sol') && o.includes('meta-llama/llama-4') && !o.includes('gpt-5.5') && !o.includes('anthropic/claude-opus-4.5') && o.some(x => /还有 3 个旧模型/.test(x)) || (console.log(o), false));
+      check('默认只列最新的和认不出的，旧的藏起来', o.includes('claude-opus-5-5') && o.includes('gpt-6.2-sol') && o.includes('meta-llama/llama-4') && !o.includes('gpt-5.5') && !o.includes('anthropic/claude-opus-4.5') && o.some(x => /还有 3 个旧模型/.test(x)) || (console.log(o), false));
       check('模型页有「显示旧模型」和各家最新模型', await sw2.evaluate(() => /显示旧模型/.test(document.body.innerText) && /各家最新模型/.test(document.body.innerText)));
       await sw2.evaluate(() => [...document.querySelectorAll('label.check')].find(l => /显示旧模型/.test(l.textContent)).querySelector('input').click()); await sleep(1500);
       o = await judgeOpts();

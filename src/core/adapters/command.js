@@ -116,11 +116,11 @@ const presets = [
   makeCli({ id: 'cli-gemini', name: 'Gemini CLI', description: 'Google 的 gemini 命令行。免费个人账号已经不能用（要 Gemini API key 或付费账号），也还不支持 Gemini 4 Argon；想用 Gemini 4 请添加「反重力（Antigravity）」连接。',
     setup: ['安装：终端运行 npm install -g @google/gemini-cli', '免费的个人 Google 账号登录已经停用（会报 IneligibleTierError / free-tier）。去 aistudio.google.com 创建 API key，存成环境变量 GEMINI_API_KEY，它会自动使用', '其实有了 key，直接添加"Gemini API"连接更简单，效果一样；想用 Gemini 4 Argon 请改用「反重力（Antigravity）」连接', '回到这里点"测试连接"'],
     // 2026-11-09 按 gemini-cli 仓库 packages/core/src/config/models.ts 核对；auto / pro / flash / flash-lite 是它自己的别名
-    command: 'gemini', args: '-m {model} -p {prompt}', models: ['auto', 'pro', 'flash', 'flash-lite', 'gemini-3.1-pro-preview', 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-pro'],
+    command: 'gemini', args: '-m {model} -p {prompt}', models: ['auto', 'pro', 'flash', 'flash-lite', 'gemini-4-carbon', 'gemini-3.1-pro-preview', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'],   // 2026-11-25：gemini-2.5-pro 已弃用（12-01 起转到 3.8 Flash）
     env: { GEMINI_CLI_TRUST_WORKSPACE: 'true' },   // 不然非交互运行会报 "not running in a trusted directory"
     // 画图靠官方的 nanobanana 扩展（gemini extensions install https://github.com/gemini-cli-extensions/nanobanana），要 NANOBANANA_API_KEY 或 GEMINI_API_KEY。
     // 模型通过 NANOBANANA_MODEL 传。还没在真机上试过。
-    imageModels: ['gemini-3.1-flash-image-preview', 'gemini-3-pro-image-preview'],
+    imageModels: ['gemini-3.1-flash-image', 'gemini-3-pro-image'],
     async generateImage({ prompt, refImages = [], outPath, model, options: o = {}, workDir }) {
       fs.mkdirSync(workDir, { recursive: true });
       const since = Date.now() - 1000;
@@ -132,14 +132,14 @@ const presets = [
       saveAsPng(img, outPath); try { fs.rmSync(img, { force: true }); } catch {}
       return outPath;
     } }),
-  makeCli({ id: 'cli-agy', name: '反重力（Antigravity）', description: 'Google 的反重力命令行 agy，用 Google 账号（含免费和 Google One）登录，不需要 API key。能用 Gemini 4 Argon。',
+  makeCli({ id: 'cli-agy', name: '反重力（Antigravity）', description: 'Google 的反重力命令行 agy，用 Google 账号（含免费和 Google One）登录，不需要 API key。能用 Gemini 4 Carbon、Neon、Argon、Hydrogen。',
     setup: ['安装反重力（antigravity.google），装好后命令行工具是 agy（Windows 在 %LOCALAPPDATA%\\agy\\bin，会自动找到）', '登录：终端运行 agy，按提示用 Google 账号登录', '终端运行 agy models 可以看你的账号能用哪些模型', '回到这里点"测试连接"'],
     // --mode plan 只回答、不改文件
-    command: 'agy', args: '--mode plan --model {model} -p {prompt}', models: ['gemini-4-argon-high', 'gemini-4-argon-medium', 'gemini-4-argon-low', 'gemini-3.8-flash'],
+    command: 'agy', args: '--mode plan --model {model} -p {prompt}', models: ['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low', 'gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-4-argon-medium', 'gemini-4-hydrogen-medium', 'gemini-3.8-flash-medium'],   // 2026-11-25 用户电脑上 agy models 的结果
     // 画图：agy 自带 generate_image 工具（交给 image-generator 子代理）。图存在 ~/.gemini/antigravity-cli/brain/<对话 id>/ 里，
     // 从 stream-json 里拿对话 id 去那里取。--mode auto --sandbox：不用确认、终端受限；提示词里让它别跑命令。2026-11-09 在 Windows 上试画成功。
     // 「模型」选的是调度画图的模型（画图本身由反重力决定用哪个），用便宜快的就行。
-    imageModels: ['gemini-3.8-flash', 'gemini-4-argon-low'],
+    imageModels: ['gemini-3.8-flash-low', 'gemini-4-hydrogen-low'],
     async generateImage({ prompt, refImages = [], outPath, model, options: o = {}, workDir }) {
       fs.mkdirSync(workDir, { recursive: true });
       const since = Date.now() - 1000;

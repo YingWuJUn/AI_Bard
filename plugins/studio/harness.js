@@ -18,14 +18,14 @@ const HARNESSES = {
   codex: {
     name: 'Codex', command: 'codex', site: 'github.com/openai/codex',
     args: { plan: 'exec --json --skip-git-repo-check --sandbox read-only --model {model} -c model_reasoning_effort={effort} {prompt}', edit: 'exec --json --skip-git-repo-check --sandbox workspace-write --model {model} -c model_reasoning_effort={effort} {prompt}', auto: 'exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --model {model} -c model_reasoning_effort={effort} {prompt}' },
-    memory: 'AGENTS.md', verified: true, priceModel: 'gpt-6.1-sol',
-    models: ['gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6-astra'], efforts: ['low', 'medium', 'high', 'xhigh'],
+    memory: 'AGENTS.md', verified: true, priceModel: 'gpt-6.2-sol',
+    models: ['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-astra', 'gpt-6.1-sol'], efforts: ['low', 'medium', 'high', 'xhigh'],
   },
   agy: {
     name: '反重力（Antigravity）', command: 'agy', site: 'antigravity.google',
     args: { plan: '--mode plan --model {model} -p {prompt}', edit: '--mode accept-edits --model {model} -p {prompt}', auto: '--mode auto --dangerously-skip-permissions --model {model} -p {prompt}' },   // agy --help 的 --mode 只有 accept-edits / auto / plan
-    models: ['gemini-4-argon-high', 'gemini-4-argon-medium', 'gemini-4-argon-low', 'gemini-3.8-flash', 'claude-opus-5-5'], efforts: [],   // 努力度写在模型名里（-high / -medium / -low）
-    memory: 'GEMINI.md', verified: false, priceModel: 'gemini-4-argon',   // 只确认过 --mode plan -p；改文件那一档的参数没在真机上试过
+    models: ['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-neon-high', 'gemini-4-argon-medium', 'gemini-4-hydrogen-medium', 'gemini-3.8-flash-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-medium'], efforts: [],   // 努力度写在模型名里（-high / -medium / -low）
+    memory: 'GEMINI.md', verified: false, priceModel: 'gemini-4-carbon',   // 只确认过 --mode plan -p；改文件那一档的参数没在真机上试过
   },
   cmdcode: {
     // 2026-11-11 在用户的 Windows 上查过 commandcode 1.88.5 --help（帮助里叫 cmd，Windows 上会撞到 cmd.exe，所以用 commandcode）；
@@ -37,7 +37,7 @@ const HARNESSES = {
       auto: '-p {prompt} --output-format json --permission-mode yolo --no-session --skip-onboarding -t --model {model} --effort {effort}',
     },
     // 努力度：2026-11-11 在用户电脑上实测，commandcode 只认 off / low / high / max（xhigh 会报 Unknown effort）
-    models: ['deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4-pro'], efforts: ['off', 'low', 'high', 'max'], effortMap: { minimal: 'off', medium: 'high', xhigh: 'max' },
+    models: ['deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4.1-flash-fast', 'deepseek/deepseek-v4-pro'], efforts: ['off', 'low', 'high', 'max'], effortMap: { minimal: 'off', medium: 'high', xhigh: 'max' },
     memory: 'AGENTS.md', verified: false, priceModel: 'deepseek-v4.1-flash',
   },
   dsh: {

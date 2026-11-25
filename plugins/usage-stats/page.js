@@ -34,8 +34,8 @@
           return h('tr', {}, h('td', {}, r.model, r.matched ? h('div', { class: 'muted' }, `按 ${r.matched} 的价`) : null), h('td', {}, inp(0, '输入')), h('td', {}, inp(1, '输出')), h('td', { class: 'muted' }, r.source || '没有公开价，填了才算'), h('td', {}, r.user ? btn('quiet', r.custom ? '删除' : '恢复默认', async () => { await call('setPrice', { model: r.matched || r.model, price: null }); redraw(); }) : null)); })))
         : h('div', { class: 'help', style: 'margin:0' }, '这段时间没有用到带名字的模型。'),
         (() => {
-          // 自定义：任意模型名填价（比如 OpenRouter 上的 typesafe/jev-1.13）
-          const name = h('input', { id: 'customModel', placeholder: '模型名，比如 typesafe/jev-1.13', 'aria-label': '自定义单价的模型名', style: 'flex:1;min-width:180px' });
+          // 自定义：任意模型名填价（比如 OpenRouter 上的 typesafe/jev-1.14）
+          const name = h('input', { id: 'customModel', placeholder: '模型名，比如 typesafe/jev-1.14', 'aria-label': '自定义单价的模型名', style: 'flex:1;min-width:180px' });
           const a = h('input', { id: 'customIn', type: 'number', min: '0', step: 'any', placeholder: '输入', 'aria-label': '自定义输入单价', style: 'width:80px' });
           const b = h('input', { id: 'customOut', type: 'number', min: '0', step: 'any', placeholder: '输出', 'aria-label': '自定义输出单价', style: 'width:80px' });
           const msg = h('span', { class: 'muted', 'aria-live': 'polite' });
