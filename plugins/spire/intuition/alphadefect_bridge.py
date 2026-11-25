@@ -13,7 +13,10 @@ AlphaDefect（https://github.com/hmty-CHEN/AlphaDefect-Public ，MIT）是《杀
   {"id":2,"op":"start","character":"IRONCLAD","ascension":10,"seed":"WXJVZBQFK2","weights":"…/ironclad_ema_v24782.pt","replay":[3,0,…]}
   {"id":3,"op":"advise","real":{…},"k":3}             → {"ok":true,"top":[{"canon":[…],"p":0.62,"label":"出 STRIKE_IRONCLAD → CULTIST"}],…}
   {"id":4,"op":"step","want":{"k":"play","hand":0,"target":{"id":"CULTIST","nth":0}},"real":{…}}   → {"ok":true,"index":3,"tape":[…]}
-  {"id":5,"op":"close"}
+  {"id":5,"op":"solve","budget":900}   → 作弊模式：另开一个引擎从现在这一步起反复推演，找一条通关路线
+      推演中会先回几行 {"id":5,"progress":{…}}，最后 {"ok":true,"win":true,"tape":[…],"tries":12,…}
+  {"id":6,"op":"pick","cands":[want…],"real":{…}}   → 照通关路线，真游戏这一步该点 cands 里的哪一个：{"ok":true,"pick":2,"label":"…"}
+  {"id":7,"op":"close"}
 real 是插件从真游戏读到的简况：screen、hp、max_hp、gold，战斗里再有 hand（卡牌 ID 列表）、enemies（[{id, hp}]）。
 用法：python -I alphadefect_bridge.py --ad <AlphaDefect 目录> --game <游戏程序集目录> [--dll …] [--dotnet dotnet]
 """
@@ -93,6 +96,9 @@ class Bridge:
         self.tape: list[int] = []
         self.off = ""          # 这一局对不上了：原因（空 = 还跟着）
         self.mods = None
+        self.solver: Engine | None = None   # 作弊模式推演用的第二个引擎（不打扰跟着真游戏的那个）
+        self.route: list[int] = []          # 推演出来的通关路线（从开局起的整条动作序列）
+        self.emit = lambda rid, obj: None   # 推演进度：main() 换成往标准输出写一行
 
     # ---- 准备
 
@@ -159,6 +165,7 @@ class Bridge:
         self.obs = self._parse(self.engine.ask(r))
         self.tape = replay
         self.off = ""
+        self.route = [int(x) for x in (req.get("route") or [])]
         return {"ok": True, "decision": self._kind(), "floor": int(self.obs.floor), "steps": len(self.tape)}
 
     def _parse(self, body: bytes):
@@ -233,11 +240,8 @@ class Bridge:
         n = o.num_actions
         if n <= 1:
             return {"ok": True, "top": [], "kind": self._kind(), "single": True}
-        r = m["Ragged"].from_obs([o], m["np"].array([MODE_RUN]))
-        r.tok_priv[:] = 0          # 不给网络看隐藏信息（AlphaDefect 实机也是这样）
-        with m["torch"].no_grad():
-            logits, values = self.net(m["collate"](r).to("cpu"))
-        p = m["torch"].softmax(logits[0, :n].float(), -1).numpy()
+        logits, values = self._net_out(o)
+        p = m["torch"].softmax(logits, -1).numpy()
         # 一模一样的候选（两张一样的打击）合成一类，概率加起来（同 AlphaDefect 的 greedy.merged_argmax）
         cls = m["eq"](o)
         tot: dict[int, float] = {}
@@ -247,8 +251,130 @@ class Bridge:
         labels = o.labels or []
         k = max(1, min(8, int(req.get("k") or 3)))
         top = sorted(tot.items(), key=lambda x: -x[1])[:k]
-        return {"ok": True, "kind": self._kind(), "value": float(values[0]) if values is not None else None,
+        return {"ok": True, "kind": self._kind(), "value": values,
                 "top": [{"index": i, "p": round(v, 4), "canon": choices[i] if i < len(choices) else None, "label": labels[i] if i < len(labels) else ""} for i, v in top]}
+
+    def _net_out(self, o):
+        """网络对这个观测的候选打分（logits，只取前 num_actions 个）和局面估值。"""
+        m = self._import()
+        r = m["Ragged"].from_obs([o], m["np"].array([MODE_RUN]))
+        r.tok_priv[:] = 0          # 不给网络看隐藏信息（AlphaDefect 实机也是这样）
+        with m["torch"].no_grad():
+            logits, values = self.net(m["collate"](r).to("cpu"))
+        return logits[0, :o.num_actions].float(), (float(values[0]) if values is not None else None)
+
+    def _choose(self, o, temp: float, rng) -> int:
+        """推演时选一步：temp <= 0 时照网络最看好的（一样的候选合成一类再比），否则按概率抽。"""
+        n = o.num_actions
+        if n <= 1:
+            return 0
+        m = self._import()
+        logits, _ = self._net_out(o)
+        if temp <= 0:
+            p = m["torch"].softmax(logits, -1).numpy()
+            cls = m["eq"](o)
+            tot: dict[int, float] = {}
+            for i, c in enumerate(cls):
+                tot[c] = tot.get(c, 0.0) + float(p[i])
+            best = max(tot, key=lambda c: tot[c])
+            return next(i for i, c in enumerate(cls) if c == best)
+        p = m["torch"].softmax(logits / temp, -1).numpy().astype("float64")
+        p /= p.sum()
+        return int(rng.choice(n, p=p))
+
+    # ---- 作弊模式：用这局的种子在引擎里反复推演，找一条通关的路
+
+    def _rollout(self, eng: "Engine", start: list, temp: float, rng, max_steps: int = 8000) -> dict:
+        m = self._import()
+        r = dict(self.reset_req)
+        if start:
+            r["replay"] = list(start)
+        o = m["parse"](eng.ask(r))
+        tape, maps = list(start), []
+        for _ in range(max_steps):
+            if o.done:
+                break
+            if m["DecisionKind"](int(o.header[1])).name == "MAP":
+                maps.append(len(tape))      # 选路之前的位置：之后从这里回退重来
+            a = self._choose(o, temp, rng)
+            o = m["parse"](eng.ask({"op": "step", "action": int(a)}))
+            tape.append(int(a))
+        return {"win": bool(o.done and o.victory), "done": bool(o.done), "act": int(o.act), "floor": int(o.floor), "hp": int(o.hp), "tape": tape, "maps": maps}
+
+    def solve(self, req):
+        """先照网络最看好的走一遍；没通关就从死前几层的选路处回退，按概率换着走，越试不出来退得越远，直到通关或时间用完。"""
+        import time
+        if self.net is None or self.reset_req is None:
+            return {"ok": False, "error": "还没在引擎里开局"}
+        m = self._import()
+        rid = req.get("id")
+        t0 = time.time()
+        budget = max(10.0, float(req.get("budget") or 900))
+        temp = float(req.get("temp") or 0.8)
+        per = max(1, int(req.get("per") or 6))
+        rng = m["np"].random.default_rng(int(req.get("rng") or 1))
+        if self.solver is None:
+            self.solver = Engine(self.dotnet, self.dll, self.game)
+        prefix = list(self.tape)
+        score = lambda x: (x["win"], x["floor"], x["hp"])  # noqa: E731
+        best = self._rollout(self.solver, prefix, 0.0, rng)
+        tries, back, used = 1, 1, 0
+        self.emit(rid, {"tries": tries, "floor": best["floor"], "act": best["act"], "secs": round(time.time() - t0)})
+        while not best["win"] and time.time() - t0 < budget:
+            pts = [k for k in best["maps"] if k >= len(prefix)] or [len(prefix)]
+            i = max(0, len(pts) - back)
+            line = self._rollout(self.solver, best["tape"][:pts[i]], temp, rng)
+            tries += 1
+            used += 1
+            if score(line) > score(best):
+                best, back, used = line, 1, 0
+            elif used >= per:
+                back, used = (back + 1 if i > 0 else 1), 0
+            self.emit(rid, {"tries": tries, "floor": best["floor"], "act": best["act"], "secs": round(time.time() - t0)})
+        res = {"ok": True, "win": best["win"], "tries": tries, "secs": round(time.time() - t0), "floor": best["floor"], "act": best["act"], "hp": best["hp"]}
+        if best["win"]:
+            # 再从头放一遍确认：同一条动作序列在引擎里确实通关
+            r = dict(self.reset_req)
+            r["replay"] = best["tape"]
+            o = m["parse"](self.solver.ask(r))
+            if not (o.done and o.victory):
+                return {**res, "win": False, "error": "通关路线重放对不上（引擎不确定？）"}
+            self.route = best["tape"]
+            res["tape"] = best["tape"]
+        return res
+
+    def pick(self, req):
+        """照通关路线：真游戏这一步该点哪一个候选（cands 是插件把真游戏能点的每个动作翻成的 want）。"""
+        if self.engine is None or self.obs is None:
+            return {"ok": False, "off": "还没在引擎里开局"}
+        if self.off:
+            return {"ok": False, "off": self.off}
+        route = [int(x) for x in (req.get("route") or self.route)]
+        pos = len(self.tape)
+        if not route or route[:pos] != self.tape:
+            return {"ok": False, "off": "这局已经离开通关路线了"}
+        if pos >= len(route):
+            return {"ok": False, "off": "通关路线走完了"}
+        cands = req.get("cands") or []
+        real = req.get("real") or {}
+        st = self._state()
+        ch = st.get("choices") or []
+        target = route[pos]
+        labels = self.obs.labels or []
+        label = labels[target] if target < len(labels) else json.dumps(ch[target] if target < len(ch) else target, ensure_ascii=False)
+        for i, w in enumerate(cands):
+            if match(w, ch, st) == target:
+                return {"ok": True, "pick": i, "label": label}
+        # 真游戏要先点一下才看得到路线要的那个（开宝箱、打开商店货架）
+        for i, w in enumerate(cands):
+            if (w or {}).get("k") == "noop":
+                return {"ok": True, "pick": i, "label": "打开"}
+        # 真游戏还停在上一个画面要点「继续 / 确认」，引擎已经过去了
+        if not _same_screen(real, self._kind()):
+            for i, w in enumerate(cands):
+                if _passes(w or {}):
+                    return {"ok": True, "pick": i, "label": "继续"}
+        return {"ok": False, "off": f"真游戏里找不到通关路线的下一步（{label}）"}
 
     def step(self, req):
         if self.engine is None or self.net is None or self.obs is None:
@@ -279,6 +405,9 @@ class Bridge:
         if self.engine:
             self.engine.close()
             self.engine = None
+        if self.solver:
+            self.solver.close()
+            self.solver = None
         return {"ok": True}
 
 
@@ -386,6 +515,11 @@ def main():
     ap.add_argument("--dotnet", default="")
     b = Bridge(ap.parse_args())
     out = sys.stdout
+
+    def emit(rid, progress):
+        out.write(json.dumps({"id": rid, "progress": progress}, ensure_ascii=False) + "\n")
+        out.flush()
+    b.emit = emit
     for line in sys.stdin:
         line = line.strip().lstrip("\ufeff")
         if not line:
@@ -399,7 +533,7 @@ def main():
                 res = b.close(req)
                 out.write(json.dumps({"id": rid, **res}, ensure_ascii=False) + "\n"); out.flush()
                 break
-            fn = {"hello": b.hello, "start": b.start, "advise": b.advise, "step": b.step}.get(op)
+            fn = {"hello": b.hello, "start": b.start, "advise": b.advise, "step": b.step, "solve": b.solve, "pick": b.pick}.get(op)
             res = fn(req) if fn else {"ok": False, "error": f"不认识 {op}"}
         except Exception as e:
             log(traceback.format_exc())
