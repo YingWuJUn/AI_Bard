@@ -160,6 +160,28 @@ function duoText(res, fights) {
   return `推演（拿你自己现在的牌组，在引擎里单人试打本幕精英和 Boss 各 ${fights} 场，网络替你出牌；没有队友帮忙，只看选项之间谁好）：\n${lines.join('\n')}`;
 }
 
+// 战前推演：进精英、Boss 那一场时，拿她现在的牌组和血量单人试打这一场，带药水和不带药水各打几场，
+// 告诉她危险程度和药水该不该交（双人局有队友分担，单人结果偏保守）
+function fightOptions(potions) {
+  return potions && potions.length ? [{ label: '用药水' }, { label: '不用药水', potions: [] }] : [{ label: '这场' }];
+}
+function fightEncounters(raw, room) {
+  const run = (raw && raw.run) || {}, ids = [...new Set((((raw && raw.combat) || {}).enemies || []).map(e => bare(e && e.enemy_id)).filter(Boolean))];
+  if (room === 'boss') return [run.boss_id ? `ENCOUNTER.${bare(run.boss_id)}` : '', ...ids.map(x => `ENCOUNTER.${x}_BOSS`), 'boss'].filter((x, i, a) => x && a.indexOf(x) === i);
+  return [...ids.map(x => `ENCOUNTER.${x}_ELITE`), ...ids.map(x => `ENCOUNTER.${x}`), 'elite'].filter((x, i, a) => a.indexOf(x) === i);
+}
+function fightText(res, fights, room, hp, exact) {
+  const rows = (res || []).map(r => ({ ...r, rate: r.fights ? r.wins / r.fights : 0, avg: r.fights ? Math.max(0, r.hp_lost / r.fights) : 0 }));
+  if (!rows.length || !rows[0].fights) return '';
+  const a = rows[0], b = rows[1];
+  const danger = a.rate < 0.5 ? '很危险' : (a.rate < 0.8 || a.avg > (hp || 0) * 0.5) ? '有点危险' : '比较稳';
+  const line = r => `${r.label}：赢 ${r.wins}/${r.fights}，平均掉 ${Math.round(r.avg)} 血`;
+  let pot = '';
+  if (b && b.fights) pot = (b.rate >= a.rate && b.avg <= a.avg + 5) ? '不用药水也差不多，药水可以留着（队友吃紧时再给）' : '用药水明显更好，这场该喝（或交给更需要的队友）';
+  const what = room === 'boss' ? 'Boss' : '精英';
+  return `战前推演（拿你现在的牌组和 ${hp} 血，在引擎里单人试打这场${what}${exact ? '' : '（没对上具体是哪一场，用的是本幕同类的怪）'}，每种打 ${fights} 场，网络替你出牌；有队友分担时会轻松些）：\n- ${[a, b].filter(Boolean).map(line).join('\n- ')}\n- 危险程度：${danger}${pot ? `\n- 药水：${pot}` : ''}`;
+}
+
 // 写进她提示里的一段
 function hintText(top) {
   if (!top || !top.length) return '';
@@ -353,6 +375,41 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     return out;
   }
 
+  // 战前推演：一场精英/Boss 只做一次（按层缓存），结果每回合都放进提示
+  const fightCache = new Map();
+  async function duoFight(raw, room, onProgress) {
+    const c = conf();
+    if (!c.on || !c.duo || !raw || !raw.run || !raw.combat || !['elite', 'boss'].includes(room)) return null;
+    const run = raw.run, key = `${run.seed || ''}:${run.act_id ?? run.act}:${run.floor}:${room}`;
+    if (fightCache.has(key)) return fightCache.get(key);
+    const p = (async () => {
+      const me = ((run.players || []).find(x => x && x.is_local)) || {};
+      const character = bare(me.character_id || run.character_id);
+      const w = (c.weights || {})[character] || DEFAULT_WEIGHTS[character];
+      if (!w) return null;
+      const fights = Math.max(1, Math.min(20, Number(c.duoFights) || 5));
+      const obs = (c.obsFormat || {})[character] || OBS_FORMAT[character];
+      const potions = (run.potions || []).filter(x => x && x.occupied).map(x => bare(x.potion_id));
+      const body = {
+        character, weights: path.isAbsolute(w) ? w : path.join(c.adDir || '', w), ascension: Number(run.ascension) || 0, act: Number(run.act_id ?? run.act) || 0,
+        hp: run.current_hp, max_hp: run.max_hp, deck: (run.deck || []).map(x => ({ id: bare(x.card_id), up: x.upgraded ? 1 : 0 })),
+        relics: (run.relics || []).map(x => bare(x.relic_id)), potions, options: fightOptions(potions), n: fights, budget: 90, ...(obs ? { obs_format: obs } : {}),
+      };
+      const encs = fightEncounters(raw, room);
+      for (const [i, enc] of encs.entries()) {
+        const r = await req('trial', { ...body, encounters: [enc] }, 150000, onProgress);
+        if (!r.ok) continue;
+        const text = fightText(r.results, fights, room, run.current_hp, i < encs.length - 1);
+        return text ? { text, results: r.results, secs: r.secs, duo: true, fight: true, encounter: enc } : null;
+      }
+      log('战前推演没做成：引擎里对不上这场的怪');
+      return null;
+    })();
+    fightCache.set(key, p);
+    if (fightCache.size > 20) fightCache.delete(fightCache.keys().next().value);
+    return p;
+  }
+
   async function hello() {
     const c = conf();
     if (!c.adDir) return { ok: false, text: '还没填 AlphaDefect 目录' };
@@ -364,7 +421,7 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
   function close() { const p = proc; if (!p) return; try { p.stdin.write(JSON.stringify({ id: ++seq, op: 'close' }) + '\n'); } catch {} setTimeout(() => { try { p.kill(); } catch {} }, 3000); proc = null; }
 
   return {
-    sync, advise, observe, hello, close, solve, pick, duo,
+    sync, advise, observe, hello, close, solve, pick, duo, duoFight,
     cheat: () => ({ ...(run.cheat || { state: 'idle' }), ready: !!run.ready && !run.off, steps: run.tape.length, route: run.route ? run.route.length : 0 }),
     reset: () => { close(); run = { seed: '', off: '', ready: null, tape: [] }; last = null; status = conf().on ? '等新的一局' : '没开'; },
     view: () => ({ on: !!conf().on, status: run.off ? `这局没有：${run.off}` : status, seed: run.seed, steps: run.tape.length, cheat: run.cheat || null }),
@@ -374,6 +431,9 @@ module.exports.wantOf = wantOf;
 module.exports.candidates = candidates;
 module.exports.duoOptions = duoOptions;
 module.exports.duoText = duoText;
+module.exports.fightText = fightText;
+module.exports.fightEncounters = fightEncounters;
+module.exports.fightOptions = fightOptions;
 module.exports.realOf = realOf;
 module.exports.hintText = hintText;
 module.exports.DEFAULT_WEIGHTS = DEFAULT_WEIGHTS;

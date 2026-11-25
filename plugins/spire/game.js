@@ -371,6 +371,12 @@ module.exports = function makeGame(api) {
   async function gutFor(s, fp) {
     if (duoOn() && running) {
       try {
+        if (S.isCombat(s) && ['elite', 'boss'].includes(s.state_type)) {
+          if (!fightAsked.has(s.state_type + ':' + (s.run && s.run.floor))) { fightAsked.add(s.state_type + ':' + (s.run && s.run.floor)); status = '战前推演：拿自己的牌组试打这一场'; push(); }
+          const g = await intuition.duoFight(client.raw, s.state_type, pr => { status = `战前推演中（${pr.secs} 秒）`; push(); });
+          if (g && gutShown !== 'fight:' + g.encounter + (s.run && s.run.floor)) { gutShown = 'fight:' + g.encounter + (s.run && s.run.floor); add('gut', `推演：${g.text.split('\n').slice(1).map(l => l.replace(/^- /, '')).join('；')}`); }
+          return g;
+        }
         if (!makeIntuition.duoOptions(client.raw).length) return null;
         status = '推演中：拿自己的牌组试打各个选项'; push();
         const g = await intuition.duo(client.raw, fp, pr => { status = `推演中（${pr.done}/${pr.of} 个选项，${pr.secs} 秒）`; push(); });
@@ -386,6 +392,7 @@ module.exports = function makeGame(api) {
     } catch (e) { api.log('直觉出错', e.message); return null; }
   }
   let gutShown = '';
+  const fightAsked = new Set();
 
   async function decide(s, fp, { advise = false, manual = false } = {}) {
     const p = pet(); if (!p) { status = '桌面上没有角色'; return; }

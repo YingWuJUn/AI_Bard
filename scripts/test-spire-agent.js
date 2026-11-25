@@ -211,6 +211,13 @@ rl.on('line', l => {
   check('双人推演：商店只列买得起的', dOpt(shop).length === 2 && dOpt(shop)[1].add[0].id === 'ANGER');
   check('双人推演：地图画面不推演', dOpt(map).length === 0);
   check('双人推演：结果按胜率排', /^- 拿 B/m.test(makeIntuition.duoText([{ label: '拿 A', fights: 4, wins: 1, hp_lost: 9 }, { label: '拿 B', fights: 4, wins: 3, hp_lost: 9 }], 2).split('\n')[1]));
+  const fT = makeIntuition.fightText, fE = makeIntuition.fightEncounters;
+  check('战前推演：精英先猜具体那场再退回本幕精英池', JSON.stringify(fE({ run: {}, combat: { enemies: [{ enemy_id: 'MONSTER.FOO' }, { enemy_id: 'FOO' }] } }, 'elite')) === JSON.stringify(['ENCOUNTER.FOO_ELITE', 'ENCOUNTER.FOO', 'elite']));
+  check('战前推演：Boss 用 boss_id', fE({ run: { boss_id: 'ENCOUNTER.SOUL_FYSH_BOSS' }, combat: { enemies: [] } }, 'boss')[0] === 'ENCOUNTER.SOUL_FYSH_BOSS');
+  check('战前推演：有药水才比带不带', makeIntuition.fightOptions(['FIRE_POTION']).length === 2 && makeIntuition.fightOptions([]).length === 1);
+  const ft = fT([{ label: '用药水', fights: 5, wins: 5, hp_lost: 50 }, { label: '不用药水', fights: 5, wins: 2, hp_lost: 200 }], 5, 'elite', 60, true);
+  check('战前推演：输多了说该喝药', /该喝/.test(ft) && /危险程度：比较稳/.test(ft));
+  check('战前推演：赢得少算很危险', /很危险/.test(fT([{ label: '这场', fights: 4, wins: 1, hp_lost: 100 }], 4, 'boss', 50, false)));
   gut.close(); gut2.close(); gut3.close();
   fs.rmSync(tmp, { recursive: true, force: true });
 

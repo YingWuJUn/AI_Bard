@@ -384,7 +384,7 @@ class Bridge:
                             break
                         spec = {"character": req["character"], "ascension": int(req.get("ascension") or 0), "seed": f"T{k}", "act": int(req.get("act") or 0),
                                 "encounter": enc, "deck": [{"id": c["id"], "upgrades": c["up"]} for c in deck],
-                                "relics": [n_(x) for x in (req.get("relics") or []) + (opt.get("relics_add") or [])] or None, "potions": [n_(x) for x in req.get("potions") or []],
+                                "relics": [n_(x) for x in (req.get("relics") or []) + (opt.get("relics_add") or [])] or None, "potions": [n_(x) for x in ((opt["potions"] if "potions" in opt else req.get("potions")) or [])],
                                 "hp": int(req.get("hp") or 0) or None, "max_hp": int(req.get("max_hp") or 0) or None}
                         r = {"op": "reset", "mode": "combat", "spec": spec, "labels": False}
                         if fmt:
