@@ -411,6 +411,15 @@ class Bridge:
         return {"ok": True}
 
 
+def _reward_kind(x) -> str:
+    """奖励类别两边写法不一样：模组 Card / RemoveCard / SpecialCard，引擎 CARDS / CardRemovalReward / SpecialCardReward。"""
+    k = n_(x)
+    if k.endswith("REWARD"):
+        k = k[:-6]
+    k = k.rstrip("S")
+    return {"CARDREMOVAL": "REMOVECARD"}.get(k, k)
+
+
 def _passes(want: dict) -> bool:
     """只是离开当前画面、不做选择的动作（继续、确认、取消，事件里的「继续 / 离开」）。"""
     k = want.get("k")
@@ -476,7 +485,7 @@ def match(want: dict, ch: list, st: dict):
     if found:
         return found[0]
     if k == "reward":            # 同类奖励里的第几个（STS2-Agent 不给药水、遗物奖励的 ID）
-        same = [i for i, c in enumerate(ch) if c and c[0] == "reward" and n_(c[1]) == n_(want.get("type"))]
+        same = [i for i, c in enumerate(ch) if c and c[0] == "reward" and _reward_kind(c[1]) == _reward_kind(want.get("type"))]
         n = int(want.get("nth") or 0)
         return same[n] if n < len(same) else None
     if k == "card_skip":

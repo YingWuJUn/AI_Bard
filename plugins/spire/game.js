@@ -125,6 +125,8 @@ module.exports = function makeGame(api) {
   };
   useBackend();
   const gutOn = () => !!(cfg.intuition && cfg.intuition.on && client.backend === 'sts2agent' && cfg.mode === 'play' && !client.mp);
+  // 作弊模式（用户 2026-11-25）：开局先在后台用种子推演出一条通关路线，再照着一步步走；推演没找到或者路线断了，她就自己打
+  const cheatOn = () => gutOn() && !!cfg.intuition.cheat;
 
   let running = false, timer = null, busy = false, calling = null, cur = null, curFp = '', lastFp = '', actFp = '', actAt = 0, decidedFp = '', prevType = '', prevRound = 0;
   // 同一层接着一段对话（用户 2026-11-14：「每打完一局或每一层再开新对话」）：这一层里前几步的局面（简版）和她的回答带上，换层、换局重开
@@ -252,7 +254,7 @@ module.exports = function makeGame(api) {
       prevType = cur ? cur.state_type : prevType;
       if (cur && S.isCombat(cur)) prevRound = (cur.battle || {}).round || 0; else prevRound = 0;
     }
-    push(); schedule(running ? 1000 : 2500);
+    push(); schedule(running ? (r === 'cheat' ? 400 : 1000) : 2500);
   }
 
   async function step() {
@@ -286,11 +288,39 @@ module.exports = function makeGame(api) {
         }
       }
     }
+    if (cheatOn() && client.raw && client.raw.run && !['menu', 'game_over', 'unknown'].includes(s.state_type)) { const r = await cheatStep(s); if (r) return r; }
     if (curFp === decidedFp) { status = cfg.mode === 'advise' ? '在看你玩' : '等画面变化'; return; }
     if (cfg.mode === 'advise' && !shouldAdvise(s)) { decidedFp = curFp; status = '在看你玩'; if (proposal && proposal.fp !== curFp) proposal = null; return; }
     const now = Date.now(); while (aiTimes.length && now - aiTimes[0] > 60000) aiTimes.shift();
     if (aiTimes.length >= cfg.perMinute) { status = '想得太快了，歇一下（每分钟次数上限）'; return; }
     await decide(s, curFp, { advise: cfg.mode === 'advise' });
+  }
+
+  // 作弊模式的一步：还没推演就开始推演；推演中就等着；有路线就照路线点。返回空 = 照常让她自己想
+  async function cheatStep(s) {
+    const v = intuition.cheat();
+    if (!v.ready) return null;
+    if (v.state === 'idle') {
+      if (!intuition.solve(r => {
+        if (r.win) { add('sys', `作弊模式：推演了 ${r.tries} 次（${r.secs} 秒）找到一条通关路线，照着走`); add('say', '我已经看到这局通关的路了，跟着走就好～'); }
+        else add('sys', `作弊模式：推演了 ${r.tries} 次（${r.secs} 秒）没找到通关路线（最远到第 ${(r.act || 0) + 1} 幕第 ${r.floor} 层）${r.why ? '：' + r.why : ''}，这局她自己打`);
+        push();
+      })) return null;
+      add('sys', `作弊模式：先在后台用这局的种子推演（最多 ${cfg.intuition.cheatMinutes || 20} 分钟），找到通关路线再走`);
+      status = '作弊：推演中'; return 'cheat';
+    }
+    if (v.state === 'solving') { status = `作弊：推演中（第 ${v.tries || 0} 次，最远第 ${(v.act || 0) + 1} 幕第 ${v.floor || 0} 层，${v.secs || 0} 秒）`; return 'cheat'; }
+    if (v.state !== 'found') return null;
+    phase = 'act'; push();
+    try {
+      const p = await intuition.pick(client.raw);
+      if (!p || p.off) return null;
+      const res = await client.actRaw(p.body).catch(e => ({ ok: false, text: friendly(e) }));
+      add(res.ok ? 'act' : 'err', res.ok ? `照路线：${p.label}` : `照路线没点成（${p.label}）：${res.text}`);
+      actFp = curFp; actAt = Date.now(); decidedFp = '';
+      status = `作弊：照通关路线走（第 ${v.steps + 1}/${v.route} 步）`;
+    } finally { phase = ''; }
+    return 'cheat';
   }
 
   function shouldAdvise(s) {
@@ -573,6 +603,7 @@ module.exports = function makeGame(api) {
         const str = (k, n = 400) => (k in x ? String(x[k] || '').trim().slice(0, n) : o[k] || '');
         const next = { ...makeIntuition.DEFAULTS, ...o, on: 'on' in x ? !!x.on : !!o.on, adDir: str('adDir'), engine: 'engine' in x ? (makeIntuition.ENGINES.includes(x.engine) ? x.engine : '') : o.engine || '', gameDir: str('gameDir'), python: str('python'), dll: str('dll'), dotnet: str('dotnet'),
           topK: 'topK' in x ? Math.max(1, Math.min(5, Math.round(Number(x.topK) || 3))) : o.topK || 3,
+          cheat: 'cheat' in x ? !!x.cheat : !!o.cheat, cheatMinutes: 'cheatMinutes' in x ? Math.max(1, Math.min(240, Math.round(Number(x.cheatMinutes) || 20))) : o.cheatMinutes || 20,
           weights: 'weights' in x && x.weights && typeof x.weights === 'object' ? Object.fromEntries(Object.entries(x.weights).map(([k, v]) => [String(k).toUpperCase().slice(0, 40), String(v || '').trim().slice(0, 400)]).filter(([, v]) => v)) : o.weights || {} };
         const moved = ['adDir', 'engine', 'gameDir', 'python', 'dll', 'dotnet'].some(k => next[k] !== o[k]);
         cfg.intuition = next; if (moved || !next.on) intuition.reset();

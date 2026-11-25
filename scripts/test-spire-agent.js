@@ -198,6 +198,13 @@ rl.on('line', l => {
   const gut3 = makeIntuition({ cfg: () => ({ ...cfg, engine: 'v0.114.0' }), dataDir: tmp, spawnImpl: (cmd, args, o) => { seenArgs = args; return spawnImpl(cmd, args, o); } });
   await gut3.hello();
   check('直觉：v0.114.0 用 game-v0.114.0 的代码', seenArgs && seenArgs[seenArgs.indexOf('--ad') + 1] === path.join(adDir, 'game-v0.114.0'));
+  // 作弊模式：真游戏能点的动作都列出来，翻成引擎写法后能对上
+  const cands = makeIntuition.candidates;
+  const cc = cands(combat), cm = cands(map), cr = cands(reward), ce = cands(event), cs = cands(shop);
+  check('作弊：战斗里列出出牌、结束回合', cc.some(b => b.action === 'play_card') && cc.some(b => b.action === 'end_turn'));
+  check('作弊：要目标的牌每个敌人一个', cc.filter(b => b.action === 'play_card' && b.target_index != null).every(b => (combat.combat.enemies || []).some(e => e.index === b.target_index)));
+  check('作弊：地图、奖励、事件各自列出', cm.length === (map.map.available_nodes || []).length && cr.some(b => b.action === 'claim_reward') && cr.some(b => b.action === 'proceed') && ce.length === 2);
+  check('作弊：商店没开时先列「打开货架」', cs.some(b => b.action === 'open_shop_inventory') && makeIntuition.wantOf(shop, { action: 'open_shop_inventory' }).k === 'noop');
   gut.close(); gut2.close(); gut3.close();
   fs.rmSync(tmp, { recursive: true, force: true });
 
