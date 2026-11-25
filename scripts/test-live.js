@@ -290,6 +290,20 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     srv.close(); fs.rmSync(ref, { force: true });
   }
 
+  // AI 弹幕：一批一批要，一条一条放；带上刚才的对话和游戏情况；出错不炸
+  {
+    const { makeCrowd } = require('../plugins/live/crowd');
+    const asked = []; let fail = false;
+    const crowd = makeCrowd({ batch: 3, context: () => ({ game: '第 3 层，正在打 小史莱姆', recent: '主播：这把先拿防御' }), llm: async o => { asked.push(o); if (fail) throw new Error('坏了'); return { comments: [{ name: '咸鱼本鱼', text: '打它！' }, { name: '橘猫', text: '血够吗' }, { name: '', text: '' }] }; } });
+    check('AI 弹幕：一开始先去要一批', crowd.next() === null && asked.length === 1);
+    await new Promise(r => setTimeout(r, 20));
+    const a = crowd.next(), b = crowd.next();
+    check('AI 弹幕：按顺序放出去，空的丢掉', a.name === '咸鱼本鱼' && a.text === '打它！' && b.text === '血够吗' && asked.length >= 2);
+    check('AI 弹幕：提示里有游戏和刚才的对话', /小史莱姆/.test(asked[0].messages[0].content) && /先拿防御/.test(asked[0].messages[0].content) && asked[0].schema);
+    await new Promise(r => setTimeout(r, 20)); fail = true; crowd.reset(); crowd.next(); await new Promise(r => setTimeout(r, 20));
+    check('AI 弹幕：模型出错不炸，记下原因', /坏了/.test(crowd.view().error));
+  }
+
   console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

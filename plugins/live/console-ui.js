@@ -22,6 +22,7 @@
     $('pause').disabled = !on;
     $('inject').hidden = !on && S.cfg.source !== 'rehearsal';
     $('autoOn').checked = !!S.cfg.auto.on;
+    $('autoAi').checked = !!S.cfg.auto.ai;
 
     // 记录
     const log = $('log');
@@ -80,6 +81,7 @@
     if (r && r.ok !== false) { S = r; $('text').value = ''; render(); }
   };
   $('autoOn').onchange = async e => { S = await call('cfg', { auto: { on: e.target.checked } }); render(); };
+  $('autoAi').onchange = async e => { S = await call('cfg', { auto: { ai: e.target.checked, ...(e.target.checked ? { on: true } : {}) } }); render(); };
 
   // 设置
   const D = () => S.cfg.director;
