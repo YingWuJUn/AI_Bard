@@ -254,6 +254,7 @@ module.exports = function makeGame(api) {
   const schedule = ms => { clearTimeout(timer); timer = setTimeout(tick, ms); };
   const windowOpen = () => { const w = win(); return !!(w && w.isOpen); };
 
+  let emitted = { t: 0, running: null };
   async function tick() {
     timer = null;
     if (!running && !windowOpen()) return;          // 没在玩、窗口也关了：不读
@@ -262,7 +263,8 @@ module.exports = function makeGame(api) {
       if (!conn.ok) { conn = { ok: true, text: '连上了', hello: await client.hello().catch(() => '') }; }
       cur = s; lastFp = curFp; curFp = S.fingerprint(s);
       if (gutOn() && running) intuition.sync(client.raw, { canStartFresh: embarked });
-      if (curFp !== lastFp) { const p = pet(); emit('spire:state', { pet: p ? p.id : '', running, mode: cfg.mode, game: summary(s) }); }
+      // 画面变了、开始/停下了、或者隔了 15 秒：告诉直播现在的局面（2026-11-26 彩排：开播前就停在奖励画面，画面一直没变，直播三分钟都以为她没在玩）
+      if (curFp !== lastFp || running !== emitted.running || Date.now() - emitted.t > 15e3) { const p = pet(); emitted = { t: Date.now(), running }; emit('spire:state', { pet: p ? p.id : '', running, mode: cfg.mode, game: summary(s) }); }
       try { bestiary.observe(s, S.isCombat(s)); } catch (e) { api.log('图鉴没记上', e.message); }
     } catch (e) {
       const was = conn.ok; conn = { ok: false, text: friendly(e), hello: '' };

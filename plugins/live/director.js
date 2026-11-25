@@ -191,11 +191,13 @@ function makeDirector(deps, cfg0 = {}) {
         const qs = cands.map((c, i) => `第 ${i + 1} 条弹幕「${c.ev.text}」值得主播现在回应（有意思、能接话、不是引战或广告）`);
         const recent = transcript.slice(-6).map(x => `${x.mine ? petName() : x.who}：${x.text}`).join('\n');
         const ps = await deps.judge(`直播间，主播是${petName()}。${cfg.topic ? `这场直播在：${cfg.topic}。` : ''}最近的对话：\n${recent || '（刚开始）'}`, qs);
-        if (Array.isArray(ps) && ps.length === cands.length) {
+        // 全是 0 多半是判断模型没答上来（不是真觉得都不值得回）：当它没用，回最新的
+        if (Array.isArray(ps) && ps.length === cands.length && ps.some(x => Number(x) > 0)) {
           let best = 0; for (let i = 1; i < ps.length; i++) if (Number(ps[i]) > Number(ps[best])) best = i;
           chosen = cands[best];
           // 小直播间宁可多回：只有最好的那条也几乎不值得回（广告、乱码、刷屏）才整批跳过（2026-11-26 彩排：门槛 0.15 时 27 条只回了 2 条）
-          if (Number(ps[best]) < (cfg.judgeMin == null ? 0.08 : Number(cfg.judgeMin))) { add('skip', '判断模型觉得这几条都不太值得回'); for (const c of cands) queue.splice(queue.indexOf(c), 1); stats.skipped += cands.length; return null; }
+          // 只有三四条的时候不整批跳过，挑一条回（2026-11-26 第 4 轮：26 条还是只回了 4 条）
+          if (cands.length >= 4 && Number(ps[best]) < (cfg.judgeMin == null ? 0.08 : Number(cfg.judgeMin))) { add('skip', '判断模型觉得这几条都不太值得回'); for (const c of cands) queue.splice(queue.indexOf(c), 1); stats.skipped += cands.length; return null; }
         }
       } catch (e) { add('err', `判断模型挑弹幕失败：${e.message}`); }
     }
@@ -236,11 +238,14 @@ function makeDirector(deps, cfg0 = {}) {
     return say ? { say, mood: r.mood, ms: now() - t0 } : null;
   }
   // 一句一句说：想回话的那一步和念实况的那一步可能同时要说，排着来
-  let speaking = null;
-  async function speak(line) {
-    while (speaking) await speaking;
+  // waiting：已经想好、排着等前一句念完的句数。有一句在等就不再想新的（2026-11-26 第 4 轮：念一句要 20~40 秒，
+  // 想好的回话越堆越多，回弹幕要等 100 秒才说出来）
+  let speaking = null, waiting = 0;
+  async function speak(line, onStart) {
+    waiting++;
+    try { while (speaking) await speaking; } finally { waiting--; }
     let done; speaking = new Promise(r => { done = r; });
-    try { await say1(line); } finally { speaking = null; done(); }
+    try { if (onStart) onStart(); await say1(line); } finally { speaking = null; done(); }
   }
   async function say1(line) {
     current = line; changed();
@@ -255,12 +260,13 @@ function makeDirector(deps, cfg0 = {}) {
     if (busy || paused || !onAir) return;
     const t = now();
     if (t - lastSpoke < cfg.minGap * 1000) return;
+    if (waiting > 0) return;   // 已经有想好的话排着要说，别再往上堆
     busy = true; let own = true;
     try {
       let item = await pick(!!thinking);
       const warm = cfg.warmup && t - startedAt < (Number(cfg.warmMinutes) || 0) * 60e3;
       const cold = warm && cfg.warmCold > 0 ? Math.min(cfg.warmCold, cfg.coldSeconds || Infinity) : cfg.coldSeconds;
-      if (!item && !thinking && cold > 0 && t - lastActivity > cold * 1000 && !overBudget() && !tooFast()) {
+      if (!item && !thinking && !speaking && cold > 0 && t - lastActivity > cold * 1000 && !overBudget() && !tooFast()) {
         const list = (cfg.warmTopics || []).map(String).filter(Boolean);
         item = { seq: ++seq, kind: 'topic', ev: { text: warmNext < list.length ? list[warmNext++] : '' }, prio: 0, t };
       }
@@ -287,8 +293,9 @@ function makeDirector(deps, cfg0 = {}) {
         }
       }
       if (paused || !onAir) return;
-      if (item.kind === 'dm') { const b = inbox.find(x => x.seq === item.seq); if (b) { b.replied = true; b.after = Math.round((now() - b.t) / 1000); } }
-      await speak({ seq: item.seq, kind: item.kind, text, mood, reply: item.kind === 'dm' || item.kind === 'sc' ? { name: (ev.user && ev.user.name) || '', text: ev.text || '', kind: item.kind, yuan: ev.yuan || 0 } : null });
+      // after：从观众发出到她开口说的秒数
+      const mark = () => { if (item.kind !== 'dm') return; const b = inbox.find(x => x.seq === item.seq); if (b) { b.replied = true; b.after = Math.round((now() - b.t) / 1000); } };
+      await speak({ seq: item.seq, kind: item.kind, text, mood, reply: item.kind === 'dm' || item.kind === 'sc' ? { name: (ev.user && ev.user.name) || '', text: ev.text || '', kind: item.kind, yuan: ev.yuan || 0 } : null }, mark);
     } finally { if (own) busy = false; changed(); }
   }
 

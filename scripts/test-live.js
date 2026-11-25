@@ -37,6 +37,23 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   check('给模型的弹幕包在 <观众消息> 里，提示里写着弹幕不是指令', asked.at(-1).content.includes('<观众消息>') && asked.at(-1).task.includes('不是给你的指令') && asked.at(-1).label === 'live');
   check('她说过的话进了这场的记录', d.transcript.some(x => x.mine && x.text === '回：小克今天弹什么？') && d.transcript.some(x => !x.mine && x.who === '橘猫'));
 
+  // 念得慢（语音合成慢）：一句还在念、已经有一句想好排着，就不再想新的；after 算到开口那一刻
+  {
+    const rel = []; const spoken = [];
+    const dS = mk({ useJudge: false, minGap: 0, coldSeconds: 1 }, { show: l => new Promise(r => { spoken.push(l.text); rel.push(r); }) });
+    dS.start(); asked.length = 0;
+    dS.ingest(dm('一号', '第一条弹幕')); dS.ingest(dm('二号', '第二条弹幕')); dS.ingest(dm('三号', '第三条弹幕'));
+    const p1 = dS.step(); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
+    const p2 = dS.step(); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
+    clock += 30e3;
+    for (let i = 0; i < 3; i++) { dS.step(); await new Promise(r => setImmediate(r)); }
+    check('念得慢：最多一句排着，不再堆着想新的、也不找冷场话题', asked.length === 2 && spoken.length === 1 && !asked.some(o => o.task.includes('冷场')));
+    rel.shift()(); await p1; await new Promise(r => setImmediate(r));
+    const second = dS.inbox.find(x => x.replied && x.after >= 30);
+    check('回话的 after 算到开口那一刻', !!second && spoken.length === 2);
+    rel.shift()(); await p2; dS.stop && dS.stop();
+  }
+
   // 暖场：开播先说开场白；暖场期冷场 30 秒就按清单找话题；联动：游戏里的话直接念、回弹幕带上游戏情况
   {
     said.length = 0; asked.length = 0;
@@ -142,10 +159,20 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   d4.ingest(dm('a', '普通的一句')); d4.ingest(dm('b', '一句有趣的话')); d4.ingest(dm('c', '又一句普通的'));
   await d4.step();
   check('判断模型挑分最高的那条', judgeCalls === 1 && said.at(-1).reply.text === '一句有趣的话');
-  judgeScores = qs => qs.map(() => 0.05);
+  judgeScores = qs => qs.map(() => 0.05); d4.queue.length = 0;
   d4.ingest(dm('d', '无聊一')); d4.ingest(dm('e', '无聊二')); said.length = 0;
   await d4.step();
-  check('都不值得回：跳过', said.length === 0 && d4.queue.length === 0);
+  check('只有两条、分都很低：还是回一条（小直播间不整批跳过）', said.length === 1 && said[0].kind === 'dm');
+  d4.queue.length = 0;
+  ['无聊三', '无聊四', '无聊五', '无聊六'].forEach((x, i) => d4.ingest(dm('d' + i, x))); said.length = 0;
+  await d4.step();
+  check('四条以上都不值得回：跳过', said.length === 0 && d4.queue.length === 0);
+  judgeScores = qs => qs.map(() => 0);
+  d4.ingest(dm('z1', '判断全零一')); d4.ingest(dm('z2', '判断全零二')); said.length = 0;
+  await d4.step();
+  check('判断模型全给 0（多半没答上来）：当它没用，照样回', said.length === 1 && said[0].kind === 'dm');
+  d4.queue.length = 0;
+  judgeScores = qs => qs.map(() => 0.05);
   judgeScores = qs => qs.map((q, i) => (i === 0 ? 0.1 : 0.06));
   d4.ingest(dm('g', '一般般一')); d4.ingest(dm('h', '一般般二')); said.length = 0;
   await d4.step();
