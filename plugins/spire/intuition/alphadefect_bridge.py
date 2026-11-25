@@ -266,6 +266,9 @@ class Bridge:
             st = self._catch_up(req.get("real") or {}, st)
             ch = st.get("choices") or []
             idx = match(want, ch, st)
+        if idx is None and _passes(want) and not _same_screen(req.get("real") or {}, self._kind()):
+            # 真游戏还停在上一个画面里点「继续 / 确认」（比如涅奥选完遗物后的「继续」），引擎已经自己走过去了：这一步不用跟
+            return {"ok": True, "index": None, "steps": len(self.tape)}
         if idx is None:
             self.off = f"引擎里找不到这一步（{json.dumps(want, ensure_ascii=False)}；引擎的候选 {json.dumps(ch[:12], ensure_ascii=False)}）"
             return {"ok": False, "off": self.off}
@@ -277,6 +280,19 @@ class Bridge:
             self.engine.close()
             self.engine = None
         return {"ok": True}
+
+
+def _passes(want: dict) -> bool:
+    """只是离开当前画面、不做选择的动作（继续、确认、取消，事件里的「继续 / 离开」）。"""
+    k = want.get("k")
+    if k in ("proceed", "confirm", "cancel"):
+        return True
+    return k == "event" and any(w in str(want.get("text_key") or "").upper() for w in ("PROCEED", "LEAVE"))
+
+
+def _same_screen(real: dict, kind: str) -> bool:
+    screen = str(real.get("screen") or "").upper()
+    return not screen or screen in KIND_SCREENS.get(kind, {screen})
 
 
 def _nth_enemy(enemies: list, idx):
