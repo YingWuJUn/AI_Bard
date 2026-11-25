@@ -55,7 +55,18 @@
   .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); }
   .status.ok { color: var(--ok); } .status.ok::before { background: var(--ok); }
   .status.bad { color: var(--err); } .status.bad::before { background: var(--err); }
-  .conn-body { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); }
+  .conn-body { margin-top: 10px; }
+  .conn-fold { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); }
+  .conn-fold > summary { cursor: pointer; list-style: none; font-size: 12.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; user-select: none; }
+  .conn-fold > summary::-webkit-details-marker { display: none; }
+  .conn-fold > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform .15s ease-out; }
+  .conn-fold[open] > summary::before { transform: rotate(45deg); }
+  .conn-fold > summary:hover { color: var(--ink); }
+  details.presets { margin-bottom: 14px; padding: 2px 16px; }
+  details.presets:not([open]) > .presets-head { margin-bottom: 0; }
+  details.presets[open] { padding-bottom: 12px; }
+  details.presets > summary { display: flex; }
+  h1 .info, h2 .info { vertical-align: middle; }
   .steps { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; }
   .steps summary { cursor: pointer; font-weight: 600; color: var(--accent); }
   .steps ol { margin: 8px 0 2px; padding-left: 20px; line-height: 1.65; }

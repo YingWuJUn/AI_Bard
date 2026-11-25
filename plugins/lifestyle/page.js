@@ -1,4 +1,5 @@
 // 生活方式插件的设置页
+const lifeOpen = {};   // 「看应用」里哪些折叠展开着
 window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call, redraw, data }) => {
   const S = await call('state'), cfg = S.cfg, W = cfg.watch;
   const set = async patch => { await call('setConfig', patch); redraw(); };
@@ -9,17 +10,16 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
 
   // ---------- 聊天室和工作室（以前的「模式」，用户 2026-11-11 改成独立开关） ----------
   const chk = (key, label, help) => h('div', { class: 'item' },
-    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!cfg[key], onchange: e => set({ [key]: e.target.checked }) }), label),
-    help ? h('div', { class: 'help', style: 'margin:4px 0 0' }, help) : null);
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!cfg[key], onchange: e => set({ [key]: e.target.checked }) }), label, help ? info(help) : null));
   const modeBox = h('div', { class: 'list' },
     chk('menuRoom', '右键菜单里显示「打开聊天室」', '聊天室开着的时候，她们会走进聊天室窗口里，站在左右两边听大家聊（这个一直会）。'),
     chk('menuStudio', '右键菜单里显示「打开工作室」'),
     chk('menuTrpg', '右键菜单里显示「跑团」'),
-    chk('menuSpire', '右键菜单里显示「爬塔」', '和她一起玩《杀戮尖塔2》（要在游戏里装 STS2MCP 模组）。'),
+    chk('menuSpire', '右键菜单里显示「爬塔」', '和她一起玩《杀戮尖塔2》（要在游戏里装 STS2-Agent 模组）。'),
     chk('menuLive', '右键菜单里显示「直播」', '她在 B 站当主播：读弹幕姬转发的弹幕、挑着回，画面给 OBS 当浏览器源。'),
     chk('studioGather', '干活时走到工位旁', '工作室开着的时候，她们走到工作室窗口旁边；谁在干活，头顶会冒出在做什么。'),
-    h('div', { class: 'item' }, h('div', { class: 'help', style: 'margin:0 0 6px' }, '托盘 / 菜单栏图标的完整菜单里一直都有这几个。'),
-      h('div', { class: 'controls' },
+    h('div', { class: 'item' },
+      h('div', { class: 'controls' }, info('托盘 / 菜单栏图标的完整菜单里一直都有这几个。'),
         btn('secondary', S.roomOpen ? '聊天室已经开着' : '打开聊天室', () => window.pet.plugin.call('multi-pet', 'room.open'), 'users'),
         btn('secondary', S.studioOpen ? '工作室已经开着' : '打开工作室', () => window.pet.plugin.call('studio', 'open'), 'desk'))));
 
@@ -78,6 +78,8 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
   const watch = h('div', { class: 'list' }, h('div', { class: 'item' },
     check(W.enabled, '允许她偶尔看一眼白名单里的程序', e => setW({ enabled: e.target.checked }), '只看白名单里的程序。窗口标题变了、停稳 15 秒后，先用判断模型看标题值不值得看；值得才截这个窗口给看图模型。截图只在内存里，看完就丢，日记里只留一句话（用 Codex 看图例外，见下面的说明）。'),
     !S.available ? h('div', { class: 'help', style: 'color:var(--err)' }, '这个系统上读不到窗口信息（目前支持 Windows 和 macOS），这部分功能不会生效。') : null,
+    // 细节收起来（用户 2026-11-25）；展开状态在重画时保留
+    h('details', { class: 'more', style: 'margin-top:10px', open: !!lifeOpen.watch, ontoggle: e => { lifeOpen.watch = e.target.open; } }, h('summary', {}, '白名单和细节', h('small', {}, W.apps.length ? `白名单 ${W.apps.length} 个程序` : '白名单是空的')),
     h('div', { style: W.enabled ? '' : 'opacity:.55' },
       field('白名单', [h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px' }, apps.length ? apps : h('span', { class: 'muted' }, '空：她什么都不看'))], null, '按程序名匹配，不区分大小写。Windows 是任务管理器「详细信息」里的名字（chrome.exe），Mac 是程序的名字（Safari、Google Chrome）。Mac 要在「系统设置 → 隐私与安全性 → 屏幕录制」里允许 AI Bard：Fantastic Journey（从源码运行时显示为 Electron，或者终端），才读得到窗口标题、截得到图。'),
       field('添加程序', [addSel, addIn, btn('secondary', '', addApp, 'plus', { 'aria-label': '添加到白名单', 'data-tip': '添加到白名单' })]),
@@ -95,8 +97,8 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
         const r = await call('lookNow'); out.textContent = r.text; b.disabled = false; setTimeout(redraw, 1500);
       }, 'eye', { 'data-tip': '测试用：不经过判断、不受次数限制，但白名单和黑名单照样生效' }), out),
       S.lastError ? h('div', { class: 'help', style: 'color:var(--err)' }, `上次出错：${S.lastError}`) : null,
-      S.lastSkip ? h('div', { class: 'help' }, `上次没看：${S.lastSkip}`) : null)),
-    h('div', { class: 'item' }, h('div', { class: 'help', style: 'margin:0 0 4px' }, '最近看过的（只在这次运行里保留；值得记的已经写进她的日记）'), obs));
+      S.lastSkip ? h('div', { class: 'help' }, `上次没看：${S.lastSkip}`) : null))),
+    h('div', { class: 'item' }, h('details', { open: !!lifeOpen.obs, ontoggle: e => { lifeOpen.obs = e.target.open; } }, h('summary', { class: 'help', style: 'margin:0 0 4px;cursor:pointer' }, `最近看过的（${S.observations.length}）`, info('只在这次运行里保留；值得记的已经写进她的日记')), obs)));
 
   return [h('h1', {}, '生活方式'), h('p', { class: 'lead' }, '让她在桌面上自己过日子：溜达、跳上窗口坐着、你忙的时候让开。走动不花额度。'),
     h('h2', {}, '聊天室和工作室', info('聊天室：几只桌宠一起聊天。工作室：接上 Claude Code、Codex 这些工具，大家一起干活。')), modeBox,

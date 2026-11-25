@@ -14,7 +14,7 @@ window.registerSettingsPage('core-sync:main', async ({ h, btn, field, info, call
     S.lastError ? h('div', { class: 'help', style: 'color:var(--err)' }, S.lastError) : null);
 
   if (!S.enabled) return [h('h1', {}, '同步'), intro, h('div', { class: 'list' }, onoff),
-    h('p', { class: 'help' }, '会同步：记忆（人设之外的所有层、日记、归档）、自己导入的角色包、她学会的表情和台词、AI大家族的档案、设置、连接列表（只有名字、类型和模型这些；接口地址、key 的变量名、要运行的命令只留在各自电脑上，新电脑上要自己填一次。key 本身从来不存）。不会同步：桌宠在屏幕上的位置和大小、插件数据、你信任过的外部插件、「允许外部插件」这个开关。')];
+    h('p', { class: 'help', 'data-merge': '' }, '会同步：记忆（人设之外的所有层、日记、归档）、自己导入的角色包、她学会的表情和台词、AI大家族的档案、设置、连接列表（只有名字、类型和模型这些；接口地址、key 的变量名、要运行的命令只留在各自电脑上，新电脑上要自己填一次。key 本身从来不存）。不会同步：桌宠在屏幕上的位置和大小、插件数据、你信任过的外部插件、「允许外部插件」这个开关。')];
 
   // 已配对
   const peers = S.peers.length ? S.peers.map(p => h('div', { class: 'item' }, h('div', { class: 'controls' },
@@ -93,5 +93,5 @@ window.registerSettingsPage('core-sync:main', async ({ h, btn, field, info, call
     h('h2', {}, S.role === 'member' ? '主机' : '已配对的电脑'), h('div', { class: 'list' }, roleBox, ...peers, takeover, conflicts),
     h('h2', {}, '添加一台电脑', info('两台电脑都要打开同步。先在主机上生成配对码，再到新电脑上输入。')), h('div', { class: 'list' }, codeBox, pairBox),
     !pairBox ? h('div', { class: 'controls' }, out) : null,
-    h('p', { class: 'help' }, '每分钟自动同步一次。几台电脑同时改了同一份日记，大家新写的都会留下；重点记忆也会合在一起（各自新记的都留下）；其他文件听后改的那份，另一份另存在「sync-conflicts」文件夹里。同步不花额度。')];
+    h('p', { class: 'help', 'data-merge': '' }, '每分钟自动同步一次。几台电脑同时改了同一份日记，大家新写的都会留下；重点记忆也会合在一起（各自新记的都留下）；其他文件听后改的那份，另一份另存在「sync-conflicts」文件夹里。同步不花额度。')];
 });

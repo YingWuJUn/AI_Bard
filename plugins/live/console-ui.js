@@ -146,7 +146,11 @@
     const r = await call('testBili');
     $('testOut').innerHTML = `<span class="${r.ok ? 'ok' : 'bad'}">${esc(r.text)}</span>`;
   };
-  $('opt').addEventListener('click', e => { if (e.target === $('opt')) $('optOk').click(); });
+  // 设置：点外面或按 Esc 保存并关掉（用户 2026-11-25）。按下和松开都在暗处才算，免得在输入框里拖选文字时误关
+  let downOut = false;
+  $('opt').addEventListener('mousedown', e => { downOut = e.target === $('opt'); });
+  $('opt').addEventListener('click', e => { if (e.target === $('opt') && downOut) $('optOk').click(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('opt').hidden) $('optOk').click(); });
 
   window.pet.on('plugin:live', v => { S = v; render(); });
   call('state').then(v => { S = v; render(); });

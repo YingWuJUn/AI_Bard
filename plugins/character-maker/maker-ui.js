@@ -11,6 +11,8 @@
     for (const c of kids.flat(3)) if (c != null && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
     return el;
   }
+  // 说明收进感叹号，鼠标挪上去才显示（用户 2026-11-25）
+  const I = t => h('span', { class: 'i', tabindex: '0', 'data-tip': t }, '!');
   const btn = (cls, label, fn, attrs = {}) => h('button', { type: 'button', class: cls, onclick: fn, ...attrs }, label);
   const STEPS = [['source', '1 素材'], ['interview', '2 问答'], ['text', '3 文字'], ['main', '4 主图'], ['prompts', '5 差分提示词'], ['sprites', '6 差分'], ['saved', '7 完成']];
   const ORDER = STEPS.map(s => s[0]);
@@ -84,8 +86,7 @@
   function remixCard() {
     if (!S.packs || !S.packs.length) return null;
     const sel = h('select', { id: 'remixPack', 'aria-label': '拿哪个角色包做底子' }, S.packs.map(p => h('option', { value: p.id }, `${p.name}（${p.id}）· ${p.licenseName}`)));
-    return h('section', { class: 'card' }, h('h2', {}, '或者：从已有的角色改'),
-      h('div', { class: 'help' }, '拿一个现有的角色包做底子：人设、性格、台词和全部表情都拷过来，你可以改文字、让 AI 重写、单张重画表情差分，最后存成一个新的角色包。原来的包不会被改动。'),
+    return h('section', { class: 'card' }, h('h2', {}, '或者：从已有的角色改', I('拿一个现有的角色包做底子：人设、性格、台词和全部表情都拷过来，你可以改文字、让 AI 重写、单张重画表情差分，最后存成一个新的角色包。原来的包不会被改动。')),
       h('div', { class: 'row' }, sel, btn('secondary', '用她做底子', async () => {
         const D = S.draft;
         if (D.step !== 'saved' && (D.source.text || D.text) && !confirm('会清掉现在的草稿，用这个角色包重新开始。继续？')) return;
@@ -150,8 +151,7 @@
       h('div', { class: 'row' }, btn('secondary', `再画一批（${S.mainCount} 次）`, () => act('drawMains'), { disabled: !!S.busy || !S.ready.image }), btn('quiet', '用我自己的图', () => act('ownMain'), { disabled: !!S.busy })),
       artCard(D),
       h('section', { class: 'card' }, h('h2', {}, '确认主图'),
-        h('div', { class: 'row' }, h('label', { for: 'count' }, '要几张差分'), count, h('span', { class: 'muted' }, `张（1–${S.maxVariants}）`)),
-        h('div', { class: 'help' }, 'AI 会按她的性格写好每张差分的提示词（表情、动作），你检查改好了再画。'),
+        h('div', { class: 'row' }, h('label', { for: 'count' }, '要几张差分'), count, h('span', { class: 'muted' }, `张（1–${S.maxVariants}）`), I('AI 会按她的性格写好每张差分的提示词（表情、动作），你检查改好了再画。')),
         h('div', { class: 'row' }, btn('primary', D.variants.length ? '重新写差分提示词' : '确认主图，写差分提示词', async () => { await act('setCount', { count: count.value }); act('writeVariants', { count: count.value }); }, { id: 'confirmMain', disabled: !!S.busy || !D.main || !S.ready.chat }),
           D.variants.length ? btn('quiet', '去看差分提示词', () => act('goto', 'prompts')) : null)),
     ];
@@ -208,8 +208,7 @@
   function licenseCard() {
     const L = S.license, cur = L.options.find(o => o.id === L.chosen) || L.options[0];
     const sel = h('select', { id: 'license', 'aria-label': '协议', onchange: e => act('setLicense', { id: e.target.value }) }, L.options.map(o => h('option', { value: o.id, selected: o.id === L.chosen ? true : null }, o.label)));
-    return h('section', { class: 'card' }, h('h2', {}, '公开协议'),
-      h('div', { class: 'help' }, '别人拿到这个角色包能怎么用。会写进角色包的 LICENSE.md，分享、投稿时一起带走。'),
+    return h('section', { class: 'card' }, h('h2', {}, '公开协议', I('别人拿到这个角色包能怎么用。会写进角色包的 LICENSE.md，分享、投稿时一起带走。')),
       h('div', { class: 'row' }, h('label', { class: 'muted', for: 'author' }, '作者'), h('input', { id: 'author', value: L.author, placeholder: '署名，比如你的网名', onchange: e => act('setLicense', { author: e.target.value }) }),
         h('label', { class: 'muted', for: 'license' }, '协议'), sel),
       L.note ? h('div', { class: 'warn' }, L.note) : null,

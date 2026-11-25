@@ -239,7 +239,7 @@
     const userKp = kp === 'user';
     for (const id of ['meRow', 'themeL', 'themeBox']) $(id).hidden = userKp;
     $('meL1').hidden = $('meL2').hidden = $('occL').hidden = $('occInfo').hidden = userKp || !$('userPlays').checked;
-    $('newHint').textContent = userKp ? '你当 KP：描述场景，用 .ra 技能 @名字 让调查员检定，她们会自己行动、自己车卡。' : '骰子全部由程序掷，KP 只讲故事、决定要不要检定。属性按年龄修正后随机掷，开团后点自己的卡可以分点、写背景。';
+    $('newHint').dataset.tip = userKp ? '你当 KP：描述场景，用 .ra 技能 @名字 让调查员检定，她们会自己行动、自己车卡。' : '骰子全部由程序掷，KP 只讲故事、决定要不要检定。属性按年龄修正后随机掷，开团后点自己的卡可以分点、写背景。';
   }
   $('kp').onchange = fillPlayers; $('userPlays').onchange = fillPlayers; $('userOcc').onchange = occInfo; $('era').oninput = () => fillOcc(); $('modSel').onchange = modChanged;
   $('pickMod').onclick = async () => {
@@ -284,7 +284,14 @@
   };
   $('archBack').onclick = () => { viewing = null; show('archSheet', false); render(); };
   $('archOk').onclick = () => show('archSheet', false);
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') { for (const id of ['newSheet', 'optSheet', 'archSheet', 'sheetBox']) show(id, false); $('zoom').hidden = true; sheetOf = null; } });
+  // 二级界面：按 Esc 或点外面就关（设置会先保存；用户 2026-11-25）
+  const closeAll = () => { if (!$('optSheet').hidden) $('optOk').click(); for (const id of ['newSheet', 'archSheet', 'sheetBox']) show(id, false); $('zoom').hidden = true; sheetOf = null; };
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAll(); });
+  for (const id of ['newSheet', 'optSheet', 'archSheet', 'sheetBox']) {
+    const sh = $(id); let down = false;
+    sh.addEventListener('mousedown', e => { down = e.target === sh; });
+    sh.addEventListener('click', e => { if (e.target !== sh || !down) return; if (id === 'optSheet') $('optOk').click(); else { show(id, false); if (id === 'sheetBox') sheetOf = null; } });
+  }
 
   call('state').then(r => { S = r; render(); if (!S.game) { fillNew(); show('newSheet', true); } });
 })();

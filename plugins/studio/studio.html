@@ -53,7 +53,7 @@
 <aside>
   <section><h2>项目</h2>
     <div class="card">
-      <div class="row"><select id="project" class="grow" aria-label="选项目"></select><button class="quiet" type="button" id="delProject" aria-label="删除这个项目" title="删除这个项目">删除</button></div>
+      <div class="row"><select id="project" class="grow" aria-label="选项目"></select><button class="quiet" type="button" id="delProject" aria-label="删除这个项目" data-tip="删除这个项目">删除</button></div>
       <div class="muted" id="budgetLine"></div>
       <details id="editor"><summary id="editorTitle">新建项目</summary>
         <div style="display:grid;gap:6px;margin-top:8px">
@@ -63,10 +63,10 @@
           <div class="row"><input id="pPath" class="grow" placeholder="项目文件夹（GitHub 项目：克隆到哪）" aria-label="项目文件夹"><button class="secondary" type="button" id="pickPath">选…</button></div>
           <label class="small">权限</label>
           <select id="pPerm" aria-label="权限"></select>
-          <label class="small">额度预警（花费超过这个数就提醒你，填 0 不预警）</label>
+          <label class="small">额度预警 <span class="i" tabindex="0" data-tip="花费超过这个数就提醒你，填 0 不预警。">!</span></label>
           <div style="display:grid;grid-template-columns:1fr auto auto;gap:6px"><input id="bAmount" type="number" min="0" step="any" placeholder="0" aria-label="预警金额"><select id="bCur" aria-label="预警金额的币种"></select><select id="bPeriod" aria-label="按月还是累计"></select></div>
           <div class="row" id="bNotify"></div>
-          <label class="small"><input type="checkbox" id="pCloud"> 调度者有云端版本时用云端（要在设置 → 工作室里填云端参数）</label>
+          <label class="small"><input type="checkbox" id="pCloud"> 调度者有云端版本时用云端 <span class="i" tabindex="0" data-tip="要在设置 → 工作室里填云端参数。">!</span></label>
           <div class="row"><button class="primary" type="button" id="saveProject">保存项目</button><span class="err" id="pErr"></span></div>
         </div>
       </details>
@@ -84,19 +84,19 @@
     </div>
   </section>
   <section><h2>团队分工</h2><div class="card" id="team"></div></section>
-  <section><h2>其他</h2>
-    <div class="card">
+  <section><details class="more card" id="otherCard"><summary>其他设置</summary>
+    <div style="display:grid;gap:6px">
       <label class="small">花费显示成</label>
       <select id="currency" aria-label="币种"></select>
       <div class="muted" id="fx"></div>
-      <label class="small"><input type="checkbox" id="swarm"> 蜂群模式（照 Antigravity /swarm：大家在公屏上 @ 着协作，能同时做的一起做，验证员检查改动）</label>
-      <label class="small"><input type="checkbox" id="branches"> 每人一个分支：各自在「项目/.studio/自己名字」子文件夹里干活，做完由指挥者决定合并哪些（项目不是 git 仓库的会先 git init）</label>
+      <label class="small"><input type="checkbox" id="swarm"> 蜂群模式 <span class="i" tabindex="0" data-tip="照 Antigravity /swarm：大家在公屏上 @ 着协作，能同时做的一起做，验证员检查改动。">!</span></label>
+      <label class="small"><input type="checkbox" id="branches"> 每人一个分支 <span class="i" tabindex="0" data-tip="各自在「项目/.studio/自己名字」子文件夹里干活，做完由指挥者决定合并哪些（项目不是 git 仓库的会先 git init）。">!</span></label>
       <label class="small" for="parallel" id="parallelLabel">最多几个任务同时做</label>
       <select id="parallel"></select>
-      <label class="small"><input type="checkbox" id="persona"> 带上她们的人设（默认不带）</label>
+      <label class="small"><input type="checkbox" id="persona"> 带上她们的人设 <span class="i" tabindex="0" data-tip="默认不带：工作室里用的是这些工具自己的记忆和规则。">!</span></label>
       <select id="history" aria-label="以前的工作"></select>
     </div>
-  </section>
+  </details></section>
 </aside>
 <main>
   <div class="top"><h1 id="title">工作室</h1><span class="cost" id="cost"></span></div>
@@ -107,11 +107,12 @@
   </div>
   <div class="card confirm" id="confirm" hidden></div>
   <div class="card" id="tasksCard" hidden><h2 id="tasksTitle">任务</h2><div class="muted" id="notes"></div><table><thead><tr><th>#</th><th>谁</th><th>任务</th><th>状态</th><th>花费</th></tr></thead><tbody id="tasks"></tbody></table></div>
-  <div class="card" id="boardCard" hidden><h2>公屏</h2><div class="muted">蜂群模式：大家在这里用 @名字 说话，被 @ 到的人会被叫醒接着干。你也可以说话：写 @名字 直接叫那个人，不写就是给调度者。</div>
+  <div class="card" id="boardCard" hidden><h2>公屏 <span class="i" tabindex="0" data-tip="蜂群模式：大家在这里用 @名字 说话，被 @ 到的人会被叫醒接着干。你也可以说话：写 @名字 直接叫那个人，不写就是给调度者。">!</span></h2>
     <div id="members"></div><div id="board"></div>
     <div class="row" id="sayRow"><input id="say" class="grow" placeholder="在公屏上说点什么，比如：@大肥鱼 别改 README" aria-label="在公屏上说话"><button class="secondary" type="button" id="sayBtn">发到公屏</button></div></div>
   <div class="card" id="reportCard" hidden><div class="row"><h2 class="grow" style="margin:0">总结报告</h2><button class="quiet" type="button" id="openReport">用别的程序打开</button></div><div id="report"></div></div>
   <details class="card" id="logCard"><summary>过程记录</summary><div id="log"></div></details>
 </main>
+<script src="../../src/renderer/icons.js"></script>
 <script src="studio-ui.js"></script>
 </body></html>
