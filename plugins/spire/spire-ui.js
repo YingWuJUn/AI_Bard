@@ -20,6 +20,7 @@
   const STYLE = { solo: '独立模式', gut: '直觉模式', cheat: '作弊模式' };
   const CHEAT = { solving: x => `推演中（试了 ${x.tries || 0} 次，最远第 ${x.act || 0} 幕第 ${x.floor || 0} 层）`, found: () => '找到通关路线，照着走', failed: () => '没找到路线，她自己打', off: x => `停了${x.why ? '：' + x.why : ''}`, idle: () => '等开局' };
   const styleOf = c => { const G = c.intuition || {}; return !G.on ? 'solo' : G.cheat ? 'cheat' : 'gut'; };
+  const MENU = { character_select: '选角色', modal: '弹窗', unlock: '解锁', patch_notes: '更新说明', cards_view: '看牌', card_pile: '牌堆', card_inspect: '看牌', relic_inspect: '看遗物', timeline: '时间线' };
   const TYPE = { menu: '主菜单', monster: '战斗', elite: '精英战', boss: 'Boss 战', hand_select: '选手牌', rewards: '战利品', card_reward: '选一张牌', map: '地图', event: '事件', rest_site: '篝火', shop: '商店', fake_merchant: '商人', treasure: '宝箱', card_select: '选牌', bundle_select: '选卡包', relic_select: '选遗物', crystal_sphere: '水晶球', game_over: '结算', overlay: '弹窗', unknown: '？' };
 
   function render() {
@@ -63,7 +64,7 @@
     else {
       const hp = g.maxHp ? Math.max(0, Math.min(100, Math.round(g.hp / g.maxHp * 100))) : 0;
       $('game').innerHTML = `<div style="display:grid;gap:6px">
-        <div class="name">${esc(TYPE[g.type] || g.type)}${g.screen && g.type === 'menu' ? ` · ${esc(g.screen)}` : ''}</div>
+        <div class="name">${esc(TYPE[g.type] || '其他画面')}${g.type === 'menu' && MENU[g.screen] ? ` · ${MENU[g.screen]}` : ''}</div>
         ${g.act ? `<div class="sub">第 ${g.act} 幕 · 第 ${g.floor} 层${g.ascension ? ` · 进阶 ${g.ascension}` : ''}</div>` : ''}
         ${g.character ? `<div>${esc(g.character)} · HP ${g.hp}/${g.maxHp} · 金币 ${g.gold}${g.energy != null ? ` · 能量 ${g.energy}/${g.maxEnergy}` : ''}${g.block ? ` · 格挡 ${g.block}` : ''}</div><div class="bar"><i style="width:${hp}%"></i></div>` : ''}
         ${g.hand ? `<div class="tags">${g.hand.map(x => `<span class="${x.ok ? '' : 'off'}">${esc(x.name)}${x.up ? '+' : ''} ${esc(x.cost)}</span>`).join('')}</div>` : ''}

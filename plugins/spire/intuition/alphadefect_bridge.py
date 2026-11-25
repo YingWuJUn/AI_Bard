@@ -418,14 +418,12 @@ class Bridge:
             return {"ok": False, "off": self.off}
         route = [int(x) for x in (req.get("route") or self.route)]
         pos = len(self.tape)
-        if not route or route[:pos] != self.tape:
-            return {"ok": False, "off": "这局已经离开通关路线了"}
-        if pos >= len(route):
-            return {"ok": False, "off": "通关路线走完了"}
         cands = req.get("cands") or []
         real = req.get("real") or {}
         st = self._state()
         ch = st.get("choices") or []
+        if not route or route[:pos] != self.tape or pos >= len(route):
+            return {"ok": False, "off": "这局已经离开通关路线了" if pos < len(route) else "通关路线走完了", **self._detour(cands, ch, st)}
         target = route[pos]
         labels = self.obs.labels or []
         label = labels[target] if target < len(labels) else json.dumps(ch[target] if target < len(ch) else target, ensure_ascii=False)
@@ -441,7 +439,21 @@ class Bridge:
             for i, w in enumerate(cands):
                 if _passes(w or {}):
                     return {"ok": True, "pick": i, "label": "继续"}
-        return {"ok": False, "off": f"真游戏里找不到通关路线的下一步（{label}）"}
+        return {"ok": False, "off": f"真游戏里找不到通关路线的下一步（{label}）", **self._detour(cands, ch, st)}
+
+    def _detour(self, cands, ch, st):
+        """路线断了：真游戏和引擎都有的选项里挑网络最看好的一个先走（引擎还能跟上），走完插件再从这里重新推演。
+        真游戏这一步在引擎里一个都对不上（比如事件的随机物品不一样）就返回空，没法接着跟。"""
+        both = [(i, j) for i, j in ((i, match(w, ch, st)) for i, w in enumerate(cands)) if j is not None]
+        if not both:
+            return {}
+        try:
+            logits, _ = self._net_out(self.obs)
+            i, j = max(both, key=lambda x: float(logits[x[1]]) if x[1] < len(logits) else -1e9)
+        except Exception:
+            i, j = both[0]
+        labels = self.obs.labels or []
+        return {"detour": i, "detour_label": labels[j] if j < len(labels) else ""}
 
     def step(self, req):
         if self.engine is None or self.net is None or self.obs is None:
@@ -560,8 +572,11 @@ def match(want: dict, ch: list, st: dict):
         alts = [i for i, c in enumerate(ch) if c and c[0] == "card_alt"]
         skip = [i for i in alts if "skip" in str(ch[i][1]).lower()]
         return (skip or alts or [None])[0]
-    if k == "event":             # 没有 text_key：按事件选项的顺序
+    if k == "event":             # 没有 text_key（或两边的写法对不上）：按事件选项的顺序
         evs = [i for i, c in enumerate(ch) if c and c[0] == "event"]
+        tk = str(want.get("text_key") or "")
+        if tk and "." in tk and any(str(ch[i][1]).startswith(tk.split(".")[0] + ".") for i in evs):
+            return None          # 同一个事件、写法一样却对不上：真游戏这个选项引擎里没有（比如无尽传送带上的随机物品），别按顺序硬配
         n = want.get("index")
         return evs[n] if isinstance(n, int) and 0 <= n < len(evs) else None
     if k == "proceed":

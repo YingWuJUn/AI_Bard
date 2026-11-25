@@ -318,7 +318,8 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
   function solve(onDone = () => {}) {
     if (!conf().on || !run.ready || run.off || (run.cheat || {}).state !== 'idle') return false;
     const seed = run.seed, minutes = Math.max(1, Math.min(240, Number(conf().cheatMinutes) || 20));
-    run.cheat = { state: 'solving', tries: 0, floor: 0, act: 0, secs: 0 };
+    const resolve = (run.cheat || {}).resolve || 0;
+    run.cheat = { state: 'solving', tries: 0, floor: 0, act: 0, secs: 0, resolve };
     status = '作弊：推演中';
     run.ready.then(ok => {
       if (!ok || run.seed !== seed) return { ok: false, error: '引擎没开起来' };
@@ -326,8 +327,8 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     }).then(r => {
       if (run.seed !== seed) return;
       if (r.ok && r.win && Array.isArray(r.tape)) {
-        run.route = r.tape.map(Number); run.cheat = { state: 'found', tries: r.tries, secs: r.secs, floor: r.floor, act: r.act }; status = '作弊：照通关路线走'; saveTape();
-      } else run.cheat = { state: 'failed', tries: r.tries || 0, secs: r.secs || 0, floor: r.floor || 0, act: r.act || 0, why: r.error || r.off || '' };
+        run.route = r.tape.map(Number); run.cheat = { state: 'found', tries: r.tries, secs: r.secs, floor: r.floor, act: r.act, resolve }; status = '作弊：照通关路线走'; saveTape();
+      } else run.cheat = { state: 'failed', resolve, tries: r.tries || 0, secs: r.secs || 0, floor: r.floor || 0, act: r.act || 0, why: r.error || r.off || '' };
       try { onDone({ win: run.cheat.state === 'found', ...run.cheat }); } catch {}
     });
     return true;
@@ -340,7 +341,16 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     const cands = candidates(raw);
     if (!cands.length) return null;
     const r = await req('pick', { cands: cands.map(b => wantOf(raw, b)), real: realOf(raw), route: run.route }, 20000);
-    if (!r.ok) { run.cheat = { ...run.cheat, state: 'off', why: r.off || r.error || '' }; log(`作弊模式停了：${r.off || r.error}，这局余下她自己打`); return { off: r.off || r.error }; }
+    if (!r.ok) {
+      // 用户 2026-11-26：路线断了就从当前位置重新推演。先走一步两边都有的（引擎跟得上），再回到「还没推演」让游戏那边重新开推
+      const why = r.off || r.error || '';
+      if (Number.isInteger(r.detour) && cands[r.detour] && (run.cheat.resolve || 0) < 8) {
+        run.route = null; run.cheat = { state: 'idle', resolve: (run.cheat.resolve || 0) + 1, why };
+        log(`作弊路线断了：${why}，先走「${r.detour_label || '能走的一步'}」，再从这里重新推演`);
+        return { body: cands[r.detour], label: r.detour_label || '', detour: why };
+      }
+      run.cheat = { ...run.cheat, state: 'off', why }; log(`作弊模式停了：${why}，这局余下她自己打`); return { off: why };
+    }
     return { body: cands[r.pick], label: r.label || '' };
   }
 
@@ -424,7 +434,7 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     sync, advise, observe, hello, close, solve, pick, duo, duoFight,
     cheat: () => ({ ...(run.cheat || { state: 'idle' }), ready: !!run.ready && !run.off, steps: run.tape.length, route: run.route ? run.route.length : 0 }),
     reset: () => { close(); run = { seed: '', off: '', ready: null, tape: [] }; last = null; status = conf().on ? '等新的一局' : '没开'; },
-    view: () => ({ on: !!conf().on, status: run.off ? `这局没有：${run.off}` : status, seed: run.seed, steps: run.tape.length, cheat: run.cheat || null }),
+    view: () => ({ on: !!conf().on, status: !conf().on ? '没开' : run.off ? `这局没有：${run.off}` : !run.seed ? '等开局' : status, seed: run.seed, steps: run.tape.length, cheat: run.cheat || null }),
   };
 };
 module.exports.wantOf = wantOf;

@@ -305,11 +305,11 @@ module.exports = function makeGame(api) {
     if (!v.ready) return null;
     if (v.state === 'idle') {
       if (!intuition.solve(r => {
-        if (r.win) { add('sys', `作弊模式：推演了 ${r.tries} 次（${r.secs} 秒）找到一条通关路线，照着走`); add('say', '我已经看到这局通关的路了，跟着走就好～'); }
+        if (r.win) { add('sys', `作弊模式：推演了 ${r.tries} 次（${r.secs} 秒）找到一条通关路线，照着走`); if (!v.resolve) add('say', '我已经看到这局通关的路了，跟着走就好～'); }
         else add('sys', `作弊模式：推演了 ${r.tries} 次（${r.secs} 秒）没找到通关路线（最远到第 ${(r.act || 0) + 1} 幕第 ${r.floor} 层）${r.why ? '：' + r.why : ''}，这局她自己打`);
         push();
       })) return null;
-      add('sys', `作弊模式：先在后台用这局的种子推演（最多 ${cfg.intuition.cheatMinutes || 20} 分钟），找到通关路线再走`);
+      add('sys', v.resolve ? `作弊模式：从这里重新推演（第 ${v.resolve} 次重推，最多 ${cfg.intuition.cheatMinutes || 20} 分钟）` : `作弊模式：先在后台用这局的种子推演（最多 ${cfg.intuition.cheatMinutes || 20} 分钟），找到通关路线再走`);
       status = '作弊：推演中'; return 'cheat';
     }
     if (v.state === 'solving') { status = `作弊：推演中（第 ${v.tries || 0} 次，最远第 ${(v.act || 0) + 1} 幕第 ${v.floor || 0} 层，${v.secs || 0} 秒）`; return 'cheat'; }
@@ -319,7 +319,7 @@ module.exports = function makeGame(api) {
       const p = await intuition.pick(client.raw);
       if (!p || p.off) return null;
       const res = await client.actRaw(p.body).catch(e => ({ ok: false, text: friendly(e) }));
-      add(res.ok ? 'act' : 'err', res.ok ? `照路线：${p.label}` : `照路线没点成（${p.label}）：${res.text}`);
+      add(res.ok ? 'act' : 'err', res.ok ? (p.detour ? `路线断了（${p.detour}），先走：${p.label}` : `照路线：${p.label}`) : `照路线没点成（${p.label}）：${res.text}`);
       actFp = curFp; actAt = Date.now(); decidedFp = '';
       status = `作弊：照通关路线走（第 ${v.steps + 1}/${v.route} 步）`;
     } finally { phase = ''; }
