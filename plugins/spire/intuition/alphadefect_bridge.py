@@ -15,6 +15,7 @@ AlphaDefect（https://github.com/hmty-CHEN/AlphaDefect-Public ，MIT）是《杀
       带 "cands":[want…]（真游戏现在能点的每个动作）时，top 里每项多一个 "cand"：是 cands 里的第几个（插件用画面上的名字写给她看）
       带 "line":true 时，战斗里另回 "line"：网络这一回合会怎么一步步打（[{p, label, canon, hand: 这回合开始时的手牌位置, target: {id, nth}}]），
       推到结束回合或者手里多出新牌为止（"line_more"：draw 要抽牌 / select 要选牌 / long 太长）。推演前换掉随机数、重洗抽牌堆，不偷看牌序
+      带 "line_below":0.9 时，最看好的那一步把握到了这个数就不推整回合（插件会直接照做）。选牌画面另回 "skip":{p, cand}：「不拿」的把握
   {"id":4,"op":"step","want":{"k":"play","hand":0,"target":{"id":"CULTIST","nth":0}},"real":{…}}   → {"ok":true,"index":3,"tape":[…]}
   {"id":5,"op":"solve","budget":900}   → 作弊模式：另开一个引擎从现在这一步起反复推演，找一条通关路线
       推演中会先回几行 {"id":5,"progress":{…}}，最后 {"ok":true,"win":true,"tape":[…],"tries":12,…}
@@ -338,7 +339,15 @@ class Bridge:
         out = {"ok": True, "kind": self._kind(), "value": values,
                "top": [{"index": i, "p": round(v, 4), "canon": choices[i] if i < len(choices) else None, "label": labels[i] if i < len(labels) else "",
                         **({"cand": cand_of[i]} if i in cand_of else {})} for i, v in top]}
-        if req.get("line") and st.get("in_combat") and self._kind() == "COMBAT":
+        if self._kind() == "CARD_REWARD":
+            # 选牌时「不拿」一定要摆出来比（用户 2026-11-26：「选牌的时候一定要考虑不捡卡的选项」）：它排不进前几个也单独报它的把握
+            for i, c in enumerate(choices):
+                if c and c[0] == "card_alt" and "skip" in str(c[1]).lower() and i < len(cls):
+                    out["skip"] = {"p": round(tot.get(cls[i], 0.0), 4), **({"cand": cand_of[cls[i]]} if cls[i] in cand_of else {})}
+                    break
+        # line_below：最看好的那一步把握已经到了这个数（插件会直接照做），就不用推整回合了
+        sure = bool(top) and float(req.get("line_below") or 2) <= top[0][1]
+        if req.get("line") and not sure and st.get("in_combat") and self._kind() == "COMBAT":
             try:
                 out.update(self._turn_line(st))
             except Exception as e:

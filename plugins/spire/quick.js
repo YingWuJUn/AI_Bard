@@ -1,0 +1,47 @@
+// 不用想的步子（用户 2026-11-26）：
+//   「除非有金币负面的道具，否则捡金币不用思考；有空格的时候捡药剂也是；捡遗物只检查和其他遗物或卡牌的配合。选牌的时候，先把牌点开，再进行思考。」
+//   「商店先点开再开始思考」
+// 这里只管奖励画面：金币、药水直接领，选牌奖励先点开（到了选牌画面她再想），遗物这类留给她想。商店的「先点开」在 game.js（要发底层模组自己的动作）。
+const S = require('./sts2');
+
+const step = (action, index = -1) => ({ action, index, target: '', option: '' });
+const type = it => String((it && it.type) || '').toLowerCase();
+
+// 身上有「拿不了金币 / 拿金币有代价」的遗物：捡金币就得她自己想。遗物说明各种写法都算（中文、英文）
+const GOLD_BAD = /(不能|无法|不再|不会|没法)[^。；，,.]{0,10}(获得|得到|拾取|捡|拿)[^。；，,.]{0,6}金币|(获得|得到|拾取|捡|拿)[^。；，,.]{0,6}金币时[^。；]{0,12}(失去|受到|扣|掉)|no longer (gain|obtain) gold|can(?:no|')t (gain|obtain) gold|cannot (gain|obtain) gold|whenever you (gain|obtain) gold[^.]{0,40}(lose|take)/i;
+function goldBlocked(s) {
+  const relics = ((s && s.player) || {}).relics || [];
+  return relics.some(r => r && GOLD_BAD.test(`${r.description || ''}`));
+}
+// 药水栏确实有空位（不知道一共几格就当没有，让她自己看）
+function potionFree(s) {
+  const p = (s && s.player) || {};
+  return Array.isArray(p.potions) && p.max_potion_slots > 0 && p.potions.length < p.max_potion_slots;
+}
+
+// 奖励画面这一步要不要想。mem：这一层的小本子 { skips: 这一屏已经跳过几次选牌, asked: 上次让她想时还剩哪些要想的 }
+// → { step, why: 'gold' | 'potion' | 'card' | 'done' }  直接做（done：剩下的都看过了，继续往前）；
+//   { think: key }  要她想（遗物这类；key 是剩下要想的东西，想过一次还是这些就不再问，接着点开选牌）；
+//   null  没什么可替她做的（照原来的走）
+function reward(s, mem = {}) {
+  if (!s || s.state_type !== 'rewards') return null;
+  const live = ((s.rewards || {}).items || []).filter(it => it && it.claimable !== false);
+  const items = live.filter(it => !S.unclaimable(s, it));
+  const gold = items.find(it => type(it) === 'gold');
+  if (gold) return goldBlocked(s) ? null : { step: step('claim_reward', gold.index), why: 'gold' };
+  const pot = items.find(it => type(it) === 'potion');
+  if (pot && potionFree(s)) return { step: step('claim_reward', pot.index), why: 'potion' };
+  const cards = items.filter(it => type(it) === 'card');
+  // 要她想的：遗物这类，还有药水栏满了领不了的药水（要不要扔一瓶换）
+  const others = live.filter(it => !['gold', 'card'].includes(type(it)) && !(type(it) === 'potion' && it === pot));
+  const key = others.map(it => `${type(it)}${S.unclaimable(s, it) ? '(满)' : ''}:${it.description || ''}`).join('|');
+  if (key && mem.asked !== key) return { think: key };
+  // 跳过的选牌奖励还留在列表前面：点开下一个没看过的
+  const c = cards[Math.max(0, Number(mem.skips) || 0)];
+  if (c) return { step: step('claim_reward', c.index), why: 'card' };
+  // 剩下的都是看过没拿的（跳过的选牌、想过不要的遗物）：往前走
+  if (cards.length || key) return { step: step('proceed'), why: 'done' };
+  return null;
+}
+
+module.exports = { reward, goldBlocked, potionFree, GOLD_BAD };

@@ -97,8 +97,8 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
   }
   {
     const srv = await fake.start();
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), said = [], notes = [];
-    const game = require('../plugins/spire/game')(fakeApi(tmp, said, notes));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), said = [], notes = [], prompts = [];
+    const game = require('../plugins/spire/game')(fakeApi(tmp, said, notes, { prompts }));
     game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60 });
     const t = await game.test();
     check('测试连接：说清楚连上了、在哪个画面', t.ok && /单人/.test(t.text) && /menu/.test(t.text));
@@ -112,6 +112,9 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('打 Strike 带了目标', srv.actions.filter(a => a.action === 'play_card').every(a => a.target === 'JAW_WORM_0' || a.card_index != null));
     check('打赢了领奖励、拿牌、继续走', ['claim_reward', 'select_card_reward', 'proceed', 'choose_event_option'].every(x => acts.some(a => a.startsWith(x))));
     check('奖励领完了直接继续，不再对着空画面领', !v.log.some(e => e.kind === 'err' && /No reward/.test(e.text)) && acts.includes('proceed'));
+    // 用户 2026-11-26：捡金币不用思考；选牌先点开再想；选牌时一定要考虑不拿
+    check('奖励画面不问模型：金币直接领、选牌奖励直接点开', acts.filter(a => a === 'claim_reward').length >= 2 && !prompts.some(c => /游戏画面：\n# rewards/.test(c)) || (console.log(prompts.filter(c => /# rewards/.test(c)).map(c => c.slice(0, 200))), false));
+    check('选牌画面才想，提示里提醒「不拿」是正式选项', prompts.some(c => /游戏画面：\n# card_reward/.test(c) && /「不拿牌（跳过）」是正式的选项/.test(c)));
     check('结算后回主菜单', acts.at(-1) === 'menu_select:main_menu');
     check('她说的话冒了气泡、结局记进日记', said.includes('看我的！') && notes.length === 1 && /倒下了/.test(notes[0].content));
     check('往期存在同步文件夹', JSON.parse(fs.readFileSync(path.join(tmp, 'mem', '_spire', 'history.json'), 'utf8'))[0].character === 'The Ironclad');

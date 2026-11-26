@@ -53,7 +53,7 @@ function findSave(file, roots = saveRoots()) {
   return best;
 }
 
-const DEFAULTS = { on: false, resync: true, saveFile: '', adDir: '', engine: '', gameDir: '', python: '', dll: '', dotnet: '', weights: {}, topK: 3, cheat: false, cheatMinutes: 20, think: true, thinkAt: ['reward', 'shop', 'elite', 'boss'], thinkShopFights: 8, thinkSecs: 60, duo: false, duoFights: 5, audit: true, line: true, trust: true };
+const DEFAULTS = { on: false, resync: true, saveFile: '', adDir: '', engine: '', gameDir: '', python: '', dll: '', dotnet: '', weights: {}, topK: 3, cheat: false, cheatMinutes: 20, think: true, thinkAt: ['reward', 'shop', 'elite', 'boss'], thinkShopFights: 8, thinkSecs: 60, duo: false, duoFights: 5, audit: true, line: true, trust: true, autoAt: 0.9, autoDelay: 400 };
 
 const bare = x => String(x == null ? '' : x).replace(/^.*\./, '').toUpperCase();   // CHARACTER.IRONCLAD → IRONCLAD
 const pct = p => `${Math.round(Number(p) * 100)}%`;
@@ -279,8 +279,10 @@ function lineLabel(raw, e) {
 
 // 写进她提示里的一段。line：直觉这一回合一步步会怎么打（战斗里才有）；没有就只列这一步的前几个选项
 const LINE_MORE = { draw: '再往后要抽牌，抽到什么到时候再看', select: '接下来要选牌，到时候再看', long: '后面还有，出完这些再看' };
-function hintText(top, line, more) {
+function hintText(top, line, more, skip) {
   const item = t => `${t.label || (t.canon ? JSON.stringify(t.canon) : '?')}（${pct(t.p)}）`;
+  // 选牌：「不拿」排不进前几个也单独写出来，每次都要拿它一起比
+  if (skip && top && top.length && !line) return `${top.map((t, i) => `${i + 1}. ${item(t)}`).join('\n')}${top.some(t => t.skip) ? '' : `\n不拿牌（跳过）：${pct(skip.p)}`}`;
   if (line && line.length) {
     const rest = (top || []).slice(1).filter(t => Number(t.p) >= 0.05);
     return `这一回合它会这样打（括号里是它对每一步的把握）：\n${line.map((t, i) => `${i + 1}. ${item(t)}`).join('\n')}` +
@@ -480,19 +482,22 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
   }
 
   // 现在这一步的直觉（前 K 个）；没有就返回 null
-  async function advise(raw, fp) {
+  // lineBelow：最看好的一步把握到了这个数就不推整回合（插件会直接照做，用不着）
+  async function advise(raw, fp, { lineBelow = 0 } = {}) {
     if (!conf().on || !run.ready) return null;
     if (run.off && !(run.lost && await tryResync(raw))) return null;
     if (last && last.fp === fp) return last;
     if (!(await run.ready) || run.off) return null;
     // 带上真游戏现在能点的每个动作：桥告诉我们直觉的每个选项是其中哪一个，写给她看时用画面上的名字（引擎的标签是内部英文 ID，她对不上号）
     const cands = candidates(raw), inFight = String(raw.screen || '').toUpperCase() === 'COMBAT' && !!raw.combat;
-    const r = await req('advise', { real: realOf(raw), k: conf().topK || 3, cands: cands.map(b => wantOf(raw, b)), line: inFight && conf().line !== false }, 30000);
+    const r = await req('advise', { real: realOf(raw), k: conf().topK || 3, cands: cands.map(b => wantOf(raw, b)), line: inFight && conf().line !== false, ...(lineBelow > 0 ? { line_below: lineBelow } : {}) }, 30000);
     if (!r.ok) { if (r.off || r.error) stopRun(r.off || r.error, !!r.off, { at: 'advise', real: realOf(raw) }); return null; }
     if (!r.top || !r.top.length) return null;
-    const top = r.top.map(t => (t.cand != null && cands[t.cand] ? { ...t, label: candLabel(raw, cands[t.cand]) || t.label } : t));
+    // body：这个选项在真游戏里要发的动作（直觉很有把握、插件直接照做时用）
+    const top = r.top.map(t => (t.cand != null && cands[t.cand] ? { ...t, label: candLabel(raw, cands[t.cand]) || t.label, body: cands[t.cand], ...(cands[t.cand].action === 'skip_reward_cards' ? { skip: true } : {}) } : t));
     const line = Array.isArray(r.line) && r.line.length ? r.line.map(e => ({ ...e, label: lineLabel(raw, e) })) : null;
-    last = { fp, top, line, more: r.line_more || '', text: hintText(top, line, r.line_more), value: r.value };
+    const skip = r.skip && typeof r.skip.p === 'number' ? r.skip : null;
+    last = { fp, top, line, skip, more: r.line_more || '', text: hintText(top, line, r.line_more, skip), value: r.value };
     return last;
   }
 

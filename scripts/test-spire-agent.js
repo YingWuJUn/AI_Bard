@@ -219,6 +219,9 @@ rl.on('line', l => {
     check('整回合直觉：一步步写出来，用画面上的名字和手牌编号', a && /这一回合它会这样打/.test(a.text) && /1\. 出 Strike（手牌 0） → Cultist（82%）\n2\. 出 Defend（手牌 1）（64%）\n3\. 结束回合（91%）/.test(a.text));
     check('整回合直觉：要抽牌就说到这儿为止；第一步的其他选项只列有点分量的', /再往后要抽牌/.test(a.text) && /第一步它还考虑过：结束回合（10%）$/.test(a.text));
     check('整回合直觉：这一步的选项也换成画面上的名字', a.top[0].label === '出 Strike → Cultist' && a.line.length === 3 && a.more === 'draw');
+    check('直接照做：最看好的选项带着真游戏里要发的动作', a.top[0].body && a.top[0].body.action === 'play_card' && a.top[0].body.card_index === 0 && a.top[0].body.target_index === 2);
+    const sure = await g4.advise(combat, 'fpSure', { lineBelow: 0.8 });
+    check('直接照做：把握够了就不让桥推整回合', JSON.parse(fs.readFileSync(gutLog + '.advise', 'utf8')).line_below === 0.8 && sure.top[0].body.action === 'play_card');
     const a2 = await makeIntuition.hintText([{ label: 'A', p: 0.5 }, { label: 'B', p: 0.3 }]);
     check('整回合直觉：没有整回合打法（不在战斗里）照旧列前几个', a2 === '1. A（50%）\n2. B（30%）');
     const two = { combat: { hand: [{ index: 0, name: 'Strike' }], enemies: [{ index: 0, enemy_id: 'MONSTER.LOUSE', name: 'Louse', is_alive: true }, { index: 1, enemy_id: 'MONSTER.LOUSE', name: 'Louse', is_alive: true }] } };
@@ -228,6 +231,29 @@ rl.on('line', l => {
     noLine.sync(event);
     check('整回合直觉：设置里关了就只给这一步', (t => t && !/这一回合/.test(t.text) && /^1\. 出 Strike → Cultist（82%）/.test(t.text))(await noLine.advise(combat, 'fpM')));
     g4.close(); noLine.close();
+  }
+  // 不用想的步子（用户 2026-11-26）：金币、有空位时的药水直接领，选牌奖励先点开，遗物留给她想
+  {
+    const Q = require('../plugins/spire/quick');
+    const rs = (items, player = {}) => ({ state_type: 'rewards', player: { potions: [{}], max_potion_slots: 3, relics: [{ name: '金刚杵', description: '每场战斗开始时获得 1 点力量。' }], ...player }, rewards: { items } });
+    const all = [{ index: 0, type: 'gold', description: '25 金币' }, { index: 1, type: 'potion', description: '药水' }, { index: 2, type: 'relic', description: '遗物 A' }, { index: 3, type: 'card', description: '选牌' }];
+    check('不用想：先领金币', Q.reward(rs(all)).why === 'gold' && Q.reward(rs(all)).step.index === 0);
+    check('不用想：身上有拿不了金币的遗物，金币让她自己想', Q.reward(rs(all, { relics: [{ description: '你无法再获得金币。' }] })) === null && Q.reward(rs(all, { relics: [{ description: 'You can no longer gain Gold.' }] })) === null);
+    check('不用想：药水栏有空位就领药水', Q.reward(rs(all.slice(1))).why === 'potion');
+    check('不用想：药水栏满了不领，和遗物一起让她想（要不要扔一瓶换）', (r => r && r.think === 'potion(满):药水|relic:遗物 A')(Q.reward(rs(all.slice(1), { potions: [{}, {}, {}] }))));
+    check('不用想：不知道药水栏几格就不替她领', (r => r && r.think)(Q.reward(rs(all.slice(1), { max_potion_slots: undefined }))));
+    check('不用想：遗物想过一次还没拿，接着点开选牌', (r => r && r.why === 'card' && r.step.index === 3)(Q.reward(rs(all.slice(2)), { asked: 'relic:遗物 A' })));
+    check('不用想：只剩选牌奖励就点开', Q.reward(rs(all.slice(3))).why === 'card');
+    const two = [{ index: 0, type: 'card' }, { index: 1, type: 'card' }];
+    check('不用想：跳过的选牌奖励还留在前面，点开下一个；都看过了就往前走', Q.reward(rs(two), { skips: 1 }).step.index === 1 && Q.reward(rs(two), { skips: 2 }).step.action === 'proceed');
+    check('不用想：想过不要的遗物不再问，往前走', Q.reward(rs(all.slice(2, 3)), { asked: 'relic:遗物 A' }).step.action === 'proceed');
+    check('不用想：领不了的、别的画面不管', Q.reward(rs([{ index: 0, type: 'gold', claimable: false }])) === null && Q.reward({ state_type: 'map' }) === null);
+  }
+  // 选牌：「不拿」的把握单独写出来；直觉的选项带着真游戏里要发的动作（九成以上把握时直接照做用）
+  {
+    const t = makeIntuition.hintText([{ label: '拿 A', p: 0.6 }, { label: '拿 B', p: 0.3 }], null, '', { p: 0.08 });
+    check('选牌直觉：不拿排不进前几个也写出来', t === '1. 拿 A（60%）\n2. 拿 B（30%）\n不拿牌（跳过）：8%');
+    check('选牌直觉：不拿已经在前几个里就不重复', makeIntuition.hintText([{ label: '不拿牌', p: 0.9, skip: true }, { label: '拿 B', p: 0.1 }], null, '', { p: 0.9 }) === '1. 不拿牌（90%）\n2. 拿 B（10%）');
   }
   // 复盘对照：一局打完照走过的步子重放，写成给她复盘看的一段，存一份
   {

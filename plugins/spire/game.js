@@ -25,6 +25,7 @@ const S = require('./sts2');
 const A = require('./sts2agent');
 const makeIntuition = require('./intuition');
 const C = require('./choice');
+const Q = require('./quick');
 const makeResearch = require('./research');
 const makeBestiary = require('./bestiary');
 const makeTools = require('./tools');
@@ -80,6 +81,13 @@ const END_SCHEMA = {
 
 // 复盘时有「和直觉的对照」才加的一段要求：让她拿对照当证据，自己找出是哪条心得、哪种习惯让她选错的
 const AUDIT_TASK = '\n还有一段「和直觉的对照」：先看哪一类画面丢得最多、常见的分歧是哪几种，再看代价最大的那几步当时的局面，想想你当时为什么那样选，是哪条心得、哪句给判断模型的说明或者哪种习惯让你那样选的。直觉自己打这个难度能赢六七成，分歧集中、丢得多的地方多半是你这边出了偏差：和它反着来、这局又吃了亏的心得和说明（比如总绕开精英、只挑防御牌、该收手还硬出牌）要改掉或删掉。新心得写你从这些局面里自己看懂的道理（什么局面该怎么做、为什么）；你仍然觉得直觉不对的地方可以坚持，在 changes 里说一句理由。牌和敌人在这一段里写的是内部英文 ID。';
+// 几种画面固定带的一句（用户 2026-11-26：「捡遗物只检查和其他遗物或卡牌的配合」「选牌的时候一定要考虑不捡卡的选项」）
+const RELIC_HINT = '拿遗物只看一件事：它和你现有的遗物、牌组有没有配合或者冲突。没有冲突就拿，别的不用多想。';
+const HINTS = {
+  rewards: `这个画面的金币、有空位时的药水、选牌奖励，程序会替你点开，你只管剩下的。${RELIC_HINT}`,
+  treasure: RELIC_HINT, relic_select: RELIC_HINT,
+  card_reward: '「不拿牌（跳过）」是正式的选项，每次都要和这几张牌一起比：拿了会不会让牌组变慢、变臃肿，抽到关键牌的机会变少？比不过「不拿」就跳过。',
+};
 const NOTES_MAX = 30;      // 心得最多几条（构筑 / 战斗 / 路线三类加起来）
 const REVIEW_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['say', 'mood', 'diary', 'lessons', 'jev', 'changes', 'enemy_notes', 'tools'],
@@ -122,6 +130,9 @@ module.exports = function makeGame(api) {
   const withNotes = fn => { const r = notesLock.then(fn); notesLock = r.catch(() => {}); return r; };
   const ledger = makeLedger();   // 这局账本（每层血量、局外选择、牌组），复盘用
   let gutTop = '';               // 现在这个画面直觉的第一选择（记进账本）
+  let rw = { key: '', skips: 0, asked: '' };   // 这一层奖励画面的小本子：跳过了几次选牌、上次让她想时还剩哪些要想的（quick.js）
+  let noAutoFp = '';             // 这个画面照直觉直接做没做成：改成让她自己想
+  const rwOf = s => { const key = s && s.run ? `${s.run.act}-${s.run.floor}` : ''; if (rw.key !== key) rw = { key, skips: 0, asked: '' }; return rw; };
   let jevLog = [];   // 这局判断模型每次怎么选的（复盘用）
   let cfg = { ...DEFAULTS };
   try {
@@ -298,7 +309,7 @@ module.exports = function makeGame(api) {
       prevType = cur ? cur.state_type : prevType;
       if (cur && S.isCombat(cur)) prevRound = (cur.battle || {}).round || 0; else prevRound = 0;
     }
-    push(); schedule(running ? (r === 'cheat' ? 400 : 1000) : 2500);
+    push(); schedule(running ? (r === 'cheat' || Date.now() < fastUntil ? 400 : 1000) : 2500);
   }
 
   async function step() {
@@ -319,7 +330,7 @@ module.exports = function makeGame(api) {
     // 刚做完的动作游戏还没反应过来（比如点了「出发」还停在选角色画面）：等它变，最多 6 秒
     if (curFp === actFp && Date.now() - actAt < 6000) { status = '等游戏反应'; return 'unsettled'; }
     // 等了 6 秒画面还是没变：模组说做了，其实没做成（比如药水栏满了还领药水），算一次失败，换个做法
-    if (curFp === actFp && actAt) { actFp = ''; actAt = 0; add('err', '做了但游戏没反应（画面没变）'); fail('上一步游戏说做了，但画面没变，可能没做成'); return; }
+    if (curFp === actFp && actAt) { if (autoFp === curFp) noAutoFp = curFp; actFp = ''; actAt = 0; add('err', '做了但游戏没反应（画面没变）'); fail('上一步游戏说做了，但画面没变，可能没做成'); return; }
     // 开局设进阶（用户 2026-11-14：「我可以在小克那里选择进阶吗」）：要新编译的模组（加了 set_ascension 动作，选角色画面带 ascension / max_ascension）
     if (cfg.mode === 'play' && cfg.ascension !== '' && s.state_type === 'menu' && s.menu_screen === 'character_select') {
       if (!Number.isFinite(Number(s.ascension))) { if (!ascWarned) { ascWarned = true; add('sys', '这个模组还不能设进阶（要用加了 set_ascension 的新模组），这局用游戏里上次选的进阶'); } }
@@ -400,6 +411,7 @@ module.exports = function makeGame(api) {
       (cfg.tools && tools.hint() ? `\n\n你的工具算出来的：\n${tools.hint()}` : '') +
       (research.hint() ? `\n\n你刚查到的攻略思路：\n${research.hint()}` : '') +
       (gut ? `\n\n${gutText(gut)}` : '') +
+      (HINTS[s.state_type] && !advise ? `\n\n${HINTS[s.state_type]}` : '') +
       `\n\n${advise ? '你的建议？' : '轮到你了。'}`;
     return { task, content, p };
   }
@@ -451,6 +463,58 @@ module.exports = function makeGame(api) {
   let gutShown = '';
   const fightAsked = new Set();
 
+  // 不用想的步子（用户 2026-11-26：「商店先点开再开始思考」「除非有金币负面的道具，否则捡金币不用思考；有空格的时候捡药剂也是；
+  // 捡遗物只检查和其他遗物或卡牌的配合。选牌的时候，先把牌点开，再进行思考」）。做了返回 true
+  const quickOn = () => cfg.mode === 'play' && !client.mp && cfg.quick !== false;
+  async function quick(s, fp) {
+    if (!quickOn() || quickFp === fp) return false;   // 同一个画面只替她做一次：做了画面没变就交给她自己想
+    const raw = client.raw;
+    if (client.backend === 'sts2agent' && ['shop', 'fake_merchant'].includes(s.state_type) && s.shop && s.shop.is_open === false && raw && (raw.available_actions || []).includes('open_shop_inventory')) {
+      phase = 'act'; push();
+      try {
+        const res = await client.actRaw({ action: 'open_shop_inventory' }).catch(e => ({ ok: false, text: friendly(e) }));
+        add(res.ok ? 'act' : 'err', res.ok ? '先打开货架看看' : `货架没打开：${res.text}`);
+        quickFp = fp;
+        if (!res.ok) return false;
+        actFp = fp; actAt = Date.now(); decidedFp = ''; failStreak = 0; lastFail = ''; fastUntil = Date.now() + 3000;
+        return true;
+      } finally { phase = ''; }
+    }
+    const q = Q.reward(s, rwOf(s));
+    if (!q) return false;
+    if (q.think) { rw.asked = q.think; return false; }
+    decidedFp = fp; quickFp = fp; gutTop = ''; fastUntil = Date.now() + 3000;
+    await execute([q.step], s);
+    return true;
+  }
+  let quickFp = '', fastUntil = 0;   // fastUntil：刚替她做了一步不用想的，这几秒读画面读勤一点
+
+  // 直觉很有把握就直接照做（用户 2026-11-26：「大概 90% 以上的直觉，就停顿 0.4 秒后直接按直觉选，不用思考」）。
+  // 2026-11-26 重放她的 6 局：直觉最看好的那一步平均把握 87%，一半以上的步子在 97% 以上，九成以上把握的占 64%。做了返回 true
+  const autoAt = () => { const v = Number((cfg.intuition || {}).autoAt); return Number.isFinite(v) ? v : makeIntuition.DEFAULTS.autoAt; };
+  const autoOn = () => gutOn() && !cheatOn() && autoAt() > 0 && autoAt() <= 1;
+  async function autoGut(s, fp) {
+    if (!autoOn() || !running || noAutoFp === fp || s.state_type === 'rewards' || s.state_type === 'menu') return false;
+    let g = null;
+    try { g = await intuition.advise(client.raw, fp, { lineBelow: autoAt() }); } catch (e) { api.log('直觉出错', e.message); return false; }
+    const t = g && g.top && g.top[0];
+    if (!t || !t.body || !(Number(t.p) >= autoAt())) return false;
+    const label = t.label || '?', pc = Math.round(t.p * 100);
+    status = `直觉 ${pc}%：${label}`; phase = 'act'; push();
+    try {
+      await sleep(Math.max(0, Math.min(5000, Number((cfg.intuition || {}).autoDelay ?? 400))));
+      if (!running) return true;
+      const res = await client.actRaw(t.body).catch(e => ({ ok: false, text: friendly(e) }));
+      add(res.ok ? 'gut' : 'err', res.ok ? `直觉 ${pc}%，直接照做：${label}` : `照直觉没点成（${label}）：${res.text}`);
+      if (!res.ok) { noAutoFp = fp; return false; }
+      if (t.body.action === 'skip_reward_cards') rwOf(s).skips++;
+      ledger.pick(s, `${label}（直觉 ${pc}%，直接照做）`, '');
+      actFp = fp; actAt = Date.now(); decidedFp = ''; autoFp = fp; failStreak = 0; lastFail = ''; fastUntil = Date.now() + 3000;
+      return true;
+    } finally { phase = ''; }
+  }
+  let autoFp = '';   // 上一次照直觉直接做时的画面：做了画面没变的话，这个画面改成让她自己想
+
   async function decide(s, fp, { advise = false, manual = false } = {}) {
     const p = pet(); if (!p) { status = '桌面上没有角色'; return; }
     const ch = C.build(s);
@@ -459,7 +523,12 @@ module.exports = function makeGame(api) {
       if (advise) { proposal = { fp, plan: '这里只有一个能选', actions: [ch.direct], text: describe(ch.direct, s), manual }; status = '出了个主意'; return; }
       return execute([ch.direct], s);
     }
-    const gut = ch && ch.direct ? null : await gutFor(s, fp);
+    // 不用想的步子（用户 2026-11-26）：商店先点开；金币、有空位时的药水直接领；选牌奖励先点开，到了选牌画面再想
+    if (!advise && !manual && await quick(s, fp)) return;
+    // 直觉九成以上把握：停一下直接照做，不问模型
+    if (!advise && !manual && await autoGut(s, fp)) return;
+    // 奖励画面不给直觉：网络训练时金币和没坏处的遗物是引擎自动领的，它对「先领哪个」没学过（2026-11-26 重放：224 次里它几乎从不选「领金币」）
+    const gut = (ch && ch.direct) || s.state_type === 'rewards' ? null : await gutFor(s, fp);
     gutTop = gut && gut.top && gut.top[0] ? `${gut.top[0].label || '?'} ${Math.round(gut.top[0].p * 100)}%` : '';
     if (ch && cfg.jev && !manual && await byJudge(p, s, fp, ch, advise, gut)) return;
     let md = ''; try { md = await client.state({ markdown: true }); } catch {}
@@ -498,7 +567,7 @@ module.exports = function makeGame(api) {
   // 选择题交给判断模型：按名字回概率，挑最高的。出错或回答对不上就返回 false，改用语言模型
   async function byJudge(p, s, fp, ch, advise, gut) {
     const state = [S.brief(s, client.mp), gut ? (gut.duo ? gut.text : `直觉（强化学习网络）的看法：\n${gut.text}`) + (trustOn() && (!gut.duo || gut.gut) ? '\n直觉自己打这个难度能赢六七成：它把握在七成以上的选项，除非眼前局面有它没算到的具体情况，否则就选它；说明和经验同它不一样不算理由。它把握不到五成时照说明和经验来。' : '') : '', (s.player && (s.player.relics || []).length) ? '遗物：' + s.player.relics.map(r => r.name).join('、') : '',
-      L.pick(notes.lessons, L.catsForChoice(ch.type)).length ? '经验：\n' + L.pick(notes.lessons, L.catsForChoice(ch.type)).map(x => '- ' + x).join('\n') : '', userNote ? '用户说：' + userNote : ''].filter(Boolean).join('\n');
+      L.pick(notes.lessons, L.catsForChoice(ch.type)).length ? '经验：\n' + L.pick(notes.lessons, L.catsForChoice(ch.type)).map(x => '- ' + x).join('\n') : '', HINTS[ch.type] || '', userNote ? '用户说：' + userNote : ''].filter(Boolean).join('\n');
     status = `${p.name}在用判断模型挑…`; busy = true; calling = p.id; phase = 'judge'; push();
     let ans = null;
     try { ans = await p.models.judge(state, { pick: { type: 'choice', instructions: instrOf(ch.type), options: ch.options.map(o => o.label) } }); }
@@ -550,6 +619,7 @@ module.exports = function makeGame(api) {
       add(res.ok ? 'act' : 'err', `${describe(a, s)}${res.ok ? '' : '：' + res.text}`);
       if (!res.ok) { if (!done) return fail(`${describe(a, s)}：${res.text}`); break; }
       done++; actFp = S.fingerprint(s); actAt = Date.now();
+      if (a.action === 'skip_card_reward') rwOf(s).skips++;
       if (cfg.mode === 'play') ledger.pick(s, describe(a, s), i === 0 ? gutTop : '');
     }
     if (!done) return fail('能做的都跳过了');
@@ -693,6 +763,7 @@ module.exports = function makeGame(api) {
           topK: 'topK' in x ? Math.max(1, Math.min(5, Math.round(Number(x.topK) || 3))) : o.topK || 3,
           duo: 'duo' in x ? !!x.duo : !!o.duo, duoFights: 'duoFights' in x ? Math.max(1, Math.min(20, Math.round(Number(x.duoFights) || 5))) : o.duoFights || 5,
           think: 'think' in x ? !!x.think : o.think !== false, thinkAt: 'thinkAt' in x ? makeIntuition.THINK_AT.filter(k => [].concat(x.thinkAt || []).includes(k)) : o.thinkAt || makeIntuition.DEFAULTS.thinkAt, thinkShopFights: 'thinkShopFights' in x ? Math.max(1, Math.min(20, Math.round(Number(x.thinkShopFights) || 8))) : o.thinkShopFights || 8, thinkSecs: 'thinkSecs' in x ? Math.max(15, Math.min(300, Math.round(Number(x.thinkSecs) || 60))) : o.thinkSecs || 60,
+          autoAt: 'autoAt' in x ? Math.max(0, Math.min(1, Number(x.autoAt) || 0)) : (Number.isFinite(Number(o.autoAt)) ? Number(o.autoAt) : makeIntuition.DEFAULTS.autoAt),
           trust: 'trust' in x ? !!x.trust : o.trust !== false, audit: 'audit' in x ? !!x.audit : o.audit !== false,
           cheat: 'cheat' in x ? !!x.cheat : !!o.cheat, cheatMinutes: 'cheatMinutes' in x ? Math.max(1, Math.min(240, Math.round(Number(x.cheatMinutes) || 20))) : o.cheatMinutes || 20,
           weights: 'weights' in x && x.weights && typeof x.weights === 'object' ? Object.fromEntries(Object.entries(x.weights).map(([k, v]) => [String(k).toUpperCase().slice(0, 40), String(v || '').trim().slice(0, 400)]).filter(([, v]) => v)) : o.weights || {} };
