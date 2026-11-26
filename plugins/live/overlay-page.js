@@ -108,6 +108,13 @@
   const sprite = m => { const src = 'sprite?m=' + encodeURIComponent(m || idleMood || ''); if (pet.getAttribute('src') !== src) pet.src = src; };
   const ended = (seq, error) => fetch('ended', { method: 'POST', body: JSON.stringify({ seq, error }) }).catch(() => {});
   const stopAudio = () => { if (audio) { audio.onended = audio.onerror = null; audio.pause(); audio = null; } try { speechSynthesis.cancel(); } catch {} };
+  // 说话时的小动作：模型里的 Talk 组（轻轻点头、晃一下身子，幅度已调小），说得久就每 4 秒再来一段；说完回到待机
+  let gestT = null;
+  function gesture() {
+    clearInterval(gestT); if (!L) return;
+    const go = () => { if (talking && L) try { L.model.motion('Talk', undefined, 2); } catch {} };
+    go(); gestT = setInterval(() => (talking ? go() : clearInterval(gestT)), 4200);
+  }
   function finish(seq) {
     if (seq !== cur) return;
     pet.classList.remove('talk'); talking = false; ended(seq);
@@ -126,7 +133,7 @@
     $('reply').className = r && r.kind === 'sc' ? 'sc' : '';
     $('reply').innerHTML = '';
     if (r && (r.name || r.text)) { const b = document.createElement('b'); b.textContent = r.kind === 'sc' ? `SC ¥${r.yuan || ''} ${r.name}` : r.name; $('reply').append(b, document.createTextNode(r.text || '')); }
-    $('box').classList.add('on'); pet.classList.add('talk'); talking = true;
+    $('box').classList.add('on'); pet.classList.add('talk'); talking = true; gesture();
     const est = 1500 + [...d.text].length * 230;
     const seq = d.seq;
     if (d.audio) {

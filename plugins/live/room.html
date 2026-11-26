@@ -87,19 +87,19 @@
   #pet.talk { animation: bob .42s ease-in-out infinite alternate; }
   @keyframes bob { from { transform: translate(-50%, -100%); } to { transform: translate(-50%, calc(-100% - 10px)) scaleY(1.012); } }
 
-  /* 底栏：和游戏框左右对齐。她在说的话（不说话时写她在干嘛）+ 直觉前三 */
+  /* 底栏：和游戏框左右对齐。左边状态灯（思考中 / 复盘中…），右边她说的话（说完了留着上一句，淡一点）；直觉前三默认不显示 */
   #bottom { position: absolute; left: 88px; top: 946px; width: 1280px; height: 110px; display: flex; gap: 16px; }
-  #talkBar { flex: 1; min-width: 0; border-radius: var(--r); background: var(--paper); color: var(--paperInk); box-shadow: 0 6px 18px rgba(0,0,0,.4); border: 1.5px solid rgba(160, 100, 50, .55); padding: var(--pad); box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; overflow: hidden; }
-  #box { display: none; }
-  #box.on { display: block; }
-  #box.on ~ #idle { display: none; }
+  #talkBar { flex: 1; min-width: 0; border-radius: var(--r); background: var(--paper); color: var(--paperInk); box-shadow: 0 6px 18px rgba(0,0,0,.4); border: 1.5px solid rgba(160, 100, 50, .55); padding: var(--pad); box-sizing: border-box; display: flex; flex-direction: row; align-items: center; gap: 16px; overflow: hidden; }
+  #box { display: block; flex: 1; min-width: 0; opacity: .55; transition: opacity .6s; }
+  #box.on { opacity: 1; }
   #reply { font-size: var(--fs-small); color: #8a5a2a; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #reply:empty { display: none; }
   #reply b { color: #c46a1f; margin-right: .5em; }
   #reply.sc b { color: var(--red); }
   #say { font-size: var(--fs-say); line-height: 1.3; font-weight: 700; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   #name { color: #c46a1f; margin-right: .5em; }
-  #idle { font-size: var(--fs-body); color: #7a5a40; display: flex; align-items: center; gap: 14px; }
+  #idle { order: -1; flex: none; font-size: var(--fs-body); color: #7a5a40; display: flex; align-items: center; }
+  #idleText { display: none; }
   #idle .light { background: rgba(90, 50, 20, .12); color: #5a3a22; }
   #gutBox { flex: none; width: 360px; display: flex; flex-direction: column; justify-content: center; gap: 7px; padding: 10px 16px; }
   #gutBox[hidden] { display: none; }

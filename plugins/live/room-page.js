@@ -62,7 +62,8 @@
   function renderIdle() {
     const ind = status && status.ind, g = game && game.game;
     $('idleLight').replaceWith(Object.assign(light(ind ? ind.state : 'idle', ind ? ind.text : '在酒馆里'), { id: 'idleLight' }));
-    $('idleText').textContent = !ind ? '弹幕可以和她聊天哦' : g && g.floor ? `${SCREEN[g.type] || ''}${ind.tags && ind.tags.length ? ' · ' + ind.tags.join('、') : ''}` : '';
+    // 右边是她说的话；还没开口时放一句提示（她一说话 page.js 会把它换掉）
+    if (!$('text').textContent && !$('name').textContent) $('text').textContent = '弹幕可以和她聊天哦';
   }
   function renderGut() {
     const list = (status && status.gut) || [];
