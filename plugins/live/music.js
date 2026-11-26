@@ -7,7 +7,7 @@
 //   子文件夹「战斗」「Boss」「商店」「篝火」= 爬塔到了那种画面放的（没有就接着放平时的；Boss 没有就用战斗的）
 //   别的子文件夹里的也算平时的
 //   曲名、作者：先看同一个文件夹里的 曲目.json / music.json（{ "文件名.mp3": { "title": "", "artist": "", "license": "" } }），
-//   再看 mp3 里的标签（ID3v2），都没有就按文件名「作者 - 曲名.mp3」猜
+//   再看 mp3 里的标签（ID3v2）、m4a 里的标签，都没有就按文件名「作者 - 曲名.mp3」猜（开头的 01、P1- 这种序号去掉）
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -59,6 +59,34 @@ function id3Text(b) {
 }
 function swap16(b) { const c = Buffer.from(b.subarray(0, b.length - (b.length % 2))); c.swap16(); return c; }
 
+// m4a / mp4 的标签（iTunes 风格）：moov > udta > meta > ilst > ©nam / ©ART > data。只读盒子头，跳过音频数据
+function readMp4Tags(file) {
+  let fd; try { fd = fs.openSync(file, 'r'); } catch { return {}; }
+  try {
+    const size = fs.fstatSync(fd).size, h = Buffer.alloc(16);
+    const box = pos => {   // → { type, start(内容开始), end } 或 null
+      if (pos + 8 > size || fs.readSync(fd, h, 0, 16, pos) < 8) return null;
+      let len = h.readUInt32BE(0), head = 8;
+      if (len === 1) { len = Number(h.readBigUInt64BE(8)); head = 16; } else if (len === 0) len = size - pos;
+      if (len < head) return null;
+      return { type: h.toString('latin1', 4, 8), start: pos + head, end: Math.min(size, pos + len) };
+    };
+    const find = (from, to, type) => { for (let p = from, n = 0; p < to && n < 500; n++) { const b = box(p); if (!b) return null; if (b.type === type) return b; p = b.end; } return null; };
+    const moov = find(0, size, 'moov'); if (!moov) return {};
+    const udta = find(moov.start, moov.end, 'udta'); if (!udta) return {};
+    const meta = find(udta.start, udta.end, 'meta'); if (!meta) return {};
+    const ilst = find(meta.start + 4, meta.end, 'ilst'); if (!ilst || ilst.end - ilst.start > 4 * 1024 * 1024) return {};
+    const out = {};
+    for (const [k, t] of [['title', '©nam'], ['artist', '©ART']]) {
+      const it = find(ilst.start, ilst.end, t); if (!it) continue;
+      const d = find(it.start, it.end, 'data'); if (!d || d.end - d.start < 8 || d.end - d.start > 4096) continue;
+      const b = Buffer.alloc(d.end - d.start); fs.readSync(fd, b, 0, b.length, d.start);
+      const v = b.subarray(8).toString('utf8').replace(/\0+$/, '').trim(); if (v) out[k] = v.slice(0, 80);
+    }
+    return out;
+  } catch { return {}; } finally { try { fs.closeSync(fd); } catch {} }
+}
+
 function readSidecar(dir) {
   for (const n of ['曲目.json', 'music.json']) {
     try { const j = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8').replace(/^﻿/, '')); if (j && typeof j === 'object') return Array.isArray(j) ? Object.fromEntries(j.filter(x => x && x.file).map(x => [x.file, x])) : j; } catch {}
@@ -66,7 +94,8 @@ function readSidecar(dir) {
   return {};
 }
 function fromName(file) {
-  const base = path.basename(file, path.extname(file)).replace(/^\d{1,3}[\s._-]+/, '').trim();
+  // 去掉开头的序号：「01 」「1. 」，B 站分 P 下载的「P1-」
+  const base = path.basename(file, path.extname(file)).replace(/^[Pp]?\d{1,3}[\s._-]+/, '').replace(/\s+/g, ' ').trim();
   const m = base.match(/^(.+?)\s+[-–—]\s+(.+)$/);
   return m ? { artist: m[1].trim(), title: m[2].trim() } : { title: base };
 }
@@ -92,7 +121,7 @@ function scan(root) {
       }
       const ext = path.extname(e.name).toLowerCase();
       if (!AUDIO[ext] || e.name.startsWith('.')) continue;
-      const meta = { ...fromName(p), ...(ext === '.mp3' ? strip(readId3(p)) : {}), ...strip(side[e.name] || {}) };
+      const meta = { ...fromName(p), ...(ext === '.mp3' ? strip(readId3(p)) : ext === '.m4a' || ext === '.aac' ? strip(readMp4Tags(p)) : {}), ...strip(side[e.name] || {}) };
       tracks.push({ id: crypto.createHash('sha1').update(p).digest('hex').slice(0, 12), file: p, mime: AUDIO[ext], scene, title: String(meta.title || e.name).slice(0, 80), artist: String(meta.artist || '').slice(0, 60), license: String(meta.license || '').slice(0, 80) });
     }
   };
@@ -210,4 +239,4 @@ function makeMusic(deps) {
 }
 function clamp(v, lo, hi, d) { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; }
 
-module.exports = { makeMusic, scan, sceneOf, readId3, DEFAULTS, AUDIO };
+module.exports = { makeMusic, scan, sceneOf, readId3, readMp4Tags, DEFAULTS, AUDIO };
