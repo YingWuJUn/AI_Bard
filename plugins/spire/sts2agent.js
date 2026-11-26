@@ -282,6 +282,16 @@ function menuAction(option, raw, st) {
 }
 
 // 给模型看的文字版：模组的紧凑状态（decision-snapshot）已经很全；拿不到就用插件自己的简版
+// 战斗里的动作：画面本来就一直在变，不能拿「变没变」判断做没做成
+const COMBAT_ACTS = new Set(['play_card', 'end_turn', 'use_potion', 'discard_potion']);
+// 非战斗画面的指纹：画面、层数、血、金币、事件 / 奖励 / 选牌的选项
+function fpOf(raw) {
+  if (!raw) return '';
+  const r = raw.run || {}, ev = raw.event || {}, rw = raw.reward || {}, sel = raw.selection || {};
+  return JSON.stringify([raw.screen, r.floor, r.current_hp, r.gold, (ev.options || []).map(o => o.text_key || o.title), ev.description,
+    (rw.rewards || []).length, (rw.card_options || []).length, (sel.cards || []).length, raw.available_actions]);
+}
+
 function makeClient(base = DEFAULT_URL, { timeout = 8000 } = {}) {
   let url = S.normalize(base || DEFAULT_URL);
   const mem = {};
@@ -342,7 +352,17 @@ function makeClient(base = DEFAULT_URL, { timeout = 8000 } = {}) {
           await new Promise(res => setTimeout(res, 400));
         }
         const d = (r.json && r.json.data) || {};
-        if (r.status !== 200 || (r.json && r.json.ok === false) || d.status === 'failed') return { ok: false, text: errText(r) === `HTTP 200` ? (d.message || '没做成') : errText(r) };
+        if (r.status !== 200 || (r.json && r.json.ok === false) || d.status === 'failed') {
+          // 模组说没做成，游戏其实已经换了画面（2026-11-26 第 7 局 TINKER_TIME：两次选事件选项都回报失败，游戏照样翻页，直觉没跟上）：
+          // 不是战斗里的动作，就重读一下状态，画面变了就当做成了，让直觉照样跟这一步
+          const fail = { ok: false, text: errText(r) === `HTTP 200` ? (d.message || '没做成') : errText(r) };
+          if (COMBAT_ACTS.has(x.action) || !before) return fail;
+          const now = await readRaw().then(() => raw).catch(() => null);
+          if (!now || fpOf(now) === fpOf(before)) return fail;
+          if (client.onAct) { try { client.onAct(before, x); } catch {} }
+          last = '做了（模组回报失败，但画面已经变了）';
+          continue;
+        }
         if (d.state) { raw = d.state; st = toState(raw, mem); }
         if (client.onAct) { try { client.onAct(before, x); } catch {} }
         last = d.message || 'ok';

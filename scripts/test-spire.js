@@ -323,6 +323,18 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
   check('篝火用过了：直接离开', C.build({ state_type: 'rest_site', rest_site: { options: [], can_proceed: true } }).direct.action === 'proceed');
   check('地图只有一条路：直接走', C.build({ state_type: 'map', map: { next_options: [{ index: 0, type: 'Boss' }] } }).direct.index === 0);
   check('锁住的事件选项不给选', C.build({ state_type: 'event', event: { options: [{ index: 0, title: 'A', is_locked: true }, { index: 1, title: 'B' }, { index: 2, title: 'C' }] } }).options.length === 2);
+  {
+    const G = require('../plugins/spire/ledger').makeLedger();
+    const at = (t, f, hp, extra) => ({ state_type: t, run: { act: 1, floor: f }, player: { hp, max_hp: 80 }, ...(extra || {}) });
+    G.onState(at('map', 1, 80)); G.onState(at('monster', 2, 80, { battle: { enemies: [{ name: '小史莱姆' }] } })); G.onState(at('monster', 2, 61, { battle: { enemies: [{ name: '小史莱姆' }] } }));
+    G.onState(at('card_reward', 2, 61), { run: { deck: [{ name: '打击' }, { name: '打击' }, { name: '痛击', upgraded: true }] } });
+    G.pick(at('card_reward', 2, 61), '拿 旋风斩', 'take WHIRLWIND 40%'); G.pick(at('monster', 2, 61), '出 打击', 'x'); G.pick(at('event', 3, 61), '继续往前', '');
+    G.onState(at('elite', 3, 61, { battle: { enemies: [{ name: '大颚虫' }] } })); G.onState(at('rewards', 3, 30));
+    const t = G.summary();
+    check('账本：每层血量、掉血最多、局外选择带直觉、牌组', /1-2 小怪（小史莱姆）：80 → 61\/80（-19）/.test(t) && /掉血最多的几层：1-3 精英 -31，1-2 小怪 -19/.test(t) && /拿 旋风斩【直觉：take WHIRLWIND 40%】/.test(t) && !/出 打击/.test(t) && !/继续往前/.test(t) && /打击×2、痛击\+/.test(t) || (console.log(t), false));
+    G.onState(at('map', 1, 80));
+    check('账本：层数倒回去算新的一局', G.floors.length === 1 && !G.picks.length);
+  }
   check('判断模型的回答对不上选项：返回空', C.pick({ options: [{ label: 'x' }] }, { y: 1 }) === null);
   console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
   process.exit(failed ? 1 : 0);

@@ -29,6 +29,7 @@ const makeResearch = require('./research');
 const makeBestiary = require('./bestiary');
 const makeTools = require('./tools');
 const L = require('./lessons');
+const { makeLedger } = require('./ledger');
 
 // 底层模组（用户 2026-11-25 选的）：默认 STS2-Agent（游戏 v0.113 以上，能接 AlphaDefect 直觉），STS2MCP 留着可切回。两个各记各的地址
 const BACKENDS = { sts2agent: { name: 'STS2-Agent', url: A.DEFAULT_URL, make: u => A.makeClient(u) }, sts2mcp: { name: 'STS2MCP', url: S.DEFAULT_URL, make: u => S.makeClient(u) } };
@@ -114,6 +115,8 @@ module.exports = function makeGame(api) {
   // 复盘和找思路都会改心得：排队轮流改，不会互相覆盖
   let notesLock = Promise.resolve();
   const withNotes = fn => { const r = notesLock.then(fn); notesLock = r.catch(() => {}); return r; };
+  const ledger = makeLedger();   // 这局账本（每层血量、局外选择、牌组），复盘用
+  let gutTop = '';               // 现在这个画面直觉的第一选择（记进账本）
   let jevLog = [];   // 这局判断模型每次怎么选的（复盘用）
   let cfg = { ...DEFAULTS };
   try {
@@ -294,6 +297,7 @@ module.exports = function makeGame(api) {
   async function step() {
     const s = cur;
     if (s.run && s.player) runInfo = { act: s.run.act, floor: s.run.floor, ascension: s.run.ascension, character: s.player.character, hp: s.player.hp, maxHp: s.player.max_hp, mp: client.mp };
+    if (running && cfg.mode === 'play') ledger.onState(s, client.raw);
     if (s.state_type === 'game_over' && overFp !== curFp && running) { overFp = curFp; return gameOver(s); }
     if (!running) { status = conn.ok ? '' : conn.text; return; }
     if (busy) return;
@@ -437,6 +441,7 @@ module.exports = function makeGame(api) {
       return execute([ch.direct], s);
     }
     const gut = ch && ch.direct ? null : await gutFor(s, fp);
+    gutTop = gut && !gut.duo && gut.top && gut.top[0] ? `${gut.top[0].label || '?'} ${Math.round(gut.top[0].p * 100)}%` : '';
     if (ch && cfg.jev && !manual && await byJudge(p, s, fp, ch, advise, gut)) return;
     let md = ''; try { md = await client.state({ markdown: true }); } catch {}
     const { task, content } = promptFor(s, md, advise, gut);
@@ -526,6 +531,7 @@ module.exports = function makeGame(api) {
       add(res.ok ? 'act' : 'err', `${describe(a, s)}${res.ok ? '' : '：' + res.text}`);
       if (!res.ok) { if (!done) return fail(`${describe(a, s)}：${res.text}`); break; }
       done++; actFp = S.fingerprint(s); actAt = Date.now();
+      if (cfg.mode === 'play') ledger.pick(s, describe(a, s), i === 0 ? gutTop : '');
     }
     if (!done) return fail('能做的都跳过了');
     failStreak = 0; lastFail = '';
@@ -555,8 +561,8 @@ module.exports = function makeGame(api) {
       case 'skip_card_reward': return '这次不拿牌';
       case 'claim_reward': { const it = ((s.rewards || {}).items || []).find(x => x.index === a.index); return `领 ${it ? it.description || it.type : '#' + a.index}`; }
       case 'choose_event_option': { const o = ((s.event || {}).options || []).find(x => x.index === a.index); return `选「${o ? o.title : '#' + a.index}」`; }
-      case 'choose_rest_option': return `篝火：选 #${a.index}`;
-      case 'shop_purchase': return `买 #${a.index}`;
+      case 'choose_rest_option': { const o = ((s.rest_site || {}).options || []).find(x => x.index === a.index); return `篝火：${o ? o.name : '选 #' + a.index}`; }
+      case 'shop_purchase': { const it = ((s.shop || {}).items || []).find(x => x.index === a.index); return `买 ${it ? `${it.name}（${it.cost} 金）` : '#' + a.index}`; }
       case 'proceed': return '继续往前';
       case 'advance_dialogue': return '接着听对话';
       case 'select_relic': { const r = ((s.relic_select || {}).relics || []).find(x => x.index === a.index); return `拿遗物 ${r ? r.name : '#' + a.index}`; }
@@ -577,8 +583,8 @@ module.exports = function makeGame(api) {
       const base = `结果：${result}\n\n这局最后的记录：\n${log.slice(-30).map(e => '- ' + e.text).join('\n')}`;
       const learn = cfg.learn;
       const r = await withNotes(async () => { const r = learn
-        ? await ask(p, { task: `${who}复盘一下：说一句感想，写一句记进日记；再更新你的爬塔心得，并调整给判断模型（Jev，只会按说明给选项打分）的说明，让下一局选得更好。心得按构筑 / 战斗 / 路线三类写（每条开头写类别），想想这局是输在哪一类上；心得和说明都要具体、能照着做，别写空话；没把握的别改。`,
-          content: `${base}\n\n最近几局：\n${history().slice(-5).map(h => `- ${h.character} 第 ${h.act} 幕第 ${h.floor} 层${h.died ? ' 倒下' : ''}`).join('\n') || '（这是第一局）'}` +
+        ? await ask(p, { task: `${who}复盘一下：说一句感想，写一句记进日记；再更新你的爬塔心得，并调整给判断模型（Jev，只会按说明给选项打分）的说明，让下一局选得更好。心得按构筑 / 战斗 / 路线三类写（每条开头写类别），想想这局是输在哪一类上；心得和说明都要具体、能照着做，别写空话；没把握的别改。\n先看「这局账本」：血主要掉在哪几层、哪类房间，是哪几个选择（拿牌、跳过、路线、篝火）埋下的祸根，和直觉意见不同的地方事后看谁对。再拿现有心得逐条对照这局：照做了有没有用、没照做出了什么事。最近几局成绩没涨，说明心得多不等于有用：被这局证明没用或者帮不上的删掉，重复的合并，宁可少而准，尽量 20 条以内，最多 30 条。`,
+          content: `${base}${ledger.summary() ? `\n\n这局账本：\n${ledger.summary()}` : ''}\n\n最近几局：\n${history().slice(-5).map(h => `- ${h.character} 第 ${h.act} 幕第 ${h.floor} 层${h.died ? ' 倒下' : ''}`).join('\n') || '（这是第一局）'}` +
             `\n\n这局判断模型的选择：\n${jevLog.map(j => `- [${j.type}] 第 ${j.floor} 层 HP ${j.hp}：选了 ${j.chosen}（${j.p}%）${j.others.length ? '；其他 ' + j.others.join('，') : ''}`).join('\n') || '（这局没用判断模型）'}` +
             `\n\n现在的心得：\n${notes.lessons.map(x => '- ' + x).join('\n') || '（还没有）'}` +
             `\n\n现在给判断模型的说明：\n${C.TYPES.map(t => `- ${t}：${instrOf(t)}`).join('\n')}` +
@@ -596,7 +602,7 @@ module.exports = function makeGame(api) {
         return r;
       });
       if (r && r.say) { add('say', r.say, { name: p.name, avatar: p.avatar(), mood: r.mood }); if (cfg.bubble) p.say(r.say, r.mood); }
-      jevLog = [];
+      jevLog = []; ledger.reset();
       // 输了：在后台查查怎么改进（不挡回主菜单、开下一局）
       if (died && learn) research.ask(`${info.character || '这个角色'}在第 ${info.act || '?'} 幕第 ${info.floor || '?'} 层倒下了，这种情况下怎么打得更好`, base.slice(0, 2500), { cooldown: false });
       try { p.noteRoom({ topic: '爬塔', content: `${cfg.mode === 'advise' ? '看用户玩' : client.mp ? '和用户双排' : '自己玩'}《杀戮尖塔2》：${result}。${r && r.diary ? r.diary : ''}`, summary: true }); } catch {}
