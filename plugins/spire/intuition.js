@@ -317,6 +317,11 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
   function note(kind, extra) {
     try { fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(path.join(dir, 'lost.jsonl'), JSON.stringify({ t: Date.now(), kind, seed: run.seed, steps: run.tape.length, fromSave: !!run.fromSave, ...extra }) + '\n'); } catch {}
   }
+  // 每一步真游戏做了什么、引擎走了哪个、走完引擎是什么样（查跟丢用；一局一个文件，超过 2MB 不再写）
+  function trace(x) {
+    if (!run.seed) return;
+    try { const f = path.join(dir, `trace-${String(run.seed).replace(/[^\w-]/g, '_')}.jsonl`); if (fs.existsSync(f) && fs.statSync(f).size > 2e6) return; fs.appendFileSync(f, JSON.stringify({ t: Date.now(), ...x }) + '\n'); } catch {}
+  }
   function stopRun(why, lost = false, ctx) {
     if (run.seed && !run.off) {
       run.off = why; run.lost = lost && conf().resync !== false;
@@ -412,7 +417,7 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     if (!conf().on || !run.ready || !rawBefore) return;
     const want = wantOf(rawBefore, body);
     noteWant(want);
-    if (run.off || want.k === 'noop') return;
+    if (run.off || want.k === 'noop') { trace({ want, body, skipped: run.off ? 'off' : 'noop' }); return; }
     if (want.k === 'unsupported') return stopRun('水晶球小游戏引擎跟不上');
     const real = realOf(rawBefore), seed = run.seed;
     last = null;
@@ -420,6 +425,7 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
       if (run.seed !== seed) return;
       if (!r.ok) return stopRun(r.off || r.error || '引擎没跟上', !!r.off, { at: 'step', want, real, engine: r.engine });
       if (Array.isArray(r.tape)) { run.tape = r.tape.map(Number); saveTape(); }
+      trace({ want, body, idx: r.index, real: { screen: real.screen, hp: real.hp, enemies: real.enemies }, engine: r.engine });
     }));
   }
 

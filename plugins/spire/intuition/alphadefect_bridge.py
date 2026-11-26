@@ -535,7 +535,7 @@ class Bridge:
             self.off = f"引擎里找不到这一步（{json.dumps(want, ensure_ascii=False)}；引擎的候选 {json.dumps(ch[:12], ensure_ascii=False)}）"
             return {"ok": False, "off": self.off, "engine": _brief(self._kind(), st)}
         self._step(idx)
-        return {"ok": True, "index": idx, "steps": len(self.tape), "tape": self.tape}
+        return {"ok": True, "index": idx, "steps": len(self.tape), "tape": self.tape, "engine": _brief(self._kind(), self._state())}
 
     def close(self, req=None):
         if self.engine:
