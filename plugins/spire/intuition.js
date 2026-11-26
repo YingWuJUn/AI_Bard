@@ -313,8 +313,16 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
   }
 
   // lost：引擎跟丢了（不是没网络、多人局这种），可以按存档接上
-  function stopRun(why, lost = false) {
-    if (run.seed && !run.off) { run.off = why; run.lost = lost && conf().resync !== false; log(run.lost ? `直觉跟丢了：${why}，等按游戏存档接上` : `这局没有直觉了：${why}`); }
+  // 跟丢、接上都记进 intuition/lost.jsonl，一局打完统一查原因（用户 2026-11-26：「记录下直觉跟丢的原因，一局结束后统一修复」）
+  function note(kind, extra) {
+    try { fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(path.join(dir, 'lost.jsonl'), JSON.stringify({ t: Date.now(), kind, seed: run.seed, steps: run.tape.length, fromSave: !!run.fromSave, ...extra }) + '\n'); } catch {}
+  }
+  function stopRun(why, lost = false, ctx) {
+    if (run.seed && !run.off) {
+      run.off = why; run.lost = lost && conf().resync !== false;
+      log(run.lost ? `直觉跟丢了：${why}，等按游戏存档接上` : `这局没有直觉了：${why}`);
+      if (lost) note('lost', { why, ...(ctx || {}) });
+    }
     status = why;
   }
 
@@ -344,10 +352,10 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
       const seed = run.seed;
       const r = await req('resync', { save, wants, real: realOf(raw) }, 120000);
       if (run.seed !== seed) return false;
-      if (!r.ok) { status = `跟丢了，等下一个存档再接（${r.error || r.off || ''}）`; if (r.error && /补丁/.test(r.error)) { run.lost = false; log(`这局没有直觉了：${r.error}`); } return false; }
+      if (!r.ok) { note('resync-fail', { error: r.error || r.off || '', replayed: wants.length }); status = `跟丢了，等下一个存档再接（${r.error || r.off || ''}）`; if (r.error && /补丁/.test(r.error)) { run.lost = false; log(`这局没有直觉了：${r.error}`); } return false; }
       run.off = ''; run.lost = false; run.fromSave = true; run.tape = []; run.route = null; last = null;
       if (run.cheat && run.cheat.state !== 'off') run.cheat = { ...run.cheat, state: 'off', why: '按存档接上以后没法从开局推演' };
-      status = '跟丢后按存档接上了';
+      status = '跟丢后按存档接上了'; note('resync', { floor: r.floor, replayed: wants.length });
       log(`直觉按游戏存档接上了（第 ${r.floor} 层）`);
       return true;
     })().finally(() => { resyncing = null; });
@@ -393,7 +401,7 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     if (last && last.fp === fp) return last;
     if (!(await run.ready) || run.off) return null;
     const r = await req('advise', { real: realOf(raw), k: conf().topK || 3 }, 20000);
-    if (!r.ok) { if (r.off || r.error) stopRun(r.off || r.error, !!r.off); return null; }
+    if (!r.ok) { if (r.off || r.error) stopRun(r.off || r.error, !!r.off, { at: 'advise', real: realOf(raw) }); return null; }
     if (!r.top || !r.top.length) return null;
     last = { fp, top: r.top, text: hintText(r.top), value: r.value };
     return last;
@@ -410,7 +418,7 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     last = null;
     run.ready.then(ok => ok && run.seed === seed && !run.off && req('step', { want, real }).then(r => {
       if (run.seed !== seed) return;
-      if (!r.ok) return stopRun(r.off || r.error || '引擎没跟上', !!r.off);
+      if (!r.ok) return stopRun(r.off || r.error || '引擎没跟上', !!r.off, { at: 'step', want, real });
       if (Array.isArray(r.tape)) { run.tape = r.tape.map(Number); saveTape(); }
     }));
   }
