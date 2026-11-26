@@ -161,7 +161,10 @@ class Bridge:
         if self.engine is None:
             self.engine = Engine(self.dotnet, self.dll, self.game)
         self.reset_req = {"op": "reset", "mode": "run", "character": req["character"], "ascension": int(req.get("ascension") or 0),
-                          "seed": str(req["seed"]), "labels": True, "auto_relics": False, "auto_gold": False}
+                          "seed": str(req["seed"]), "labels": True, "auto_relics": False, "auto_gold": False,
+                          # 地图决策附带路线摘要：网络训练、评测时都开着（run_search 也是）。没开时网络选路几乎是瞎选，
+                          # 同一批 12 个种子贪心打进阶 10：没开赢 2 局，开了赢 8 局（2026-11-26 实测）
+                          "route_summary": True}
         fmt = int(req.get("obs_format") or 0) or fmt     # 有的网络换游戏版本要指定观测格式（静默猎手在 v0.113.1 上用 23）
         if fmt:
             self.reset_req["obs_format"] = fmt
@@ -184,7 +187,7 @@ class Bridge:
         if not save:
             return {"ok": False, "error": "没有存档"}
         r = {"op": "reset", "mode": "save", "save": save if isinstance(save, str) else json.dumps(save, ensure_ascii=False),
-             "labels": True, "auto_relics": False, "auto_gold": False}
+             "labels": True, "auto_relics": False, "auto_gold": False, "route_summary": True}
         fmt = (self.reset_req or {}).get("obs_format")
         if fmt:
             r["obs_format"] = fmt
