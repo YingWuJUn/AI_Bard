@@ -32,7 +32,16 @@ const L = require('./lessons');
 
 // 底层模组（用户 2026-11-25 选的）：默认 STS2-Agent（游戏 v0.113 以上，能接 AlphaDefect 直觉），STS2MCP 留着可切回。两个各记各的地址
 const BACKENDS = { sts2agent: { name: 'STS2-Agent', url: A.DEFAULT_URL, make: u => A.makeClient(u) }, sts2mcp: { name: 'STS2MCP', url: S.DEFAULT_URL, make: u => S.makeClient(u) } };
-const DEFAULTS = { backend: 'sts2agent', urls: { sts2agent: A.DEFAULT_URL, sts2mcp: S.DEFAULT_URL }, intuition: { ...makeIntuition.DEFAULTS }, url: A.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true, ascension: '' };
+const DEFAULTS = { backend: 'sts2agent', urls: { sts2agent: A.DEFAULT_URL, sts2mcp: S.DEFAULT_URL }, intuition: { ...makeIntuition.DEFAULTS }, url: A.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', effort: '', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true, ascension: '' };
+
+// 爬塔单独的档位（用户 2026-11-26「只想爬塔用中档」）：同一个连接和模型，只换档位；不设就跟「模型」页一样
+function effortUseOf(cfg, p) {
+  if (!cfg.effort || !p.models) return {};
+  const role = cfg.model === 'idle' ? (p.models.isSet('idle') ? 'idle' : 'chat') : (p.models.isSet('chat') ? 'chat' : 'idle');
+  if (!p.models.isSet(role)) return {};
+  const c = p.models.cfg(role);
+  return { use: { adapter: c.adapter, model: c.model, effort: cfg.effort } };
+}
 const LOG_MAX = 300;
 const KEY_TYPES = new Set(['card_reward', 'map', 'shop', 'fake_merchant', 'event', 'rest_site', 'relic_select', 'treasure', 'card_select', 'bundle_select', 'elite', 'boss']);
 const ALL_ACTIONS = [...new Set([...Object.values(S.BY_STATE).flat(), 'undo_end_turn'])];
@@ -386,7 +395,7 @@ module.exports = function makeGame(api) {
 
   async function ask(p, opts, ph = 'think') {
     busy = true; calling = p.id; phase = ph; push();
-    try { const r = await p.actAs({ useChat: cfg.model !== 'idle', label: 'spire', ...opts }); aiTimes.push(Date.now()); return r; }
+    try { const r = await p.actAs({ useChat: cfg.model !== 'idle', label: 'spire', ...effortUseOf(cfg, p), ...opts }); aiTimes.push(Date.now()); return r; }
     catch (e) { add('err', `${p.name}：${e.message}`); aiTimes.push(Date.now()); return null; }
     finally { busy = false; calling = null; phase = ''; }
   }
@@ -660,6 +669,7 @@ module.exports = function makeGame(api) {
       cfg.mode = 'play';
       if ('advise' in p) cfg.advise = ['off', 'key', 'all'].includes(p.advise) ? p.advise : 'key';
       if ('model' in p) cfg.model = p.model === 'idle' ? 'idle' : 'chat';
+      if ('effort' in p) cfg.effort = ['low', 'medium', 'high', 'xhigh', 'max'].includes(p.effort) ? p.effort : '';
       if ('perMinute' in p) cfg.perMinute = Math.max(1, Math.min(60, Math.round(Number(p.perMinute) || DEFAULTS.perMinute)));
       if ('delay' in p) cfg.delay = Math.max(0, Math.min(10000, Math.round(Number(p.delay) || 0)));
       if ('toolApproval' in p) cfg.toolApproval = p.toolApproval === 'ask' ? 'ask' : 'auto';

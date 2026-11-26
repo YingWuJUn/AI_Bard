@@ -172,6 +172,7 @@
 
   <details class="grp"><summary>出手 <small>模型、速度、开新局</small></summary><div class="grid">
     <span class="lab">用哪个模型</span><select id="model" aria-label="用哪个模型"><option value="chat">她的语言模型（推荐）</option><option value="idle">她的待机模型（便宜）</option></select>
+    <span class="lab">档位 <span class="i" tabindex="0" data-tip="只管爬塔，想得多更准但更慢、更费；不改平时聊天的档位。连接不支持的档位会被忽略。">!</span></span><select id="effort" aria-label="爬塔用的档位"><option value="">跟模型设置一样</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="xhigh">更高</option><option value="max">最高</option></select>
     <span class="lab">每分钟最多 <span class="i" tabindex="0" data-tip="战斗里一回合想一次，限一下免得太费。">!</span></span><span><input class="num" type="number" min="1" max="60" id="perMinute" aria-label="每分钟最多想几次"> 次</span>
     <span class="lab">每步间隔 <span class="i" tabindex="0" data-tip="慢一点你看得清她怎么出牌。">!</span></span><span><input class="num" type="number" min="0" max="10000" step="100" id="delay" aria-label="每步间隔毫秒"> 毫秒</span>
     <span class="lab">开新局选</span><input id="character" placeholder="不写让她自己挑，比如 IRONCLAD" aria-label="开新局选哪个角色">
