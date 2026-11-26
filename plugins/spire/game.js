@@ -88,6 +88,8 @@ const HINTS = {
   treasure: RELIC_HINT, relic_select: RELIC_HINT,
   card_reward: '「不拿牌（跳过）」是正式的选项，每次都要和这几张牌一起比：拿了会不会让牌组变慢、变臃肿，抽到关键牌的机会变少？比不过「不拿」就跳过。',
 };
+// 选牌画面上遗物多给的按钮（佩尔之翼的「献祭」、重掷）：告诉她有这个按钮、怎么按
+const altHint = s => { const al = (s && s.state_type === 'card_reward' && (s.card_reward || {}).alts) || []; return al.length ? `\n这个画面除了拿牌和跳过，还有遗物多给的按钮：${al.map(a => `「${a.label}」（动作 card_reward_alt，index 写 ${a.index}）`).join('、')}。它做什么看那件遗物的说明，要和拿牌、跳过放在一起比。` : ''; };
 const NOTES_MAX = 30;      // 心得最多几条（构筑 / 战斗 / 路线三类加起来）
 const REVIEW_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['say', 'mood', 'diary', 'lessons', 'jev', 'changes', 'enemy_notes', 'tools'],
@@ -411,7 +413,7 @@ module.exports = function makeGame(api) {
       (cfg.tools && tools.hint() ? `\n\n你的工具算出来的：\n${tools.hint()}` : '') +
       (research.hint() ? `\n\n你刚查到的攻略思路：\n${research.hint()}` : '') +
       (gut ? `\n\n${gutText(gut)}` : '') +
-      (HINTS[s.state_type] && !advise ? `\n\n${HINTS[s.state_type]}` : '') +
+      (HINTS[s.state_type] && !advise ? `\n\n${HINTS[s.state_type]}${altHint(s)}` : '') +
       `\n\n${advise ? '你的建议？' : '轮到你了。'}`;
     return { task, content, p };
   }
@@ -507,7 +509,7 @@ module.exports = function makeGame(api) {
       const res = await client.actRaw(t.body).catch(e => ({ ok: false, text: friendly(e) }));
       add(res.ok ? 'gut' : 'err', res.ok ? `直觉 ${pc}%，直接照做：${label}` : `照直觉没点成（${label}）：${res.text}`);
       if (!res.ok) { noAutoFp = fp; return false; }
-      if (t.body.action === 'skip_reward_cards') rwOf(s).skips++;
+      if (t.skip) rwOf(s).skips++; else if (t.body.action === 'skip_reward_cards') rwOf(s).alt = true;
       ledger.pick(s, `${label}（直觉 ${pc}%，直接照做）`, '');
       actFp = fp; actAt = Date.now(); decidedFp = ''; autoFp = fp; failStreak = 0; lastFail = ''; fastUntil = Date.now() + 3000;
       return true;
@@ -620,6 +622,7 @@ module.exports = function makeGame(api) {
       if (!res.ok) { if (!done) return fail(`${describe(a, s)}：${res.text}`); break; }
       done++; actFp = S.fingerprint(s); actAt = Date.now();
       if (a.action === 'skip_card_reward') rwOf(s).skips++;
+      if (a.action === 'card_reward_alt') rwOf(s).alt = true;
       if (cfg.mode === 'play') ledger.pick(s, describe(a, s), i === 0 ? gutTop : '');
     }
     if (!done) return fail('能做的都跳过了');
@@ -648,6 +651,7 @@ module.exports = function makeGame(api) {
       case 'choose_map_node': { const n = ((s.map || {}).next_options || []).find(x => x.index === a.index); return `走 ${n ? n.type : '#' + a.index}`; }
       case 'select_card_reward': { const c = ((s.card_reward || {}).cards || []).find(x => x.index === a.index); return `拿 ${c ? c.name : '#' + a.index}`; }
       case 'skip_card_reward': return '这次不拿牌';
+      case 'card_reward_alt': { const x = ((s.card_reward || {}).alts || []).find(y => y.index === a.index); return `按「${x ? x.label : '#' + a.index}」`; }
       case 'claim_reward': { const it = ((s.rewards || {}).items || []).find(x => x.index === a.index); return `领 ${it ? it.description || it.type : '#' + a.index}`; }
       case 'choose_event_option': { const o = ((s.event || {}).options || []).find(x => x.index === a.index); return `选「${o ? o.title : '#' + a.index}」`; }
       case 'choose_rest_option': { const o = ((s.rest_site || {}).options || []).find(x => x.index === a.index); return `篝火：${o ? o.name : '选 #' + a.index}`; }

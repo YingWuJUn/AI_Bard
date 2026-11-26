@@ -18,6 +18,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const { rewardAlts } = require('./sts2agent');
 
 // 打包后的程序在 app.asar 里，外面的 Python 读不到：桥文件解包放在 app.asar.unpacked（package.json 的 asarUnpack）
 const BRIDGE = path.join(__dirname, 'intuition', 'alphadefect_bridge.py').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
@@ -98,7 +99,7 @@ function candLabel(raw, body) {
     case 'choose_map_node': { const n = pick((raw.map || {}).available_nodes, i) || {}; return `走 ${ROOM[String(n.node_type || '').toLowerCase()] || '下一格'}`; }
     case 'claim_reward': { const r = pick((raw.reward || {}).rewards, i) || {}; return `领 ${r.description || '奖励'}`; }
     case 'choose_reward_card': return `拿 ${nm(pick((raw.reward || {}).card_options, i))}`;
-    case 'skip_reward_cards': return '不拿牌';
+    case 'skip_reward_cards': { const a = i != null ? rewardAlts(raw).others.find(x => x.index === i) : null; return a ? `按「${a.label}」` : '不拿牌'; }
     case 'choose_event_option': return `选「${nm(pick((raw.event || {}).options, i)) || '这个选项'}」`;
     case 'choose_rest_option': return `篝火：${nm(pick((raw.rest || {}).options, i)) || '这个'}`;
     case 'buy_card': return `买 ${nm(pick((raw.shop || {}).cards, i))}`;
@@ -113,6 +114,7 @@ function candLabel(raw, body) {
   }
 }
 
+const ALT_NAMES = { SACRIFICE: '献祭', REROLL: '重掷' };
 function wantOf(raw, body) {
   const b = body || {}, i = b.option_index;
   switch (b.action) {
@@ -134,7 +136,11 @@ function wantOf(raw, body) {
       return { k: 'reward', type: bare(it.reward_type), nth: list.slice(0, Math.max(0, k)).filter(x => bare(x.reward_type) === bare(it.reward_type)).length };
     }
     case 'choose_reward_card': { const c = at((raw.reward || {}).card_options, i) || {}; return { k: 'card_reward', id: bare(c.card_id), up: !!c.upgraded }; }
-    case 'skip_reward_cards': return { k: 'card_skip' };
+    case 'skip_reward_cards': {
+      // 带 option_index：按的是选牌画面底下第几个按钮。不是「跳过」的那个（佩尔之翼的献祭、重掷）单独算一种
+      const a = i != null ? rewardAlts(raw).others.find(x => x.index === i) : null;
+      return a ? { k: 'card_alt', key: a.key } : { k: 'card_skip' };
+    }
     case 'choose_event_option': {
       // kn：同一个 text_key 的选项里是第几个（比如「未来的药水」每瓶药水一个 POTION 选项，换哪瓶给的牌不一样）
       const opts = (raw.event || {}).options || [], o = at(opts, i) || {}, j = opts.indexOf(o);
@@ -179,7 +185,11 @@ function candidates(raw) {
   list('choose_map_node', (raw.map || {}).available_nodes);
   list('claim_reward', (raw.reward || {}).rewards, x => x.claimable !== false);
   list('choose_reward_card', (raw.reward || {}).card_options);
-  if (has('skip_reward_cards')) out.push({ action: 'skip_reward_cards' });
+  if (has('skip_reward_cards')) {
+    const { skip, others, indexed } = rewardAlts(raw);
+    out.push({ action: 'skip_reward_cards', ...(indexed && skip && skip.index >= 1 ? { option_index: skip.index } : {}) });
+    for (const a of others) out.push({ action: 'skip_reward_cards', option_index: a.index });
+  }
   list('choose_event_option', (raw.event || {}).options, x => !x.is_locked);
   list('choose_rest_option', (raw.rest || {}).options, x => x.is_enabled !== false);
   const sh = raw.shop || {};
@@ -430,6 +440,7 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
       if (!run.lost || !run.ready || !(await run.ready)) return false;
       if (!run.savePath) run.savePath = findSave(conf().saveFile);
       const m = saveMtime(); if (!m) return false;
+      if (run.resyncAfter && m <= run.resyncAfter) return false;   // 小游戏那个房间还没打完：存档还是进小游戏以前的，照它重开也对不上
       const wants = room.mtime === m ? room.wants : [];
       const key = `${m}:${wants.length}`;
       if (run.resyncTried === key) return false;
@@ -440,7 +451,7 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
       const r = await req('resync', { save, wants, real: realOf(raw) }, 120000);
       if (run.seed !== seed) return false;
       if (!r.ok) { note('resync-fail', { error: r.error || r.off || '', replayed: wants.length }); status = `跟丢了，等下一个存档再接（${r.error || r.off || ''}）`; if (r.error && /补丁/.test(r.error)) { run.lost = false; log(`这局没有直觉了：${r.error}`); } return false; }
-      run.off = ''; run.lost = false; run.fromSave = true; run.tape = []; run.route = null; last = null;
+      run.off = ''; run.lost = false; run.fromSave = true; run.tape = []; run.route = null; last = null; run.resyncAfter = 0;
       if (run.cheat && run.cheat.state !== 'off') run.cheat = { ...run.cheat, state: 'off', why: '按存档接上以后没法从开局推演' };
       status = '跟丢后按存档接上了'; note('resync', { floor: r.floor, replayed: wants.length });
       log(`直觉按游戏存档接上了（第 ${r.floor} 层）`);
@@ -494,7 +505,9 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     if (!r.ok) { if (r.off || r.error) stopRun(r.off || r.error, !!r.off, { at: 'advise', real: realOf(raw) }); return null; }
     if (!r.top || !r.top.length) return null;
     // body：这个选项在真游戏里要发的动作（直觉很有把握、插件直接照做时用）
-    const top = r.top.map(t => (t.cand != null && cands[t.cand] ? { ...t, label: candLabel(raw, cands[t.cand]) || t.label, body: cands[t.cand], ...(cands[t.cand].action === 'skip_reward_cards' ? { skip: true } : {}) } : t));
+    const top = r.top.map(t => (t.cand != null && cands[t.cand] ? { ...t, label: candLabel(raw, cands[t.cand]) || t.label, body: cands[t.cand], ...(wantOf(raw, cands[t.cand]).k === 'card_skip' ? { skip: true } : {}) }
+      // 选牌画面上遗物多给的按钮（献祭、重掷），现在的模组点不了：说清楚，免得她照着一个按不到的选项想
+      : Array.isArray(t.canon) && t.canon[0] === 'card_alt' && !/skip/i.test(String(t.canon[1])) ? { ...t, label: `${ALT_NAMES[String(t.canon[1]).split(':').pop().toUpperCase()] || t.label}（遗物多给的按钮，现在的模组点不了，别选它）`, blocked: true } : t));
     const line = Array.isArray(r.line) && r.line.length ? r.line.map(e => ({ ...e, label: lineLabel(raw, e) })) : null;
     const skip = r.skip && typeof r.skip.p === 'number' ? r.skip : null;
     last = { fp, top, line, skip, more: r.line_more || '', text: hintText(top, line, r.line_more, skip), value: r.value };
@@ -507,7 +520,9 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     const want = wantOf(rawBefore, body);
     noteWant(want);
     if (run.off || want.k === 'noop') { trace({ want, body, skipped: run.off ? 'off' : 'noop' }); return; }
-    if (want.k === 'unsupported') return stopRun('水晶球小游戏引擎跟不上');
+    // 水晶球小游戏引擎跟不了，但打完以后可以按存档接上：记下现在的存档时间，等游戏写了新存档再接
+    // （2026-11-26 赢的那一局：第 31 层进了水晶球，以前这里不算「跟丢」，之后 165 步都没有直觉）
+    if (want.k === 'unsupported') { if (!run.off) run.resyncAfter = saveMtime(); return stopRun('水晶球小游戏引擎跟不上', true, { at: 'minigame' }); }
     const real = realOf(rawBefore), seed = run.seed;
     last = null;
     run.ready.then(ok => ok && run.seed === seed && !run.off && req('step', { want, real }).then(r => {

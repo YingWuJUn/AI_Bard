@@ -37,8 +37,10 @@ function reward(s, mem = {}) {
   const key = others.map(it => `${type(it)}${S.unclaimable(s, it) ? '(满)' : ''}:${it.description || ''}`).join('|');
   if (key && mem.asked !== key) return { think: key };
   // 跳过的选牌奖励还留在列表前面：点开下一个没看过的
+  // 刚才在选牌画面按了遗物多给的按钮（献祭、重掷）：献祭以后那份奖励就没了，不算跳过；要是它还在（数目没少）就当跳过，免得又点开同一份
+  if (mem.alt) { if (mem.n && cards.length >= mem.n) mem.skips = (Number(mem.skips) || 0) + 1; mem.alt = false; }
   const c = cards[Math.max(0, Number(mem.skips) || 0)];
-  if (c) return { step: step('claim_reward', c.index), why: 'card' };
+  if (c) { mem.n = cards.length; return { step: step('claim_reward', c.index), why: 'card' }; }
   // 剩下的都是看过没拿的（跳过的选牌、想过不要的遗物）：往前走
   if (cards.length || key) return { step: step('proceed'), why: 'done' };
   return null;

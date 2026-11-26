@@ -936,6 +936,13 @@ def match(want: dict, ch: list, st: dict):
         same = [i for i, c in enumerate(ch) if c and c[0] == "reward" and _reward_kind(c[1]) == _reward_kind(want.get("type"))]
         n = int(want.get("nth") or 0)
         return same[n] if n < len(same) else None
+    if k == "card_alt":          # 选牌画面底下「跳过」以外的按钮（佩尔之翼的献祭、重掷）；引擎的键是 ALT:SACRIFICE 这种，游戏里最多两个按钮
+        alts = [i for i, c in enumerate(ch) if c and c[0] == "card_alt" and "skip" not in str(c[1]).lower()]
+        key = str(want.get("key") or "").upper()
+        if key:
+            hit = [i for i in alts if str(ch[i][1]).upper().split(":")[-1] == key]
+            return hit[0] if hit else None
+        return alts[0] if len(alts) == 1 else None
     if k == "card_skip":
         alts = [i for i, c in enumerate(ch) if c and c[0] == "card_alt"]
         skip = [i for i in alts if "skip" in str(ch[i][1]).lower()]
