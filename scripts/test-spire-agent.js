@@ -232,6 +232,8 @@ rl.on('line', l => {
   check('战前推演：有药水才比带不带', makeIntuition.fightOptions(['FIRE_POTION']).length === 2 && makeIntuition.fightOptions([]).length === 1);
   const ft = fT([{ label: '用药水', fights: 5, wins: 5, hp_lost: 50 }, { label: '不用药水', fights: 5, wins: 2, hp_lost: 200 }], 5, 'elite', 60, true);
   check('战前推演：输多了说该喝药', /该喝/.test(ft) && /危险程度：比较稳/.test(ft));
+  check('想一想（单人）：说明随机是新的、不提队友', (t => /^想一想/.test(t) && /不是这局的种子/.test(t) && !/队友/.test(t))(makeIntuition.duoText([{ label: '拿 A', fights: 4, wins: 1, hp_lost: 9 }], 2, true)) && (t => /^想一想/.test(t) && !/队友/.test(t))(fT([{ label: '用药水', fights: 4, wins: 4, hp_lost: 10 }, { label: '不用药水', fights: 4, wins: 1, hp_lost: 90 }], 4, 'elite', 60, true, true)));
+  check('想一想：默认开、限时 60 秒', makeIntuition.DEFAULTS.think === true && makeIntuition.DEFAULTS.thinkSecs === 60);
   check('战前推演：赢得少算很危险', /很危险/.test(fT([{ label: '这场', fights: 4, wins: 1, hp_lost: 100 }], 4, 'boss', 50, false)));
   gut.close(); gut2.close(); gut3.close();
   fs.rmSync(tmp, { recursive: true, force: true });

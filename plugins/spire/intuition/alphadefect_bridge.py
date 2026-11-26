@@ -423,8 +423,10 @@ class Bridge:
         encounters = [str(e) for e in (req.get("encounters") or ["elite"])][:4]
         old_net, self.net = self.net, net
         results = []
+        opts = req.get("options") or [{"label": "现在的牌组"}]
         try:
-            for oi, opt in enumerate(req.get("options") or [{"label": "现在的牌组"}]):
+            for oi, opt in enumerate(opts):
+                cap = budget * (oi + 1) / len(opts)   # 每个选项分到一样的时间，后面的选项不会因为前面用完了时间就一场没打
                 deck = [dict(c) for c in base]
                 for c in opt.get("remove") or []:
                     k = next((i for i, x in enumerate(deck) if x["id"] == n_(c)), None)
@@ -440,7 +442,7 @@ class Bridge:
                 for enc in encounters:
                     w = lost = cnt = 0
                     for k in range(n):
-                        if time.time() - t0 > budget:
+                        if time.time() - t0 > cap:
                             break
                         spec = {"character": req["character"], "ascension": int(req.get("ascension") or 0), "seed": f"T{k}", "act": int(req.get("act") or 0),
                                 "encounter": enc, "deck": [{"id": c["id"], "upgrades": c["up"]} for c in deck],

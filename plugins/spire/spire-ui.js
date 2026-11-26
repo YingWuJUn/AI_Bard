@@ -182,14 +182,14 @@
     $('searchAuto').checked = !!c.searchAuto; $('searchPerRun').value = c.searchPerRun;
     $('backend').value = c.backend || 'sts2agent';
     $('backend').onchange = () => { $('url').value = (c.urls || {})[$('backend').value] || ''; };
-    const G = c.intuition || {}; $('gutAd').value = G.adDir || ''; $('gutEngine').value = G.engine || ''; $('gutGame').value = G.gameDir || ''; $('gutPython').value = G.python || ''; $('gutK').value = G.topK || 3; $('gutCheatMin').value = G.cheatMinutes || 20; $('gutDuoN').value = G.duoFights || 5;
+    const G = c.intuition || {}; $('gutAd').value = G.adDir || ''; $('gutEngine').value = G.engine || ''; $('gutGame').value = G.gameDir || ''; $('gutPython').value = G.python || ''; $('gutK').value = G.topK || 3; $('gutCheatMin').value = G.cheatMinutes || 20; $('gutDuoN').value = G.duoFights || 5; $('gutThink').checked = G.think !== false; $('gutThinkSecs').value = G.thinkSecs || 60;
     $('gutOut').textContent = S.intuition ? `现在：${S.intuition.status}` : '';
     $('gutGrp').open = styleOf(c) !== 'solo' && !G.adDir;
     $('bubble').checked = !!c.bubble; $('keepGoing').checked = !!c.keepGoing; $('jev').checked = !!c.jev; $('learn').checked = !!c.learn; $('indicator').checked = c.indicator !== false; $('testOut').textContent = '';
     $('optSheet').hidden = false;
   };
   const collect = () => { const p = { backend: $('backend').value }; for (const k of fields) p[k] = $(k).value;
-    p.intuition = { adDir: $('gutAd').value, engine: $('gutEngine').value, gameDir: $('gutGame').value, python: $('gutPython').value, topK: $('gutK').value, cheatMinutes: $('gutCheatMin').value, duoFights: $('gutDuoN').value }; p.bubble = $('bubble').checked; p.keepGoing = $('keepGoing').checked; p.jev = $('jev').checked; p.learn = $('learn').checked; p.indicator = $('indicator').checked;
+    p.intuition = { adDir: $('gutAd').value, engine: $('gutEngine').value, gameDir: $('gutGame').value, python: $('gutPython').value, topK: $('gutK').value, cheatMinutes: $('gutCheatMin').value, duoFights: $('gutDuoN').value, think: $('gutThink').checked, thinkSecs: $('gutThinkSecs').value }; p.bubble = $('bubble').checked; p.keepGoing = $('keepGoing').checked; p.jev = $('jev').checked; p.learn = $('learn').checked; p.indicator = $('indicator').checked;
     p.tools = $('toolsOn').checked; p.toolApproval = $('toolAsk').checked ? 'ask' : 'auto';
     p.search = { adapter: $('searchConn').value, model: $('searchModel').value }; p.searchAuto = $('searchAuto').checked; p.searchPerRun = $('searchPerRun').value; return p; };
   $('testBtn').onclick = async () => {

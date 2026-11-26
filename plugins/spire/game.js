@@ -142,6 +142,8 @@ module.exports = function makeGame(api) {
   // 作弊模式（用户 2026-11-25）：开局先在后台用种子推演出一条通关路线，再照着一步步走；推演没找到或者路线断了，她就自己打
   const cheatOn = () => gutOn() && !!cfg.intuition.cheat;
   // 双人局推演（用户 2026-11-25）：双人局没有直觉，改成在选牌、商店画面拿她自己的牌组单人试打，比较选项
+  // 单人局「想一想」：精英、Boss 战前和选牌、商店时，拿她现在的牌组在引擎里用新的随机试打（不是这局的种子，不算作弊）
+  const thinkOn = () => gutOn() && !cheatOn() && cfg.intuition.think !== false;
   const duoOn = () => !!(cfg.intuition && cfg.intuition.on && client.backend === 'sts2agent' && cfg.mode === 'play' && client.mp);
 
   let running = false, timer = null, busy = false, calling = null, cur = null, curFp = '', lastFp = '', actFp = '', actAt = 0, decidedFp = '', prevType = '', prevRound = 0;
@@ -407,27 +409,33 @@ module.exports = function makeGame(api) {
   // 直觉（AlphaDefect 网络）：问一下这一步的前几个选项；没开、跟不上、超时都当没有
   const gutText = g => g.duo ? `${g.text}\n这只是参考，你自己拿主意；和推演最好的不一样的话，在 plan 里说一句为什么。` : `你的直觉（一个打了很多局的强化学习网络，只看这一步；概率是它觉得每个选项该选的程度）：\n${g.text}\n直觉只是参考，你自己拿主意；和直觉不一样的话，在 plan 里说一句为什么。`;
   async function gutFor(s, fp) {
-    if (duoOn() && running) {
-      try {
-        if (S.isCombat(s) && ['elite', 'boss'].includes(s.state_type)) {
-          if (!fightAsked.has(s.state_type + ':' + (s.run && s.run.floor))) { fightAsked.add(s.state_type + ':' + (s.run && s.run.floor)); status = '战前推演：拿自己的牌组试打这一场'; push(); }
-          const g = await intuition.duoFight(client.raw, s.state_type, pr => { status = `战前推演中（${pr.secs} 秒）`; push(); });
-          if (g && gutShown !== 'fight:' + g.encounter + (s.run && s.run.floor)) { gutShown = 'fight:' + g.encounter + (s.run && s.run.floor); add('gut', `推演：${g.text.split('\n').slice(1).map(l => l.replace(/^- /, '')).join('；')}`); }
-          return g;
-        }
-        if (!makeIntuition.duoOptions(client.raw).length) return null;
-        status = '推演中：拿自己的牌组试打各个选项'; push();
-        const g = await intuition.duo(client.raw, fp, pr => { status = `推演中（${pr.done}/${pr.of} 个选项，${pr.secs} 秒）`; push(); });
-        if (g && gutShown !== fp) { gutShown = fp; add('gut', `推演：${g.text.split('\n').slice(1).map(l => l.replace(/^- /, '')).join('；')}`); }
-        return g;
-      } catch (e) { api.log('推演出错', e.message); return null; }
-    }
+    if (duoOn() && running) return trialFor(s, fp, false);
     if (!gutOn() || !running) return null;
+    const think = thinkOn() ? await trialFor(s, fp, true) : null;
+    let g = null;
     try {
-      const g = await intuition.advise(client.raw, fp);
+      g = await intuition.advise(client.raw, fp);
       if (g && g.text && gutShown !== fp) { gutShown = fp; add('gut', `直觉：${g.top.map(t => `${t.label || '?'} ${Math.round(t.p * 100)}%`).join('；')}`); }
+    } catch (e) { api.log('直觉出错', e.message); g = null; }
+    if (!think) return g;
+    return { ...think, top: g && g.top, text: think.text + (g && g.text ? `\n\n直觉（只看这一步）：\n${g.text}` : '') };
+  }
+  // 拿她现在的牌组在引擎里试打：联机局的推演，和单人局的「想一想」（solo）
+  async function trialFor(s, fp, solo) {
+    const word = solo ? '想一想' : '推演';
+    try {
+      if (S.isCombat(s) && ['elite', 'boss'].includes(s.state_type)) {
+        if (!fightAsked.has(s.state_type + ':' + (s.run && s.run.floor))) { fightAsked.add(s.state_type + ':' + (s.run && s.run.floor)); status = `${solo ? '想一想' : '战前推演'}：拿自己的牌组试打这一场`; push(); }
+        const g = await intuition.duoFight(client.raw, s.state_type, pr => { status = `${solo ? '想一想' : '战前推演'}中（${pr.secs} 秒）`; push(); }, { solo });
+        if (g && gutShown !== 'fight:' + g.encounter + (s.run && s.run.floor)) { gutShown = 'fight:' + g.encounter + (s.run && s.run.floor); add('gut', `${word}：${g.text.split('\n').slice(1).map(l => l.replace(/^- /, '')).join('；')}`); }
+        return g;
+      }
+      if (!makeIntuition.duoOptions(client.raw).length) return null;
+      status = `${word}中：拿自己的牌组试打各个选项`; push();
+      const g = await intuition.duo(client.raw, fp, pr => { status = `${word}中（${pr.done}/${pr.of} 个选项，${pr.secs} 秒）`; push(); }, { solo });
+      if (g && gutShown !== 'trial:' + fp) { gutShown = 'trial:' + fp; add('gut', `${word}：${g.text.split('\n').slice(1).map(l => l.replace(/^- /, '')).join('；')}`); }
       return g;
-    } catch (e) { api.log('直觉出错', e.message); return null; }
+    } catch (e) { api.log(`${word}出错`, e.message); return null; }
   }
   let gutShown = '';
   const fightAsked = new Set();
@@ -441,7 +449,7 @@ module.exports = function makeGame(api) {
       return execute([ch.direct], s);
     }
     const gut = ch && ch.direct ? null : await gutFor(s, fp);
-    gutTop = gut && !gut.duo && gut.top && gut.top[0] ? `${gut.top[0].label || '?'} ${Math.round(gut.top[0].p * 100)}%` : '';
+    gutTop = gut && gut.top && gut.top[0] ? `${gut.top[0].label || '?'} ${Math.round(gut.top[0].p * 100)}%` : '';
     if (ch && cfg.jev && !manual && await byJudge(p, s, fp, ch, advise, gut)) return;
     let md = ''; try { md = await client.state({ markdown: true }); } catch {}
     const { task, content } = promptFor(s, md, advise, gut);
@@ -666,6 +674,7 @@ module.exports = function makeGame(api) {
         const next = { ...makeIntuition.DEFAULTS, ...o, on: 'on' in x ? !!x.on : !!o.on, adDir: str('adDir'), engine: 'engine' in x ? (makeIntuition.ENGINES.includes(x.engine) ? x.engine : '') : o.engine || '', gameDir: str('gameDir'), python: str('python'), dll: str('dll'), dotnet: str('dotnet'),
           topK: 'topK' in x ? Math.max(1, Math.min(5, Math.round(Number(x.topK) || 3))) : o.topK || 3,
           duo: 'duo' in x ? !!x.duo : !!o.duo, duoFights: 'duoFights' in x ? Math.max(1, Math.min(20, Math.round(Number(x.duoFights) || 5))) : o.duoFights || 5,
+          think: 'think' in x ? !!x.think : o.think !== false, thinkSecs: 'thinkSecs' in x ? Math.max(15, Math.min(300, Math.round(Number(x.thinkSecs) || 60))) : o.thinkSecs || 60,
           cheat: 'cheat' in x ? !!x.cheat : !!o.cheat, cheatMinutes: 'cheatMinutes' in x ? Math.max(1, Math.min(240, Math.round(Number(x.cheatMinutes) || 20))) : o.cheatMinutes || 20,
           weights: 'weights' in x && x.weights && typeof x.weights === 'object' ? Object.fromEntries(Object.entries(x.weights).map(([k, v]) => [String(k).toUpperCase().slice(0, 40), String(v || '').trim().slice(0, 400)]).filter(([, v]) => v)) : o.weights || {} };
         const moved = ['adDir', 'engine', 'gameDir', 'python', 'dll', 'dotnet'].some(k => next[k] !== o[k]);
