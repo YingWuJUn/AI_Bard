@@ -66,8 +66,6 @@
       const app = L ? L.app : new PIXI.Application(ROOM ? { view: $('l2d'), backgroundAlpha: 0, width: 1920, height: 1080, antialias: true } : { view: $('l2d'), backgroundAlpha: 0, resizeTo: window, antialias: true });
       if (L) app.stage.removeChildren();
       const model = await PIXI.live2d.Live2DModel.from(info.model, { autoInteract: false });   // 不跟鼠标、不点
-      // pixi-live2d-display 默认当模型原点在画布正中；有的导出器（zipzi）原点在左下角，模型会往右下偏半个身位。按 moc 里写的真实原点重设
-      try { const im = model.internalModel, ci = im.coreModel.getModel().canvasinfo; im.centeringTransform.identity().scale(im.pixelsPerUnit, im.pixelsPerUnit).translate(ci.CanvasOriginX, ci.CanvasHeight - ci.CanvasOriginY); } catch {}
       model.anchor.set(0.5, 1);
       app.stage.addChild(model);
       // 每帧动作算完以后改嘴：说话时按音量张嘴，不说话合上
