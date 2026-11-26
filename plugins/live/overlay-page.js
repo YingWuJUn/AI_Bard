@@ -1,13 +1,15 @@
 // 直播画面网页（在 OBS 浏览器源里跑）：收 events，换立绘、出字幕、放语音，念完告诉插件。
 // 设置里填了 Live2D 模型时用 Live2D 代替立绘：嘴跟着语音的音量动，表情跟着她这句话的情绪换，不跟鼠标。
+// 直播间（room 页，body data-room="1"）也用这份：画布固定 1920×1080，模型放进 #l2dBox 那一块，别的事件交给 window.onRoom。
 // 地址参数：?side=left 立绘放左边；?h=60 立绘高度占画面的百分比；?preview=1 棋盘格背景（在浏览器里看效果）；?ai=1 角落标「AI 主播」
 (() => {
   const $ = id => document.getElementById(id);
   const q = new URLSearchParams(location.search);
+  const ROOM = document.body.dataset.room === '1';
   if (q.get('side') === 'left') document.body.classList.add('left');
   if (q.get('preview')) document.body.classList.add('preview');
   if (q.get('ai') !== '0') $('ai').hidden = false;
-  const h = Math.min(95, Math.max(20, Number(q.get('h')) || 72));
+  const h = Math.min(ROOM ? 130 : 95, Math.max(20, Number(q.get('h')) || (ROOM ? 100 : 72)));
   document.documentElement.style.setProperty('--h', h + 'vh');
   const pet = $('pet');
   pet.onload = () => !L && document.documentElement.style.setProperty('--w', (h * pet.naturalWidth / Math.max(1, pet.naturalHeight)).toFixed(1) + 'vh');
@@ -16,12 +18,40 @@
   // ---------- Live2D ----------
   let L = null, loading = '', talking = false, mouth = 0, actx = null, analyser = null, buf = null;
   const load = src => new Promise((ok, bad) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const t = document.createElement('script'); t.src = src; t.onload = ok; t.onerror = () => bad(new Error(src + ' 没加载上')); document.head.append(t); });
+  // 立绘真正画出来的那一块（模型画布常常比人大一圈，空白多在一边）：所有看得见的图层的外框，模型自己的坐标
+  function artBox(m) {
+    try {
+      const im = m.internalModel, core = im.coreModel, n = core.getDrawableCount();
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let i = 0; i < n; i++) {
+        if (core.getDrawableOpacity && core.getDrawableOpacity(i) < 0.05) continue;
+        const b = im.getDrawableBounds(i);
+        if (!b || !(b.width > 0) || !(b.height > 0)) continue;
+        x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.width); y1 = Math.max(y1, b.y + b.height);
+      }
+      if (!(x1 > x0 && y1 > y0)) return null;
+      return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    } catch { return null; }
+  }
+  // 按立绘的外框摆：H 是人的高度，cx 是人的中线，bottom 是脚底
+  function place(m, H, cx, bottom) {
+    const a = L.art || (L.art = artBox(m)) || { x: 0, y: 0, w: m.internalModel.width, h: m.internalModel.height };
+    const s = H / Math.max(1, a.h);
+    m.anchor.set(0, 0); m.scale.set(s);
+    m.x = cx - (a.x + a.w / 2) * s; m.y = bottom - (a.y + a.h) * s;
+    return a.w * s;
+  }
   function layout() {
     if (!L) return;
-    const m = L.model, H = innerHeight * h / 100 * (L.scale || 1);
-    m.scale.set(1); const s = H / Math.max(1, m.height); m.scale.set(s);
-    const w = m.width, gap = innerWidth * 0.03;
-    m.x = document.body.classList.contains('left') ? gap + w / 2 : innerWidth - gap - w / 2; m.y = innerHeight;
+    const m = L.model, box = ROOM && $('l2dBox');
+    if (box) {   // 直播间：按 #l2dBox 的位置和高度摆（offset* 是没缩放前的 1920×1080 坐标）
+      place(m, box.offsetHeight * h / 100 * (L.scale || 1), box.offsetLeft + box.offsetWidth / 2, box.offsetTop + box.offsetHeight);
+      return;
+    }
+    const H = innerHeight * h / 100 * (L.scale || 1), gap = innerWidth * 0.03;
+    // 先按高度算出宽，再定中线
+    const a = L.art || (L.art = artBox(m)), w = a ? H * a.w / Math.max(1, a.h) : H * m.internalModel.width / Math.max(1, m.internalModel.height);
+    place(m, H, document.body.classList.contains('left') ? gap + w / 2 : innerWidth - gap - w / 2, innerHeight);
     document.documentElement.style.setProperty('--w', (w / innerHeight * 100).toFixed(1) + 'vh');
   }
   async function live2d(info) {
@@ -30,7 +60,7 @@
     loading = info.model;
     try {
       for (const f of ['lib/core.js', 'lib/pixi.js', 'lib/unsafe-eval.js', 'lib/cubism4.js']) await load(f);
-      const app = L ? L.app : new PIXI.Application({ view: $('l2d'), backgroundAlpha: 0, resizeTo: window, antialias: true });
+      const app = L ? L.app : new PIXI.Application(ROOM ? { view: $('l2d'), backgroundAlpha: 0, width: 1920, height: 1080, antialias: true } : { view: $('l2d'), backgroundAlpha: 0, resizeTo: window, antialias: true });
       if (L) app.stage.removeChildren();
       const model = await PIXI.live2d.Live2DModel.from(info.model, { autoInteract: false });   // 不跟鼠标、不点
       model.anchor.set(0.5, 1);
@@ -44,6 +74,7 @@
       });
       L = { app, model, url: info.model, scale: info.scale, lip: info.lip };
       $('l2d').hidden = false; pet.hidden = true; layout();
+      setTimeout(() => { if (L && L.model === model) { L.art = null; layout(); window.__l2dArt = L.art; } }, 600);   // 动起来以后再量一次外框
       window.__l2dReady = true;
     } catch (e) { console.error('Live2D 没加载上', e); window.__l2dError = String(e && e.message || e); $('l2d').hidden = true; pet.hidden = false; }
     loading = '';
@@ -110,6 +141,7 @@
   const es = new EventSource('events');
   es.onmessage = e => {
     let d; try { d = JSON.parse(e.data); } catch { return; }
+    if (window.onRoom) try { window.onRoom(d); } catch (err) { console.error(err); }
     if (d.type === 'hello') { idleMood = d.idle || ''; name = d.name || ''; if (!cur || !$('box').classList.contains('on')) sprite(''); live2d(d.live2d || null); }
     else if (d.type === 'line') { if (d.seq !== cur && Date.now() - (d.at || 0) < 60000) line(d); }
     else if (d.type === 'mood') sprite(d.mood);

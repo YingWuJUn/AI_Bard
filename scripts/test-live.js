@@ -268,7 +268,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   require('fs').writeFileSync(L2 + '/secret.txt', 'secret');
   require('fs').writeFileSync(L2 + '/core.js', '/* core */');
   let l2on = true;
-  const ov = makeOverlay({ live2d: () => (l2on ? { dir: L2 + '/model', core: L2 + '/core.js' } : null), moods: () => ({ 平静微笑: sprite }), onEnded: n => ended.push(n), onDanmaku: list => { fwd.push(...list); return list.length; } });
+  require('fs').writeFileSync(L2 + '/bg.png', 'PNG'); require('fs').writeFileSync(L2 + '/bg.txt', 'no');
+  let bgFile = L2 + '/bg.png';
+  const ov = makeOverlay({ roomBg: () => bgFile, live2d: () => (l2on ? { dir: L2 + '/model', core: L2 + '/core.js' } : null), moods: () => ({ 平静微笑: sprite }), onEnded: n => ended.push(n), onDanmaku: list => { fwd.push(...list); return list.length; } });
   await ov.listen(0);
   const url = ov.url();
   check('只在本机、地址带口令', url.startsWith('http://127.0.0.1:') && /\/o\/[\w-]{8,}\/$/.test(url));
@@ -296,6 +298,24 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   check('Live2D：别的 lib 文件不给', (await get('lib/whatever.js')).status === 404);
   check('Live2D：模型文件夹里的文件给，json 类型对', (r => r.status === 200 && /json/.test(r.type))(await get('l2d/x.model3.json')) && (await get('l2d/expressions/happy.exp3.json')).status === 200);
   check('Live2D：模型文件夹外面的不给', (await get('l2d/..%2Fsecret.txt')).status === 404 && (await get('l2d/%2E%2E/secret.txt')).status === 404 && (await get('l2d/../secret.txt')).status === 404);
+  // 直播间：页面、脚本、背景图（只给图片），爬塔状态和弹幕给新连上的画面补一份
+  check('直播间页面', (r => r.status === 200 && r.body.toString().includes('room.js') && r.body.toString().includes('data-room="1"'))(await get('room')));
+  check('直播间脚本', (await get('room.js')).status === 200);
+  check('直播间背景图', (r => r.status === 200 && r.type === 'image/png')(await get('room-bg')));
+  bgFile = L2 + '/bg.txt'; check('背景图不是图片：不给', (await get('room-bg')).status === 404);
+  bgFile = ''; check('没填背景图：404', (await get('room-bg')).status === 404);
+  ov.game({ running: true, game: { floor: 3, hp: 50, maxHp: 80 } }); ov.status({ ind: { state: 'think' }, gut: [{ label: '打击', p: 60 }] });
+  for (let i = 0; i < 15; i++) ov.dm({ kind: 'dm', name: '甲' + i, text: 'hi' });
+  await sleep(150);
+  check('直播间：广播爬塔状态、她在干嘛、弹幕', got.some(x => x.type === 'game' && x.game.floor === 3) && got.some(x => x.type === 'status' && x.gut[0].p === 60) && got.filter(x => x.type === 'dm').length === 15);
+  {
+    const c2 = new AbortController(), g2 = [];
+    fetch(url + 'events', { signal: c2.signal }).then(async res => { const rd = res.body.getReader(); const dec = new TextDecoder(); let buf = ''; for (;;) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value); let i; while ((i = buf.indexOf('\n\n')) >= 0) { const chunk = buf.slice(0, i); buf = buf.slice(i + 2); const m = chunk.match(/^data: (.*)$/m); if (m) g2.push(JSON.parse(m[1])); } } }).catch(() => {});
+    await sleep(150);
+    const dms = g2.find(x => x.type === 'dms');
+    check('直播间：新连上的画面补上爬塔状态和最近 12 条弹幕', g2.some(x => x.type === 'game') && g2.some(x => x.type === 'status') && dms && dms.list.length === 12 && dms.list[11].name === '甲14');
+    c2.abort();
+  }
   l2on = false;
   check('Live2D：没开时都不给', (await get('l2d/x.model3.json')).status === 404 && (await get('lib/core.js')).status === 404);
   require('fs').rmSync(L2, { recursive: true, force: true });

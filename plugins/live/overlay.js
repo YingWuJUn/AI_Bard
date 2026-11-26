@@ -8,6 +8,8 @@
 //   POST /o/<口令>/danmaku 弹幕姬这类工具转发弹幕进来（一条或一串 JSON）
 //   /o/<口令>/lib/…       Live2D 要用的脚本：pixi、pixi-live2d-display（随程序装好），Cubism Core（你自己下载的，设置里填位置）
 //   /o/<口令>/l2d/…       Live2D 模型文件夹里的文件（只给这个文件夹里的）
+//   /o/<口令>/room        整个直播间（1920×1080）：背景图、正上方标题和爬塔状态、右边 Live2D 和弹幕、底部状态栏，中间留空给游戏画面
+//   /o/<口令>/room-bg     直播间背景图（设置里填的图片）
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -15,6 +17,8 @@ const crypto = require('crypto');
 
 const PAGE = path.join(__dirname, 'overlay.html');
 const SCRIPT = path.join(__dirname, 'overlay-page.js');
+const ROOM = path.join(__dirname, 'room.html');
+const ROOM_SCRIPT = path.join(__dirname, 'room-page.js');
 const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.json': 'application/json; charset=utf-8', '.moc3': 'application/octet-stream', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.js': 'text/javascript; charset=utf-8' };
 // Live2D 用的库（MIT，npm 装好的）。Cubism Core 是 Live2D 公司的，不随程序发，由 live2d().core 指过去
 // 包的 exports 不让 require.resolve 直接拿 dist 里的文件，所以从 node_modules 拼路径
@@ -27,11 +31,12 @@ const LIBS = {
 const inside = (root, p) => { const r = path.relative(root, p); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
 
 // live2d()：{ dir: 模型文件夹, core: live2dcubismcore.min.js 的位置 } 或 null（用立绘）
-function makeOverlay({ moods, live2d = () => null, onEnded = () => {}, onDanmaku = () => 0, onClients = () => {}, log = () => {}, token } = {}) {
+function makeOverlay({ moods, live2d = () => null, roomBg = () => '', onEnded = () => {}, onDanmaku = () => 0, onClients = () => {}, log = () => {}, token } = {}) {
   token = token || crypto.randomBytes(9).toString('base64url');
   const clients = new Set();
   const audios = new Map();   // 序号 → { mime, data(Buffer) }，只留最近几句
   let server = null, port = 0, last = null, helloInfo = null;
+  const room = { game: null, status: null, dm: [] };   // 直播间要的：爬塔状态、她在干嘛、最近几条弹幕（新连上的画面先补一份）
 
   const send = (res, obj) => { try { res.write(`data: ${JSON.stringify(obj)}\n\n`); } catch {} };
   const broadcast = obj => { for (const c of clients) send(c, obj); };
@@ -60,11 +65,23 @@ function makeOverlay({ moods, live2d = () => null, onEnded = () => {}, onDanmaku
     if (req.method !== 'GET') { res.writeHead(405); return res.end(); }
     if (rest === '') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(fs.readFileSync(PAGE)); }
     if (rest === 'page.js') { res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }); return res.end(fs.readFileSync(SCRIPT)); }
+    // 直播间：和画面网页在同一层（地址没有结尾的 /），events、l2d/、lib/ 这些相对地址照用
+    if (rest === 'room') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(fs.readFileSync(ROOM)); }
+    if (rest === 'room.js') { res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }); return res.end(fs.readFileSync(ROOM_SCRIPT)); }
+    if (rest === 'room-bg') {
+      const file = String(roomBg() || '').trim(), ext = path.extname(file).toLowerCase();
+      if (!file || !/^\.(png|jpe?g|webp)$/.test(ext) || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'Content-Type': MIME[ext] });
+      return fs.createReadStream(file).pipe(res);
+    }
     if (rest === 'events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
       res.write('retry: 2000\n\n');
       clients.add(res); onClients(clients.size);
       if (helloInfo) send(res, helloInfo);
+      if (room.game) send(res, room.game);
+      if (room.status) send(res, room.status);
+      if (room.dm.length) send(res, { type: 'dms', list: room.dm });
       if (last) send(res, last);
       const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch {} }, 15000);
       req.on('close', () => { clearInterval(ping); clients.delete(res); onClients(clients.size); });
@@ -130,6 +147,10 @@ function makeOverlay({ moods, live2d = () => null, onEnded = () => {}, onDanmaku
     mood(mood) { broadcast({ type: 'mood', mood }); },
     clear() { last = null; broadcast({ type: 'clear' }); },
     hello(info) { helloInfo = { type: 'hello', ...info }; broadcast(helloInfo); },
+    // 直播间用：爬塔画面变了（game）、她在想 / 出手 / 直觉（status）、进来一条弹幕礼物（dm）
+    game(g) { room.game = { type: 'game', ...g, at: Date.now() }; broadcast(room.game); },
+    status(st) { room.status = { type: 'status', ...st, at: Date.now() }; broadcast(room.status); },
+    dm(d) { const x = { ...d, at: Date.now() }; room.dm.push(x); while (room.dm.length > 12) room.dm.shift(); broadcast({ type: 'dm', ...x }); },
   };
 }
 

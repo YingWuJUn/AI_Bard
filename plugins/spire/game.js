@@ -120,6 +120,7 @@ module.exports = function makeGame(api) {
   const withNotes = fn => { const r = notesLock.then(fn); notesLock = r.catch(() => {}); return r; };
   const ledger = makeLedger();   // 这局账本（每层血量、局外选择、牌组），复盘用
   let gutTop = '';               // 现在这个画面直觉的第一选择（记进账本）
+  let gutView = null;            // 现在这个画面直觉的前三（给直播间的状态栏看）：{ fp, top: [{ label, p }] }
   let jevLog = [];   // 这局判断模型每次怎么选的（复盘用）
   let cfg = { ...DEFAULTS };
   try {
@@ -260,10 +261,13 @@ module.exports = function makeGame(api) {
     };
   }
   let shownOn = null, shownKey = '';
+  // 直播间（plugins/live 的 room 页）也要这几盏灯和直觉的前三：变了就发 spire:status
   function showIndicator() {
-    const p = pet(), ind = cfg.indicator ? indicator() : null, key = JSON.stringify(ind) + (p ? p.id : '');
+    const p = pet(), full = indicator(), ind = cfg.indicator ? full : null, gut = gutView && gutView.fp === curFp ? gutView.top : null;
+    const key = JSON.stringify(ind) + JSON.stringify(full) + JSON.stringify(gut) + (p ? p.id : '');
     if (key === shownKey) return;
     shownKey = key;
+    emit('spire:status', { pet: p ? p.id : '', running, ind: full, gut });
     if (shownOn && (!p || shownOn.id !== p.id) && shownOn.activity) { try { shownOn.activity(null); } catch {} }
     shownOn = p;
     if (p && p.activity) { try { p.activity(ind); } catch {} }
@@ -454,6 +458,7 @@ module.exports = function makeGame(api) {
     }
     const gut = ch && ch.direct ? null : await gutFor(s, fp);
     gutTop = gut && gut.top && gut.top[0] ? `${gut.top[0].label || '?'} ${Math.round(gut.top[0].p * 100)}%` : '';
+    gutView = gut && gut.top && gut.top.length ? { fp, top: gut.top.slice(0, 3).map(t => ({ label: String(t.label || '?'), p: Math.round((t.p || 0) * 100) })) } : null; showIndicator();
     if (ch && cfg.jev && !manual && await byJudge(p, s, fp, ch, advise, gut)) return;
     let md = ''; try { md = await client.state({ markdown: true }); } catch {}
     const { task, content } = promptFor(s, md, advise, gut);
