@@ -34,13 +34,22 @@ const { makeLedger } = require('./ledger');
 
 // 底层模组（用户 2026-11-25 选的）：默认 STS2-Agent（游戏 v0.113 以上，能接 AlphaDefect 直觉），STS2MCP 留着可切回。两个各记各的地址
 const BACKENDS = { sts2agent: { name: 'STS2-Agent', url: A.DEFAULT_URL, make: u => A.makeClient(u) }, sts2mcp: { name: 'STS2MCP', url: S.DEFAULT_URL, make: u => S.makeClient(u) } };
-const DEFAULTS = { backend: 'sts2agent', urls: { sts2agent: A.DEFAULT_URL, sts2mcp: S.DEFAULT_URL }, intuition: { ...makeIntuition.DEFAULTS }, url: A.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', effort: '', effortMonster: '', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true, ascension: '' };
+const DEFAULTS = { backend: 'sts2agent', urls: { sts2agent: A.DEFAULT_URL, sts2mcp: S.DEFAULT_URL }, intuition: { ...makeIntuition.DEFAULTS }, url: A.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', effort: '', effortMonster: '', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, play: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true, ascension: '' };
 
 // 爬塔单独的档位（用户 2026-11-26「只想爬塔用中档」）：同一个连接和模型，只换档位；不设就跟「模型」页一样
 // 普通小怪战可以再单设一档（用户 2026-11-26「普通小怪战改用低档」），精英、Boss 和其他画面还用上面那档
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+// 爬塔单独用的连接和模型（用户 2026-11-27：「把小克爬塔用的模型改成 agycli 的 gemini neon」）：不改她平时聊天的模型。
+// 模型名自带档位的（反重力的 gemini-4-neon-medium 这种），按爬塔的档位换掉名字后面的档位
+const TIER = /-(low|medium|high|xhigh)$/;
 function effortUseOf(cfg, p, room) {
   const effort = (room === 'monster' && cfg.effortMonster) || cfg.effort;
+  const own = cfg.play && cfg.play.adapter ? cfg.play : null;
+  if (own) {
+    let model = String(own.model || '');
+    if (effort && TIER.test(model) && /^(low|medium|high|xhigh)$/.test(effort)) model = model.replace(TIER, `-${effort}`);
+    return { use: { adapter: own.adapter, model, ...(effort ? { effort } : {}) } };
+  }
   if (!effort || !p.models) return {};
   const role = cfg.model === 'idle' ? (p.models.isSet('idle') ? 'idle' : 'chat') : (p.models.isSet('chat') ? 'chat' : 'idle');
   if (!p.models.isSet(role)) return {};
@@ -240,6 +249,7 @@ module.exports = function makeGame(api) {
       pets: pets().map(x => ({ id: x.id, name: x.name, avatar: x.avatar() })),
       game: cur ? summary(cur) : null, log: log.slice(-150), history: history().slice(-20).reverse(),
       research: research.view(),
+      playConns: (() => { const p = pet(); return p && p.models && p.models.chatConnections ? p.models.chatConnections() : []; })(),
       bestiary: bestiary.list().slice(0, 60),
       tools: tools.list(),
       notes: { ...notes, counts: L.count(notes.lessons), defaults: C.DEFAULT_INSTR, canUndo: readJson(notesHist, []).length > 0 }, judgeSet: !!(p && p.models && p.models.isSet && p.models.isSet('judge')),
@@ -791,6 +801,7 @@ module.exports = function makeGame(api) {
       if ('delay' in p) cfg.delay = Math.max(0, Math.min(10000, Math.round(Number(p.delay) || 0)));
       if ('toolApproval' in p) cfg.toolApproval = p.toolApproval === 'ask' ? 'ask' : 'auto';
       for (const k of ['bubble', 'keepGoing', 'jev', 'learn', 'tools', 'indicator']) if (k in p) cfg[k] = !!p[k];
+      if ('play' in p) { const x = p.play || {}; cfg.play = { adapter: String(x.adapter || '').slice(0, 80), model: String(x.model || '').trim().slice(0, 80) }; }
       if ('search' in p) { const x = p.search || {}; cfg.search = { adapter: String(x.adapter || '').slice(0, 80), model: String(x.model || '').trim().slice(0, 80) }; }
       if ('searchAuto' in p) cfg.searchAuto = !!p.searchAuto;
       if ('searchPerRun' in p) cfg.searchPerRun = Math.max(0, Math.min(10, Math.round(Number(p.searchPerRun) || 0)));
@@ -820,3 +831,4 @@ module.exports = function makeGame(api) {
     get active() { return running; },
   };
 };
+module.exports.effortUseOf = effortUseOf;   // 测试用

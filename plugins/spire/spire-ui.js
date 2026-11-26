@@ -178,6 +178,11 @@
     sc.value = (c.search || {}).adapter || ''; $('searchModel').value = (c.search || {}).model || '';
     const fillModels = () => { const x = (R.conns || []).find(y => y.id === sc.value) || R.conn && (R.conns || []).find(y => y.id === R.conn.id); $('searchModels').innerHTML = ((x && x.models) || []).map(m => `<option value="${esc(m)}">`).join(''); };
     sc.onchange = fillModels; fillModels();
+    const pc = $('playConn'), pl = c.play || {};
+    pc.innerHTML = `<option value="">不单独选（用上面的）</option>${(S.playConns || []).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}`;
+    pc.value = pl.adapter || ''; $('playModel').value = pl.model || '';
+    const fillPlay = () => { const x = (S.playConns || []).find(y => y.id === pc.value); $('playModels').innerHTML = ((x && x.models) || []).map(m => `<option value="${esc(m)}">`).join(''); };
+    pc.onchange = fillPlay; fillPlay();
     $('toolsOn').checked = c.tools !== false; $('toolAsk').checked = c.toolApproval === 'ask';
     $('searchAuto').checked = !!c.searchAuto; $('searchPerRun').value = c.searchPerRun;
     $('backend').value = c.backend || 'sts2agent';
@@ -191,6 +196,7 @@
   const collect = () => { const p = { backend: $('backend').value }; for (const k of fields) p[k] = $(k).value;
     p.intuition = { adDir: $('gutAd').value, engine: $('gutEngine').value, gameDir: $('gutGame').value, python: $('gutPython').value, topK: $('gutK').value, cheatMinutes: $('gutCheatMin').value, duoFights: $('gutDuoN').value, trust: $('gutTrust').checked, autoAt: (Number($('gutAuto').value) || 0) / 100, audit: $('gutAudit').checked, think: $('gutThink').checked, thinkSecs: $('gutThinkSecs').value, thinkAt: [['reward', 'thinkReward'], ['shop', 'thinkShop'], ['elite', 'thinkElite'], ['boss', 'thinkBoss']].filter(([, id]) => $(id).checked).map(([k]) => k), thinkShopFights: $('thinkShopFights').value }; p.bubble = $('bubble').checked; p.keepGoing = $('keepGoing').checked; p.jev = $('jev').checked; p.learn = $('learn').checked; p.indicator = $('indicator').checked;
     p.tools = $('toolsOn').checked; p.toolApproval = $('toolAsk').checked ? 'ask' : 'auto';
+    p.play = { adapter: $('playConn').value, model: $('playModel').value };
     p.search = { adapter: $('searchConn').value, model: $('searchModel').value }; p.searchAuto = $('searchAuto').checked; p.searchPerRun = $('searchPerRun').value; return p; };
   $('testBtn').onclick = async () => {
     $('testOut').textContent = '连接中…';

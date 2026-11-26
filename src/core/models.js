@@ -108,6 +108,11 @@ class ModelHub extends EventEmitter {
     return (this.settings.get('providers') || []).map(p => ({ p, a: adapters.get(p.type) })).filter(x => x.a && x.a.webSearch && x.a.chat)
       .map(({ p, a }) => ({ id: p.id, name: p.name, type: p.type, models: a.models || [] }));
   }
+  // 能聊天的所有连接（插件单独选连接时用，比如爬塔单独用一个模型）
+  chatConnections() {
+    return (this.settings.get('providers') || []).map(p => ({ p, a: adapters.get(p.type) })).filter(x => x.a && x.a.chat)
+      .map(({ p, a }) => ({ id: p.id, name: p.name, type: p.type, models: a.models || [] }));
+  }
   // 没设判断模型时用待机模型代替，待机模型也没设才用语言模型（用户 2026-11-11：判断很频繁，别默认用贵的）
   judgeRole() { return this.isSet('judge') ? 'judge' : this.isSet('idle') ? 'idle' : 'chat'; }
   canJudge() { return this.isSet('judge') || this.isSet('idle') || this.isSet('chat'); }
