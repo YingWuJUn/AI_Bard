@@ -196,10 +196,12 @@ class Bridge:
             raise
         self.tape = []
         self.route = []
+        self.card_skips = 0
         real = req.get("real") or {}
         for want in req.get("wants") or []:
             if (want or {}).get("k") == "noop":
                 continue
+            want = self._skip_adj(want)
             st = self._state()
             idx = match(want, st.get("choices") or [], st)
             if idx is None and want.get("k") == "map":
@@ -213,6 +215,7 @@ class Bridge:
                 self.off = f"按存档重开以后补不上这一步（{json.dumps(want, ensure_ascii=False)}；引擎在 {self._kind()}，候选 {json.dumps((st.get('choices') or [])[:8], ensure_ascii=False)}）"
                 return {"ok": False, "off": self.off}
             self._step(idx)
+            self._skip_note(want)
         st = self._catch_up(real, self._state())
         why = "" if not _same_screen(real, self._kind()) else self._check(real, st)
         if why:
@@ -520,6 +523,7 @@ class Bridge:
         want = req.get("want") or {}
         if want.get("k") == "noop":
             return {"ok": True, "index": None, "steps": len(self.tape)}
+        want = self._skip_adj(want)
         st = self._state()
         ch = st.get("choices") or []
         idx = match(want, ch, st)
@@ -535,7 +539,22 @@ class Bridge:
             self.off = f"引擎里找不到这一步（{json.dumps(want, ensure_ascii=False)}；引擎的候选 {json.dumps(ch[:12], ensure_ascii=False)}）"
             return {"ok": False, "off": self.off, "engine": _brief(self._kind(), st)}
         self._step(idx)
+        self._skip_note(want)
         return {"ok": True, "index": idx, "steps": len(self.tape), "tape": self.tape, "engine": _brief(self._kind(), self._state())}
+
+    # 选牌奖励点了「跳过」：真游戏里那个奖励还留在列表上（第几个照算），引擎里直接没了。
+    # 之后真游戏说「第 n 个选牌奖励」，引擎里要减掉这一屏已经跳过的个数（2026-11-26 第 5 局：COLORFUL_PHILOSOPHERS 给三个选牌奖励，跳过两个后第三个对不上）
+    def _skip_adj(self, want: dict) -> dict:
+        n = getattr(self, "card_skips", 0)
+        if n and want.get("k") == "reward" and _reward_kind(want.get("type")) == "CARD":
+            return {**want, "nth": max(0, int(want.get("nth") or 0) - n)}
+        return want
+
+    def _skip_note(self, want: dict):
+        if want.get("k") == "card_skip":
+            self.card_skips = getattr(self, "card_skips", 0) + 1
+        elif self._kind() not in ("REWARDS", "CARD_REWARD"):
+            self.card_skips = 0
 
     def close(self, req=None):
         if self.engine:
@@ -631,6 +650,12 @@ def match(want: dict, ch: list, st: dict):
             found.append(i)
     if found:
         return found[0]
+    if k == "potion":
+        # 引擎里有的药水不选目标（比如攻击药水是选一张牌），真游戏却带着目标：同一个药水位不带目标的那个就是它
+        # （2026-11-26 第 5 局：攻击药水对 ENTOMANCER 用，引擎候选是 ["potion", 1, null]）
+        loose = [i for i, c in enumerate(ch) if c and c[0] == "potion" and c[2] is None and (c[1] == want.get("slot") or n_(c[1]) == wid)]
+        if loose:
+            return loose[0]
     if k == "reward":            # 同类奖励里的第几个（STS2-Agent 不给药水、遗物奖励的 ID）
         same = [i for i, c in enumerate(ch) if c and c[0] == "reward" and _reward_kind(c[1]) == _reward_kind(want.get("type"))]
         n = int(want.get("nth") or 0)
