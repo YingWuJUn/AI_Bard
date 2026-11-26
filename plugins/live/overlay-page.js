@@ -63,7 +63,7 @@
     loading = info.model;
     try {
       for (const f of ['lib/core.js', 'lib/pixi.js', 'lib/unsafe-eval.js', 'lib/cubism4.js']) await load(f);
-      const app = L ? L.app : new PIXI.Application(ROOM ? { view: $('l2d'), backgroundAlpha: 0, width: 1920, height: 1080, antialias: true } : { view: $('l2d'), backgroundAlpha: 0, resizeTo: window, antialias: true });
+      const app = L ? L.app : new PIXI.Application(ROOM ? { view: $('l2d'), backgroundAlpha: 0, width: 1920, height: 1080, antialias: true, autoDensity: true, resolution: Math.max(1, Math.min(innerWidth / 1920, innerHeight / 1080)) * (devicePixelRatio || 1) } : { view: $('l2d'), backgroundAlpha: 0, resizeTo: window, antialias: true });
       if (L) app.stage.removeChildren();
       const model = await PIXI.live2d.Live2DModel.from(info.model, { autoInteract: false });   // 不跟鼠标、不点
       model.anchor.set(0.5, 1);
