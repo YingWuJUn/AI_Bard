@@ -43,9 +43,12 @@
   }
   function layout() {
     if (!L) return;
-    const m = L.model, box = ROOM && $('l2dBox');
-    if (box) {   // 直播间：按 #l2dBox 的位置和高度摆（offset* 是没缩放前的 1920×1080 坐标）
-      place(m, box.offsetHeight * h / 100 * (L.scale || 1), box.offsetLeft + box.offsetWidth / 2, box.offsetTop + box.offsetHeight);
+    const m = L.model, bust = ROOM && document.body.dataset.pose !== 'stage', box = ROOM && $(bust ? 'l2dBust' : 'l2dBox');
+    if (box) {   // 直播间（offset* 是没缩放前的 1920×1080 坐标）
+      const k = h / 100 * (L.scale || 1), cx = box.offsetLeft + box.offsetWidth / 2;
+      // 半身像：#l2dBust 的上边 = 头顶，框里只露出全身高度的 data-frac 那么多，下面出画
+      if (bust) { const H = box.offsetHeight / (Number(box.dataset.frac) || 0.6) * k; place(m, H, cx, box.offsetTop + H); }
+      else place(m, box.offsetHeight * k, cx, box.offsetTop + box.offsetHeight);   // 站舞台：#l2dBox 的底边 = 脚底
       return;
     }
     const H = innerHeight * h / 100 * (L.scale || 1), gap = innerWidth * 0.03;

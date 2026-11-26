@@ -22,7 +22,7 @@
   html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
   body { font-family: "HarmonyOS Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif; color: var(--ink); }
   /* 设计尺寸 1920×1080；窗口不是这个大小（在浏览器里看）时整体缩放 */
-  #room { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
+  #room { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; overflow: hidden; }
   #bg, #bg2 { position: absolute; inset: 0; background: #2a1810 center / cover no-repeat; transition: opacity 2s; }
   #bg { background-image: repeating-linear-gradient(90deg, rgba(0,0,0,.08) 0 3px, transparent 3px 61px), linear-gradient(180deg, #4a2c18, #2a1810 70%, #3a2214); }
   #bg2 { opacity: 0; }
@@ -74,7 +74,12 @@
   .dm.hit b::after { content: "✓"; margin-left: 4px; color: var(--leaf); font-size: 15px; }
   @keyframes dmIn { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }
 
-  /* 右列下：Live2D 站在舞台上（#l2dBox 的底边 = 脚底，中线 = 舞台中间）；没有 Live2D 时用立绘 */
+  /* 右列下：Live2D 两种样子（直播设置里换，?pose=bust / stage 也行）。没有 Live2D 时用立绘
+     半身像（默认）：#l2dBust 上边 = 头顶，只露全身的 data-frac（七成多），下面出画；站舞台：#l2dBox 底边 = 脚底，中线 = 舞台中间 */
+  #l2dBust { position: absolute; left: 1430px; top: 292px; width: 480px; height: 788px; pointer-events: none; }
+  body:not([data-pose="stage"]) #pet { top: 292px; height: 1094px; transform: translate(-50%, 0); left: 1670px; }
+  body:not([data-pose="stage"]) #pet.talk { animation: bob2 .42s ease-in-out infinite alternate; }
+  @keyframes bob2 { from { transform: translate(-50%, 0); } to { transform: translate(-50%, -10px); } }
   #l2d { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; }
   #l2dBox { position: absolute; left: 1430px; top: 282px; width: 480px; height: 528px; pointer-events: none; }
   #pet { position: absolute; left: 1670px; top: 810px; height: 520px; transform: translate(-50%, -100%); filter: drop-shadow(0 6px 14px rgba(20, 10, 5, .45)); transform-origin: 50% 100%; }
@@ -118,7 +123,7 @@
 
   <div id="dmBox" class="panel"><h2 class="head">弹幕 <span id="ai" hidden>AI 主播</span><span class="more" id="dmCount"></span></h2><div id="dms"></div></div>
 
-  <div id="l2dBox"></div>
+  <div id="l2dBox"></div><div id="l2dBust" data-frac="0.72"></div>
   <canvas id="l2d" hidden width="1920" height="1080"></canvas>
   <img id="pet" alt="">
 

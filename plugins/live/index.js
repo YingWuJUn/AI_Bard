@@ -31,7 +31,8 @@ const DEFAULTS = {
   live2d: { model: '', core: '', moods: {}, scale: 1, lip: 1 },   // Live2D：model 填 .model3.json 的位置，core 填 live2dcubismcore.min.js 的位置；空 = 用立绘。moods：表情名 → 模型里的表情（不填按名字猜）         // 自己的设定文件夹（比如私人的人设仓库）：里面的 desk-pet.json 写直播用哪些人设文件、配音参数；空 = 用角色包里的人设
   // 直播间（OBS 浏览器源 /room，1920×1080）：title 正上方的大标题，sub 标题下面一行小字，bg 夜晚背景图、bgDay 白天背景图（png/jpg/webp，空 = 深色木纹底；只填一张就一直用那张），
   // night 几点换夜晚、day 几点换白天（按这台电脑的时间）
-  room: { title: '吟游诗人小克的酒馆', sub: '今天也在爬塔', bg: '', bgDay: '', night: '18:00', day: '06:00' },
+  // pose：bust 放大的半身像（默认）/ stage 全身站在舞台上
+  room: { title: '吟游诗人小克的酒馆', sub: '今天也在爬塔', bg: '', bgDay: '', night: '18:00', day: '06:00', pose: 'bust' },
   director: {},
 };
 
@@ -100,7 +101,7 @@ module.exports = function activate(api) {
   const overlay = makeOverlay({ moods: moodFiles, roomBg: t => { const r = cfg.room || {}; return (t === 'day' ? r.bgDay || r.bg : r.bg || r.bgDay) || ''; }, live2d: () => { const L = l2d(); return L && L.dir && !L.error ? { dir: L.dir, core: L.core } : null; }, token: cfg.token, log: api.log, onDanmaku: list => forwardIn(list), onClients: () => push(), onEnded: seq => { const r = waits.get(seq); if (r) { waits.delete(seq); r(); } } });
   let listenErr = '';
   overlay.listen(Number(cfg.port) || 47330).then(() => hello()).catch(e => { listenErr = e.message; api.log('直播画面网页没开起来', e.message); });
-  const hello = () => { const p = pet(), c = charOf(p), r = cfg.room || {}; overlay.hello({ name: p ? p.name : '', idle: c && c.states ? c.states.idle : '', live2d: l2dHello(), room: { title: String(r.title || ''), sub: String(r.sub || ''), bg: !!String(r.bg || '').trim(), bgDay: !!String(r.bgDay || '').trim(), night: String(r.night || '18:00'), day: String(r.day || '06:00') } }); };
+  const hello = () => { const p = pet(), c = charOf(p), r = cfg.room || {}; overlay.hello({ name: p ? p.name : '', idle: c && c.states ? c.states.idle : '', live2d: l2dHello(), room: { title: String(r.title || ''), sub: String(r.sub || ''), bg: !!String(r.bg || '').trim(), bgDay: !!String(r.bgDay || '').trim(), night: String(r.night || '18:00'), day: String(r.day || '06:00'), pose: r.pose === 'stage' ? 'stage' : 'bust' } }); };
 
   // 一句话：先拿语音，交给画面，等画面念完（没有画面连着就按字数等一会儿）
   async function show(line) {

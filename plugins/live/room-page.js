@@ -109,6 +109,8 @@
       const r = d.room || {};
       $('tTitle').textContent = r.title || '吟游诗人小克的酒馆';
       $('tSub').textContent = r.sub || '';
+      const pose = ['bust', 'stage'].includes(q.get('pose')) ? q.get('pose') : r.pose === 'stage' ? 'stage' : 'bust';
+      if (document.body.dataset.pose !== pose) { document.body.dataset.pose = pose; setTimeout(() => dispatchEvent(new Event('resize'))); }   // page.js 听 resize 重新摆 Live2D
       sky = { night: !!r.bg, day: !!r.bgDay, nightAt: mins(r.night, 18 * 60), dayAt: mins(r.day, 6 * 60) };
       $('bg').style.backgroundImage = r.bg || r.bgDay ? 'url("room-bg")' : '';
       $('bg2').style.backgroundImage = r.bg && r.bgDay ? 'url("room-bg?t=day")' : '';
