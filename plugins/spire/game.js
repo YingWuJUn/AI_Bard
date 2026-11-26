@@ -29,10 +29,23 @@ const makeResearch = require('./research');
 const makeBestiary = require('./bestiary');
 const makeTools = require('./tools');
 const L = require('./lessons');
+const { makeLedger } = require('./ledger');
 
 // 底层模组（用户 2026-11-25 选的）：默认 STS2-Agent（游戏 v0.113 以上，能接 AlphaDefect 直觉），STS2MCP 留着可切回。两个各记各的地址
 const BACKENDS = { sts2agent: { name: 'STS2-Agent', url: A.DEFAULT_URL, make: u => A.makeClient(u) }, sts2mcp: { name: 'STS2MCP', url: S.DEFAULT_URL, make: u => S.makeClient(u) } };
-const DEFAULTS = { backend: 'sts2agent', urls: { sts2agent: A.DEFAULT_URL, sts2mcp: S.DEFAULT_URL }, intuition: { ...makeIntuition.DEFAULTS }, url: A.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true, ascension: '' };
+const DEFAULTS = { backend: 'sts2agent', urls: { sts2agent: A.DEFAULT_URL, sts2mcp: S.DEFAULT_URL }, intuition: { ...makeIntuition.DEFAULTS }, url: A.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', effort: '', effortMonster: '', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true, ascension: '' };
+
+// 爬塔单独的档位（用户 2026-11-26「只想爬塔用中档」）：同一个连接和模型，只换档位；不设就跟「模型」页一样
+// 普通小怪战可以再单设一档（用户 2026-11-26「普通小怪战改用低档」），精英、Boss 和其他画面还用上面那档
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+function effortUseOf(cfg, p, room) {
+  const effort = (room === 'monster' && cfg.effortMonster) || cfg.effort;
+  if (!effort || !p.models) return {};
+  const role = cfg.model === 'idle' ? (p.models.isSet('idle') ? 'idle' : 'chat') : (p.models.isSet('chat') ? 'chat' : 'idle');
+  if (!p.models.isSet(role)) return {};
+  const c = p.models.cfg(role);
+  return { use: { adapter: c.adapter, model: c.model, effort } };
+}
 const LOG_MAX = 300;
 const KEY_TYPES = new Set(['card_reward', 'map', 'shop', 'fake_merchant', 'event', 'rest_site', 'relic_select', 'treasure', 'card_select', 'bundle_select', 'elite', 'boss']);
 const ALL_ACTIONS = [...new Set([...Object.values(S.BY_STATE).flat(), 'undo_end_turn'])];
@@ -105,6 +118,8 @@ module.exports = function makeGame(api) {
   // 复盘和找思路都会改心得：排队轮流改，不会互相覆盖
   let notesLock = Promise.resolve();
   const withNotes = fn => { const r = notesLock.then(fn); notesLock = r.catch(() => {}); return r; };
+  const ledger = makeLedger();   // 这局账本（每层血量、局外选择、牌组），复盘用
+  let gutTop = '';               // 现在这个画面直觉的第一选择（记进账本）
   let jevLog = [];   // 这局判断模型每次怎么选的（复盘用）
   let cfg = { ...DEFAULTS };
   try {
@@ -130,6 +145,8 @@ module.exports = function makeGame(api) {
   // 作弊模式（用户 2026-11-25）：开局先在后台用种子推演出一条通关路线，再照着一步步走；推演没找到或者路线断了，她就自己打
   const cheatOn = () => gutOn() && !!cfg.intuition.cheat;
   // 双人局推演（用户 2026-11-25）：双人局没有直觉，改成在选牌、商店画面拿她自己的牌组单人试打，比较选项
+  // 单人局「想一想」：精英、Boss 战前和选牌、商店时，拿她现在的牌组在引擎里用新的随机试打（不是这局的种子，不算作弊）
+  const thinkOn = () => gutOn() && !cheatOn() && cfg.intuition.think !== false;
   const duoOn = () => !!(cfg.intuition && cfg.intuition.on && client.backend === 'sts2agent' && cfg.mode === 'play' && client.mp);
 
   let running = false, timer = null, busy = false, calling = null, cur = null, curFp = '', lastFp = '', actFp = '', actAt = 0, decidedFp = '', prevType = '', prevRound = 0;
@@ -170,6 +187,7 @@ module.exports = function makeGame(api) {
     onFound: item => { for (const n of bestiary.names()) if (n && item.q.includes(n) && item.tips[0] && bestiary.addNote(n, item.tips[0])) add('learn', `图鉴：${n} 记了一条打法`); }, onUsage: n => { usage.searches += n || 0; }, maxLessons: NOTES_MAX,
   });
 
+  api.on('model-fallback', f => { if (calling && f.pet === calling) add('sys', `${f.from} 额度用完了，接下来用 ${f.to}（订阅额度）`); });
   api.on('usage', u => {
     if (!(u.role === 'spire-search' || (calling && u.pet === calling))) return;
     usage.input += u.input || 0; usage.output += u.output || 0; usage.cacheRead += u.cacheRead || 0; usage.cacheWrite += u.cacheWrite || 0; usage.calls++;
@@ -254,6 +272,7 @@ module.exports = function makeGame(api) {
   const schedule = ms => { clearTimeout(timer); timer = setTimeout(tick, ms); };
   const windowOpen = () => { const w = win(); return !!(w && w.isOpen); };
 
+  let emitted = { t: 0, running: null };
   async function tick() {
     timer = null;
     if (!running && !windowOpen()) return;          // 没在玩、窗口也关了：不读
@@ -262,7 +281,8 @@ module.exports = function makeGame(api) {
       if (!conn.ok) { conn = { ok: true, text: '连上了', hello: await client.hello().catch(() => '') }; }
       cur = s; lastFp = curFp; curFp = S.fingerprint(s);
       if (gutOn() && running) intuition.sync(client.raw, { canStartFresh: embarked });
-      if (curFp !== lastFp) { const p = pet(); emit('spire:state', { pet: p ? p.id : '', running, mode: cfg.mode, game: summary(s) }); }
+      // 画面变了、开始/停下了、或者隔了 15 秒：告诉直播现在的局面（2026-11-26 彩排：开播前就停在奖励画面，画面一直没变，直播三分钟都以为她没在玩）
+      if (curFp !== lastFp || running !== emitted.running || Date.now() - emitted.t > 15e3) { const p = pet(); emitted = { t: Date.now(), running }; emit('spire:state', { pet: p ? p.id : '', running, mode: cfg.mode, game: summary(s) }); }
       try { bestiary.observe(s, S.isCombat(s)); } catch (e) { api.log('图鉴没记上', e.message); }
     } catch (e) {
       const was = conn.ok; conn = { ok: false, text: friendly(e), hello: '' };
@@ -282,6 +302,7 @@ module.exports = function makeGame(api) {
   async function step() {
     const s = cur;
     if (s.run && s.player) runInfo = { act: s.run.act, floor: s.run.floor, ascension: s.run.ascension, character: s.player.character, hp: s.player.hp, maxHp: s.player.max_hp, mp: client.mp };
+    if (running && cfg.mode === 'play') ledger.onState(s, client.raw);
     if (s.state_type === 'game_over' && overFp !== curFp && running) { overFp = curFp; return gameOver(s); }
     if (!running) { status = conn.ok ? '' : conn.text; return; }
     if (busy) return;
@@ -363,13 +384,15 @@ module.exports = function makeGame(api) {
       `规则：actions 只能用「现在能做的动作」里的；index 用画面上写的编号（出牌用手牌编号，药水用 slot）；要选目标的牌和药水在 target 写敌人的 entity_id。` +
       `战斗里一次把这回合要出的牌按顺序写好（程序出完一张会按牌名找回下一张的编号），能量用完或者不想出了最后写 end_turn。别的画面一般一步。` +
       `主要决策分三类：构筑（拿什么牌和遗物、删牌升级、商店，整副牌往哪个方向走）、战斗（出牌顺序、打谁、格挡、药水）、路线（地图怎么走、篝火、事件）。心得也按这三类给你，只给和现在画面有关的那类。\n` +
-      `say 是你想对用户说的话，用你自己的口吻，像朋友打游戏时随口说的那样，不用每次都说。` +
+      `say 是你想对用户说的话，用你自己的口吻，像朋友打游戏时随口说的那样，不用每次都说。别念屏幕上一眼就看得到的事（捡金币、打开奖励）；要做选择、算斩杀、遇到危险的时候才值得说：说说在纠结什么、为什么这么选，偶尔问一句看的人怎么想。` +
       (cfg.character && !advise ? `\n开新局选角色时选 ${cfg.character}。` : '') +
       `\n别点退出游戏、放弃存档、切换存档槽这类菜单。`;
     const cats = L.catsFor(s), mine = L.pick(notes.lessons, cats);
     const recent = log.filter(e => e.kind === 'act' || e.kind === 'plan' || e.kind === 'user').slice(-8).map(e => `- ${e.kind === 'user' ? '用户说：' : ''}${e.text}`).join('\n');
+    // 她刚说过的话：别老用同一个口头禅（2026-11-26 直播彩排：4 分钟里说了 4 次「收工」）
+    const said = log.filter(e => e.kind === 'say').slice(-6).map(e => `- ${e.text}`).join('\n');
     const content = `现在能做的动作：${S.allowedActions(s, mp).join(', ')}\n\n${S.brief(s, mp)}\n\n游戏画面：\n${String(md || '').slice(0, 14000)}` +
-      (recent ? `\n\n刚才：\n${recent}` : '') + (lastFail ? `\n\n上一次没做成：${lastFail}（换个做法）` : '') + (userNote ? `\n\n用户刚对你说：${userNote}` : '') +
+      (recent ? `\n\n刚才：\n${recent}` : '') + (said ? `\n\n你刚说过（say 别重复这些说法和口头禅）：\n${said}` : '') + (lastFail ? `\n\n上一次没做成：${lastFail}（换个做法）` : '') + (userNote ? `\n\n用户刚对你说：${userNote}` : '') +
       (mine.length ? `\n\n你以前打出来的心得（${cats.length ? cats.join('、') + '，加上通用的' : '通用的'}）：\n${mine.map(x => '- ' + x).join('\n')}` : '') +
       (S.isCombat(s) && bestiary.hint(s) ? `\n\n怪物图鉴（你以前记下的，这场的敌人）：\n${bestiary.hint(s)}` : '') +
       (cfg.tools && tools.hint() ? `\n\n你的工具算出来的：\n${tools.hint()}` : '') +
@@ -380,8 +403,9 @@ module.exports = function makeGame(api) {
   }
 
   async function ask(p, opts, ph = 'think') {
+    const { room, ...rest } = opts || {};
     busy = true; calling = p.id; phase = ph; push();
-    try { const r = await p.actAs({ useChat: cfg.model !== 'idle', label: 'spire', ...opts }); aiTimes.push(Date.now()); return r; }
+    try { const r = await p.actAs({ useChat: cfg.model !== 'idle', label: 'spire', ...effortUseOf(cfg, p, room), ...rest }); aiTimes.push(Date.now()); return r; }
     catch (e) { add('err', `${p.name}：${e.message}`); aiTimes.push(Date.now()); return null; }
     finally { busy = false; calling = null; phase = ''; }
   }
@@ -389,27 +413,33 @@ module.exports = function makeGame(api) {
   // 直觉（AlphaDefect 网络）：问一下这一步的前几个选项；没开、跟不上、超时都当没有
   const gutText = g => g.duo ? `${g.text}\n这只是参考，你自己拿主意；和推演最好的不一样的话，在 plan 里说一句为什么。` : `你的直觉（一个打了很多局的强化学习网络，只看这一步；概率是它觉得每个选项该选的程度）：\n${g.text}\n直觉只是参考，你自己拿主意；和直觉不一样的话，在 plan 里说一句为什么。`;
   async function gutFor(s, fp) {
-    if (duoOn() && running) {
-      try {
-        if (S.isCombat(s) && ['elite', 'boss'].includes(s.state_type)) {
-          if (!fightAsked.has(s.state_type + ':' + (s.run && s.run.floor))) { fightAsked.add(s.state_type + ':' + (s.run && s.run.floor)); status = '战前推演：拿自己的牌组试打这一场'; push(); }
-          const g = await intuition.duoFight(client.raw, s.state_type, pr => { status = `战前推演中（${pr.secs} 秒）`; push(); });
-          if (g && gutShown !== 'fight:' + g.encounter + (s.run && s.run.floor)) { gutShown = 'fight:' + g.encounter + (s.run && s.run.floor); add('gut', `推演：${g.text.split('\n').slice(1).map(l => l.replace(/^- /, '')).join('；')}`); }
-          return g;
-        }
-        if (!makeIntuition.duoOptions(client.raw).length) return null;
-        status = '推演中：拿自己的牌组试打各个选项'; push();
-        const g = await intuition.duo(client.raw, fp, pr => { status = `推演中（${pr.done}/${pr.of} 个选项，${pr.secs} 秒）`; push(); });
-        if (g && gutShown !== fp) { gutShown = fp; add('gut', `推演：${g.text.split('\n').slice(1).map(l => l.replace(/^- /, '')).join('；')}`); }
-        return g;
-      } catch (e) { api.log('推演出错', e.message); return null; }
-    }
+    if (duoOn() && running) return trialFor(s, fp, false);
     if (!gutOn() || !running) return null;
+    const think = thinkOn() && makeIntuition.thinkHere(cfg.intuition, s.state_type, client.raw) ? await trialFor(s, fp, true) : null;
+    let g = null;
     try {
-      const g = await intuition.advise(client.raw, fp);
+      g = await intuition.advise(client.raw, fp);
       if (g && g.text && gutShown !== fp) { gutShown = fp; add('gut', `直觉：${g.top.map(t => `${t.label || '?'} ${Math.round(t.p * 100)}%`).join('；')}`); }
+    } catch (e) { api.log('直觉出错', e.message); g = null; }
+    if (!think) return g;
+    return { ...think, top: g && g.top, text: think.text + (g && g.text ? `\n\n直觉（只看这一步）：\n${g.text}` : '') };
+  }
+  // 拿她现在的牌组在引擎里试打：联机局的推演，和单人局的「想一想」（solo）
+  async function trialFor(s, fp, solo) {
+    const word = solo ? '想一想' : '推演';
+    try {
+      if (S.isCombat(s) && ['elite', 'boss'].includes(s.state_type)) {
+        if (!fightAsked.has(s.state_type + ':' + (s.run && s.run.floor))) { fightAsked.add(s.state_type + ':' + (s.run && s.run.floor)); status = `${solo ? '想一想' : '战前推演'}：拿自己的牌组试打这一场`; push(); }
+        const g = await intuition.duoFight(client.raw, s.state_type, pr => { status = `${solo ? '想一想' : '战前推演'}中（${pr.secs} 秒）`; push(); }, { solo });
+        if (g && gutShown !== 'fight:' + g.encounter + (s.run && s.run.floor)) { gutShown = 'fight:' + g.encounter + (s.run && s.run.floor); add('gut', `${word}：${g.text.split('\n').slice(1).map(l => l.replace(/^- /, '')).join('；')}`); }
+        return g;
+      }
+      if (!makeIntuition.duoOptions(client.raw).length) return null;
+      status = `${word}中：拿自己的牌组试打各个选项`; push();
+      const g = await intuition.duo(client.raw, fp, pr => { status = `${word}中（${pr.done}/${pr.of} 个选项，${pr.secs} 秒）`; push(); }, { solo });
+      if (g && gutShown !== 'trial:' + fp) { gutShown = 'trial:' + fp; add('gut', `${word}：${g.text.split('\n').slice(1).map(l => l.replace(/^- /, '')).join('；')}`); }
       return g;
-    } catch (e) { api.log('直觉出错', e.message); return null; }
+    } catch (e) { api.log(`${word}出错`, e.message); return null; }
   }
   let gutShown = '';
   const fightAsked = new Set();
@@ -423,6 +453,7 @@ module.exports = function makeGame(api) {
       return execute([ch.direct], s);
     }
     const gut = ch && ch.direct ? null : await gutFor(s, fp);
+    gutTop = gut && gut.top && gut.top[0] ? `${gut.top[0].label || '?'} ${Math.round(gut.top[0].p * 100)}%` : '';
     if (ch && cfg.jev && !manual && await byJudge(p, s, fp, ch, advise, gut)) return;
     let md = ''; try { md = await client.state({ markdown: true }); } catch {}
     const { task, content } = promptFor(s, md, advise, gut);
@@ -431,7 +462,7 @@ module.exports = function makeGame(api) {
     const history = [...(past.length ? [{ role: 'user', content: `（这一局前面几层，压缩过的）\n${past.join('\n')}` }, { role: 'assistant', content: '{"plan":"记住了"}' }] : []),
       ...convo.turns.flatMap(t => [{ role: 'user', content: t.q }, { role: 'assistant', content: t.a }])];
     status = `${p.name}在想…`; push();
-    const r = await ask(p, { task, content, schema: DECIDE_SCHEMA, sayKeys: ['say', 'plan'], lite: true, history, session: ckey ? convo.session : undefined });   // 每一步只带人设，不带她的重点记忆（省 token）；复盘时带全
+    const r = await ask(p, { task, content, schema: DECIDE_SCHEMA, sayKeys: ['say', 'plan'], lite: true, history, session: ckey ? convo.session : undefined, room: s.state_type });   // 每一步只带人设，不带她的重点记忆（省 token）；复盘时带全
     // 记进这一层的对话：局面只留简版（完整画面太长），回答留打算和做了什么
     if (r && ckey) {
       const acts = (Array.isArray(r.actions) ? r.actions : []).slice(0, 12).map(a => describe(a, s));
@@ -512,6 +543,7 @@ module.exports = function makeGame(api) {
       add(res.ok ? 'act' : 'err', `${describe(a, s)}${res.ok ? '' : '：' + res.text}`);
       if (!res.ok) { if (!done) return fail(`${describe(a, s)}：${res.text}`); break; }
       done++; actFp = S.fingerprint(s); actAt = Date.now();
+      if (cfg.mode === 'play') ledger.pick(s, describe(a, s), i === 0 ? gutTop : '');
     }
     if (!done) return fail('能做的都跳过了');
     failStreak = 0; lastFail = '';
@@ -541,8 +573,8 @@ module.exports = function makeGame(api) {
       case 'skip_card_reward': return '这次不拿牌';
       case 'claim_reward': { const it = ((s.rewards || {}).items || []).find(x => x.index === a.index); return `领 ${it ? it.description || it.type : '#' + a.index}`; }
       case 'choose_event_option': { const o = ((s.event || {}).options || []).find(x => x.index === a.index); return `选「${o ? o.title : '#' + a.index}」`; }
-      case 'choose_rest_option': return `篝火：选 #${a.index}`;
-      case 'shop_purchase': return `买 #${a.index}`;
+      case 'choose_rest_option': { const o = ((s.rest_site || {}).options || []).find(x => x.index === a.index); return `篝火：${o ? o.name : '选 #' + a.index}`; }
+      case 'shop_purchase': { const it = ((s.shop || {}).items || []).find(x => x.index === a.index); return `买 ${it ? `${it.name}（${it.cost} 金）` : '#' + a.index}`; }
       case 'proceed': return '继续往前';
       case 'advance_dialogue': return '接着听对话';
       case 'select_relic': { const r = ((s.relic_select || {}).relics || []).find(x => x.index === a.index); return `拿遗物 ${r ? r.name : '#' + a.index}`; }
@@ -563,8 +595,8 @@ module.exports = function makeGame(api) {
       const base = `结果：${result}\n\n这局最后的记录：\n${log.slice(-30).map(e => '- ' + e.text).join('\n')}`;
       const learn = cfg.learn;
       const r = await withNotes(async () => { const r = learn
-        ? await ask(p, { task: `${who}复盘一下：说一句感想，写一句记进日记；再更新你的爬塔心得，并调整给判断模型（Jev，只会按说明给选项打分）的说明，让下一局选得更好。心得按构筑 / 战斗 / 路线三类写（每条开头写类别），想想这局是输在哪一类上；心得和说明都要具体、能照着做，别写空话；没把握的别改。`,
-          content: `${base}\n\n最近几局：\n${history().slice(-5).map(h => `- ${h.character} 第 ${h.act} 幕第 ${h.floor} 层${h.died ? ' 倒下' : ''}`).join('\n') || '（这是第一局）'}` +
+        ? await ask(p, { task: `${who}复盘一下：说一句感想，写一句记进日记；再更新你的爬塔心得，并调整给判断模型（Jev，只会按说明给选项打分）的说明，让下一局选得更好。心得按构筑 / 战斗 / 路线三类写（每条开头写类别），想想这局是输在哪一类上；心得和说明都要具体、能照着做，别写空话；没把握的别改。\n先看「这局账本」：血主要掉在哪几层、哪类房间，是哪几个选择（拿牌、跳过、路线、篝火）埋下的祸根，和直觉意见不同的地方事后看谁对。再拿现有心得逐条对照这局：照做了有没有用、没照做出了什么事。最近几局成绩没涨，说明心得多不等于有用：被这局证明没用或者帮不上的删掉，重复的合并，宁可少而准，尽量 20 条以内，最多 30 条。`,
+          content: `${base}${ledger.summary() ? `\n\n这局账本：\n${ledger.summary()}` : ''}\n\n最近几局：\n${history().slice(-5).map(h => `- ${h.character} 第 ${h.act} 幕第 ${h.floor} 层${h.died ? ' 倒下' : ''}`).join('\n') || '（这是第一局）'}` +
             `\n\n这局判断模型的选择：\n${jevLog.map(j => `- [${j.type}] 第 ${j.floor} 层 HP ${j.hp}：选了 ${j.chosen}（${j.p}%）${j.others.length ? '；其他 ' + j.others.join('，') : ''}`).join('\n') || '（这局没用判断模型）'}` +
             `\n\n现在的心得：\n${notes.lessons.map(x => '- ' + x).join('\n') || '（还没有）'}` +
             `\n\n现在给判断模型的说明：\n${C.TYPES.map(t => `- ${t}：${instrOf(t)}`).join('\n')}` +
@@ -582,7 +614,7 @@ module.exports = function makeGame(api) {
         return r;
       });
       if (r && r.say) { add('say', r.say, { name: p.name, avatar: p.avatar(), mood: r.mood }); if (cfg.bubble) p.say(r.say, r.mood); }
-      jevLog = [];
+      jevLog = []; ledger.reset();
       // 输了：在后台查查怎么改进（不挡回主菜单、开下一局）
       if (died && learn) research.ask(`${info.character || '这个角色'}在第 ${info.act || '?'} 幕第 ${info.floor || '?'} 层倒下了，这种情况下怎么打得更好`, base.slice(0, 2500), { cooldown: false });
       try { p.noteRoom({ topic: '爬塔', content: `${cfg.mode === 'advise' ? '看用户玩' : client.mp ? '和用户双排' : '自己玩'}《杀戮尖塔2》：${result}。${r && r.diary ? r.diary : ''}`, summary: true }); } catch {}
@@ -646,6 +678,7 @@ module.exports = function makeGame(api) {
         const next = { ...makeIntuition.DEFAULTS, ...o, on: 'on' in x ? !!x.on : !!o.on, adDir: str('adDir'), engine: 'engine' in x ? (makeIntuition.ENGINES.includes(x.engine) ? x.engine : '') : o.engine || '', gameDir: str('gameDir'), python: str('python'), dll: str('dll'), dotnet: str('dotnet'),
           topK: 'topK' in x ? Math.max(1, Math.min(5, Math.round(Number(x.topK) || 3))) : o.topK || 3,
           duo: 'duo' in x ? !!x.duo : !!o.duo, duoFights: 'duoFights' in x ? Math.max(1, Math.min(20, Math.round(Number(x.duoFights) || 5))) : o.duoFights || 5,
+          think: 'think' in x ? !!x.think : o.think !== false, thinkAt: 'thinkAt' in x ? makeIntuition.THINK_AT.filter(k => [].concat(x.thinkAt || []).includes(k)) : o.thinkAt || makeIntuition.DEFAULTS.thinkAt, thinkShopFights: 'thinkShopFights' in x ? Math.max(1, Math.min(20, Math.round(Number(x.thinkShopFights) || 8))) : o.thinkShopFights || 8, thinkSecs: 'thinkSecs' in x ? Math.max(15, Math.min(300, Math.round(Number(x.thinkSecs) || 60))) : o.thinkSecs || 60,
           cheat: 'cheat' in x ? !!x.cheat : !!o.cheat, cheatMinutes: 'cheatMinutes' in x ? Math.max(1, Math.min(240, Math.round(Number(x.cheatMinutes) || 20))) : o.cheatMinutes || 20,
           weights: 'weights' in x && x.weights && typeof x.weights === 'object' ? Object.fromEntries(Object.entries(x.weights).map(([k, v]) => [String(k).toUpperCase().slice(0, 40), String(v || '').trim().slice(0, 400)]).filter(([, v]) => v)) : o.weights || {} };
         const moved = ['adDir', 'engine', 'gameDir', 'python', 'dll', 'dotnet'].some(k => next[k] !== o[k]);
@@ -655,6 +688,8 @@ module.exports = function makeGame(api) {
       cfg.mode = 'play';
       if ('advise' in p) cfg.advise = ['off', 'key', 'all'].includes(p.advise) ? p.advise : 'key';
       if ('model' in p) cfg.model = p.model === 'idle' ? 'idle' : 'chat';
+      if ('effort' in p) cfg.effort = EFFORTS.includes(p.effort) ? p.effort : '';
+      if ('effortMonster' in p) cfg.effortMonster = EFFORTS.includes(p.effortMonster) ? p.effortMonster : '';
       if ('perMinute' in p) cfg.perMinute = Math.max(1, Math.min(60, Math.round(Number(p.perMinute) || DEFAULTS.perMinute)));
       if ('delay' in p) cfg.delay = Math.max(0, Math.min(10000, Math.round(Number(p.delay) || 0)));
       if ('toolApproval' in p) cfg.toolApproval = p.toolApproval === 'ask' ? 'ask' : 'auto';

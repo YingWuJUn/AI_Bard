@@ -10,6 +10,7 @@ const { makeOverlay } = require('./overlay');
 const bili = require('./bili');
 const ttsEngine = require('../tts/engine');
 const rehearsal = require('./rehearsal');
+const { makeCrowd } = require('./crowd');
 const { readPack } = require('./pack');
 
 const DEFAULTS = {
@@ -23,7 +24,7 @@ const DEFAULTS = {
   quietPet: true,               // 开播时桌面上的角色先藏起来，朗读、自言自语、闲聊这些都停（免打扰），下播恢复
   diary: true,                  // 下播后写一篇直播日记
   bili: { appId: '', code: '', keyEnv: 'BILI_ACCESS_KEY_ID', secretEnv: 'BILI_ACCESS_KEY_SECRET', base: bili.BASE },
-  auto: { on: false, every: 8 },// 彩排时自动冒假弹幕，几秒一条
+  auto: { on: false, every: 8, ai: false, model: { adapter: '', model: '' } },// 彩排时自动冒假弹幕，几秒一条；ai：让模型扮观众，看着刚才的对话和游戏打弹幕（model 空 = 她的待机模型）
   model: { adapter: '', model: '', effort: '' },   // 直播回弹幕用的模型（空 = 用她自己的语言模型；冷场找话题也用它）
   spire: { on: true, say: true },   // 联动爬塔：开着爬塔时，她知道游戏里的情况（回弹幕时带上），say 把她在游戏里说的话也念给观众
   persona: { dir: '' },
@@ -232,8 +233,19 @@ module.exports = function activate(api) {
   function restartAuto() {
     stopAuto();
     if (cfg.source !== 'rehearsal' || !cfg.auto.on || !director.view().onAir) return;
-    autoTimer = setInterval(() => director.ingest(rehearsal.random()), Math.max(2, Number(cfg.auto.every) || 8) * 1000);
+    if (cfg.auto.ai) crowd.refill();
+    autoTimer = setInterval(() => {
+      if (!cfg.auto.ai) return director.ingest(rehearsal.random());
+      const c = crowd.next();
+      if (c) director.ingest(rehearsal.make({ kind: 'dm', name: c.name, text: c.text }));
+    }, Math.max(2, Number(cfg.auto.every) || 8) * 1000);
   }
+  // AI 弹幕：一个便宜的模型扮几个观众
+  const crowd = makeCrowd({
+    llm: o => { const m = cfg.auto.model || {}; return api.models.llm('idle', { ...o, label: 'live-crowd', ...(m.adapter ? { use: { adapter: m.adapter, model: m.model || '' } } : {}) }); },
+    context: () => ({ game: gameContext(), recent: director.transcript.slice(-12).map(x => `${x.mine ? '主播' : x.who}：${x.text}`).join('\n') }),
+    log: t => api.log(t),
+  });
 
   // 下播：存一份这场的记录（只在本机），再让她写一篇直播日记（一次待机模型）
   async function writeDiary() {
@@ -241,7 +253,7 @@ module.exports = function activate(api) {
     if (!tr.length) return;
     const dir = path.join(api.dataDir, 'sessions'); fs.mkdirSync(dir, { recursive: true });
     const stamp = new Date(startedAt).toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    writeAtomic(path.join(dir, `${stamp}${cfg.source === 'rehearsal' ? '-彩排' : ''}.json`), JSON.stringify({ source: cfg.source, startedAt, endedAt: Date.now(), stats: director.view().stats, transcript: tr }, null, 2));
+    writeAtomic(path.join(dir, `${stamp}${cfg.source === 'rehearsal' ? '-彩排' : ''}.json`), JSON.stringify({ source: cfg.source, startedAt, endedAt: Date.now(), stats: director.view().stats, transcript: tr, danmaku: director.inbox.filter(x => x.t >= startedAt) }, null, 2));
     if (cfg.source === 'rehearsal' || tr.filter(x => x.mine).length < 3) return;
     const p = pet(); if (!p) return;
     // 插件记忆：每场一行（多久、多少弹幕），日记写好了再记一条（设置「角色与记忆」→「插件记忆」能看，聊天时她读得到）
@@ -284,6 +296,7 @@ module.exports = function activate(api) {
       providers: (api.settings.get('providers') || []).map(p => ({ id: p.id, name: p.name, type: p.type })),
       petName: (pet() || {}).name || '',
       samples: rehearsal.SAMPLES.length,
+      crowd: crowd.view(),
     };
   }
   const open = () => { api.openWindow({ id: 'console', page: 'console.html', title: '直播', width: 1040, height: 760, minWidth: 620, minHeight: 500 }); setTimeout(push, 300); };

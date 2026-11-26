@@ -18,6 +18,8 @@ function createPetInstance(id) {
   pet.models = new ModelHub(st, isMain ? path.join(UD, 'work') : path.join(UD, 'work', 'pets', id));
   // 用量：插件监听 usage 事件就能统计（每个桌宠、每个连接、每个模型）
   pet.models.on('usage', u => ctx.plugins.emit('usage', { ...u, pet: id, petName: pet.name() }));
+  // Claude API 额度用完、换成了 Claude Code 订阅：插件（比如爬塔的记录）可以监听 model-fallback 告诉用户
+  pet.models.on('fallback', f => { console.log(`[models] ${f.from} 额度用完，换成 ${f.to}`); ctx.plugins.emit('model-fallback', { ...f, pet: id, petName: pet.name() }); });
   pet.characters = new Characters(path.join(ctx.ROOT, 'characters'), path.join(UD, 'characters'), path.join(UD, 'learned'));
   pet.characters.load(st.get('character'));
   pet.memory = new Memory(isMain ? path.join(UD, 'memory') : path.join(UD, 'memory', 'profiles', id)).load(pet.characters.current.id);

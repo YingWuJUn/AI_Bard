@@ -180,11 +180,13 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: J
     check('被截断时报「回答太长」，不是「不是有效的 JSON」', /太长.*截断/.test(err));
     await A.chat({ system: 's', messages: [{ role: 'user', content: 'x' }], options: o }).catch(() => {});
     check('不指定时还是 1024', sent.max_tokens === 1024);
-    check('开了提示缓存：人设那段和顶层都标了断点', sent.cache_control && sent.cache_control.type === 'ephemeral' && Array.isArray(sent.system) && sent.system[0].text.startsWith('s') && sent.system[0].cache_control.type === 'ephemeral');
+    check('开了提示缓存：人设那段标了断点，只有一条消息时消息上不标', !sent.cache_control && Array.isArray(sent.system) && sent.system[0].text.startsWith('s') && sent.system[0].cache_control.type === 'ephemeral' && sent.messages[0].content === 'x');
+    await A.chat({ system: 's', messages: [{ role: 'user', content: '前情' }, { role: 'assistant', content: '记住了' }, { role: 'user', content: '这次的局面' }], options: o }).catch(() => {});
+    check('多轮：断点标在新问的那条前面一条上（下次接着读），最后一条不标', Array.isArray(sent.messages[1].content) && sent.messages[1].content[0].text === '记住了' && sent.messages[1].content[0].cache_control.type === 'ephemeral' && sent.messages[2].content === '这次的局面' && sent.messages[0].content === '前情');
     const bodies = [];
-    global.fetch = async (u, r) => { const b = JSON.parse(r.body); bodies.push(b); return b.cache_control ? { ok: false, status: 400, json: async () => ({ error: { message: 'cache_control: Extra inputs are not permitted' } }) } : { ok: true, status: 200, json: async () => ({ content: [{ type: 'text', text: 'hi' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }) }; };
+    global.fetch = async (u, r) => { const b = JSON.parse(r.body); bodies.push(b); return Array.isArray(b.system) ? { ok: false, status: 400, json: async () => ({ error: { message: 'cache_control: Extra inputs are not permitted' } }) } : { ok: true, status: 200, json: async () => ({ content: [{ type: 'text', text: 'hi' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }) }; };
     const t = await A.chat({ system: 's', messages: [{ role: 'user', content: 'x' }], options: o });
-    check('中转不认缓存参数：去掉重发一次', t === 'hi' && bodies.length === 2 && !bodies[1].cache_control && bodies[1].system === 's');
+    check('中转不认缓存参数：去掉重发一次', t === 'hi' && bodies.length === 2 && bodies[1].system === 's');
     global.fetch = realFetch;
   }
   { // 调度者的模型和努力度：空的连同前面的开关一起去掉
@@ -252,7 +254,33 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: J
     check('工作室：读得懂 Claude Code 的 stream-json（边做边输出，不会被当成卡住）', sr.text === '做完了' && sr.costUsd === 0.5 && sr.usage.output === 5 && /stream-json --verbose/.test(H.HARNESSES.claude.args.edit));
     check('工作室：Command Code 的努力度只给它认的几档', JSON.stringify(H.HARNESSES.cmdcode.efforts) === '["off","low","high","max"]' && H.HARNESSES.cmdcode.effortMap.xhigh === 'max');
   }
-  await t8(); await t3(); await tWho(); await t13(); await t15(); await tEffort();
+  // Claude API 额度用完 → 换 Claude Code 订阅接着用（用户 2026-11-26）
+  async function tQuota() {
+    const adapters = require('../src/core/adapters');
+    const { ModelHub } = require('../src/core/models');
+    const api = adapters.get('claude-api'), cli = adapters.get('cli-claude');
+    const oa = api.chat, oc = cli.chat, ov = cli.available;
+    let apiCalls = 0, cliCalls = 0, broke = true;
+    api.chat = async () => { apiCalls++; if (broke) throw Object.assign(new Error('Claude API 额度用完了（400）：Your credit balance is too low'), { code: 'quota' }); return 'api'; };
+    cli.chat = async ({ model }) => { cliCalls++; return 'cli:' + model; };
+    cli.available = () => true;
+    const store = { models: { chat: { adapter: 'a1', model: 'claude-opus-5-5' } }, providers: [{ id: 'a1', type: 'claude-api', name: 'Claude API', options: {} }, { id: 'c1', type: 'cli-claude', name: 'Claude Code', options: {} }] };
+    const hub = new ModelHub({ get: k => store[k] }, ROOT);
+    const seen = []; hub.on('fallback', f => seen.push(f)); const used = []; hub.on('usage', u => used.push(u.provider));
+    try {
+      const r1 = await hub.llm('chat', { system: 's', messages: [{ role: 'user', content: 'x' }] });
+      const r2 = await hub.llm('chat', { system: 's', messages: [{ role: 'user', content: 'x' }] });
+      check('额度：API 额度用完换成 Claude Code，同一个模型', r1 === 'cli:claude-opus-5-5' && seen.length === 1 && seen[0].to === 'Claude Code');
+      check('额度：之后一小时直接走 Claude Code，不再先试 API', r2 === 'cli:claude-opus-5-5' && apiCalls === 1 && cliCalls === 2 && used.join() === 'a1,c1,c1');
+      hub.quotaOut.a1 = Date.now() - 61 * 60 * 1000; broke = false;
+      const r3 = await hub.llm('chat', { system: 's', messages: [{ role: 'user', content: 'x' }] });
+      check('额度：过了一小时再试 API，能用就换回来', r3 === 'api' && !hub.quotaOut.a1);
+      store.quotaFallback = false; broke = true; hub.quotaOut = {};
+      let err = ''; try { await hub.llm('chat', { system: 's', messages: [{ role: 'user', content: 'x' }] }); } catch (e) { err = e.code; }
+      check('额度：关掉 quotaFallback 就照常报错', err === 'quota');
+    } finally { api.chat = oa; cli.chat = oc; cli.available = ov; }
+  }
+  await tQuota(); await t8(); await t3(); await tWho(); await t13(); await t15(); await tEffort();
   if (process.platform !== 'win32') await t4(); else console.log('跳过 #4（Windows 上假 codex 要另写）');
   fs.rmSync(ROOT, { recursive: true, force: true });
   console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);

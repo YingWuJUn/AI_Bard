@@ -161,7 +161,10 @@ class Bridge:
         if self.engine is None:
             self.engine = Engine(self.dotnet, self.dll, self.game)
         self.reset_req = {"op": "reset", "mode": "run", "character": req["character"], "ascension": int(req.get("ascension") or 0),
-                          "seed": str(req["seed"]), "labels": True, "auto_relics": False, "auto_gold": False}
+                          "seed": str(req["seed"]), "labels": True, "auto_relics": False, "auto_gold": False,
+                          # 地图决策附带路线摘要：网络训练、评测时都开着（run_search 也是）。没开时网络选路几乎是瞎选，
+                          # 同一批 12 个种子贪心打进阶 10：没开赢 2 局，开了赢 8 局（2026-11-26 实测）
+                          "route_summary": True}
         fmt = int(req.get("obs_format") or 0) or fmt     # 有的网络换游戏版本要指定观测格式（静默猎手在 v0.113.1 上用 23）
         if fmt:
             self.reset_req["obs_format"] = fmt
@@ -184,7 +187,7 @@ class Bridge:
         if not save:
             return {"ok": False, "error": "没有存档"}
         r = {"op": "reset", "mode": "save", "save": save if isinstance(save, str) else json.dumps(save, ensure_ascii=False),
-             "labels": True, "auto_relics": False, "auto_gold": False}
+             "labels": True, "auto_relics": False, "auto_gold": False, "route_summary": True}
         fmt = (self.reset_req or {}).get("obs_format")
         if fmt:
             r["obs_format"] = fmt
@@ -196,18 +199,26 @@ class Bridge:
             raise
         self.tape = []
         self.route = []
+        self.card_skips = 0
         real = req.get("real") or {}
         for want in req.get("wants") or []:
             if (want or {}).get("k") == "noop":
                 continue
+            want = self._skip_adj(want)
             st = self._state()
             idx = match(want, st.get("choices") or [], st)
+            if idx is None and want.get("k") == "map":
+                # 存档是打完房间时写的（PreFinishedRoom），读出来引擎停在奖励 / 休息处这类收尾画面，真游戏已经点掉了：替它点到地图再选
+                # （2026-11-26 第 2 局：战斗、休息处后跟丢，每次都要等进了下一个房间、有新存档才接上）
+                st = self._catch_up({"screen": "MAP"}, st)
+                idx = match(want, st.get("choices") or [], st)
             if idx is None:
                 if _passes(want):
                     continue
-                self.off = f"按存档重开以后补不上这一步（{json.dumps(want, ensure_ascii=False)}）"
+                self.off = f"按存档重开以后补不上这一步（{json.dumps(want, ensure_ascii=False)}；引擎在 {self._kind()}，候选 {json.dumps((st.get('choices') or [])[:8], ensure_ascii=False)}）"
                 return {"ok": False, "off": self.off}
             self._step(idx)
+            self._skip_note(want)
         st = self._catch_up(real, self._state())
         why = "" if not _same_screen(real, self._kind()) else self._check(real, st)
         if why:
@@ -415,8 +426,10 @@ class Bridge:
         encounters = [str(e) for e in (req.get("encounters") or ["elite"])][:4]
         old_net, self.net = self.net, net
         results = []
+        opts = req.get("options") or [{"label": "现在的牌组"}]
         try:
-            for oi, opt in enumerate(req.get("options") or [{"label": "现在的牌组"}]):
+            for oi, opt in enumerate(opts):
+                cap = budget * (oi + 1) / len(opts)   # 每个选项分到一样的时间，后面的选项不会因为前面用完了时间就一场没打
                 deck = [dict(c) for c in base]
                 for c in opt.get("remove") or []:
                     k = next((i for i, x in enumerate(deck) if x["id"] == n_(c)), None)
@@ -432,7 +445,7 @@ class Bridge:
                 for enc in encounters:
                     w = lost = cnt = 0
                     for k in range(n):
-                        if time.time() - t0 > budget:
+                        if time.time() - t0 > cap:
                             break
                         spec = {"character": req["character"], "ascension": int(req.get("ascension") or 0), "seed": f"T{k}", "act": int(req.get("act") or 0),
                                 "encounter": enc, "deck": [{"id": c["id"], "upgrades": c["up"]} for c in deck],
@@ -515,6 +528,7 @@ class Bridge:
         want = req.get("want") or {}
         if want.get("k") == "noop":
             return {"ok": True, "index": None, "steps": len(self.tape)}
+        want = self._skip_adj(want)
         st = self._state()
         ch = st.get("choices") or []
         idx = match(want, ch, st)
@@ -528,9 +542,24 @@ class Bridge:
             return {"ok": True, "index": None, "steps": len(self.tape)}
         if idx is None:
             self.off = f"引擎里找不到这一步（{json.dumps(want, ensure_ascii=False)}；引擎的候选 {json.dumps(ch[:12], ensure_ascii=False)}）"
-            return {"ok": False, "off": self.off}
+            return {"ok": False, "off": self.off, "engine": _brief(self._kind(), st)}
         self._step(idx)
-        return {"ok": True, "index": idx, "steps": len(self.tape), "tape": self.tape}
+        self._skip_note(want)
+        return {"ok": True, "index": idx, "steps": len(self.tape), "tape": self.tape, "engine": _brief(self._kind(), self._state())}
+
+    # 选牌奖励点了「跳过」：真游戏里那个奖励还留在列表上（第几个照算），引擎里直接没了。
+    # 之后真游戏说「第 n 个选牌奖励」，引擎里要减掉这一屏已经跳过的个数（2026-11-26 第 5 局：COLORFUL_PHILOSOPHERS 给三个选牌奖励，跳过两个后第三个对不上）
+    def _skip_adj(self, want: dict) -> dict:
+        n = getattr(self, "card_skips", 0)
+        if n and want.get("k") == "reward" and _reward_kind(want.get("type")) == "CARD":
+            return {**want, "nth": max(0, int(want.get("nth") or 0) - n)}
+        return want
+
+    def _skip_note(self, want: dict):
+        if want.get("k") == "card_skip":
+            self.card_skips = getattr(self, "card_skips", 0) + 1
+        elif self._kind() not in ("REWARDS", "CARD_REWARD"):
+            self.card_skips = 0
 
     def close(self, req=None):
         if self.engine:
@@ -541,6 +570,16 @@ class Bridge:
                 getattr(self, k).close()
                 setattr(self, k, None)
         return {"ok": True}
+
+
+def _brief(kind: str, st: dict) -> dict:
+    """跟丢时引擎那边的样子（记下来查原因）：画面、层数、血、敌人血。"""
+    p = (st.get("player") if st.get("in_combat") else st.get("run")) or {}
+    out = {"kind": kind, "hp": p.get("hp"), "gold": p.get("gold")}
+    if st.get("in_combat"):
+        out["enemies"] = [(n_(e.get("id")), e.get("hp")) for e in st.get("enemies") or [] if e.get("alive")]
+        out["hand"] = [n_(c.get("id")) for c in st.get("hand") or []]
+    return out
 
 
 def _reward_kind(x) -> str:
@@ -615,7 +654,21 @@ def match(want: dict, ch: list, st: dict):
         elif k == "event" and f == "event" and want.get("text_key") and c[1] == want.get("text_key"):
             found.append(i)
     if found:
+        if k == "event" and len(found) > 1:
+            # 同一个 text_key 有好几个选项（2026-11-26 第 7 局：THE_FUTURE_OF_POTIONS 每瓶药水一个 POTION 选项，配成了第一瓶，给的牌不一样）
+            return found[min(int(want.get("kn") or 0), len(found) - 1)]
         return found[0]
+    if k == "play" and tkey is not None:
+        # 真游戏出牌带了目标，引擎里这张牌不选目标（2026-11-26 第 5 局：FRANTIC_ESCAPE 对 THE_INSATIABLE）：同一张手牌不带目标的就是它
+        loose = [i for i, c in enumerate(ch) if c and c[0] == "play" and c[1] == want.get("hand") and c[2] is None]
+        if len(loose) == 1:
+            return loose[0]
+    if k == "potion":
+        # 引擎里有的药水不选目标（比如攻击药水是选一张牌），真游戏却带着目标：同一个药水位不带目标的那个就是它
+        # （2026-11-26 第 5 局：攻击药水对 ENTOMANCER 用，引擎候选是 ["potion", 1, null]）
+        loose = [i for i, c in enumerate(ch) if c and c[0] == "potion" and c[2] is None and (c[1] == want.get("slot") or n_(c[1]) == wid)]
+        if loose:
+            return loose[0]
     if k == "reward":            # 同类奖励里的第几个（STS2-Agent 不给药水、遗物奖励的 ID）
         same = [i for i, c in enumerate(ch) if c and c[0] == "reward" and _reward_kind(c[1]) == _reward_kind(want.get("type"))]
         n = int(want.get("nth") or 0)
@@ -638,7 +691,9 @@ def match(want: dict, ch: list, st: dict):
         evs = [i for i, c in enumerate(ch) if c and c[0] == "event" and "PROCEED" in str(c[1]).upper()]
         if evs:
             return evs[0]
-        return 0 if len(ch) == 1 else None
+        # 只剩一个候选也别把「继续」配到地图的路口上：休息处锻造选完牌，引擎直接回到地图，真游戏还要点一下「继续」；
+        # 以前这一步会被当成「走地图第 0 个路口」，引擎进了别的房间（2026-11-26 第 4 局三次跟丢都是这样）
+        return 0 if len(ch) == 1 and (ch[0] or [None])[0] != "map" else None
     if k == "cancel":
         lv = [i for i, c in enumerate(ch) if c and c[0] == "cancel"]
         return lv[0] if lv else None

@@ -5,6 +5,16 @@ const { fetchT, jsonT, IMAGE_MS } = require('../net');
 // 新一些的模型用带「动态过滤」的版本（2026-02-09），其余用基础版
 const searchType = m => (/^claude-(fable|mythos|opus-5|sonnet-5|opus-4-[678]|sonnet-4-6)/.test(String(m || '')) ? 'web_search_20260209' : 'web_search_20250305');
 // 来源：回答里引用到的网页优先，没引用就取搜索结果的前几条
+// 在倒数第二条消息（这次新问的那条前面）的最后一块上标缓存断点；只有一条消息时不标（系统那段已经标了）
+function cacheMark(msgs) {
+  if (!Array.isArray(msgs) || msgs.length < 2) return msgs;
+  const i = msgs.length - 2, m = msgs[i];
+  const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : Array.isArray(m.content) ? m.content.map(b => ({ ...b })) : null;
+  if (!blocks || !blocks.length || (blocks[blocks.length - 1].type === 'text' && !blocks[blocks.length - 1].text)) return msgs;
+  blocks[blocks.length - 1] = { ...blocks[blocks.length - 1], cache_control: { type: 'ephemeral' } };
+  const out = msgs.slice(); out[i] = { ...m, content: blocks }; return out;
+}
+
 function sourcesOf(blocks) {
   const out = [], seen = new Set();
   const add = (url, title) => { if (url && !seen.has(url) && /^https?:\/\//.test(url)) { seen.add(url); out.push({ url, title: String(title || url).slice(0, 120) }); } };
@@ -48,11 +58,14 @@ module.exports = {
         headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', ...(o.workspaceId ? { 'anthropic-workspace-id': o.workspaceId } : {}) },
         // 选了档位时把输出上限放宽：先想的部分也占输出上限，不放宽的话高档位容易想到一半就被截断（只按实际用的收费）
         // 提示缓存（2026-11-26 查出来爬塔 400 多次调用一次都没读到缓存）：人设和说明那段单独标一个断点，
-        // 再在顶层开自动缓存（标在最后一条消息上），下一次调用前面的对话一样就按十分之一的价钱读。中转不认就去掉重发
-        body: JSON.stringify({ model, max_tokens: (maxTokens || 1024) + (effort ? 16000 : 0), ...(noCache ? { system: sys } : { system: [{ type: 'text', text: sys, cache_control: { type: 'ephemeral' } }], cache_control: { type: 'ephemeral' } }), messages: msgs, ...(effort ? { output_config: { effort } } : {}), ...(tools ? { tools } : {}) }),
+        // 再标在「这次新问的那条」前面一条消息上：下一次调用会把这次的问答接在后面，前面这段就按十分之一的价钱读。
+        // 不标在最后一条上：爬塔每次新发的局面很长、下一次又会换成简版，写进缓存（1.25 倍价）也读不到。中转不认就去掉重发
+        body: JSON.stringify({ model, max_tokens: (maxTokens || 1024) + (effort ? 16000 : 0), ...(noCache ? { system: sys } : { system: [{ type: 'text', text: sys, cache_control: { type: 'ephemeral' } }] }), messages: noCache ? msgs : cacheMark(msgs), ...(effort ? { output_config: { effort } } : {}), ...(tools ? { tools } : {}) }),
       }, tools ? IMAGE_MS : undefined);
       data = await jsonT(res);
       if (res.status === 400 && !noCache && /cache_control/.test(JSON.stringify(data.error || ''))) { noCache = true; round--; continue; }
+      // 额度用完（余额不够、到了自己设的花费上限）：标上 code 'quota'，ModelHub 会换成 Claude Code 订阅接着用（用户 2026-11-26）
+      if (!res.ok && [400, 402, 403, 429].includes(res.status) && /credit balance|usage limit|spend(ing)? limit|billing|insufficient|quota/i.test(String(data.error?.message || ''))) throw Object.assign(new Error(`Claude API 额度用完了（${res.status}）：${data.error?.message || ''}`), { code: 'quota' });
       if (!res.ok) throw new Error(res.status === 401 ? `Claude API 拒绝了这个 key（401）：${o.apiKeyEnv} 的 key 不对或已经作废，去 Console 的 API keys 页面看看它是不是过期、停用或被删除了` : `Claude API ${res.status}: ${data.error?.message || ''}`);
       const u = data.usage || {};
       used.input += (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0); used.output += u.output_tokens || 0;
