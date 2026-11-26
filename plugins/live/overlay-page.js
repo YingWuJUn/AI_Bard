@@ -13,7 +13,7 @@
   document.documentElement.style.setProperty('--h', h + 'vh');
   const pet = $('pet');
   pet.onload = () => !L && document.documentElement.style.setProperty('--w', (h * pet.naturalWidth / Math.max(1, pet.naturalHeight)).toFixed(1) + 'vh');
-  let idleMood = '', name = '', cur = 0, hideT = null, typeT = null, audio = null;
+  let idleMood = '', name = '', cur = 0, hideT = null, typeT = null, audio = null, vol = null;
 
   // ---------- Live2D ----------
   let L = null, loading = '', talking = false, mouth = 0, actx = null, analyser = null, buf = null;
@@ -87,8 +87,10 @@
   function hook(a) {
     try {
       actx = actx || new AudioContext();
-      if (!analyser) { analyser = actx.createAnalyser(); analyser.fftSize = 1024; buf = new Float32Array(analyser.fftSize); analyser.connect(actx.destination); }
-      actx.createMediaElementSource(a).connect(analyser);
+      // 分析器只听（嘴型按原音量算），声音走音量节点出去
+      if (!analyser) { analyser = actx.createAnalyser(); analyser.fftSize = 1024; buf = new Float32Array(analyser.fftSize); vol = actx.createGain(); vol.connect(actx.destination); const sink = actx.createGain(); sink.gain.value = 0; analyser.connect(sink); sink.connect(actx.destination); }
+      const src = actx.createMediaElementSource(a); src.connect(analyser); src.connect(vol);
+      vol.gain.value = a._gain || 1; a.volume = 1;
       if (actx.state === 'suspended') actx.resume().catch(() => {});
     } catch {}
   }
@@ -129,6 +131,7 @@
     const seq = d.seq;
     if (d.audio) {
       audio = new Audio(d.audio);
+      audio._gain = Math.min(1, Math.pow(10, (Number(d.gain) || 0) / 20)); audio.volume = audio._gain;   // 分贝 → 倍数（-3dB ≈ 0.71）
       if (L) hook(audio);
       audio.onloadedmetadata = () => type(d.text, (audio.duration || est / 1000) * 1000 * 0.9);
       audio.onended = () => finish(seq);

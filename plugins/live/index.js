@@ -20,6 +20,7 @@ const DEFAULTS = {
   port: 47330,
   token: '',                    // 画面网页地址里的口令（第一次生成后不变，OBS 里填一次就行）
   voice: 'tts',                 // tts 用「朗读」插件选的语音 / pack 用人设文件夹 desk-pet.json 里的音色（VoiceStudio）/ off 只出字幕
+  voiceDb: -3,                  // 语音音量（分贝，0 = 原样；用户 2026-11-27 要 -3dB）
   bubble: false,                // 桌面上的她也冒气泡
   quietPet: true,               // 开播时桌面上的角色先藏起来，朗读、自言自语、闲聊这些都停（免打扰），下播恢复
   diary: true,                  // 下播后写一篇直播日记
@@ -125,10 +126,27 @@ module.exports = function activate(api) {
       }
     }
     if (cfg.bubble && p) try { p.say(line.text, mood); } catch {}
-    const est = 1500 + [...line.text].length * 230;
-    const done = new Promise(r => { waits.set(line.seq, r); setTimeout(() => { if (waits.get(line.seq) === r) { waits.delete(line.seq); r(); } }, overlay.clients ? est + (audio ? 30000 : 6000) : est); });
-    overlay.line({ seq: line.seq, text: line.text, mood, expr: exprFor(mood), reply: line.reply, audio, speak });
+    // 有语音就按它的实际长度等：画面早早报「念完」（没放出来、出错）也至少等够这么久，上一句真说完了下一句才去要语音
+    const est = 1500 + [...line.text].length * 230, secs = audio ? wavSeconds(audio) : 0, t0 = Date.now();
+    const done = new Promise(r => { waits.set(line.seq, r); setTimeout(() => { if (waits.get(line.seq) === r) { waits.delete(line.seq); r(); } }, overlay.clients ? (secs ? secs * 1000 + 8000 : est + (audio ? 30000 : 6000)) : Math.max(est, secs * 1000)); });
+    overlay.line({ seq: line.seq, text: line.text, mood, expr: exprFor(mood), reply: line.reply, audio, speak, gain: Number(cfg.voiceDb) || 0 });
     await done;
+    const left = secs * 1000 - (Date.now() - t0); if (left > 300 && director.view().onAir) await new Promise(r => setTimeout(r, left));
+  }
+  // WAV 有几秒（看文件头）；不是 WAV 就当不知道（0）
+  function wavSeconds(a) {
+    try {
+      const b = Buffer.from(String(a.data || ''), 'base64');
+      if (b.toString('ascii', 0, 4) !== 'RIFF') return 0;
+      let i = 12, rate = 0;
+      while (i + 8 <= b.length) {
+        const id = b.toString('ascii', i, i + 4), n = b.readUInt32LE(i + 4);
+        if (id === 'fmt ') rate = b.readUInt32LE(i + 16);
+        if (id === 'data') return rate ? Math.min(n, b.length - i - 8) / rate : 0;
+        i += 8 + n + (n & 1);
+      }
+    } catch {}
+    return 0;
   }
   function readTts() {
     try { const t = JSON.parse(fs.readFileSync(path.join(api.dataDir, '..', 'tts', 'config.json'), 'utf8')); return { engine: 'system', rate: 1, openai: {}, http: {}, ...t }; }
