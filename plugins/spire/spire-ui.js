@@ -169,10 +169,10 @@
   $('notesUndo').onclick = async () => { showErr(await call('undoNotes')); await refresh(); openNotes(); };
   $('notesReset').onclick = async () => { if (!confirm('清空所有心得、判断模型的说明恢复默认？（可以退回上一版）')) return; await call('resetNotes'); await refresh(); openNotes(); };
 
-  const fields = ['url', 'model', 'effort', 'perMinute', 'delay', 'character', 'ascension'];
+  const fields = ['url', 'model', 'effort', 'effortMonster', 'perMinute', 'delay', 'character', 'ascension'];
   $('optBtn').onclick = () => {
     const c = S.cfg;
-    for (const k of fields) $(k).value = c[k];
+    for (const k of fields) $(k).value = c[k] ?? '';
     const R = S.research || {}, sc = $('searchConn');
     sc.innerHTML = `<option value="">自动（优先 Claude Code，其次 Gemini API）</option>${(R.conns || []).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}<option value="off">不用（不联网查）</option>`;
     sc.value = (c.search || {}).adapter || ''; $('searchModel').value = (c.search || {}).model || '';
@@ -182,14 +182,14 @@
     $('searchAuto').checked = !!c.searchAuto; $('searchPerRun').value = c.searchPerRun;
     $('backend').value = c.backend || 'sts2agent';
     $('backend').onchange = () => { $('url').value = (c.urls || {})[$('backend').value] || ''; };
-    const G = c.intuition || {}; $('gutAd').value = G.adDir || ''; $('gutEngine').value = G.engine || ''; $('gutGame').value = G.gameDir || ''; $('gutPython').value = G.python || ''; $('gutK').value = G.topK || 3; $('gutCheatMin').value = G.cheatMinutes || 20; $('gutDuoN').value = G.duoFights || 5; $('gutThink').checked = G.think !== false; $('gutThinkSecs').value = G.thinkSecs || 60;
+    const G = c.intuition || {}; $('gutAd').value = G.adDir || ''; $('gutEngine').value = G.engine || ''; $('gutGame').value = G.gameDir || ''; $('gutPython').value = G.python || ''; $('gutK').value = G.topK || 3; $('gutCheatMin').value = G.cheatMinutes || 20; $('gutDuoN').value = G.duoFights || 5; $('gutThink').checked = G.think !== false; $('gutThinkSecs').value = G.thinkSecs || 60; const TA = Array.isArray(G.thinkAt) ? G.thinkAt : ['reward', 'shop', 'elite', 'boss']; $('thinkReward').checked = TA.includes('reward'); $('thinkShop').checked = TA.includes('shop'); $('thinkElite').checked = TA.includes('elite'); $('thinkBoss').checked = TA.includes('boss'); $('thinkShopFights').value = G.thinkShopFights || 8;
     $('gutOut').textContent = S.intuition ? `现在：${S.intuition.status}` : '';
     $('gutGrp').open = styleOf(c) !== 'solo' && !G.adDir;
     $('bubble').checked = !!c.bubble; $('keepGoing').checked = !!c.keepGoing; $('jev').checked = !!c.jev; $('learn').checked = !!c.learn; $('indicator').checked = c.indicator !== false; $('testOut').textContent = '';
     $('optSheet').hidden = false;
   };
   const collect = () => { const p = { backend: $('backend').value }; for (const k of fields) p[k] = $(k).value;
-    p.intuition = { adDir: $('gutAd').value, engine: $('gutEngine').value, gameDir: $('gutGame').value, python: $('gutPython').value, topK: $('gutK').value, cheatMinutes: $('gutCheatMin').value, duoFights: $('gutDuoN').value, think: $('gutThink').checked, thinkSecs: $('gutThinkSecs').value }; p.bubble = $('bubble').checked; p.keepGoing = $('keepGoing').checked; p.jev = $('jev').checked; p.learn = $('learn').checked; p.indicator = $('indicator').checked;
+    p.intuition = { adDir: $('gutAd').value, engine: $('gutEngine').value, gameDir: $('gutGame').value, python: $('gutPython').value, topK: $('gutK').value, cheatMinutes: $('gutCheatMin').value, duoFights: $('gutDuoN').value, think: $('gutThink').checked, thinkSecs: $('gutThinkSecs').value, thinkAt: [['reward', 'thinkReward'], ['shop', 'thinkShop'], ['elite', 'thinkElite'], ['boss', 'thinkBoss']].filter(([, id]) => $(id).checked).map(([k]) => k), thinkShopFights: $('thinkShopFights').value }; p.bubble = $('bubble').checked; p.keepGoing = $('keepGoing').checked; p.jev = $('jev').checked; p.learn = $('learn').checked; p.indicator = $('indicator').checked;
     p.tools = $('toolsOn').checked; p.toolApproval = $('toolAsk').checked ? 'ask' : 'auto';
     p.search = { adapter: $('searchConn').value, model: $('searchModel').value }; p.searchAuto = $('searchAuto').checked; p.searchPerRun = $('searchPerRun').value; return p; };
   $('testBtn').onclick = async () => {

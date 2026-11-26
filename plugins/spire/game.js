@@ -33,15 +33,18 @@ const { makeLedger } = require('./ledger');
 
 // 底层模组（用户 2026-11-25 选的）：默认 STS2-Agent（游戏 v0.113 以上，能接 AlphaDefect 直觉），STS2MCP 留着可切回。两个各记各的地址
 const BACKENDS = { sts2agent: { name: 'STS2-Agent', url: A.DEFAULT_URL, make: u => A.makeClient(u) }, sts2mcp: { name: 'STS2MCP', url: S.DEFAULT_URL, make: u => S.makeClient(u) } };
-const DEFAULTS = { backend: 'sts2agent', urls: { sts2agent: A.DEFAULT_URL, sts2mcp: S.DEFAULT_URL }, intuition: { ...makeIntuition.DEFAULTS }, url: A.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', effort: '', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true, ascension: '' };
+const DEFAULTS = { backend: 'sts2agent', urls: { sts2agent: A.DEFAULT_URL, sts2mcp: S.DEFAULT_URL }, intuition: { ...makeIntuition.DEFAULTS }, url: A.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', effort: '', effortMonster: '', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true, ascension: '' };
 
 // 爬塔单独的档位（用户 2026-11-26「只想爬塔用中档」）：同一个连接和模型，只换档位；不设就跟「模型」页一样
-function effortUseOf(cfg, p) {
-  if (!cfg.effort || !p.models) return {};
+// 普通小怪战可以再单设一档（用户 2026-11-26「普通小怪战改用低档」），精英、Boss 和其他画面还用上面那档
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+function effortUseOf(cfg, p, room) {
+  const effort = (room === 'monster' && cfg.effortMonster) || cfg.effort;
+  if (!effort || !p.models) return {};
   const role = cfg.model === 'idle' ? (p.models.isSet('idle') ? 'idle' : 'chat') : (p.models.isSet('chat') ? 'chat' : 'idle');
   if (!p.models.isSet(role)) return {};
   const c = p.models.cfg(role);
-  return { use: { adapter: c.adapter, model: c.model, effort: cfg.effort } };
+  return { use: { adapter: c.adapter, model: c.model, effort } };
 }
 const LOG_MAX = 300;
 const KEY_TYPES = new Set(['card_reward', 'map', 'shop', 'fake_merchant', 'event', 'rest_site', 'relic_select', 'treasure', 'card_select', 'bundle_select', 'elite', 'boss']);
@@ -400,8 +403,9 @@ module.exports = function makeGame(api) {
   }
 
   async function ask(p, opts, ph = 'think') {
+    const { room, ...rest } = opts || {};
     busy = true; calling = p.id; phase = ph; push();
-    try { const r = await p.actAs({ useChat: cfg.model !== 'idle', label: 'spire', ...effortUseOf(cfg, p), ...opts }); aiTimes.push(Date.now()); return r; }
+    try { const r = await p.actAs({ useChat: cfg.model !== 'idle', label: 'spire', ...effortUseOf(cfg, p, room), ...rest }); aiTimes.push(Date.now()); return r; }
     catch (e) { add('err', `${p.name}：${e.message}`); aiTimes.push(Date.now()); return null; }
     finally { busy = false; calling = null; phase = ''; }
   }
@@ -411,7 +415,7 @@ module.exports = function makeGame(api) {
   async function gutFor(s, fp) {
     if (duoOn() && running) return trialFor(s, fp, false);
     if (!gutOn() || !running) return null;
-    const think = thinkOn() ? await trialFor(s, fp, true) : null;
+    const think = thinkOn() && makeIntuition.thinkHere(cfg.intuition, s.state_type, client.raw) ? await trialFor(s, fp, true) : null;
     let g = null;
     try {
       g = await intuition.advise(client.raw, fp);
@@ -458,7 +462,7 @@ module.exports = function makeGame(api) {
     const history = [...(past.length ? [{ role: 'user', content: `（这一局前面几层，压缩过的）\n${past.join('\n')}` }, { role: 'assistant', content: '{"plan":"记住了"}' }] : []),
       ...convo.turns.flatMap(t => [{ role: 'user', content: t.q }, { role: 'assistant', content: t.a }])];
     status = `${p.name}在想…`; push();
-    const r = await ask(p, { task, content, schema: DECIDE_SCHEMA, sayKeys: ['say', 'plan'], lite: true, history, session: ckey ? convo.session : undefined });   // 每一步只带人设，不带她的重点记忆（省 token）；复盘时带全
+    const r = await ask(p, { task, content, schema: DECIDE_SCHEMA, sayKeys: ['say', 'plan'], lite: true, history, session: ckey ? convo.session : undefined, room: s.state_type });   // 每一步只带人设，不带她的重点记忆（省 token）；复盘时带全
     // 记进这一层的对话：局面只留简版（完整画面太长），回答留打算和做了什么
     if (r && ckey) {
       const acts = (Array.isArray(r.actions) ? r.actions : []).slice(0, 12).map(a => describe(a, s));
@@ -674,7 +678,7 @@ module.exports = function makeGame(api) {
         const next = { ...makeIntuition.DEFAULTS, ...o, on: 'on' in x ? !!x.on : !!o.on, adDir: str('adDir'), engine: 'engine' in x ? (makeIntuition.ENGINES.includes(x.engine) ? x.engine : '') : o.engine || '', gameDir: str('gameDir'), python: str('python'), dll: str('dll'), dotnet: str('dotnet'),
           topK: 'topK' in x ? Math.max(1, Math.min(5, Math.round(Number(x.topK) || 3))) : o.topK || 3,
           duo: 'duo' in x ? !!x.duo : !!o.duo, duoFights: 'duoFights' in x ? Math.max(1, Math.min(20, Math.round(Number(x.duoFights) || 5))) : o.duoFights || 5,
-          think: 'think' in x ? !!x.think : o.think !== false, thinkSecs: 'thinkSecs' in x ? Math.max(15, Math.min(300, Math.round(Number(x.thinkSecs) || 60))) : o.thinkSecs || 60,
+          think: 'think' in x ? !!x.think : o.think !== false, thinkAt: 'thinkAt' in x ? makeIntuition.THINK_AT.filter(k => [].concat(x.thinkAt || []).includes(k)) : o.thinkAt || makeIntuition.DEFAULTS.thinkAt, thinkShopFights: 'thinkShopFights' in x ? Math.max(1, Math.min(20, Math.round(Number(x.thinkShopFights) || 8))) : o.thinkShopFights || 8, thinkSecs: 'thinkSecs' in x ? Math.max(15, Math.min(300, Math.round(Number(x.thinkSecs) || 60))) : o.thinkSecs || 60,
           cheat: 'cheat' in x ? !!x.cheat : !!o.cheat, cheatMinutes: 'cheatMinutes' in x ? Math.max(1, Math.min(240, Math.round(Number(x.cheatMinutes) || 20))) : o.cheatMinutes || 20,
           weights: 'weights' in x && x.weights && typeof x.weights === 'object' ? Object.fromEntries(Object.entries(x.weights).map(([k, v]) => [String(k).toUpperCase().slice(0, 40), String(v || '').trim().slice(0, 400)]).filter(([, v]) => v)) : o.weights || {} };
         const moved = ['adDir', 'engine', 'gameDir', 'python', 'dll', 'dotnet'].some(k => next[k] !== o[k]);
@@ -684,7 +688,8 @@ module.exports = function makeGame(api) {
       cfg.mode = 'play';
       if ('advise' in p) cfg.advise = ['off', 'key', 'all'].includes(p.advise) ? p.advise : 'key';
       if ('model' in p) cfg.model = p.model === 'idle' ? 'idle' : 'chat';
-      if ('effort' in p) cfg.effort = ['low', 'medium', 'high', 'xhigh', 'max'].includes(p.effort) ? p.effort : '';
+      if ('effort' in p) cfg.effort = EFFORTS.includes(p.effort) ? p.effort : '';
+      if ('effortMonster' in p) cfg.effortMonster = EFFORTS.includes(p.effortMonster) ? p.effortMonster : '';
       if ('perMinute' in p) cfg.perMinute = Math.max(1, Math.min(60, Math.round(Number(p.perMinute) || DEFAULTS.perMinute)));
       if ('delay' in p) cfg.delay = Math.max(0, Math.min(10000, Math.round(Number(p.delay) || 0)));
       if ('toolApproval' in p) cfg.toolApproval = p.toolApproval === 'ask' ? 'ask' : 'auto';

@@ -234,6 +234,12 @@ rl.on('line', l => {
   check('战前推演：输多了说该喝药', /该喝/.test(ft) && /危险程度：比较稳/.test(ft));
   check('想一想（单人）：说明随机是新的、不提队友', (t => /^想一想/.test(t) && /不是这局的种子/.test(t) && !/队友/.test(t))(makeIntuition.duoText([{ label: '拿 A', fights: 4, wins: 1, hp_lost: 9 }], 2, true)) && (t => /^想一想/.test(t) && !/队友/.test(t))(fT([{ label: '用药水', fights: 4, wins: 4, hp_lost: 10 }, { label: '不用药水', fights: 4, wins: 1, hp_lost: 90 }], 4, 'elite', 60, true, true)));
   check('想一想：默认开、限时 60 秒', makeIntuition.DEFAULTS.think === true && makeIntuition.DEFAULTS.thinkSecs === 60);
+  {
+    const T = makeIntuition.thinkHere, shop = { screen: 'SHOP' }, rew = { screen: 'REWARD' };
+    check('想一想在哪：默认四处都想', T({}, 'boss', {}) && T({}, 'elite', {}) && T({}, 'shop', shop) && T({}, 'card_reward', rew) && !T({}, 'monster', {}));
+    const c = { thinkAt: ['shop', 'boss'] };
+    check('想一想在哪：只勾商店和 Boss', T(c, 'boss', {}) && T(c, 'shop', shop) && !T(c, 'elite', {}) && !T(c, 'card_reward', rew));
+  }
   check('战前推演：赢得少算很危险', /很危险/.test(fT([{ label: '这场', fights: 4, wins: 1, hp_lost: 100 }], 4, 'boss', 50, false)));
   gut.close(); gut2.close(); gut3.close();
   fs.rmSync(tmp, { recursive: true, force: true });

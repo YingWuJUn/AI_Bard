@@ -53,7 +53,7 @@ function findSave(file, roots = saveRoots()) {
   return best;
 }
 
-const DEFAULTS = { on: false, resync: true, saveFile: '', adDir: '', engine: '', gameDir: '', python: '', dll: '', dotnet: '', weights: {}, topK: 3, cheat: false, cheatMinutes: 20, think: true, thinkSecs: 60, duo: false, duoFights: 5 };
+const DEFAULTS = { on: false, resync: true, saveFile: '', adDir: '', engine: '', gameDir: '', python: '', dll: '', dotnet: '', weights: {}, topK: 3, cheat: false, cheatMinutes: 20, think: true, thinkAt: ['reward', 'shop', 'elite', 'boss'], thinkShopFights: 8, thinkSecs: 60, duo: false, duoFights: 5 };
 
 const bare = x => String(x == null ? '' : x).replace(/^.*\./, '').toUpperCase();   // CHARACTER.IRONCLAD → IRONCLAD
 const pct = p => `${Math.round(Number(p) * 100)}%`;
@@ -243,7 +243,16 @@ function fightText(res, fights, room, hp, exact, solo = false) {
   return `${solo ? '想一想' : '战前推演'}（拿你现在的牌组和 ${hp} 血，在引擎里试打这场${what}${exact ? '' : '（没对上具体是哪一场，用的是本幕同类的怪）'}，每种最多打 ${fights} 场，网络替你出牌${solo ? '；随机是新的，不是这局的种子' : '；有队友分担时会轻松些'}）：\n- ${[a, b].filter(Boolean).map(line).join('\n- ')}\n- 危险程度：${danger}${pot ? `\n- 药水：${pot}` : ''}`;
 }
 
-const THINK_FIGHTS = 8;   // 想一想每个选项每种怪最多打几场（5 场太少，几个选项常常打平）；时间到了就停
+const THINK_FIGHTS = 8;
+// 想一想在哪些地方开（用户 2026-11-26「只在商店和 Boss 处启用」）：选牌 reward、商店 shop、精英 elite、Boss boss
+const THINK_AT = ['reward', 'shop', 'elite', 'boss'];
+const isShop = raw => ['SHOP', 'FAKE_MERCHANT'].includes(String((raw && raw.screen) || '').toUpperCase());
+function thinkHere(c, stateType, raw) {
+  const at = Array.isArray((c || {}).thinkAt) ? c.thinkAt : THINK_AT;
+  if (stateType === 'elite' || stateType === 'boss') return at.includes(stateType);
+  if (['monster', 'hand_select'].includes(stateType)) return false;
+  return at.includes(isShop(raw) ? 'shop' : 'reward');
+}   // 想一想每个选项每种怪最多打几场（5 场太少，几个选项常常打平）；时间到了就停
 const thinkSecs = c => Math.max(15, Math.min(300, Number(c.thinkSecs) || 60));
 
 // 写进她提示里的一段
@@ -493,7 +502,8 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     const w = (c.weights || {})[character] || DEFAULT_WEIGHTS[character];
     if (!w) return null;
     const weights = path.isAbsolute(w) ? w : path.join(c.adDir || '', w);
-    const fights = solo ? THINK_FIGHTS : Math.max(1, Math.min(20, Number(c.duoFights) || 5));
+    // 商店里选项多，每个选项少打几场（用户 2026-11-26「商店里想的回合数砍半」）
+    const fights = solo ? (isShop(raw) ? Math.max(1, Math.min(20, Number(c.thinkShopFights) || THINK_FIGHTS)) : THINK_FIGHTS) : Math.max(1, Math.min(20, Number(c.duoFights) || 5));
     const obs = (c.obsFormat || {})[character] || OBS_FORMAT[character];
     const body = {
       character, weights, ascension: Number(run.ascension) || 0, act: Number(run.act_id ?? run.act) || 0, hp: run.current_hp, max_hp: run.max_hp,
@@ -577,3 +587,5 @@ module.exports.hintText = hintText;
 module.exports.DEFAULT_WEIGHTS = DEFAULT_WEIGHTS;
 module.exports.DEFAULTS = DEFAULTS;
 module.exports.ENGINES = ENGINES;
+module.exports.THINK_AT = THINK_AT;
+module.exports.thinkHere = thinkHere;
