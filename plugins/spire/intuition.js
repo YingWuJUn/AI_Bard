@@ -418,7 +418,7 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     last = null;
     run.ready.then(ok => ok && run.seed === seed && !run.off && req('step', { want, real }).then(r => {
       if (run.seed !== seed) return;
-      if (!r.ok) return stopRun(r.off || r.error || '引擎没跟上', !!r.off, { at: 'step', want, real });
+      if (!r.ok) return stopRun(r.off || r.error || '引擎没跟上', !!r.off, { at: 'step', want, real, engine: r.engine });
       if (Array.isArray(r.tape)) { run.tape = r.tape.map(Number); saveTape(); }
     }));
   }

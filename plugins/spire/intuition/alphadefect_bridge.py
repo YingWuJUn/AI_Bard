@@ -202,10 +202,15 @@ class Bridge:
                 continue
             st = self._state()
             idx = match(want, st.get("choices") or [], st)
+            if idx is None and want.get("k") == "map":
+                # 存档是打完房间时写的（PreFinishedRoom），读出来引擎停在奖励 / 休息处这类收尾画面，真游戏已经点掉了：替它点到地图再选
+                # （2026-11-26 第 2 局：战斗、休息处后跟丢，每次都要等进了下一个房间、有新存档才接上）
+                st = self._catch_up({"screen": "MAP"}, st)
+                idx = match(want, st.get("choices") or [], st)
             if idx is None:
                 if _passes(want):
                     continue
-                self.off = f"按存档重开以后补不上这一步（{json.dumps(want, ensure_ascii=False)}）"
+                self.off = f"按存档重开以后补不上这一步（{json.dumps(want, ensure_ascii=False)}；引擎在 {self._kind()}，候选 {json.dumps((st.get('choices') or [])[:8], ensure_ascii=False)}）"
                 return {"ok": False, "off": self.off}
             self._step(idx)
         st = self._catch_up(real, self._state())
@@ -528,7 +533,7 @@ class Bridge:
             return {"ok": True, "index": None, "steps": len(self.tape)}
         if idx is None:
             self.off = f"引擎里找不到这一步（{json.dumps(want, ensure_ascii=False)}；引擎的候选 {json.dumps(ch[:12], ensure_ascii=False)}）"
-            return {"ok": False, "off": self.off}
+            return {"ok": False, "off": self.off, "engine": _brief(self._kind(), st)}
         self._step(idx)
         return {"ok": True, "index": idx, "steps": len(self.tape), "tape": self.tape}
 
@@ -541,6 +546,16 @@ class Bridge:
                 getattr(self, k).close()
                 setattr(self, k, None)
         return {"ok": True}
+
+
+def _brief(kind: str, st: dict) -> dict:
+    """跟丢时引擎那边的样子（记下来查原因）：画面、层数、血、敌人血。"""
+    p = (st.get("player") if st.get("in_combat") else st.get("run")) or {}
+    out = {"kind": kind, "hp": p.get("hp"), "gold": p.get("gold")}
+    if st.get("in_combat"):
+        out["enemies"] = [(n_(e.get("id")), e.get("hp")) for e in st.get("enemies") or [] if e.get("alive")]
+        out["hand"] = [n_(c.get("id")) for c in st.get("hand") or []]
+    return out
 
 
 def _reward_kind(x) -> str:
