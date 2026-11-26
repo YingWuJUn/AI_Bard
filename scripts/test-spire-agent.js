@@ -134,6 +134,12 @@ out.append(_audit_summary([
   R("REWARDS", "领 金币", "领 卡牌奖励", 0.2, 0.8, 0.0),
 ], 2))
 out.append([match(w, [["card_reward", "ANGER", 0], ["card_alt", "ALT:SKIP"], ["card_alt", "ALT:SACRIFICE"]], {}) for w in ({"k": "card_skip"}, {"k": "card_alt", "key": "SACRIFICE"}, {"k": "card_alt", "key": ""}, {"k": "card_alt", "key": "REROLL"})] + [match({"k": "card_alt", "key": "SACRIFICE"}, [["card_alt", "ALT:SKIP"]], {})])
+from alphadefect_bridge import Bridge
+b = Bridge.__new__(Bridge); b.card_skips = 1; b.reopened = False; b._kind = lambda: "REWARDS"
+ro = [b._reopen({"k": "reward", "type": "CARD", "nth": 0}), b._reopen({"k": "card_skip"}), b._reopen({"k": "card_skip"}), b._reopen({"k": "reward", "type": "CARD", "nth": 1}), b._reopen({"k": "reward", "type": "GOLD", "nth": 0})]
+b.card_skips = 0; ro.append(b._reopen({"k": "reward", "type": "CARD", "nth": 0}))
+b.card_skips = 1; b._reopen({"k": "reward", "type": "CARD", "nth": 0}); b._kind = lambda: "MAP"; ro.append(b._reopen({"k": "card_skip"}))
+out.append(ro)
 print(json.dumps(out))`;
   const out = JSON.parse(execFileSync(PY, ['-c', code], { encoding: 'utf8' }).trim());
   check('Python match()：出牌带目标（按含死了的敌人数）', out[0] === 1);
@@ -142,6 +148,7 @@ print(json.dumps(out))`;
   check('Python match()：商店、离开、事件', out[8] === 1 && out[9] === 1 && out[10] === 1);
   check('Python match()：找不到返回 None', out[11] === null);
   check('Python match()：选牌底下的按钮，跳过和献祭分得开，没有的返回 None', JSON.stringify(out[13]) === '[1,2,2,null,null]');
+  check('Python 桥：跳过的选牌又点开、再跳过，这两步不用跟；别的照常', JSON.stringify(out[14]) === '[true,true,false,false,false,false,false]');
   const au = out[12];
   check('Python 复盘对照：领奖励的先后不算，一致和很有把握的各数对', au.decisions === 6 && au.agree === 2 && au.sure === 5 && au.sure_agree === 2 && au.overruled === 3 && au.loss === 1.05);
   check('Python 复盘对照：战斗分普通 / 精英 / Boss', au.by.combat_monster.n === 1 && au.by.combat_elite.loss === 0.5 && au.by.combat_boss.n === 1 && au.by.map.n === 2 && au.by.card_reward.n === 1 && !au.by.rewards);
@@ -271,6 +278,10 @@ rl.on('line', l => {
     const m2b = {}; Q.reward(rs(two), m2b); m2b.alt = true;
     check('不用想：献祭以后那份选牌没了，接着点开剩下的；要是还在就当跳过', Q.reward(rs(two.slice(1)), m1).step.index === 1 && !m1.alt && !m1.skips && Q.reward(rs(two), m2b).step.index === 1 && m2b.skips === 1);
     check('不用想：想过不要的遗物不再问，往前走', Q.reward(rs(all.slice(2, 3)), { asked: 'relic:遗物 A' }).step.action === 'proceed');
+    const fight = { state_type: 'monster' };
+    check('不用想：战斗里只剩结束回合（没牌可出、没药可喝）就直接结束', Q.onlyEndTurn(fight, { available_actions: ['end_turn', 'discard_potion'] }) && !Q.onlyEndTurn(fight, { available_actions: ['end_turn', 'play_card'] }) && !Q.onlyEndTurn(fight, { available_actions: ['end_turn', 'use_potion'] }) && !Q.onlyEndTurn({ state_type: 'hand_select' }, { available_actions: ['end_turn'] }) && !Q.onlyEndTurn(fight, null));
+    const mk = { skips: 0 }, k0 = Q.doneKey(rs(two), 'fpR', mk); mk.skips++;
+    check('不用想：跳过选牌回来的奖励画面（画面一样）算新的一步；别的画面照画面算', k0 !== Q.doneKey(rs(two), 'fpR', mk) && Q.doneKey(fight, 'fpF', mk) === 'fpF' && Q.doneKey(rs(two), 'fpR', null) === 'fpR');
     check('不用想：领不了的、别的画面不管', Q.reward(rs([{ index: 0, type: 'gold', claimable: false }])) === null && Q.reward({ state_type: 'map' }) === null);
   }
   // 选牌：「不拿」的把握单独写出来；直觉的选项带着真游戏里要发的动作（九成以上把握时直接照做用）

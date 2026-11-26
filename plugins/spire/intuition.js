@@ -432,7 +432,8 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     if (want && want.k !== 'noop') room.wants.push(want);
   }
 
-  // 跟丢了：读真游戏现在的整局存档，在引擎里按它重开，补上存档以后做过的动作。同一个存档、同样的动作只试一次
+  // 跟丢了：读真游戏现在的整局存档，在引擎里按它重开，补上存档以后做过的动作。同一个存档只试一次：
+  // 补不上的那一步换了多少后续动作也还是补不上，每次重试又要等十几秒、卡住她那一步（2026-11-27 真局：16 层断了以后每做一步试一次，卡了 4 分钟）
   let resyncing = null;
   function tryResync(raw) {
     if (resyncing) return resyncing;
@@ -442,7 +443,7 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
       const m = saveMtime(); if (!m) return false;
       if (run.resyncAfter && m <= run.resyncAfter) return false;   // 小游戏那个房间还没打完：存档还是进小游戏以前的，照它重开也对不上
       const wants = room.mtime === m ? room.wants : [];
-      const key = `${m}:${wants.length}`;
+      const key = String(m);
       if (run.resyncTried === key) return false;
       run.resyncTried = key;
       let save; try { save = fs.readFileSync(run.savePath, 'utf8'); } catch { return false; }

@@ -134,7 +134,8 @@ module.exports = function makeGame(api) {
   let gutTop = '';               // 现在这个画面直觉的第一选择（记进账本）
   let rw = { key: '', skips: 0, asked: '' };   // 这一层奖励画面的小本子：跳过了几次选牌、上次让她想时还剩哪些要想的（quick.js）
   let noAutoFp = '';             // 这个画面照直觉直接做没做成：改成让她自己想
-  const rwOf = s => { const key = s && s.run ? `${s.run.act}-${s.run.floor}` : ''; if (rw.key !== key) rw = { key, skips: 0, asked: '' }; return rw; };
+  // 读不到楼层（半截画面）时不清零：清了会把刚跳过的卡再点开一次（2026-11-27 真局 16 层，直觉因此断了 4 分钟）
+  const rwOf = s => { const key = s && s.run && s.run.floor != null ? `${s.run.act}-${s.run.floor}` : ''; if (key && rw.key !== key) rw = { key, skips: 0, asked: '' }; return rw; };
   let jevLog = [];   // 这局判断模型每次怎么选的（复盘用）
   let cfg = { ...DEFAULTS };
   try {
@@ -311,7 +312,8 @@ module.exports = function makeGame(api) {
       prevType = cur ? cur.state_type : prevType;
       if (cur && S.isCombat(cur)) prevRound = (cur.battle || {}).round || 0; else prevRound = 0;
     }
-    push(); schedule(running ? (r === 'cheat' || Date.now() < fastUntil ? 400 : 1000) : 2500);
+    // 敌人回合、画面在变、等游戏反应时也读勤一点：回合一轮到她就能接上（2026-11-27 真局：每回合第一步要等 4.6–5.7 秒，大半是 1 秒一读）
+    push(); schedule(running ? (r === 'cheat' || r === 'waiting' || r === 'unsettled' || Date.now() < fastUntil ? 400 : 1000) : 2500);
   }
 
   async function step() {
@@ -326,7 +328,7 @@ module.exports = function makeGame(api) {
     // 直播这类插件开的免打扰（why 是 plugin:…）、单独打开插件窗口时的免打扰（standalone）也不算：直播时她照样爬塔
     if (api.quiet && api.quiet() && !(api.quietWhy && /^(fullscreen|plugin:|standalone)/.test(String(api.quietWhy() || '')))) { status = '免打扰中，先停着'; return; }
     if (cfg.indicator && api.quietWhy && api.quietWhy() === 'fullscreen') { const p = pet(); if (p && !p.visible && p.show) p.show(); }   // 让她站在游戏上面，状态牌看得见
-    const w = S.waiting(s); if (w) { status = w; return; }
+    const w = S.waiting(s); if (w) { status = w; return 'waiting'; }
     // 画面刚变（真游戏切画面时会先读到旧画面或半截画面）：连着两次读到一样的才动手，免得照着旧画面做
     if (curFp !== lastFp) { status = '画面在变，等它停下'; return 'unsettled'; }
     // 刚做完的动作游戏还没反应过来（比如点了「出发」还停在选角色画面）：等它变，最多 6 秒
@@ -469,23 +471,28 @@ module.exports = function makeGame(api) {
   // 捡遗物只检查和其他遗物或卡牌的配合。选牌的时候，先把牌点开，再进行思考」）。做了返回 true
   const quickOn = () => cfg.mode === 'play' && !client.mp && cfg.quick !== false;
   async function quick(s, fp) {
-    if (!quickOn() || quickFp === fp) return false;   // 同一个画面只替她做一次：做了画面没变就交给她自己想
-    const raw = client.raw;
-    if (client.backend === 'sts2agent' && ['shop', 'fake_merchant'].includes(s.state_type) && s.shop && s.shop.is_open === false && raw && (raw.available_actions || []).includes('open_shop_inventory')) {
+    const qk = Q.doneKey(s, fp, s.state_type === 'rewards' ? rwOf(s) : null);   // 跳过选牌回来的奖励画面算新的一步
+    if (!quickOn() || quickFp === qk) return false;   // 同一个画面只替她做一次：做了画面没变就交给她自己想
+    const raw = client.raw, av = raw && Array.isArray(raw.available_actions) ? raw.available_actions : null;
+    const rawStep = async (body, done, failed) => {
       phase = 'act'; push();
       try {
-        const res = await client.actRaw({ action: 'open_shop_inventory' }).catch(e => ({ ok: false, text: friendly(e) }));
-        add(res.ok ? 'act' : 'err', res.ok ? '先打开货架看看' : `货架没打开：${res.text}`);
-        quickFp = fp;
+        const res = await client.actRaw(body).catch(e => ({ ok: false, text: friendly(e) }));
+        add(res.ok ? 'act' : 'err', res.ok ? done : `${failed}：${res.text}`);
+        quickFp = qk;
         if (!res.ok) return false;
         actFp = fp; actAt = Date.now(); decidedFp = ''; failStreak = 0; lastFail = ''; fastUntil = Date.now() + 3000;
         return true;
       } finally { phase = ''; }
-    }
+    };
+    if (client.backend === 'sts2agent' && av && ['shop', 'fake_merchant'].includes(s.state_type) && s.shop && s.shop.is_open === false && av.includes('open_shop_inventory')) return rawStep({ action: 'open_shop_inventory' }, '先打开货架看看', '货架没打开');
+    // 手里没有能出的牌、也没有能喝的药水：只能结束回合，不用想（用户 2026-11-27：「有时候直觉100%的选项她也会愣神几秒」，
+    // 真局 HA0PLY9VSNX2 里这种回合她还想了 12 秒）
+    if (client.backend === 'sts2agent' && Q.onlyEndTurn(s, raw)) return rawStep({ action: 'end_turn' }, '没有能出的牌了，结束回合', '结束回合没点成');
     const q = Q.reward(s, rwOf(s));
     if (!q) return false;
     if (q.think) { rw.asked = q.think; return false; }
-    decidedFp = fp; quickFp = fp; gutTop = ''; fastUntil = Date.now() + 3000;
+    decidedFp = fp; quickFp = qk; gutTop = ''; fastUntil = Date.now() + 3000;
     await execute([q.step], s);
     return true;
   }

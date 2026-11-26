@@ -212,10 +212,11 @@ class Bridge:
         self.tape = []
         self.route = []
         self.card_skips = 0
+        self.reopened = False
         self.base_req = dict(r)
         real = req.get("real") or {}
         for want in req.get("wants") or []:
-            if (want or {}).get("k") == "noop":
+            if (want or {}).get("k") == "noop" or self._reopen(want):
                 continue
             want = self._skip_adj(want)
             st = self._state()
@@ -740,7 +741,7 @@ class Bridge:
         if self.off:
             return {"ok": False, "off": self.off}
         want = req.get("want") or {}
-        if want.get("k") == "noop":
+        if want.get("k") == "noop" or self._reopen(want):
             return {"ok": True, "index": None, "steps": len(self.tape)}
         want = self._skip_adj(want)
         st = self._state()
@@ -768,6 +769,22 @@ class Bridge:
         if n and want.get("k") == "reward" and _reward_kind(want.get("type")) == "CARD":
             return {**want, "nth": max(0, int(want.get("nth") or 0) - n)}
         return want
+
+    # 真游戏里把刚跳过的选牌奖励又点开了、再跳过一次：引擎里那份奖励早就没了，这两步不用跟
+    # （2026-11-27 真局 HA0PLY9VSNX2 16 层：跳过以后她又点开同一份，直觉从这里断了 4 分钟）。点开以后真拿了牌就还是对不上
+    def _reopen(self, want: dict) -> bool:
+        k = want.get("k")
+        if self._kind() != "REWARDS":
+            self.reopened = False
+            return False
+        if k == "reward" and _reward_kind(want.get("type")) == "CARD" and int(want.get("nth") or 0) < getattr(self, "card_skips", 0):
+            self.reopened = True
+            return True
+        if k == "card_skip" and getattr(self, "reopened", False):
+            self.reopened = False
+            return True
+        self.reopened = False
+        return False
 
     def _skip_note(self, want: dict):
         if want.get("k") == "card_skip":

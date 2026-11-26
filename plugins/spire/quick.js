@@ -46,4 +46,17 @@ function reward(s, mem = {}) {
   return null;
 }
 
-module.exports = { reward, goldBlocked, potionFree, GOLD_BAD };
+// 战斗里手上没有能出的牌、也没有能喝的药水：只剩结束回合（STS2-Agent 的 available_actions）。不认得的画面不算
+function onlyEndTurn(s, raw) {
+  const av = raw && Array.isArray(raw.available_actions) ? raw.available_actions : null;
+  return !!(av && S.isCombat(s) && av.includes('end_turn') && !av.includes('play_card') && !av.includes('use_potion'));
+}
+
+// 「这个画面替她做过了没有」的记号。奖励画面跳过选牌回来，画面和点开以前一模一样，要把跳过了几次算进去，不然当成「做过了」交给她想
+// （2026-11-27 真局 HA0PLY9VSNX2 16 层：她又把跳过的那份点开了，直觉在这里断了 4 分钟）
+function doneKey(s, fp, mem) {
+  if (!s || s.state_type !== 'rewards' || !mem) return fp;
+  return `${fp}#${Number(mem.skips) || 0}${mem.alt ? '#alt' : ''}`;
+}
+
+module.exports = { reward, goldBlocked, potionFree, onlyEndTurn, doneKey, GOLD_BAD };
