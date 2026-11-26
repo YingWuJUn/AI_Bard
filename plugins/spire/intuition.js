@@ -135,7 +135,11 @@ function wantOf(raw, body) {
     }
     case 'choose_reward_card': { const c = at((raw.reward || {}).card_options, i) || {}; return { k: 'card_reward', id: bare(c.card_id), up: !!c.upgraded }; }
     case 'skip_reward_cards': return { k: 'card_skip' };
-    case 'choose_event_option': { const o = at((raw.event || {}).options, i) || {}; return { k: 'event', text_key: o.text_key || '', index: i }; }
+    case 'choose_event_option': {
+      // kn：同一个 text_key 的选项里是第几个（比如「未来的药水」每瓶药水一个 POTION 选项，换哪瓶给的牌不一样）
+      const opts = (raw.event || {}).options || [], o = at(opts, i) || {}, j = opts.indexOf(o);
+      return { k: 'event', text_key: o.text_key || '', index: i, kn: opts.slice(0, Math.max(0, j)).filter(x => (x.text_key || '') === (o.text_key || '')).length };
+    }
     case 'choose_rest_option': { const o = at((raw.rest || {}).options, i) || {}; return { k: 'rest', id: bare(o.option_id) }; }
     case 'buy_card': case 'buy_relic': case 'buy_potion': {
       const cat = b.action.slice(4), list = (raw.shop || {})[cat + 's'] || [], x = at(list, i) || {};

@@ -649,6 +649,9 @@ def match(want: dict, ch: list, st: dict):
         elif k == "event" and f == "event" and want.get("text_key") and c[1] == want.get("text_key"):
             found.append(i)
     if found:
+        if k == "event" and len(found) > 1:
+            # 同一个 text_key 有好几个选项（2026-11-26 第 7 局：THE_FUTURE_OF_POTIONS 每瓶药水一个 POTION 选项，配成了第一瓶，给的牌不一样）
+            return found[min(int(want.get("kn") or 0), len(found) - 1)]
         return found[0]
     if k == "play" and tkey is not None:
         # 真游戏出牌带了目标，引擎里这张牌不选目标（2026-11-26 第 5 局：FRANTIC_ESCAPE 对 THE_INSATIABLE）：同一张手牌不带目标的就是它
