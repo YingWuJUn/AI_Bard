@@ -650,6 +650,11 @@ def match(want: dict, ch: list, st: dict):
             found.append(i)
     if found:
         return found[0]
+    if k == "play" and tkey is not None:
+        # 真游戏出牌带了目标，引擎里这张牌不选目标（2026-11-26 第 5 局：FRANTIC_ESCAPE 对 THE_INSATIABLE）：同一张手牌不带目标的就是它
+        loose = [i for i, c in enumerate(ch) if c and c[0] == "play" and c[1] == want.get("hand") and c[2] is None]
+        if len(loose) == 1:
+            return loose[0]
     if k == "potion":
         # 引擎里有的药水不选目标（比如攻击药水是选一张牌），真游戏却带着目标：同一个药水位不带目标的那个就是它
         # （2026-11-26 第 5 局：攻击药水对 ENTOMANCER 用，引擎候选是 ["potion", 1, null]）
