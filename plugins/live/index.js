@@ -12,6 +12,7 @@ const ttsEngine = require('../tts/engine');
 const rehearsal = require('./rehearsal');
 const { makeCrowd } = require('./crowd');
 const { readPack } = require('./pack');
+const { makeMusic, DEFAULTS: MUSIC_DEFAULTS } = require('./music');
 
 const DEFAULTS = {
   pet: 'main',
@@ -33,6 +34,8 @@ const DEFAULTS = {
   // night 几点换夜晚、day 几点换白天（按这台电脑的时间）
   // pose：bust 放大的半身像（默认）/ stage 全身站在舞台上
   room: { title: '吟游诗人小克的酒馆', sub: '今天也在爬塔', bg: '', bgDay: '', night: '18:00', day: '06:00', pose: 'bust' },
+  // 音乐：开播后在直播间页面里放本机曲库的 BGM，她说话时压低；开着爬塔时战斗、Boss、商店、篝火各放各的（曲库里的子文件夹）。不开放点歌
+  music: { ...MUSIC_DEFAULTS },
   director: {},
 };
 
@@ -40,7 +43,7 @@ module.exports = function activate(api) {
   fs.mkdirSync(api.dataDir, { recursive: true });
   const file = path.join(api.dataDir, 'config.json');
   let cfg = JSON.parse(JSON.stringify(DEFAULTS));
-  try { const s = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...s, bili: { ...cfg.bili, ...(s.bili || {}) }, forward: { ...cfg.forward, ...(s.forward || {}) }, model: { ...cfg.model, ...(s.model || {}) }, persona: { ...cfg.persona, ...(s.persona || {}) }, spire: { ...cfg.spire, ...(s.spire || {}) }, live2d: { ...cfg.live2d, ...(s.live2d || {}) }, room: { ...cfg.room, ...(s.room || {}) }, auto: { ...cfg.auto, ...(s.auto || {}) }, director: { ...(s.director || {}) } }; } catch {}
+  try { const s = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...s, bili: { ...cfg.bili, ...(s.bili || {}) }, forward: { ...cfg.forward, ...(s.forward || {}) }, model: { ...cfg.model, ...(s.model || {}) }, persona: { ...cfg.persona, ...(s.persona || {}) }, spire: { ...cfg.spire, ...(s.spire || {}) }, live2d: { ...cfg.live2d, ...(s.live2d || {}) }, room: { ...cfg.room, ...(s.room || {}) }, music: { ...cfg.music, ...(s.music || {}) }, auto: { ...cfg.auto, ...(s.auto || {}) }, director: { ...(s.director || {}) } }; } catch {}
   if (!cfg.token) cfg.token = require('crypto').randomBytes(9).toString('base64url');
   const save = () => { try { writeAtomic(file, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('直播设置没存上', e.message); } };
   save();
@@ -98,7 +101,9 @@ module.exports = function activate(api) {
 
   // ---------- 画面网页 ----------
   const waits = new Map();   // seq → resolve：等画面念完
-  const overlay = makeOverlay({ moods: moodFiles, roomBg: t => { const r = cfg.room || {}; return (t === 'day' ? r.bgDay || r.bg : r.bg || r.bgDay) || ''; }, live2d: () => { const L = l2d(); return L && L.dir && !L.error ? { dir: L.dir, core: L.core } : null; }, token: cfg.token, log: api.log, onDanmaku: list => forwardIn(list), onClients: () => push(), onEnded: seq => { const r = waits.get(seq); if (r) { waits.delete(seq); r(); } } });
+  // 音乐（music.js）：放什么由这边定，直播间页面只管放、放完了说一声
+  const music = makeMusic({ cfg: () => cfg.music, send: m => { if (overlay) overlay.music(m); push(); }, log: t => api.log('直播音乐：' + t) });
+  const overlay = makeOverlay({ moods: moodFiles, music, roomBg: t => { const r = cfg.room || {}; return (t === 'day' ? r.bgDay || r.bg : r.bg || r.bgDay) || ''; }, live2d: () => { const L = l2d(); return L && L.dir && !L.error ? { dir: L.dir, core: L.core } : null; }, token: cfg.token, log: api.log, onDanmaku: list => forwardIn(list), onClients: () => push(), onEnded: seq => { const r = waits.get(seq); if (r) { waits.delete(seq); r(); } } });
   let listenErr = '';
   overlay.listen(Number(cfg.port) || 47330).then(() => hello()).catch(e => { listenErr = e.message; api.log('直播画面网页没开起来', e.message); });
   const hello = () => { const p = pet(), c = charOf(p), r = cfg.room || {}; overlay.hello({ name: p ? p.name : '', idle: c && c.states ? c.states.idle : '', live2d: l2dHello(), room: { title: String(r.title || ''), sub: String(r.sub || ''), bg: !!String(r.bg || '').trim(), bgDay: !!String(r.bgDay || '').trim(), night: String(r.night || '18:00'), day: String(r.day || '06:00'), pose: r.pose === 'stage' ? 'stage' : 'bust' } }); };
@@ -159,7 +164,7 @@ module.exports = function activate(api) {
     return parts.filter(Boolean).join('，') + '。观众问游戏的事就照这个说，别编没发生的。';
   }
   if (api.on) {
-    api.on('spire:state', d => { if (!mine(d)) return; game = { t: Date.now(), running: !!d.running, mode: d.mode || '', game: d.game || null }; if (cfg.spire.on) overlay.game({ running: game.running, mode: game.mode, game: game.game }); });
+    api.on('spire:state', d => { if (!mine(d)) return; if (cfg.spire.on) music.scene(d.game && d.game.floor ? d.game.type : ''); game = { t: Date.now(), running: !!d.running, mode: d.mode || '', game: d.game || null }; if (cfg.spire.on) overlay.game({ running: game.running, mode: game.mode, game: game.game }); });
     api.on('spire:status', d => { if (mine(d) && cfg.spire.on) overlay.status({ running: !!d.running, ind: d.ind || null, gut: d.gut || null }); });
     api.on('spire:say', d => { if (mine(d) && cfg.spire.on && cfg.spire.say && director.view().onAir && d.text) director.ingest({ kind: 'game', text: d.text, mood: d.mood }); });
   }
@@ -212,12 +217,14 @@ module.exports = function activate(api) {
     else { setStatus('live', null); srcText = '彩排中（弹幕是你自己打的）'; }
     hello(); startedAt = Date.now();
     if (cfg.quietPet && api.setQuiet) api.setQuiet(true);
-    director.start(); restartAuto(); connectWs(); push();
+    director.start(); restartAuto(); connectWs();
+    if (!music.start()) { const mv = music.view(); if (cfg.music.on && String(cfg.music.dir || '').trim()) director.log.push({ t: Date.now(), kind: 'err', text: `音乐没放起来：${mv.error || '曲库是空的'}` }); }
+    push();
     return view();
   }
   async function stopLive() {
     const wasOn = director.view().onAir;
-    director.stop(); overlay.clear(); stopAuto(); closeWs();
+    director.stop(); overlay.clear(); stopAuto(); closeWs(); music.stop();
     for (const r of waits.values()) r(); waits.clear();
     if (session) { const s = session; session = null; await s.stop(); }
     setStatus('idle', '');
@@ -314,6 +321,7 @@ module.exports = function activate(api) {
       petName: (pet() || {}).name || '',
       samples: rehearsal.SAMPLES.length,
       crowd: crowd.view(),
+      music: music.view(),
     };
   }
   const open = () => { api.openWindow({ id: 'console', page: 'console.html', title: '直播', width: 1040, height: 760, minWidth: 620, minHeight: 500 }); setTimeout(push, 300); };
@@ -336,7 +344,7 @@ module.exports = function activate(api) {
   api.handle('cfg', (patch = {}) => {
     for (const [k, v] of Object.entries(patch)) {
       if (k === 'director') director.setCfg(v);
-      else if (k === 'bili' || k === 'auto' || k === 'forward' || k === 'model' || k === 'persona' || k === 'spire' || k === 'live2d' || k === 'room') cfg[k] = { ...cfg[k], ...(v || {}) };
+      else if (k === 'bili' || k === 'auto' || k === 'forward' || k === 'model' || k === 'persona' || k === 'spire' || k === 'live2d' || k === 'room' || k === 'music') cfg[k] = { ...cfg[k], ...(v || {}) };
       else if (k in DEFAULTS && k !== 'token') cfg[k] = v;
     }
     cfg.director = { ...director.cfg };
@@ -345,6 +353,7 @@ module.exports = function activate(api) {
     if (patch.persona) packCache = null;
     if (patch.live2d) { l2dCache = null; hello(); }
     if (patch.room) hello();
+    if (patch.music) { if (patch.music.dir != null) music.rescan(); if (cfg.music.on === false || !String(cfg.music.dir || '').trim()) music.stop(); else { music.resend(); if (director.view().onAir) music.start(); } }
     save(); restartAuto(); if (patch.forward) connectWs(); push(); return view();
   });
   // 试一下开放平台的 key 和身份码（真的会开一局再马上结束；不发任何东西）
@@ -361,6 +370,16 @@ module.exports = function activate(api) {
     if (!keys) return { ok: false, text: '还没准备好，过一会儿再填' };
     try { keys.set(name, String(value || '').trim()); require('../../src/core/env').clearEnvCache(); return { ok: true }; }
     catch (e) { return { ok: false, text: e.message }; }
+  });
+  // 音乐：下一首、暂停 / 接着放、重新读曲库
+  api.handle('music', ({ op } = {}) => {
+    if (op === 'next') music.skip();
+    else if (op === 'pause') music.pause(true);
+    else if (op === 'resume') music.pause(false);
+    else if (op === 'rescan') music.rescan();
+    else if (op === 'start' && director.view().onAir) music.start();
+    else if (op === 'stop') music.stop();
+    return view();
   });
   api.handle('preview', () => overlay.url() + '?preview=1');
   api.handle('roomPreview', () => (overlay.url() ? overlay.url() + 'room' : ''));

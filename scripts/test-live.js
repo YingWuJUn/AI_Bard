@@ -380,6 +380,88 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check('AI 弹幕：模型出错不炸，记下原因', /坏了/.test(crowd.view().error));
   }
 
+  // 直播音乐：曲库（场景子文件夹、曲目.json、mp3 标签、文件名）、放完换下一首、跟着爬塔换歌单、画面网页给音频（Range）
+  {
+    const fs = require('fs'), path = require('path'), os = require('os');
+    const { makeMusic, scan, sceneOf } = require('../plugins/live/music');
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'live-music-'));
+    // 最小的 ID3v2.3：TIT2 / TPE1（UTF-8 和 UTF-16）
+    const frame = (id, enc, text) => { const body = enc === 1 ? Buffer.concat([Buffer.from([1, 0xff, 0xfe]), Buffer.from(text, 'utf16le')]) : Buffer.concat([Buffer.from([3]), Buffer.from(text, 'utf8')]); const h = Buffer.alloc(10); h.write(id, 0, 'latin1'); h.writeUInt32BE(body.length, 4); return Buffer.concat([h, body]); };
+    const id3 = (...frames) => { const b = Buffer.concat(frames), h = Buffer.from([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0]); const n = b.length; h[6] = (n >> 21) & 0x7f; h[7] = (n >> 14) & 0x7f; h[8] = (n >> 7) & 0x7f; h[9] = n & 0x7f; return Buffer.concat([h, b, Buffer.from('MP3AUDIO')]); };
+    fs.writeFileSync(path.join(d, '01 Kevin MacLeod - Tavern Song.mp3'), 'x'.repeat(100));
+    fs.writeFileSync(path.join(d, 'tagged.mp3'), id3(frame('TIT2', 3, '酒馆小调'), frame('TPE1', 1, '某作者')));
+    fs.writeFileSync(path.join(d, 'notes.txt'), 'no');
+    fs.mkdirSync(path.join(d, '战斗')); fs.writeFileSync(path.join(d, '战斗', 'fight.ogg'), 'OGG');
+    fs.writeFileSync(path.join(d, '战斗', '曲目.json'), JSON.stringify({ 'fight.ogg': { title: '战鼓', artist: '甲', license: 'CC BY 4.0' } }));
+    fs.mkdirSync(path.join(d, '商店')); fs.writeFileSync(path.join(d, '商店', 'shop.m4a'), 'M4A');
+    let lib = scan(d);
+    const by = t => lib.tracks.find(x => x.title === t);
+    check('音乐：曲库只认音频文件', lib.tracks.length === 4 && !lib.error);
+    check('音乐：文件名「作者 - 曲名」，前面的序号去掉', (t => t && t.artist === 'Kevin MacLeod' && t.scene === 'normal')(by('Tavern Song')));
+    check('音乐：mp3 标签里的曲名和作者（UTF-8 / UTF-16）', (t => t && t.artist === '某作者')(by('酒馆小调')));
+    check('音乐：曲目.json 和子文件夹的歌单', (t => t && t.artist === '甲' && t.license === 'CC BY 4.0' && t.scene === 'battle' && t.mime === 'audio/ogg')(by('战鼓')) && by('shop').scene === 'shop');
+    check('音乐：编号跟着文件走（重新读一遍不变）', scan(d).tracks.map(t => t.id).join() === lib.tracks.map(t => t.id).join() && /^[a-f0-9]{12}$/.test(lib.tracks[0].id));
+    fs.mkdirSync(path.join(d, '空的'));
+    check('音乐：没有这个文件夹 / 空文件夹报出来', /找不到/.test(scan(path.join(d, 'nope')).error) && /没有音乐文件/.test(scan(path.join(d, '空的')).error));
+    check('音乐：爬塔画面 → 歌单', sceneOf('boss') === 'boss' && sceneOf('elite') === 'battle' && sceneOf('hand_select') === null && sceneOf('rest_site') === 'rest' && sceneOf('map') === 'normal' && sceneOf('') === 'normal');
+
+    let clock = 1e12; const sent = [], logs = [];
+    const mcfg = { dir: d, volume: 40, duck: 20, fade: 1 };
+    const mu = makeMusic({ cfg: () => mcfg, send: m => sent.push(m), log: t => logs.push(t), now: () => clock, random: () => 0 });
+    check('音乐：开播前不放', mu.snapshot().op === 'stop' && !mu.view().playing);
+    mu.start();
+    let s1 = sent.at(-1);
+    check('音乐：开播放平时歌单的', s1.op === 'play' && ['Tavern Song', '酒馆小调'].includes(s1.track.title) && s1.src === 'music/' + s1.track.id && s1.mix.volume === 0.4 && s1.mix.duck === 0.2);
+    clock += 30e3;
+    check('音乐：新连上的画面从放到的地方接着放', mu.snapshot().offset === 30);
+    mu.pause(true); clock += 10e3; check('音乐：暂停时进度不走', mu.snapshot().op === 'pause' && mu.snapshot().offset === 30);
+    mu.pause(false); clock += 5e3; check('音乐：接着放', mu.snapshot().op === 'play' && mu.snapshot().offset === 35);
+    check('音乐：不是现在这首的「放完了」不算', mu.ended(s1.play + 5) === false && sent.at(-1).play === s1.play);
+    mu.ended(s1.play); const s2 = sent.at(-1);
+    check('音乐：放完换下一首，随机时躲开刚放过的', s2.play === s1.play + 1 && s2.track.id !== s1.track.id && s2.track.scene === '平时');
+    check('音乐：同一首放完报两次只换一次', mu.ended(s1.play) === false);
+    mu.scene('elite', 0); const s3 = sent.at(-1);
+    check('音乐：进精英战换战斗歌单', s3.track.title === '战鼓' && s3.offset === 0);
+    const n3 = sent.length; mu.scene('hand_select', 0); mu.scene('monster', 0);
+    check('音乐：战斗里选牌、换一场战斗都不换歌', sent.length === n3);
+    mu.scene('boss', 0); check('音乐：Boss 没有自己的歌单就接着用战斗的，不重放', sent.length === n3);
+    mu.scene('shop', 0); check('音乐：进商店换商店的', sent.at(-1).track.title === 'shop');
+    mu.scene('rest_site', 0); check('音乐：篝火没有歌单就放平时的', sent.at(-1).track.scene === '平时');
+    mcfg.scene = false; const n4 = sent.length; mu.scene('elite', 0); check('音乐：关了跟着爬塔就不换', sent.length === n4); mcfg.scene = true;
+    for (let i = 0; i < 5; i++) mu.ended(sent.at(-1).play, '解码失败');
+    check('音乐：连着 5 首放不出来就停，不死循环', !mu.view().playing && sent.at(-1).op === 'stop' && logs.some(t => /先停了/.test(t)));
+    mcfg.order = 'list'; mu.start(); const a1 = sent.at(-1); mu.skip(); const a2 = sent.at(-1);
+    check('音乐：按顺序放', a1.track.title === 'Tavern Song' && a2.track.title === '酒馆小调');
+    mu.stop(); check('音乐：下播就停', sent.at(-1).op === 'stop' && mu.snapshot().op === 'stop');
+    mcfg.on = false; check('音乐：「开播就放」没勾不放', mu.start() === false); mcfg.on = true;
+    const empty = makeMusic({ cfg: () => ({ dir: '' }), send: () => {} });
+    check('音乐：没填曲库不放、不报错', empty.start() === false && !empty.view().error);
+
+    // 画面网页：音乐脚本、音频（Range）、放完回报、新连上的画面拿到现在放什么
+    mcfg.order = 'shuffle'; mu.start();
+    const ov = makeOverlay({ moods: () => ({}), music: mu });
+    await ov.listen(0); const url = ov.url();
+    check('音乐：直播间页面带音乐脚本和曲名牌', (await (await fetch(url + 'room')).text()).includes('music.js') && (await fetch(url + 'music.js')).status === 200);
+    const cur = mu.snapshot();
+    const full = await fetch(url + cur.src);
+    check('音乐：给音频，类型对', full.status === 200 && full.headers.get('accept-ranges') === 'bytes' && /audio/.test(full.headers.get('content-type')));
+    const part = await fetch(url + cur.src, { headers: { Range: 'bytes=2-5' } });
+    const pb = Buffer.from(await part.arrayBuffer());
+    check('音乐：Range 拿一段（能跳到中间）', part.status === 206 && pb.length === 4 && /^bytes 2-5\//.test(part.headers.get('content-range')));
+    check('音乐：Range 超出：416', (await fetch(url + cur.src, { headers: { Range: 'bytes=99999-' } })).status === 416);
+    check('音乐：不在曲库里的编号不给', (await fetch(url + 'music/0123456789ab')).status === 404 && (await fetch(url + 'music/..%2Fnotes.txt')).status === 404);
+    const ctl = new AbortController(), g = [];
+    fetch(url + 'events', { signal: ctl.signal }).then(async res => { const rd = res.body.getReader(); const dec = new TextDecoder(); let buf = ''; for (;;) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value); let i; while ((i = buf.indexOf('\n\n')) >= 0) { const chunk = buf.slice(0, i); buf = buf.slice(i + 2); const m = chunk.match(/^data: (.*)$/m); if (m) g.push(JSON.parse(m[1])); } } }).catch(() => {});
+    await sleep(150);
+    check('音乐：新连上的画面拿到现在放什么', g.some(x => x.type === 'music' && x.op === 'play' && x.play === cur.play));
+    await fetch(url + 'music-ended', { method: 'POST', body: JSON.stringify({ play: cur.play }) });
+    check('音乐：画面说放完了就换下一首', mu.snapshot().play === cur.play + 1);
+    ov.music(mu.snapshot()); await sleep(100);
+    check('音乐：换歌广播给画面', g.some(x => x.type === 'music' && x.play === cur.play + 1));
+    ctl.abort(); ov.close(); mu.stop();
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+
   console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
