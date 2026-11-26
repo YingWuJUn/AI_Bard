@@ -53,7 +53,7 @@ function findSave(file, roots = saveRoots()) {
   return best;
 }
 
-const DEFAULTS = { on: false, resync: true, saveFile: '', adDir: '', engine: '', gameDir: '', python: '', dll: '', dotnet: '', weights: {}, topK: 3, cheat: false, cheatMinutes: 20, think: true, thinkAt: ['reward', 'shop', 'elite', 'boss'], thinkShopFights: 8, thinkSecs: 60, duo: false, duoFights: 5 };
+const DEFAULTS = { on: false, resync: true, saveFile: '', adDir: '', engine: '', gameDir: '', python: '', dll: '', dotnet: '', weights: {}, topK: 3, cheat: false, cheatMinutes: 20, think: true, thinkAt: ['reward', 'shop', 'elite', 'boss'], thinkShopFights: 8, thinkSecs: 60, duo: false, duoFights: 5, audit: true, line: true, trust: true };
 
 const bare = x => String(x == null ? '' : x).replace(/^.*\./, '').toUpperCase();   // CHARACTER.IRONCLAD → IRONCLAD
 const pct = p => `${Math.round(Number(p) * 100)}%`;
@@ -255,10 +255,72 @@ function thinkHere(c, stateType, raw) {
 }   // 想一想每个选项每种怪最多打几场（5 场太少，几个选项常常打平）；时间到了就停
 const thinkSecs = c => Math.max(15, Math.min(300, Number(c.thinkSecs) || 60));
 
-// 写进她提示里的一段
-function hintText(top) {
+// 直觉这一回合的打法里的一步（桥的 line 里的一项）→ 用画面上的名字写：出哪张（带这回合开始时的手牌编号，她照这个编号出）、打谁（同名敌人有几只时带 entity_id）
+function lineLabel(raw, e) {
+  const c = (raw && raw.combat) || {}, canon = Array.isArray(e.canon) ? e.canon : [];
+  const all = c.enemies || [], alive = all.filter(x => x.is_alive !== false);
+  const foe = t => {
+    if (!t) return '';
+    const same = all.filter(x => bare(x.enemy_id) === bare(t.id)), x = same[t.nth || 0];
+    if (!x) return '';
+    return ` → ${x.name || bare(x.enemy_id)}${alive.filter(y => (y.name || '') === (x.name || '')).length > 1 ? `（${x.enemy_id}_${t.nth || 0}）` : ''}`;
+  };
+  if (canon[0] === 'end_turn') return '结束回合';
+  if (canon[0] === 'play' && e.hand != null) {
+    const h = at(c.hand, e.hand);
+    if (h && h.name) return `出 ${h.name}（手牌 ${h.index != null ? h.index : e.hand}）${foe(e.target)}`;
+  }
+  if (canon[0] === 'potion') {
+    const pots = ((raw && raw.run) || {}).potions || [], p = pots.find(x => x && x.occupied !== false && (x.index === canon[1] || bare(x.potion_id) === bare(canon[1])));
+    if (p && p.name) return `喝 ${p.name}${foe(e.target)}`;
+  }
+  return e.label || (canon.length ? JSON.stringify(canon) : '?');
+}
+
+// 写进她提示里的一段。line：直觉这一回合一步步会怎么打（战斗里才有）；没有就只列这一步的前几个选项
+const LINE_MORE = { draw: '再往后要抽牌，抽到什么到时候再看', select: '接下来要选牌，到时候再看', long: '后面还有，出完这些再看' };
+function hintText(top, line, more) {
+  const item = t => `${t.label || (t.canon ? JSON.stringify(t.canon) : '?')}（${pct(t.p)}）`;
+  if (line && line.length) {
+    const rest = (top || []).slice(1).filter(t => Number(t.p) >= 0.05);
+    return `这一回合它会这样打（括号里是它对每一步的把握）：\n${line.map((t, i) => `${i + 1}. ${item(t)}`).join('\n')}` +
+      (LINE_MORE[more] ? `\n（${LINE_MORE[more]}）` : '') + (rest.length ? `\n第一步它还考虑过：${rest.map(item).join('；')}` : '');
+  }
   if (!top || !top.length) return '';
-  return top.map((t, i) => `${i + 1}. ${t.label || (t.canon ? JSON.stringify(t.canon) : '?')}（${pct(t.p)}）`).join('\n');
+  return top.map((t, i) => `${i + 1}. ${item(t)}`).join('\n');
+}
+
+// 复盘对照（用户 2026-11-26：「我的目标还是提升小克自己的胜率，而不是用机器代劳了」）：一局打完，桥在另一个引擎里照她走过的步子重放，
+// 每个要选的地方对照网络的看法。这里把结果写成给她复盘看的一段：哪类画面分歧多、几种常见的分歧、代价最大的几步当时是什么局面。
+// 只在一局结束以后做，不影响出手；估的损失是网络自己的看法，给她当证据，改不改心得她自己定。
+const AUDIT_GROUPS = { combat_monster: '普通战斗', combat_elite: '精英战', combat_boss: 'Boss 战', card_reward: '选牌', card_select: '升级 / 删牌等选牌', map: '路线', shop: '商店', rest_site: '篝火', event: '事件', treasure: '宝箱' };
+const ROOMS = { Monster: '普通怪', Elite: '精英', Boss: 'Boss' };
+function intentText(list) {
+  return (Array.isArray(list) ? list : []).map(x => { const [type, dmg, hits] = Array.isArray(x) ? x : [x]; return Number(dmg) > 0 ? `打 ${dmg}${Number(hits) > 1 ? '×' + hits : ''}` : String(type || ''); }).filter(Boolean).join('、');
+}
+function auditText(r) {
+  if (!r || !r.decisions) return '';
+  const n = x => Number(x) || 0, loss = x => (Math.round(n(x) * 10) / 10).toFixed(1);
+  const out = [`这局你和直觉的对照（打完以后照你走过的步子重放算的${n(r.from_floor) > 1 ? `，只有第 ${r.from_floor} 层以后的` : ''}）。直觉是一个自己打这个难度能赢六七成的网络；「丢」是它对整局的估值差（开局大约 4，通关 9，越高越可能通关），是它的看法，当证据看，不是标准答案。`];
+  out.push(`要选的地方一共 ${r.decisions} 个，你和直觉一样的 ${r.agree} 个（${pct(r.agree / r.decisions)}）。直觉有七成以上把握的 ${n(r.sure)} 个里你照做了 ${n(r.sure_agree)} 个，其中 ${n(r.overruled)} 次你选的是它认为不到一成的走法。不一样的这些步，按它的估值累计丢了约 ${loss(r.loss)}。`);
+  const by = Object.entries(r.by || {}).filter(([, b]) => b && b.n).sort((a, b) => n(b[1].loss) - n(a[1].loss));
+  if (by.length) out.push('分类（按丢得多少排）：\n' + by.map(([k, b]) => `- ${AUDIT_GROUPS[k] || k}：${b.n} 个里一样 ${b.agree} 个（${pct(b.agree / b.n)}），${n(b.loss) >= 0.05 ? `丢 ${loss(b.loss)}` : '没丢什么'}`).join('\n'));
+  const h = r.habits || {}, hb = [];
+  if (n(h.elite_wanted)) hb.push(`直觉首选走精英 ${h.elite_wanted} 次，你走了 ${n(h.elite_taken)} 次`);
+  if (n(h.kept_playing)) hb.push(`直觉要结束回合、你还在出牌 ${h.kept_playing} 次`);
+  if (n(h.ended_early)) hb.push(`直觉还要出牌、你结束了回合 ${h.ended_early} 次`);
+  if (n(h.took_not_skip)) hb.push(`直觉要跳过、你拿了牌 ${h.took_not_skip} 次`);
+  if (n(h.skipped_not_take)) hb.push(`直觉要拿牌、你跳过了 ${h.skipped_not_take} 次`);
+  if (hb.length) out.push('常见的分歧：' + hb.join('；') + '。');
+  const worst = Array.isArray(r.worst) ? r.worst : [];
+  if (worst.length) out.push('代价最大的几步：\n' + worst.map((w, i) => {
+    const where = `第 ${n(w.act) + 1} 幕第 ${w.floor} 层${w.room ? ` ${ROOMS[w.room] || w.room}` : ''}${w.enc ? `（${w.enc}）` : ''}`;
+    const me = [`HP ${w.hp}/${w.max_hp}`, w.energy != null ? `能量 ${w.energy}` : '', w.block ? `格挡 ${w.block}` : '', Array.isArray(w.hand) && w.hand.length ? `手牌 ${w.hand.join('、')}` : ''].filter(Boolean).join('，');
+    const foes = (Array.isArray(w.enemies) ? w.enemies : []).map(e => `${e.id} ${e.hp} 血${e.block ? `+${e.block} 挡` : ''}${intentText(e.intents) ? `（${intentText(e.intents)}）` : ''}`).join('，');
+    return `${i + 1}. ${where}，${me}${foes ? `；敌人 ${foes}` : ''}。你：${w.her}（直觉给 ${pct(w.p_her)}）；直觉：${w.top}（${pct(w.p_top)}）；丢 ${loss(w.loss)}`;
+  }).join('\n'));
+  if (r.loss_upto != null) out.push(`（重放太久，第 ${r.loss_upto} 层以后只对照了选得一不一样，没估丢多少。）`);
+  return out.join('\n');
 }
 
 module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImpl = spawn }) {
@@ -423,10 +485,14 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     if (run.off && !(run.lost && await tryResync(raw))) return null;
     if (last && last.fp === fp) return last;
     if (!(await run.ready) || run.off) return null;
-    const r = await req('advise', { real: realOf(raw), k: conf().topK || 3 }, 20000);
+    // 带上真游戏现在能点的每个动作：桥告诉我们直觉的每个选项是其中哪一个，写给她看时用画面上的名字（引擎的标签是内部英文 ID，她对不上号）
+    const cands = candidates(raw), inFight = String(raw.screen || '').toUpperCase() === 'COMBAT' && !!raw.combat;
+    const r = await req('advise', { real: realOf(raw), k: conf().topK || 3, cands: cands.map(b => wantOf(raw, b)), line: inFight && conf().line !== false }, 30000);
     if (!r.ok) { if (r.off || r.error) stopRun(r.off || r.error, !!r.off, { at: 'advise', real: realOf(raw) }); return null; }
     if (!r.top || !r.top.length) return null;
-    last = { fp, top: r.top, text: hintText(r.top), value: r.value };
+    const top = r.top.map(t => (t.cand != null && cands[t.cand] ? { ...t, label: candLabel(raw, cands[t.cand]) || t.label } : t));
+    const line = Array.isArray(r.line) && r.line.length ? r.line.map(e => ({ ...e, label: lineLabel(raw, e) })) : null;
+    last = { fp, top, line, more: r.line_more || '', text: hintText(top, line, r.line_more), value: r.value };
     return last;
   }
 
@@ -556,6 +622,20 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     return p;
   }
 
+  // 复盘对照：一局打完调一下。桥照这局镜像里记下的步子重放（跟丢后按存档接上的局只有接上以后那一段），结果存一份在 intuition/audit-<种子>.json。
+  // 返回 { ...摘要, text }；没镜像、没步子、桥出错都返回 null（复盘照常进行，只是没有这一段）
+  async function audit(onProgress) {
+    const c = conf();
+    if (!c.on || c.audit === false || !run.seed || !run.ready) return null;
+    if (!(await run.ready)) return null;
+    const seed = run.seed;
+    const r = await req('audit', { top: Math.max(3, Math.min(12, Number(c.auditTop) || 8)) }, 600000, onProgress);
+    if (!r.ok || !r.decisions) { if (r.error) log(`复盘对照没做成：${r.error}`); return null; }
+    const { id, ok, ...res } = r;
+    try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, `audit-${String(seed).replace(/[^\w-]/g, '_')}.json`), JSON.stringify({ seed, character: run.character, ascension: run.ascension, t: Date.now(), ...res })); } catch {}
+    return { ...res, text: auditText(res) };
+  }
+
   async function hello() {
     const c = conf();
     if (!c.adDir) return { ok: false, text: '还没填 AlphaDefect 目录' };
@@ -567,7 +647,7 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
   function close() { const p = proc; if (!p) return; try { p.stdin.write(JSON.stringify({ id: ++seq, op: 'close' }) + '\n'); } catch {} setTimeout(() => { try { p.kill(); } catch {} }, 3000); proc = null; }
 
   return {
-    sync, advise, observe, hello, close, solve, pick, duo, duoFight,
+    sync, advise, observe, hello, close, solve, pick, duo, duoFight, audit,
     cheat: () => ({ ...(run.cheat || { state: 'idle' }), ready: !!run.ready && !run.off, steps: run.tape.length, route: run.route ? run.route.length : 0 }),
     reset: () => { close(); run = { seed: '', off: '', ready: null, tape: [] }; last = null; status = conf().on ? '等新的一局' : '没开'; },
     view: () => ({ on: !!conf().on, status: !conf().on ? '没开' : run.off ? (run.lost ? `跟丢了，等存档接上：${run.off}` : `这局没有：${run.off}`) : !run.seed ? '等开局' : status, seed: run.seed, steps: run.tape.length, cheat: run.cheat || null }),
@@ -584,6 +664,8 @@ module.exports.fightOptions = fightOptions;
 module.exports.realOf = realOf;
 module.exports.findSave = findSave;
 module.exports.hintText = hintText;
+module.exports.auditText = auditText;
+module.exports.lineLabel = lineLabel;
 module.exports.DEFAULT_WEIGHTS = DEFAULT_WEIGHTS;
 module.exports.DEFAULTS = DEFAULTS;
 module.exports.ENGINES = ENGINES;

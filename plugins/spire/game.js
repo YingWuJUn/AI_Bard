@@ -78,6 +78,8 @@ const END_SCHEMA = {
   },
 };
 
+// 复盘时有「和直觉的对照」才加的一段要求：让她拿对照当证据，自己找出是哪条心得、哪种习惯让她选错的
+const AUDIT_TASK = '\n还有一段「和直觉的对照」：先看哪一类画面丢得最多、常见的分歧是哪几种，再看代价最大的那几步当时的局面，想想你当时为什么那样选，是哪条心得、哪句给判断模型的说明或者哪种习惯让你那样选的。直觉自己打这个难度能赢六七成，分歧集中、丢得多的地方多半是你这边出了偏差：和它反着来、这局又吃了亏的心得和说明（比如总绕开精英、只挑防御牌、该收手还硬出牌）要改掉或删掉。新心得写你从这些局面里自己看懂的道理（什么局面该怎么做、为什么）；你仍然觉得直觉不对的地方可以坚持，在 changes 里说一句理由。牌和敌人在这一段里写的是内部英文 ID。';
 const NOTES_MAX = 30;      // 心得最多几条（构筑 / 战斗 / 路线三类加起来）
 const REVIEW_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['say', 'mood', 'diary', 'lessons', 'jev', 'changes', 'enemy_notes', 'tools'],
@@ -411,7 +413,12 @@ module.exports = function makeGame(api) {
   }
 
   // 直觉（AlphaDefect 网络）：问一下这一步的前几个选项；没开、跟不上、超时都当没有
-  const gutText = g => g.duo ? `${g.text}\n这只是参考，你自己拿主意；和推演最好的不一样的话，在 plan 里说一句为什么。` : `你的直觉（一个打了很多局的强化学习网络，只看这一步；概率是它觉得每个选项该选的程度）：\n${g.text}\n直觉只是参考，你自己拿主意；和直觉不一样的话，在 plan 里说一句为什么。`;
+  // 默认信直觉（用户 2026-11-26 在「小克出手时该多大程度参考直觉」里选的）：2026-11-26 重放她的 6 局，直觉有七成以上把握的步子她只照做了六成，
+  // 按网络的估值每局丢掉的差不多是开局的全部期望。所以直觉有把握的地方默认照做，要改得说出它没算到的具体东西；拿主意的还是她。设置里关掉就和以前一样只当参考
+  const trustOn = () => !(cfg.intuition && cfg.intuition.trust === false);
+  const TRUST = '直觉自己打这个难度能赢六七成，比你最近的成绩好得多，所以默认照它的来。它把握在七成以上的那一步，只有你能指出它没算到的具体东西（比如这回合能斩杀、不挡这回合会死、它点的牌其实打不出来）才改，在 plan 里写清楚改了哪一步、为什么；心得和它不一样不算理由。它把握不到五成的地方几个选项差不多，你自己拿主意。';
+  const gutText = g => g.duo && !g.gut ? `${g.text}\n这只是参考，你自己拿主意；和推演最好的不一样的话，在 plan 里说一句为什么。`
+    : `${g.duo ? g.text : `你的直觉（一个打了很多局的强化学习网络；百分比是它觉得该这么走的把握）：\n${g.text}`}\n${trustOn() ? TRUST + (g.duo ? '想一想试打出来的结果和直觉不一样时，算一条具体理由。' : '') : '直觉只是参考，你自己拿主意；和直觉不一样的话，在 plan 里说一句为什么。'}`;
   async function gutFor(s, fp) {
     if (duoOn() && running) return trialFor(s, fp, false);
     if (!gutOn() || !running) return null;
@@ -419,10 +426,10 @@ module.exports = function makeGame(api) {
     let g = null;
     try {
       g = await intuition.advise(client.raw, fp);
-      if (g && g.text && gutShown !== fp) { gutShown = fp; add('gut', `直觉：${g.top.map(t => `${t.label || '?'} ${Math.round(t.p * 100)}%`).join('；')}`); }
+      if (g && g.text && gutShown !== fp) { gutShown = fp; add('gut', g.line ? `直觉这回合：${g.line.map(t => `${t.label || '?'} ${Math.round(t.p * 100)}%`).join(' → ')}` : `直觉：${g.top.map(t => `${t.label || '?'} ${Math.round(t.p * 100)}%`).join('；')}`); }
     } catch (e) { api.log('直觉出错', e.message); g = null; }
     if (!think) return g;
-    return { ...think, top: g && g.top, text: think.text + (g && g.text ? `\n\n直觉（只看这一步）：\n${g.text}` : '') };
+    return { ...think, top: g && g.top, line: g && g.line, gut: !!(g && g.text), text: think.text + (g && g.text ? `\n\n你的直觉（一个打了很多局的强化学习网络；百分比是它觉得该这么走的把握）：\n${g.text}` : '') };
   }
   // 拿她现在的牌组在引擎里试打：联机局的推演，和单人局的「想一想」（solo）
   async function trialFor(s, fp, solo) {
@@ -490,7 +497,7 @@ module.exports = function makeGame(api) {
 
   // 选择题交给判断模型：按名字回概率，挑最高的。出错或回答对不上就返回 false，改用语言模型
   async function byJudge(p, s, fp, ch, advise, gut) {
-    const state = [S.brief(s, client.mp), gut ? (gut.duo ? gut.text : `直觉（强化学习网络）的看法：\n${gut.text}`) : '', (s.player && (s.player.relics || []).length) ? '遗物：' + s.player.relics.map(r => r.name).join('、') : '',
+    const state = [S.brief(s, client.mp), gut ? (gut.duo ? gut.text : `直觉（强化学习网络）的看法：\n${gut.text}`) + (trustOn() && (!gut.duo || gut.gut) ? '\n直觉自己打这个难度能赢六七成：它把握在七成以上的选项，除非眼前局面有它没算到的具体情况，否则就选它；说明和经验同它不一样不算理由。它把握不到五成时照说明和经验来。' : '') : '', (s.player && (s.player.relics || []).length) ? '遗物：' + s.player.relics.map(r => r.name).join('、') : '',
       L.pick(notes.lessons, L.catsForChoice(ch.type)).length ? '经验：\n' + L.pick(notes.lessons, L.catsForChoice(ch.type)).map(x => '- ' + x).join('\n') : '', userNote ? '用户说：' + userNote : ''].filter(Boolean).join('\n');
     status = `${p.name}在用判断模型挑…`; busy = true; calling = p.id; phase = 'judge'; push();
     let ans = null;
@@ -594,9 +601,16 @@ module.exports = function makeGame(api) {
       const who = `你刚${cfg.mode === 'advise' ? '看用户' : client.mp ? '和用户双排' : '自己'}玩完一局《杀戮尖塔2》。`;
       const base = `结果：${result}\n\n这局最后的记录：\n${log.slice(-30).map(e => '- ' + e.text).join('\n')}`;
       const learn = cfg.learn;
+      // 复盘对照（用户 2026-11-26：「我的目标还是提升小克自己的胜率」）：照她这局走过的步子重放，把和直觉不一样、代价最大的几步交给她自己复盘。照通关路线走的局（作弊）不用对照
+      let audit = null;
+      if (learn && gutOn() && !intuition.cheat().route) {
+        status = '复盘对照中…'; push();
+        audit = await intuition.audit(pr => { status = `复盘对照中（重放到第 ${pr.floor} 层，${pr.secs} 秒）`; push(); }).catch(() => null);
+        if (audit) add('sys', `复盘对照：${audit.decisions} 个要选的地方，和直觉一样 ${audit.agree} 个；直觉很有把握、她却反着选 ${audit.overruled || 0} 次`);
+      }
       const r = await withNotes(async () => { const r = learn
-        ? await ask(p, { task: `${who}复盘一下：说一句感想，写一句记进日记；再更新你的爬塔心得，并调整给判断模型（Jev，只会按说明给选项打分）的说明，让下一局选得更好。心得按构筑 / 战斗 / 路线三类写（每条开头写类别），想想这局是输在哪一类上；心得和说明都要具体、能照着做，别写空话；没把握的别改。\n先看「这局账本」：血主要掉在哪几层、哪类房间，是哪几个选择（拿牌、跳过、路线、篝火）埋下的祸根，和直觉意见不同的地方事后看谁对。再拿现有心得逐条对照这局：照做了有没有用、没照做出了什么事。最近几局成绩没涨，说明心得多不等于有用：被这局证明没用或者帮不上的删掉，重复的合并，宁可少而准，尽量 20 条以内，最多 30 条。`,
-          content: `${base}${ledger.summary() ? `\n\n这局账本：\n${ledger.summary()}` : ''}\n\n最近几局：\n${history().slice(-5).map(h => `- ${h.character} 第 ${h.act} 幕第 ${h.floor} 层${h.died ? ' 倒下' : ''}`).join('\n') || '（这是第一局）'}` +
+        ? await ask(p, { task: `${who}复盘一下：说一句感想，写一句记进日记；再更新你的爬塔心得，并调整给判断模型（Jev，只会按说明给选项打分）的说明，让下一局选得更好。心得按构筑 / 战斗 / 路线三类写（每条开头写类别），想想这局是输在哪一类上；心得和说明都要具体、能照着做，别写空话；没把握的别改。\n先看「这局账本」：血主要掉在哪几层、哪类房间，是哪几个选择（拿牌、跳过、路线、篝火）埋下的祸根，和直觉意见不同的地方事后看谁对。再拿现有心得逐条对照这局：照做了有没有用、没照做出了什么事。最近几局成绩没涨，说明心得多不等于有用：被这局证明没用或者帮不上的删掉，重复的合并，宁可少而准，尽量 20 条以内，最多 30 条。${audit ? AUDIT_TASK : ''}`,
+          content: `${base}${ledger.summary() ? `\n\n这局账本：\n${ledger.summary()}` : ''}${audit ? `\n\n${audit.text}` : ''}\n\n最近几局：\n${history().slice(-5).map(h => `- ${h.character} 第 ${h.act} 幕第 ${h.floor} 层${h.died ? ' 倒下' : ''}`).join('\n') || '（这是第一局）'}` +
             `\n\n这局判断模型的选择：\n${jevLog.map(j => `- [${j.type}] 第 ${j.floor} 层 HP ${j.hp}：选了 ${j.chosen}（${j.p}%）${j.others.length ? '；其他 ' + j.others.join('，') : ''}`).join('\n') || '（这局没用判断模型）'}` +
             `\n\n现在的心得：\n${notes.lessons.map(x => '- ' + x).join('\n') || '（还没有）'}` +
             `\n\n现在给判断模型的说明：\n${C.TYPES.map(t => `- ${t}：${instrOf(t)}`).join('\n')}` +
@@ -679,6 +693,7 @@ module.exports = function makeGame(api) {
           topK: 'topK' in x ? Math.max(1, Math.min(5, Math.round(Number(x.topK) || 3))) : o.topK || 3,
           duo: 'duo' in x ? !!x.duo : !!o.duo, duoFights: 'duoFights' in x ? Math.max(1, Math.min(20, Math.round(Number(x.duoFights) || 5))) : o.duoFights || 5,
           think: 'think' in x ? !!x.think : o.think !== false, thinkAt: 'thinkAt' in x ? makeIntuition.THINK_AT.filter(k => [].concat(x.thinkAt || []).includes(k)) : o.thinkAt || makeIntuition.DEFAULTS.thinkAt, thinkShopFights: 'thinkShopFights' in x ? Math.max(1, Math.min(20, Math.round(Number(x.thinkShopFights) || 8))) : o.thinkShopFights || 8, thinkSecs: 'thinkSecs' in x ? Math.max(15, Math.min(300, Math.round(Number(x.thinkSecs) || 60))) : o.thinkSecs || 60,
+          trust: 'trust' in x ? !!x.trust : o.trust !== false, audit: 'audit' in x ? !!x.audit : o.audit !== false,
           cheat: 'cheat' in x ? !!x.cheat : !!o.cheat, cheatMinutes: 'cheatMinutes' in x ? Math.max(1, Math.min(240, Math.round(Number(x.cheatMinutes) || 20))) : o.cheatMinutes || 20,
           weights: 'weights' in x && x.weights && typeof x.weights === 'object' ? Object.fromEntries(Object.entries(x.weights).map(([k, v]) => [String(k).toUpperCase().slice(0, 40), String(v || '').trim().slice(0, 400)]).filter(([, v]) => v)) : o.weights || {} };
         const moved = ['adDir', 'engine', 'gameDir', 'python', 'dll', 'dotnet'].some(k => next[k] !== o[k]);
