@@ -254,7 +254,33 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: J
     check('工作室：读得懂 Claude Code 的 stream-json（边做边输出，不会被当成卡住）', sr.text === '做完了' && sr.costUsd === 0.5 && sr.usage.output === 5 && /stream-json --verbose/.test(H.HARNESSES.claude.args.edit));
     check('工作室：Command Code 的努力度只给它认的几档', JSON.stringify(H.HARNESSES.cmdcode.efforts) === '["off","low","high","max"]' && H.HARNESSES.cmdcode.effortMap.xhigh === 'max');
   }
-  await t8(); await t3(); await tWho(); await t13(); await t15(); await tEffort();
+  // Claude API 额度用完 → 换 Claude Code 订阅接着用（用户 2026-11-26）
+  async function tQuota() {
+    const adapters = require('../src/core/adapters');
+    const { ModelHub } = require('../src/core/models');
+    const api = adapters.get('claude-api'), cli = adapters.get('cli-claude');
+    const oa = api.chat, oc = cli.chat, ov = cli.available;
+    let apiCalls = 0, cliCalls = 0, broke = true;
+    api.chat = async () => { apiCalls++; if (broke) throw Object.assign(new Error('Claude API 额度用完了（400）：Your credit balance is too low'), { code: 'quota' }); return 'api'; };
+    cli.chat = async ({ model }) => { cliCalls++; return 'cli:' + model; };
+    cli.available = () => true;
+    const store = { models: { chat: { adapter: 'a1', model: 'claude-opus-5-5' } }, providers: [{ id: 'a1', type: 'claude-api', name: 'Claude API', options: {} }, { id: 'c1', type: 'cli-claude', name: 'Claude Code', options: {} }] };
+    const hub = new ModelHub({ get: k => store[k] }, ROOT);
+    const seen = []; hub.on('fallback', f => seen.push(f)); const used = []; hub.on('usage', u => used.push(u.provider));
+    try {
+      const r1 = await hub.llm('chat', { system: 's', messages: [{ role: 'user', content: 'x' }] });
+      const r2 = await hub.llm('chat', { system: 's', messages: [{ role: 'user', content: 'x' }] });
+      check('额度：API 额度用完换成 Claude Code，同一个模型', r1 === 'cli:claude-opus-5-5' && seen.length === 1 && seen[0].to === 'Claude Code');
+      check('额度：之后一小时直接走 Claude Code，不再先试 API', r2 === 'cli:claude-opus-5-5' && apiCalls === 1 && cliCalls === 2 && used.join() === 'a1,c1,c1');
+      hub.quotaOut.a1 = Date.now() - 61 * 60 * 1000; broke = false;
+      const r3 = await hub.llm('chat', { system: 's', messages: [{ role: 'user', content: 'x' }] });
+      check('额度：过了一小时再试 API，能用就换回来', r3 === 'api' && !hub.quotaOut.a1);
+      store.quotaFallback = false; broke = true; hub.quotaOut = {};
+      let err = ''; try { await hub.llm('chat', { system: 's', messages: [{ role: 'user', content: 'x' }] }); } catch (e) { err = e.code; }
+      check('额度：关掉 quotaFallback 就照常报错', err === 'quota');
+    } finally { api.chat = oa; cli.chat = oc; cli.available = ov; }
+  }
+  await tQuota(); await t8(); await t3(); await tWho(); await t13(); await t15(); await tEffort();
   if (process.platform !== 'win32') await t4(); else console.log('跳过 #4（Windows 上假 codex 要另写）');
   fs.rmSync(ROOT, { recursive: true, force: true });
   console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);

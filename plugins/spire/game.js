@@ -170,6 +170,7 @@ module.exports = function makeGame(api) {
     onFound: item => { for (const n of bestiary.names()) if (n && item.q.includes(n) && item.tips[0] && bestiary.addNote(n, item.tips[0])) add('learn', `图鉴：${n} 记了一条打法`); }, onUsage: n => { usage.searches += n || 0; }, maxLessons: NOTES_MAX,
   });
 
+  api.on('model-fallback', f => { if (calling && f.pet === calling) add('sys', `${f.from} 额度用完了，接下来用 ${f.to}（订阅额度）`); });
   api.on('usage', u => {
     if (!(u.role === 'spire-search' || (calling && u.pet === calling))) return;
     usage.input += u.input || 0; usage.output += u.output || 0; usage.cacheRead += u.cacheRead || 0; usage.cacheWrite += u.cacheWrite || 0; usage.calls++;

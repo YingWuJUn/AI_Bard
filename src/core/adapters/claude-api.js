@@ -64,6 +64,8 @@ module.exports = {
       }, tools ? IMAGE_MS : undefined);
       data = await jsonT(res);
       if (res.status === 400 && !noCache && /cache_control/.test(JSON.stringify(data.error || ''))) { noCache = true; round--; continue; }
+      // 额度用完（余额不够、到了自己设的花费上限）：标上 code 'quota'，ModelHub 会换成 Claude Code 订阅接着用（用户 2026-11-26）
+      if (!res.ok && [400, 402, 403, 429].includes(res.status) && /credit balance|usage limit|spend(ing)? limit|billing|insufficient|quota/i.test(String(data.error?.message || ''))) throw Object.assign(new Error(`Claude API 额度用完了（${res.status}）：${data.error?.message || ''}`), { code: 'quota' });
       if (!res.ok) throw new Error(res.status === 401 ? `Claude API 拒绝了这个 key（401）：${o.apiKeyEnv} 的 key 不对或已经作废，去 Console 的 API keys 页面看看它是不是过期、停用或被删除了` : `Claude API ${res.status}: ${data.error?.message || ''}`);
       const u = data.usage || {};
       used.input += (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0); used.output += u.output_tokens || 0;

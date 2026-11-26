@@ -7,6 +7,7 @@ const { tags } = require('./model-catalog');
 // 档位（思考的努力程度）：只传这个连接支持的；不支持或没选就不传，用模型自己的默认
 const effortsOf = (a, o) => (a.effortsFor ? a.effortsFor(o) : a.efforts) || [];
 const effortOf = (a, o, e) => (e && effortsOf(a, o).includes(e) ? e : '');
+const QUOTA_RETRY_MS = 60 * 60 * 1000;
 const ROLE_NAMES = { chat: '语言模型', idle: '待机模型', judge: '判断模型', image: '绘图模型' };
 
 function parseJSON(text) {
@@ -24,7 +25,7 @@ function parseJSON(text) {
 // input 含缓存读写的部分；cacheRead / cacheWrite 是其中从缓存读的、写进缓存的（服务商告诉我们的才有）
 // 服务商返回了用量就用真实数字；没返回的（自定义命令等）按字数估算，estimated 为 true。
 class ModelHub extends EventEmitter {
-  constructor(settings, workDir) { super(); this.settings = settings; this.workDir = workDir; }
+  constructor(settings, workDir) { super(); this.settings = settings; this.workDir = workDir; this.quotaOut = {}; }
   track(role, a, c, provider, inputText) {
     let got = null;
     const onUsage = u => { got = u; };
@@ -72,13 +73,35 @@ class ModelHub extends EventEmitter {
     if (webSearch && !a.webSearch) throw new Error(`「${provider.name}」不能联网搜索，换一个 Claude Code、Gemini API 或 Claude API 连接`);
     if (images && images.length && !a.vision) throw new Error(`${provider.name} 不能看图，换一个支持看图的连接`);
     if (images && images.length && a.visionViaFile && !allowDisk) throw Object.assign(new Error(`「${provider.name}」看图要先把截图存成临时文件，你没允许，所以没看。可以在「生活方式」里允许，或者换一个能直接传图的连接`), { code: 'disk' });
-    const tr = this.track(label || role, a, c, provider, system + messages.map(m => m.content).join('') + (schema ? JSON.stringify(schema) : ''));
-    if (images && images.length) tr.extraInput = images.length * 1500;
+    // Claude API 额度用完以后这一小时都直接走 Claude Code 订阅，过了一小时再试一次 API（可能已经充值了）
+    const out = this.quotaOut[provider.id], sub = !(images && images.length) && this.subFor(a);
+    if (out && sub && Date.now() - out < QUOTA_RETRY_MS) ({ a, options, provider } = sub);
+    const call = async (a, options, provider) => {
+      const tr = this.track(label || role, a, c, provider, system + messages.map(m => m.content).join('') + (schema ? JSON.stringify(schema) : ''));
+      if (images && images.length) tr.extraInput = images.length * 1500;
+      let text;
+      try { text = await a.chat({ system, messages, schema, images, maxTokens, ...(webSearch ? { webSearch, onSources } : {}), model: c.model, effort: effortOf(a, options, c.effort), options, workDir: path.join(this.workDir, role), onUsage: tr.onUsage, ...(session ? { session } : {}) }); }
+      catch (e) { tr.done('', true); throw e; }
+      tr.done(text);
+      return text;
+    };
     let text;
-    try { text = await a.chat({ system, messages, schema, images, maxTokens, ...(webSearch ? { webSearch, onSources } : {}), model: c.model, effort: effortOf(a, options, c.effort), options, workDir: path.join(this.workDir, role), onUsage: tr.onUsage, ...(session ? { session } : {}) }); }
-    catch (e) { tr.done('', true); throw e; }
-    tr.done(text);
+    try { text = await call(a, options, provider); }
+    catch (e) {
+      if (e.code !== 'quota' || !sub || a === sub.a) throw e;
+      this.quotaOut[provider.id] = Date.now();
+      this.emit('fallback', { t: Date.now(), from: provider.name, to: sub.provider.name, why: e.message });
+      text = await call(sub.a, sub.options, sub.provider);
+    }
+    if (out && (!sub || a !== sub.a)) delete this.quotaOut[provider.id];   // 又能用 API 了
     return schema ? parseJSON(text) : text;
+  }
+  // Claude API 额度用完时换用的 Claude Code 连接（用户 2026-11-26「用完 api 额度后直接切换成订阅的额度」）；设置 quotaFallback: false 关掉
+  subFor(a) {
+    if (a.id !== 'claude-api' || this.settings.get('quotaFallback') === false) return null;
+    const p = (this.settings.get('providers') || []).find(x => x.type === 'cli-claude');
+    if (!p) return null;
+    try { const r = this.resolve(p.id); return r.a.chat && (!r.a.available || r.a.available(r.options)) ? r : null; } catch { return null; }
   }
   // 能联网搜索的连接（爬塔「找思路」用）
   searchConnections() {
