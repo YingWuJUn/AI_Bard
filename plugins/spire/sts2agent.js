@@ -357,7 +357,13 @@ function makeClient(base = DEFAULT_URL, { timeout = 8000 } = {}) {
           // 不是战斗里的动作，就重读一下状态，画面变了就当做成了，让直觉照样跟这一步
           const fail = { ok: false, text: errText(r) === `HTTP 200` ? (d.message || '没做成') : errText(r) };
           if (COMBAT_ACTS.has(x.action) || !before) return fail;
-          const now = await readRaw().then(() => raw).catch(() => null);
+          // 画面换得慢（篝火休息有动画，2026-11-26 第 10 局：休息回报失败、重读时还没换，直觉就没跟上）：隔一会儿多看几次
+          let now = null;
+          for (let k = 0; k < 5; k++) {
+            await new Promise(res => setTimeout(res, k ? 700 : 300));
+            now = await readRaw().then(() => raw).catch(() => null);
+            if (now && fpOf(now) !== fpOf(before)) break;
+          }
           if (!now || fpOf(now) === fpOf(before)) return fail;
           if (client.onAct) { try { client.onAct(before, x); } catch {} }
           last = '做了（模组回报失败，但画面已经变了）';
