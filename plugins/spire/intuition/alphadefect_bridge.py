@@ -653,7 +653,9 @@ def match(want: dict, ch: list, st: dict):
         evs = [i for i, c in enumerate(ch) if c and c[0] == "event" and "PROCEED" in str(c[1]).upper()]
         if evs:
             return evs[0]
-        return 0 if len(ch) == 1 else None
+        # 只剩一个候选也别把「继续」配到地图的路口上：休息处锻造选完牌，引擎直接回到地图，真游戏还要点一下「继续」；
+        # 以前这一步会被当成「走地图第 0 个路口」，引擎进了别的房间（2026-11-26 第 4 局三次跟丢都是这样）
+        return 0 if len(ch) == 1 and (ch[0] or [None])[0] != "map" else None
     if k == "cancel":
         lv = [i for i, c in enumerate(ch) if c and c[0] == "cancel"]
         return lv[0] if lv else None
