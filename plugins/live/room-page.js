@@ -34,12 +34,13 @@
     const s = el('span', 'light ' + (st || 'idle')); s.append(el('i'), el('span', '', text || LIGHT[st] || '在酒馆里')); return s;
   }
   function renderRun() {
-    const r1 = $('r1'), r2 = $('r2'); r1.textContent = ''; r2.textContent = '';
+    const r1 = $('r1'), r2 = $('r2'), r3 = $('r3'); r1.textContent = ''; r2.textContent = ''; r3.textContent = '';
     const g = game && game.game, ind = status && status.ind;
     if (!game || (!game.running && !(g && g.floor))) { r1.append(el('span', 'dim', '还没开爬塔，在酒馆里聊天')); renderIdle(); return; }
-    if (!g || !g.floor) { r1.append(light(ind ? ind.state : 'wait', ind ? ind.text : ''), el('span', '', '《杀戮尖塔 2》' + (g && g.type === 'game_over' ? '这局结束了' : '在菜单里'))); renderIdle(); return; }
-    // 第一行：状态灯、角色、第几幕第几层、进阶、现在的画面
-    r1.append(light(ind ? ind.state : 'wait', ind ? ind.text : ''));
+    // 状态灯（思考中 / 出手中…）单独放第三行，前两行留给角色、层数和血量这些
+    const lamp = () => r3.append(light(ind ? ind.state : 'wait', ind ? ind.text : ''));
+    if (!g || !g.floor) { r1.append(el('span', '', '《杀戮尖塔 2》' + (g && g.type === 'game_over' ? '这局结束了' : '在菜单里'))); lamp(); renderIdle(); return; }
+    // 第一行：角色、第几幕第几层、进阶、现在的画面
     const where = el('span'); where.append(el('b', '', g.character || '爬塔'), document.createTextNode(`　第 ${g.act || '?'} 幕 · `), el('b', '', String(g.floor)), document.createTextNode(' 层'));
     r1.append(where);
     if (g.ascension) r1.append(el('span', 'dim', '进阶 ' + g.ascension));
@@ -54,6 +55,7 @@
     if (g.energy != null && g.enemies) r2.append(el('span', '', `⚡ ${g.energy}/${g.maxEnergy || 3}`));
     if (g.potions) r2.append(el('span', '', '🧪 ' + g.potions.length));
     if (g.relics) r2.append(el('span', '', '🏺 遗物 ' + g.relics.length));
+    lamp();
     renderIdle();
   }
   // 她没在说话时，底部那条写她在干嘛

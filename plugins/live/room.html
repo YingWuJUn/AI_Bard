@@ -45,8 +45,10 @@
   #tSub { position: absolute; left: 248px; top: 128px; max-width: 760px; padding: 6px 18px; font-size: 22px; line-height: 1.2; color: var(--ink); letter-spacing: .12em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 10px; }
   #tSub::before { content: "✦"; color: var(--gold); font-size: 16px; }
   #tSub:empty { display: none; }
-  #run { flex: 1; min-width: 0; height: 84px; padding: 10px 18px; display: flex; flex-direction: column; justify-content: center; gap: 8px; }
-  #run .r1, #run .r2 { display: flex; align-items: center; gap: 16px; white-space: nowrap; overflow: hidden; line-height: 1.2; }
+  /* 爬塔状态：第一行角色和层数，第二行血量金币这些，第三行她在干嘛（思考中 / 出手中…）；有第三行时框往下长，不挡游戏框（y 205） */
+  #run { flex: 1; min-width: 0; align-self: flex-start; margin-top: 10px; min-height: 84px; box-sizing: border-box; padding: 10px 18px; display: flex; flex-direction: column; justify-content: center; gap: 7px; }
+  #run .r3:empty { display: none; }
+  #run .r1, #run .r2, #run .r3 { display: flex; align-items: center; gap: 16px; white-space: nowrap; overflow: hidden; line-height: 1.2; }
   #run .r1 { font-size: var(--fs-body); }
   #run .r2 { font-size: var(--fs-small); color: var(--ink2); }
   #run b { color: var(--gold); font-weight: 700; }
@@ -115,7 +117,7 @@
 
   <div id="top">
     <div id="title"><h1 id="tTitle">吟游诗人小克的酒馆</h1></div>
-    <div id="run" class="panel"><div class="r1" id="r1"><span class="dim">还没开爬塔</span></div><div class="r2" id="r2"></div></div>
+    <div id="run" class="panel"><div class="r1" id="r1"><span class="dim">还没开爬塔</span></div><div class="r2" id="r2"></div><div class="r3" id="r3"></div></div>
   </div>
 
   <div id="tSub" class="panel"></div>
