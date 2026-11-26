@@ -9,7 +9,7 @@
 //   /o/<口令>/lib/…       Live2D 要用的脚本：pixi、pixi-live2d-display（随程序装好），Cubism Core（你自己下载的，设置里填位置）
 //   /o/<口令>/l2d/…       Live2D 模型文件夹里的文件（只给这个文件夹里的）
 //   /o/<口令>/room        整个直播间（1920×1080）：背景图、正上方标题和爬塔状态、右边 Live2D 和弹幕、底部状态栏，中间留空给游戏画面
-//   /o/<口令>/room-bg     直播间背景图（设置里填的图片）
+//   /o/<口令>/room-bg     直播间背景图（设置里填的图片；?t=day 白天那张）
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -31,7 +31,7 @@ const LIBS = {
 const inside = (root, p) => { const r = path.relative(root, p); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
 
 // live2d()：{ dir: 模型文件夹, core: live2dcubismcore.min.js 的位置 } 或 null（用立绘）
-function makeOverlay({ moods, live2d = () => null, roomBg = () => '', onEnded = () => {}, onDanmaku = () => 0, onClients = () => {}, log = () => {}, token } = {}) {
+function makeOverlay({ moods, live2d = () => null, roomBg = (/* 'night' | 'day' */) => '', onEnded = () => {}, onDanmaku = () => 0, onClients = () => {}, log = () => {}, token } = {}) {
   token = token || crypto.randomBytes(9).toString('base64url');
   const clients = new Set();
   const audios = new Map();   // 序号 → { mime, data(Buffer) }，只留最近几句
@@ -69,7 +69,7 @@ function makeOverlay({ moods, live2d = () => null, roomBg = () => '', onEnded = 
     if (rest === 'room') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(fs.readFileSync(ROOM)); }
     if (rest === 'room.js') { res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }); return res.end(fs.readFileSync(ROOM_SCRIPT)); }
     if (rest === 'room-bg') {
-      const file = String(roomBg() || '').trim(), ext = path.extname(file).toLowerCase();
+      const file = String(roomBg(u.searchParams.get('t') === 'day' ? 'day' : 'night') || '').trim(), ext = path.extname(file).toLowerCase();
       if (!file || !/^\.(png|jpe?g|webp)$/.test(ext) || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
       res.writeHead(200, { 'Content-Type': MIME[ext] });
       return fs.createReadStream(file).pipe(res);

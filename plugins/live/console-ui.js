@@ -100,7 +100,7 @@
     $('l2dOk').innerHTML = !L2 ? '用立绘' : L2.error ? `<span class="bad">${esc(L2.error)}</span>`
       : `<span class="ok">模型读上了</span>：表情 ${esc(L2.expressions.join('、') || '（没有）')}。她的表情对上的：${esc(Object.entries(L2.map).filter(([, v]) => v).map(([k, v]) => k + '→' + v).join('、') || '（没有，说话时只动嘴）')}`;
     const rm = c.room || {};
-    $('roomTitle').value = rm.title || ''; $('roomSub').value = rm.sub || ''; $('roomBg').value = rm.bg || '';
+    $('roomTitle').value = rm.title || ''; $('roomSub').value = rm.sub || ''; $('roomBg').value = rm.bg || ''; $('roomBgDay').value = rm.bgDay || ''; $('roomNight').value = rm.night || '18:00'; $('roomDay').value = rm.day || '06:00';
     const pk = S.persona || {};
     $('pDirOk').innerHTML = !pk.dir ? '用角色包里的人设' : pk.error ? `<span class="bad">${esc(pk.error)}</span>` + (pk.files.length ? `，读上了 ${esc(pk.files.join('、'))}` : '')
       : `<span class="ok">读上了</span> ${esc(pk.files.join('、'))}（${pk.chars} 字）${pk.voice ? '，有配音参数' : ''}`;
@@ -131,7 +131,7 @@
       persona: { dir: $('pDir').value.trim() },
       live2d: { model: $('l2dModel').value.trim().replace(/^"|"$/g, ''), core: $('l2dCore').value.trim().replace(/^"|"$/g, ''), scale: Math.min(3, Math.max(0.2, Number($('l2dScale').value) || 1)), lip: Math.min(3, Math.max(0.2, Number($('l2dLip').value) || 1)) },
       spire: { on: $('spireOn').checked, say: $('spireSay').checked },
-      room: { title: $('roomTitle').value.trim().slice(0, 30), sub: $('roomSub').value.trim().slice(0, 40), bg: $('roomBg').value.trim().replace(/^"|"$/g, '') },
+      room: { title: $('roomTitle').value.trim().slice(0, 30), sub: $('roomSub').value.trim().slice(0, 40), bg: $('roomBg').value.trim().replace(/^"|"$/g, ''), bgDay: $('roomBgDay').value.trim().replace(/^"|"$/g, ''), night: /^\d{1,2}:\d{2}$/.test($('roomNight').value) ? $('roomNight').value : '18:00', day: /^\d{1,2}:\d{2}$/.test($('roomDay').value) ? $('roomDay').value : '06:00' },
       director: {
         topic: $('topic').value.trim().slice(0, 40),
         minGap: num('minGap', d.minGap), perMinute: Math.max(1, num('perMinute', d.perMinute)), costCap: num('costCap', d.costCap), coldSeconds: num('coldSeconds', d.coldSeconds), maxAge: Math.max(10, num('maxAge', d.maxAge)),

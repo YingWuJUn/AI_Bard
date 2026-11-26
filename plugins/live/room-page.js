@@ -13,7 +13,8 @@
   // 背景挖掉游戏框那一块（evenodd：外面一圈留着，框里透明，OBS 里下面的游戏采集透上来）
   function cut() {
     const h = Math.round(gw * 9 / 16), x2 = gx + gw, y2 = gy + h;
-    $('bg').style.clipPath = `polygon(evenodd, 0 0, 1920px 0, 1920px 1080px, 0 1080px, 0 0, ${gx}px ${gy}px, ${x2}px ${gy}px, ${x2}px ${y2}px, ${gx}px ${y2}px, ${gx}px ${gy}px)`;
+    const clip = `polygon(evenodd, 0 0, 1920px 0, 1920px 1080px, 0 1080px, 0 0, ${gx}px ${gy}px, ${x2}px ${gy}px, ${x2}px ${y2}px, ${gx}px ${y2}px, ${gx}px ${gy}px)`;
+    $('bg').style.clipPath = clip; $('bg2').style.clipPath = clip;
   }
   cut();
   // 窗口不是 1920×1080（在浏览器里预览）就整体缩放
@@ -92,12 +93,26 @@
     for (const row of [...$('dms').children].reverse()) if (row.dataset.name === r.name && (!r.text || row.dataset.text === r.text)) { row.classList.add('hit'); break; }
   }
 
+  // 白天 / 夜晚：两张都填了才换（#bg 夜晚，#bg2 白天淡入淡出），按这台电脑的时间，?time=day / night 固定一种
+  let sky = { night: false, day: false, nightAt: 18 * 60, dayAt: 6 * 60 };
+  const mins = (t, d) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '')); return m ? (Number(m[1]) % 24) * 60 + Number(m[2]) % 60 : d; };
+  function isDay() {
+    const f = q.get('time'); if (f === 'day' || f === 'night') return f === 'day';
+    const n = new Date(), t = n.getHours() * 60 + n.getMinutes(), { dayAt, nightAt } = sky;
+    return dayAt < nightAt ? t >= dayAt && t < nightAt : !(t >= nightAt && t < dayAt);
+  }
+  function tick() { const day = sky.night && sky.day && isDay(); $('bg2').style.opacity = day ? 1 : 0; document.body.classList.toggle('day', !!day); }
+  setInterval(tick, 30e3);
+
   window.onRoom = d => {
     if (d.type === 'hello') {
       const r = d.room || {};
       $('tTitle').textContent = r.title || '吟游诗人小克的酒馆';
       $('tSub').textContent = r.sub || '';
-      $('bg').style.backgroundImage = r.bg ? 'url("room-bg")' : '';
+      sky = { night: !!r.bg, day: !!r.bgDay, nightAt: mins(r.night, 18 * 60), dayAt: mins(r.day, 6 * 60) };
+      $('bg').style.backgroundImage = r.bg || r.bgDay ? 'url("room-bg")' : '';
+      $('bg2').style.backgroundImage = r.bg && r.bgDay ? 'url("room-bg?t=day")' : '';
+      tick();
     } else if (d.type === 'game') { game = d; renderRun(); }
     else if (d.type === 'status') { status = d; renderRun(); renderGut(); }
     else if (d.type === 'dm') addDm(d);
