@@ -8,7 +8,7 @@
   const ROOM = document.body.dataset.room === '1';
   if (q.get('side') === 'left') document.body.classList.add('left');
   if (q.get('preview')) document.body.classList.add('preview');
-  if (q.get('ai') !== '0') $('ai').hidden = false;
+  if ($('ai') && q.get('ai') !== '0') $('ai').hidden = false;   // 直播间页面没有这个角标
   const h = Math.min(ROOM ? 130 : 95, Math.max(20, Number(q.get('h')) || (ROOM ? 100 : 72)));
   document.documentElement.style.setProperty('--h', h + 'vh');
   const pet = $('pet');

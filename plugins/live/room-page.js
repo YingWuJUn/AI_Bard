@@ -64,7 +64,7 @@
   }
   function renderGut() {
     const list = (status && status.gut) || [];
-    $('gutBox').hidden = !list.length;
+    $('gutBox').hidden = !list.length || q.get('gut') !== '1';   // 直觉默认不上直播画面，?gut=1 才显示
     const box = $('guts'); box.textContent = '';
     for (const x of list.slice(0, 3)) {
       const row = el('div', 'g'), bar = el('span', 'p'), fill = el('span');
