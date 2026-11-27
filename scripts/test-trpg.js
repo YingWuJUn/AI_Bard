@@ -241,7 +241,14 @@ const lastKp = () => seen['小克'].at(-1);
   kpPlan = { narration: '雾很浓。灯塔的门半开着。', checks: [{ who: '大肥鱼', skill: '侦查', difficulty: '普通', bonus: 0, opposed: 0, secret: false, reason: '看门口' }, { who: '阿梨', skill: '聆听', difficulty: '困难', bonus: 0, opposed: 0, secret: false, reason: '听里面' }, { who: '阿梨', skill: '心理学', difficulty: '普通', bonus: 0, opposed: 0, secret: true, reason: '看穿守门人' }],
     whispers: [{ who: '大肥鱼', text: '你闻到一股鱼腥味，只有你注意到。' }], show: ['map'], ask: ['大肥鱼'], memo: '第一幕' };
   pcReply['大肥鱼'] = { say: '早苗，你看这脚印像不像蹼？', to: '早苗', roll: { skill: '', difficulty: '普通', weapon: '', reason: '' } };
+  // 直播联动：主播（小克）在直播里还有游戏里的话没说完，跑团先等着；说完了接着跑
+  const fire = (ev, d) => (handlers[ev] || []).forEach(f => f(d));
+  fire('live:backlog', { n: 1, pet: 'main' });
   table.ready();
+  await wait(400);
+  check('直播联动：她在直播里还没说完，KP 先不往下讲', !seen['小克'].some(o => o.schema.required.includes('narration')));
+  fire('live:backlog', { n: 0, pet: 'main' });
+  check('跑团每条记录、局面都广播出去（直播联动用）', emitted.some(([e, d]) => e === 'trpg:state' && d && d.kp === 'main' && d.players.length === 3) && emitted.some(([e, d]) => e === 'trpg:log' && d.entry && d.entry.kind === 'intro'));
   check('KP 开场后等用户', await until(() => g.wait === 'user'));
   const kp1 = seen['小克'].find(o => o.schema.required.includes('narration'));
   check('KP 每轮拿到调查员的卡和模组', kp1.task.includes('大肥鱼（大肥鱼扮演）') && kp1.task.includes('老汤姆') && kp1.task.includes('map.png'));

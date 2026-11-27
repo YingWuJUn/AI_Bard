@@ -141,6 +141,7 @@ module.exports = function makeGame(api) {
   const withNotes = fn => { const r = notesLock.then(fn); notesLock = r.catch(() => {}); return r; };
   const ledger = makeLedger();   // 这局账本（每层血量、局外选择、牌组），复盘用
   let gutTop = '';               // 现在这个画面直觉的第一选择（记进账本）
+  let gutView = null;            // 现在这个画面直觉的前三（给直播间的状态栏看）：{ fp, top: [{ label, p }] }
   let rw = { key: '', skips: 0, asked: '' };   // 这一层奖励画面的小本子：跳过了几次选牌、上次让她想时还剩哪些要想的（quick.js）
   let noAutoFp = '';             // 这个画面照直觉直接做没做成：改成让她自己想
   // 读不到楼层（半截画面）时不清零：清了会把刚跳过的卡再点开一次（2026-11-27 真局 16 层，直觉因此断了 4 分钟）
@@ -204,6 +205,7 @@ module.exports = function makeGame(api) {
     if (kind === 'say') { const p = pet(); emit('spire:say', { pet: p ? p.id : '', text: String(text || ''), mood: (extra && extra.mood) || '' }); }
   };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+  // 直播时不等她把话说完再出手（用户 2026-11-27）：游戏照常玩，说话那边自己一句一句排
 
   const research = makeResearch({
     models: () => { const p = pet(); return p && p.models && p.models.searchConnections ? p.models : null; }, cfg: () => cfg,
@@ -286,10 +288,13 @@ module.exports = function makeGame(api) {
     };
   }
   let shownOn = null, shownKey = '';
+  // 直播间（plugins/live 的 room 页）也要这几盏灯和直觉的前三：变了就发 spire:status
   function showIndicator() {
-    const p = pet(), ind = cfg.indicator ? indicator() : null, key = JSON.stringify(ind) + (p ? p.id : '');
+    const p = pet(), full = indicator(), ind = cfg.indicator ? full : null, gut = gutView && gutView.fp === curFp ? gutView.top : null;
+    const key = JSON.stringify(ind) + JSON.stringify(full) + JSON.stringify(gut) + (p ? p.id : '');
     if (key === shownKey) return;
     shownKey = key;
+    emit('spire:status', { pet: p ? p.id : '', running, ind: full, gut });
     if (shownOn && (!p || shownOn.id !== p.id) && shownOn.activity) { try { shownOn.activity(null); } catch {} }
     shownOn = p;
     if (p && p.activity) { try { p.activity(ind); } catch {} }
@@ -529,6 +534,7 @@ module.exports = function makeGame(api) {
     const t = g && g.top && g.top[0];
     if (!t || !t.body || !(Number(t.p) >= autoAt())) return false;
     const label = t.label || '?', pc = Math.round(t.p * 100);
+    gutView = { fp, top: g.top.slice(0, 3).map(x => ({ label: String(x.label || '?'), p: Math.round((x.p || 0) * 100) })) }; showIndicator();   // xiaoke-local only: live room status bar (gutView is from the OBS room branch)
     status = `直觉 ${pc}%：${label}`; phase = 'act'; push();
     try {
       await sleep(Math.max(0, Math.min(5000, Number((cfg.intuition || {}).autoDelay ?? 400))));
@@ -559,6 +565,7 @@ module.exports = function makeGame(api) {
     // 奖励画面不给直觉：网络训练时金币和没坏处的遗物是引擎自动领的，它对「先领哪个」没学过（2026-11-26 重放：224 次里它几乎从不选「领金币」）
     const gut = (ch && ch.direct) || s.state_type === 'rewards' ? null : await gutFor(s, fp);
     gutTop = gut && gut.top && gut.top[0] ? `${gut.top[0].label || '?'} ${Math.round(gut.top[0].p * 100)}%` : '';
+    gutView = gut && gut.top && gut.top.length ? { fp, top: gut.top.slice(0, 3).map(t => ({ label: String(t.label || '?'), p: Math.round((t.p || 0) * 100) })) } : null; showIndicator();
     if (ch && cfg.jev && !manual && await byJudge(p, s, fp, ch, advise, gut)) return;
     let md = ''; try { md = await client.state({ markdown: true }); } catch {}
     const { task, content } = promptFor(s, md, advise, gut);

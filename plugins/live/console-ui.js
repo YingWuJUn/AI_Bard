@@ -105,8 +105,9 @@
     for (const k of ['minGap', 'perMinute', 'costCap', 'coldSeconds', 'maxAge']) $(k).value = d[k];
     for (const k of ['useJudge', 'thanks', 'thankFree', 'welcome']) $(k).checked = !!d[k];
     $('warmup').checked = !!d.warmup; $('warmMinutes').value = d.warmMinutes; $('warmCold').value = d.warmCold; $('warmTopics').value = (d.warmTopics || []).join('\n');
-    $('spireOn').checked = !!(c.spire && c.spire.on); $('spireSay').checked = !!(c.spire && c.spire.say);
-    $('gameNow').textContent = S.game ? '现在：' + S.game : '现在没开爬塔（或者还没读到画面）';
+    $('spireOn').checked = !!(c.spire && c.spire.on); $('spireSay').checked = !!(c.spire && c.spire.say); $('spireReact').checked = !!(c.spire && c.spire.react);
+    $('trpgOn').checked = !!(c.trpg && c.trpg.on); $('trpgSay').checked = !!(c.trpg && c.trpg.say); $('trpgReact').checked = !!(c.trpg && c.trpg.react); $('eventGap').value = d.eventGap;
+    $('gameNow').textContent = S.game ? '现在：' + S.game : '现在没开爬塔、跑团（或者还没读到）';
     $('tGift').value = d.templates.gift; $('tSc').value = d.templates.sc; $('tGuard').value = d.templates.guard;
     $('blockWords').value = (d.blockWords || []).join('\n');
     $('biliBox').hidden = c.source !== 'bili'; $('fwdBox').hidden = c.source !== 'forward';
@@ -125,11 +126,12 @@
       model: { adapter: $('mAdapter').value, model: $('mModel').value.trim(), effort: $('mEffort').value },
       persona: { dir: $('pDir').value.trim() },
       live2d: { model: $('l2dModel').value.trim().replace(/^"|"$/g, ''), core: $('l2dCore').value.trim().replace(/^"|"$/g, ''), scale: Math.min(3, Math.max(0.2, Number($('l2dScale').value) || 1)), lip: Math.min(3, Math.max(0.2, Number($('l2dLip').value) || 1)) },
-      spire: { on: $('spireOn').checked, say: $('spireSay').checked },
+      spire: { on: $('spireOn').checked, say: $('spireSay').checked, react: $('spireReact').checked },
+      trpg: { on: $('trpgOn').checked, say: $('trpgSay').checked, react: $('trpgReact').checked },
       director: {
         topic: $('topic').value.trim().slice(0, 40),
         minGap: num('minGap', d.minGap), perMinute: Math.max(1, num('perMinute', d.perMinute)), costCap: num('costCap', d.costCap), coldSeconds: num('coldSeconds', d.coldSeconds), maxAge: Math.max(10, num('maxAge', d.maxAge)),
-        warmup: $('warmup').checked, warmMinutes: num('warmMinutes', d.warmMinutes), warmCold: num('warmCold', d.warmCold), warmTopics: $('warmTopics').value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 50),
+        warmup: $('warmup').checked, warmMinutes: num('warmMinutes', d.warmMinutes), warmCold: num('warmCold', d.warmCold), warmTopics: $('warmTopics').value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 50), eventGap: num('eventGap', d.eventGap),
         useJudge: $('useJudge').checked, thanks: $('thanks').checked, thankFree: $('thankFree').checked, welcome: $('welcome').checked,
         templates: { gift: $('tGift').value, sc: $('tSc').value, guard: $('tGuard').value },
         blockWords: $('blockWords').value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 200),

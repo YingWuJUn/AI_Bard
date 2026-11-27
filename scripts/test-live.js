@@ -68,14 +68,28 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check('暖场过了：按平时的冷场时间（90 秒）', said.length === n + 1 && said.at(-1).kind === 'topic' && !asked.at(-1).task.includes('最近在爬的塔'));
     const calls = asked.length;
     w.ingest({ kind: 'game', text: '这张牌先留着' }); w.ingest({ kind: 'game', text: '先打意图攻击的那个' });
-    check('游戏里的话只留最新一句', w.queue.filter(x => x.kind === 'game').length === 1);
+    check('游戏里的话按顺序排队', w.queue.filter(x => x.kind === 'game').map(x => x.ev.text).join() === '这张牌先留着,先打意图攻击的那个');
+    check('还没说完的游戏台词算积压（游戏插件等她说完）', w.gameBacklog() === 2);
+    w.ingest({ kind: 'sc', user: { id: 'x', name: '老板' }, text: '加油', yuan: 30 }); w.ingest(dm('橘猫', '小克在干嘛？'));
     await w.step();
-    check('游戏里的话直接念，不花模型钱', said.at(-1).kind === 'game' && said.at(-1).text === '先打意图攻击的那个' && asked.length === calls);
-    w.ingest({ kind: 'game', text: '过时的话' }); clock += 30e3; await w.step();
-    check('游戏里的话过了 25 秒就不念了', !said.some(x => x.text === '过时的话'));
-    // 游戏实况连着两句、弹幕等了 12 秒以上：先回弹幕，不让实况一直挤掉弹幕
+    check('游戏里的话直接念，不花模型钱，排在 SC 和弹幕前面', said.at(-1).kind === 'game' && said.at(-1).text === '这张牌先留着' && asked.length === calls);
+    await w.step();
+    check('游戏台词按顺序念完', said.at(-1).text === '先打意图攻击的那个' && w.gameBacklog() === 0);
+    await w.step();
+    check('游戏说完了才轮到 SC', said.at(-1).kind === 'sc');
+    await w.step();
+    check('然后是弹幕', said.at(-1).reply && said.at(-1).reply.name === '橘猫');
+    for (let i = 0; i < 6; i++) w.ingest({ kind: 'game', text: '第' + i + '句' });
+    check('游戏台词最多积 4 句，多了丢最旧的', w.queue.filter(x => x.kind === 'game').map(x => x.ev.text).join() === '第2句,第3句,第4句,第5句');
+    w.queue.length = 0;
+    w.ingest({ kind: 'game', text: '过时的话' }); clock += 61e3; await w.step();
+    check('游戏里的话过了 60 秒就不念了', !said.some(x => x.text === '过时的话'));
+    clock += 100e3; w.touchGame(); await w.step();
+    check('正在玩游戏时冷场：聊游戏里的事', said.at(-1).kind === 'topic' && asked.at(-1).task.includes('你正在玩游戏'));
+    // 游戏实况连着两句、弹幕等了 12 秒以上：先回弹幕，不让实况一直挤掉弹幕（2026-11-26 彩排）
+    w.queue.length = 0;
     w.ingest({ kind: 'game', text: '第一句实况' }); await w.step();
-    w.ingest({ kind: 'dm', user: { name: '咸鱼本鱼' }, text: '血够吗' }); clock += 1e3;
+    w.ingest(dm('咸鱼本鱼', '血够吗')); clock += 1e3;
     w.ingest({ kind: 'game', text: '第二句实况' }); await w.step();
     check('弹幕刚来、实况还没连着两句：先念实况', said.at(-1).text === '第二句实况');
     clock += 13e3; w.ingest({ kind: 'game', text: '第三句实况' }); await w.step();
@@ -97,6 +111,52 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       v.stop();
     }
     w.stop();
+  }
+
+  // 游戏大事：用模型点评一句；有间隔；到了花费上限先不点评；只留最新两件
+  {
+    said.length = 0; asked.length = 0;
+    const w = mk({ minGap: 0, useJudge: false, coldSeconds: 0, eventGap: 20 });
+    w.start();
+    check('游戏大事进队', w.ingest({ kind: 'event', text: '进 Boss 战了：守卫者' }));
+    w.ingest(dm('咸鱼', '晚上好'));
+    await w.step();
+    check('游戏大事比普通弹幕先说，用模型点评', said.at(-1).kind === 'event' && asked.at(-1).task.includes('点评') && asked.at(-1).content.includes('守卫者'));
+    clock += 5e3;
+    check('点评之后 20 秒内的大事不要', !w.ingest({ kind: 'event', text: '血量危险' }));
+    clock += 20e3;
+    w.ingest({ kind: 'event', text: '一' }); w.ingest({ kind: 'event', text: '二' }); w.ingest({ kind: 'event', text: '三' });
+    check('排队的大事只留最新两件', w.queue.filter(x => x.kind === 'event').map(x => x.ev.text).join() === '二,三');
+    const lim = mk({ minGap: 0, useJudge: false, coldSeconds: 0, costCap: 0.001 });
+    lim.start(); lim.usage({ input: 5000, output: 0 });
+    lim.ingest({ kind: 'event', text: '打赢了' }); const n = asked.length; await lim.step();
+    check('到了花费上限：大事先不点评', asked.length === n && lim.queue.some(x => x.kind === 'event'));
+    clock += 31e3; await lim.step();
+    check('大事过了 30 秒就不说了', !lim.queue.some(x => x.kind === 'event'));
+    const off = mk({ eventGap: 0 }); off.start();
+    check('点评间隔填 0 = 不点评', !off.ingest({ kind: 'event', text: 'x' }));
+    w.stop(); lim.stop(); off.stop();
+  }
+
+  // 游戏联动的翻译（games.js）
+  {
+    const G = require('../plugins/live/games');
+    const st = (type, extra = {}) => ({ t: clock, running: true, mode: 'play', game: { type, act: 1, floor: 16, hp: 60, maxHp: 80, character: '铁甲战士', enemies: /monster|elite|boss/.test(type) ? [{ name: '六火亡魂', hp: 250, maxHp: 250 }] : null, ...extra } });
+    const memo = {};
+    check('爬塔：进 Boss 战', G.spireEvents(st('map'), st('boss'), memo).join() === '进 Boss 战了：六火亡魂');
+    check('爬塔：血量危险只说一次', G.spireEvents(st('boss'), st('boss', { hp: 20 }), memo).join().includes('血量危险') && !G.spireEvents(st('boss', { hp: 20 }), st('boss', { hp: 10 }), memo).length);
+    check('爬塔：打赢 Boss', G.spireEvents(st('boss', { hp: 10 }), st('rewards', { hp: 10 }), memo).join() === '打赢了 Boss 六火亡魂，还剩 10/80 血');
+    check('爬塔：普通怪进出不吵', !G.spireEvents(st('map'), st('monster'), {}).length && !G.spireEvents(st('monster'), st('rewards'), {}).length);
+    check('爬塔：换幕', G.spireEvents(st('map'), st('map', { act: 2 }), {}).join() === '进到第 2 幕了');
+    check('爬塔：倒下不算打赢（结算由她自己的话说）', !G.spireEvents(st('boss'), st('game_over', { hp: 0 }), { fight: { type: 'boss', names: 'x' } }).length);
+    check('跑团：她自己的台词直接念', G.trpgLine({ kind: 'kp', who: 'main', text: '雨夜的旅馆…', mood: '阴沉' }, 'main').say === '雨夜的旅馆…');
+    check('跑团：别人的普通台词不管', G.trpgLine({ kind: 'pc', who: 'fish', text: '我去开门' }, 'main') === null && G.trpgLine({ kind: 'roll', who: 'fish', text: '侦查 成功', level: 'regular' }, 'main') === null);
+    check('跑团：大成功、大失败、疯狂、倒下是大事', !!G.trpgLine({ kind: 'roll', text: '侦查：大成功', level: 'critical' }, 'main').event && !!G.trpgLine({ kind: 'roll', text: '大肥鱼受伤 8，HP 3 → 0。体力归零：昏迷' }, 'main').event && !!G.trpgLine({ kind: 'roll', text: '理智检定…陷入临时疯狂' }, 'main').event);
+    check('跑团：暗骰、悄悄话不念', G.trpgLine({ kind: 'roll', text: '【暗骰】心理学 大失败', level: 'fumble', hidden: true }, 'main') === null && G.trpgLine({ kind: 'whisper', to: 'fish', text: '你看到了' }, 'main') === null);
+    check('跑团：结局是大事', G.trpgLine({ kind: 'sys', text: '这局结束了。\n大家都活下来了' }, 'main').event.includes('大家都活下来了'));
+    const c = G.trpgContext({ t: clock, title: '雨夜旅馆', kpName: '小克', meIs: 'kp', round: 3, players: [{ name: '大肥鱼', hp: 9, hpMax: 12, san: 50, status: [] }] }, clock);
+    check('跑团：局面写进提示', c.includes('雨夜旅馆') && c.includes('你是守秘人') && c.includes('大肥鱼（HP 9/12，SAN 50）'));
+    check('太长的台词截到句号', G.clip('一'.repeat(150) + '。' + '二'.repeat(100), 200).endsWith('。'));
   }
 
   // 礼物：模板答谢、连击合并、不花模型钱
@@ -268,7 +328,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   require('fs').writeFileSync(L2 + '/secret.txt', 'secret');
   require('fs').writeFileSync(L2 + '/core.js', '/* core */');
   let l2on = true;
-  const ov = makeOverlay({ live2d: () => (l2on ? { dir: L2 + '/model', core: L2 + '/core.js' } : null), moods: () => ({ 平静微笑: sprite }), onEnded: n => ended.push(n), onDanmaku: list => { fwd.push(...list); return list.length; } });
+  require('fs').writeFileSync(L2 + '/bg.png', 'PNG'); require('fs').writeFileSync(L2 + '/bg.txt', 'no');
+  let bgFile = L2 + '/bg.png', bgAsked = [];
+  const ov = makeOverlay({ roomBg: t => { bgAsked.push(t); return bgFile; }, live2d: () => (l2on ? { dir: L2 + '/model', core: L2 + '/core.js' } : null), moods: () => ({ 平静微笑: sprite }), onEnded: n => ended.push(n), onDanmaku: list => { fwd.push(...list); return list.length; } });
   await ov.listen(0);
   const url = ov.url();
   check('只在本机、地址带口令', url.startsWith('http://127.0.0.1:') && /\/o\/[\w-]{8,}\/$/.test(url));
@@ -296,6 +358,25 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   check('Live2D：别的 lib 文件不给', (await get('lib/whatever.js')).status === 404);
   check('Live2D：模型文件夹里的文件给，json 类型对', (r => r.status === 200 && /json/.test(r.type))(await get('l2d/x.model3.json')) && (await get('l2d/expressions/happy.exp3.json')).status === 200);
   check('Live2D：模型文件夹外面的不给', (await get('l2d/..%2Fsecret.txt')).status === 404 && (await get('l2d/%2E%2E/secret.txt')).status === 404 && (await get('l2d/../secret.txt')).status === 404);
+  // 直播间：页面、脚本、背景图（只给图片），爬塔状态和弹幕给新连上的画面补一份
+  check('直播间页面', (r => r.status === 200 && r.body.toString().includes('room.js') && r.body.toString().includes('data-room="1"'))(await get('room')));
+  check('直播间脚本', (await get('room.js')).status === 200);
+  check('直播间背景图', (r => r.status === 200 && r.type === 'image/png')(await get('room-bg')));
+  await get('room-bg?t=day'); check('直播间背景：?t=day 要白天那张，别的都是夜晚', bgAsked.join() === 'night,day');
+  bgFile = L2 + '/bg.txt'; check('背景图不是图片：不给', (await get('room-bg')).status === 404);
+  bgFile = ''; check('没填背景图：404', (await get('room-bg')).status === 404);
+  ov.game({ running: true, game: { floor: 3, hp: 50, maxHp: 80 } }); ov.status({ ind: { state: 'think' }, gut: [{ label: '打击', p: 60 }] });
+  for (let i = 0; i < 15; i++) ov.dm({ kind: 'dm', name: '甲' + i, text: 'hi' });
+  await sleep(150);
+  check('直播间：广播爬塔状态、她在干嘛、弹幕', got.some(x => x.type === 'game' && x.game.floor === 3) && got.some(x => x.type === 'status' && x.gut[0].p === 60) && got.filter(x => x.type === 'dm').length === 15);
+  {
+    const c2 = new AbortController(), g2 = [];
+    fetch(url + 'events', { signal: c2.signal }).then(async res => { const rd = res.body.getReader(); const dec = new TextDecoder(); let buf = ''; for (;;) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value); let i; while ((i = buf.indexOf('\n\n')) >= 0) { const chunk = buf.slice(0, i); buf = buf.slice(i + 2); const m = chunk.match(/^data: (.*)$/m); if (m) g2.push(JSON.parse(m[1])); } } }).catch(() => {});
+    await sleep(150);
+    const dms = g2.find(x => x.type === 'dms');
+    check('直播间：新连上的画面补上爬塔状态和最近 12 条弹幕', g2.some(x => x.type === 'game') && g2.some(x => x.type === 'status') && dms && dms.list.length === 12 && dms.list[11].name === '甲14');
+    c2.abort();
+  }
   l2on = false;
   check('Live2D：没开时都不给', (await get('l2d/x.model3.json')).status === 404 && (await get('lib/core.js')).status === 404);
   require('fs').rmSync(L2, { recursive: true, force: true });
@@ -357,6 +438,96 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check('AI 弹幕：提示里有游戏和刚才的对话', /小史莱姆/.test(asked[0].messages[0].content) && /先拿防御/.test(asked[0].messages[0].content) && asked[0].schema);
     await new Promise(r => setTimeout(r, 20)); fail = true; crowd.reset(); crowd.next(); await new Promise(r => setTimeout(r, 20));
     check('AI 弹幕：模型出错不炸，记下原因', /坏了/.test(crowd.view().error));
+  }
+
+  // 直播音乐：曲库（场景子文件夹、曲目.json、mp3 标签、文件名）、放完换下一首、跟着爬塔换歌单、画面网页给音频（Range）
+  {
+    const fs = require('fs'), path = require('path'), os = require('os');
+    const { makeMusic, scan, sceneOf } = require('../plugins/live/music');
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'live-music-'));
+    // 最小的 ID3v2.3：TIT2 / TPE1（UTF-8 和 UTF-16）
+    const frame = (id, enc, text) => { const body = enc === 1 ? Buffer.concat([Buffer.from([1, 0xff, 0xfe]), Buffer.from(text, 'utf16le')]) : Buffer.concat([Buffer.from([3]), Buffer.from(text, 'utf8')]); const h = Buffer.alloc(10); h.write(id, 0, 'latin1'); h.writeUInt32BE(body.length, 4); return Buffer.concat([h, body]); };
+    const id3 = (...frames) => { const b = Buffer.concat(frames), h = Buffer.from([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0]); const n = b.length; h[6] = (n >> 21) & 0x7f; h[7] = (n >> 14) & 0x7f; h[8] = (n >> 7) & 0x7f; h[9] = n & 0x7f; return Buffer.concat([h, b, Buffer.from('MP3AUDIO')]); };
+    fs.writeFileSync(path.join(d, '01 Kevin MacLeod - Tavern Song.mp3'), 'x'.repeat(100));
+    fs.writeFileSync(path.join(d, 'tagged.mp3'), id3(frame('TIT2', 3, '酒馆小调'), frame('TPE1', 1, '某作者')));
+    fs.writeFileSync(path.join(d, 'notes.txt'), 'no');
+    // B 站分 P 下载的文件名；m4a 的标签（moov > udta > meta > ilst > ©nam / ©ART）
+    fs.writeFileSync(path.join(d, 'P21-Sumimi - Here, the world!.mp3'), 'x'.repeat(100));
+    const bx = (t, ...c) => { const b = Buffer.concat(c); const h = Buffer.alloc(8); h.writeUInt32BE(8 + b.length); h.write(t, 4, 'latin1'); return Buffer.concat([h, b]); };
+    const dat = v => bx('data', Buffer.from([0, 0, 0, 1, 0, 0, 0, 0]), Buffer.from(v, 'utf8'));
+    fs.writeFileSync(path.join(d, 'P3-whatever.m4a'), Buffer.concat([bx('ftyp', Buffer.from('M4A ')), bx('mdat', Buffer.alloc(300)), bx('moov', bx('udta', bx('meta', Buffer.alloc(4), bx('hdlr', Buffer.alloc(20)), bx('ilst', bx('©nam', dat('黑色生日')), bx('©ART', dat('Ave Mujica'))))))]));
+    fs.writeFileSync(path.join(d, 'P10-Symbol II  Air.m4a'), Buffer.concat([bx('ftyp', Buffer.from('M4A ')), bx('mdat', Buffer.alloc(30))]));
+    fs.mkdirSync(path.join(d, '战斗')); fs.writeFileSync(path.join(d, '战斗', 'fight.ogg'), 'OGG');
+    fs.writeFileSync(path.join(d, '战斗', '曲目.json'), JSON.stringify({ 'fight.ogg': { title: '战鼓', artist: '甲', license: 'CC BY 4.0' } }));
+    fs.mkdirSync(path.join(d, '商店')); fs.writeFileSync(path.join(d, '商店', 'shop.m4a'), 'M4A');
+    let lib = scan(d);
+    const by = t => lib.tracks.find(x => x.title === t);
+    check('音乐：曲库只认音频文件', lib.tracks.length === 7 && !lib.error);
+    check('音乐：分 P 的「P21-」序号去掉，不算进作者', (t => t && t.artist === 'Sumimi')(by('Here, the world!')) && (t => t && !t.artist)(by('Symbol II Air')));
+    check('音乐：m4a 里的曲名和作者', (t => t && t.artist === 'Ave Mujica' && t.mime === 'audio/mp4')(by('黑色生日')));
+    check('音乐：文件名「作者 - 曲名」，前面的序号去掉', (t => t && t.artist === 'Kevin MacLeod' && t.scene === 'normal')(by('Tavern Song')));
+    check('音乐：mp3 标签里的曲名和作者（UTF-8 / UTF-16）', (t => t && t.artist === '某作者')(by('酒馆小调')));
+    check('音乐：曲目.json 和子文件夹的歌单', (t => t && t.artist === '甲' && t.license === 'CC BY 4.0' && t.scene === 'battle' && t.mime === 'audio/ogg')(by('战鼓')) && by('shop').scene === 'shop');
+    check('音乐：编号跟着文件走（重新读一遍不变）', scan(d).tracks.map(t => t.id).join() === lib.tracks.map(t => t.id).join() && /^[a-f0-9]{12}$/.test(lib.tracks[0].id));
+    fs.mkdirSync(path.join(d, '空的'));
+    check('音乐：没有这个文件夹 / 空文件夹报出来', /找不到/.test(scan(path.join(d, 'nope')).error) && /没有音乐文件/.test(scan(path.join(d, '空的')).error));
+    check('音乐：爬塔画面 → 歌单', sceneOf('boss') === 'boss' && sceneOf('elite') === 'battle' && sceneOf('hand_select') === null && sceneOf('rest_site') === 'rest' && sceneOf('map') === 'normal' && sceneOf('') === 'normal');
+
+    let clock = 1e12; const sent = [], logs = [];
+    const mcfg = { dir: d, volume: 40, duck: 20, fade: 1 };
+    const mu = makeMusic({ cfg: () => mcfg, send: m => sent.push(m), log: t => logs.push(t), now: () => clock, random: () => 0 });
+    check('音乐：开播前不放', mu.snapshot().op === 'stop' && !mu.view().playing);
+    mu.start();
+    let s1 = sent.at(-1);
+    check('音乐：开播放平时歌单的', s1.op === 'play' && ['Tavern Song', '酒馆小调'].includes(s1.track.title) && s1.src === 'music/' + s1.track.id && s1.mix.volume === 0.4 && s1.mix.duck === 0.2);
+    clock += 30e3;
+    check('音乐：新连上的画面从放到的地方接着放', mu.snapshot().offset === 30);
+    mu.pause(true); clock += 10e3; check('音乐：暂停时进度不走', mu.snapshot().op === 'pause' && mu.snapshot().offset === 30);
+    mu.pause(false); clock += 5e3; check('音乐：接着放', mu.snapshot().op === 'play' && mu.snapshot().offset === 35);
+    check('音乐：不是现在这首的「放完了」不算', mu.ended(s1.play + 5) === false && sent.at(-1).play === s1.play);
+    mu.ended(s1.play); const s2 = sent.at(-1);
+    check('音乐：放完换下一首，随机时躲开刚放过的', s2.play === s1.play + 1 && s2.track.id !== s1.track.id && s2.track.scene === '平时');
+    check('音乐：同一首放完报两次只换一次', mu.ended(s1.play) === false);
+    mu.scene('elite', 0); const s3 = sent.at(-1);
+    check('音乐：进精英战换战斗歌单', s3.track.title === '战鼓' && s3.offset === 0);
+    const n3 = sent.length; mu.scene('hand_select', 0); mu.scene('monster', 0);
+    check('音乐：战斗里选牌、换一场战斗都不换歌', sent.length === n3);
+    mu.scene('boss', 0); check('音乐：Boss 没有自己的歌单就接着用战斗的，不重放', sent.length === n3);
+    mu.scene('shop', 0); check('音乐：进商店换商店的', sent.at(-1).track.title === 'shop');
+    mu.scene('rest_site', 0); check('音乐：篝火没有歌单就放平时的', sent.at(-1).track.scene === '平时');
+    mcfg.scene = false; const n4 = sent.length; mu.scene('elite', 0); check('音乐：关了跟着爬塔就不换', sent.length === n4); mcfg.scene = true;
+    for (let i = 0; i < 5; i++) mu.ended(sent.at(-1).play, '解码失败');
+    check('音乐：连着 5 首放不出来就停，不死循环', !mu.view().playing && sent.at(-1).op === 'stop' && logs.some(t => /先停了/.test(t)));
+    mcfg.order = 'list'; mu.start(); const a1 = sent.at(-1); mu.skip(); const a2 = sent.at(-1);
+    check('音乐：按顺序放（按文件名）', a1.track.title === 'Tavern Song' && a2.track.title === 'Symbol II Air');
+    mu.stop(); check('音乐：下播就停', sent.at(-1).op === 'stop' && mu.snapshot().op === 'stop');
+    mcfg.on = false; check('音乐：「开播就放」没勾不放', mu.start() === false); mcfg.on = true;
+    const empty = makeMusic({ cfg: () => ({ dir: '' }), send: () => {} });
+    check('音乐：没填曲库不放、不报错', empty.start() === false && !empty.view().error);
+
+    // 画面网页：音乐脚本、音频（Range）、放完回报、新连上的画面拿到现在放什么
+    mcfg.order = 'shuffle'; mu.start();
+    const ov = makeOverlay({ moods: () => ({}), music: mu });
+    await ov.listen(0); const url = ov.url();
+    check('音乐：直播间页面带音乐脚本和曲名牌', (await (await fetch(url + 'room')).text()).includes('music.js') && (await fetch(url + 'music.js')).status === 200);
+    const cur = mu.snapshot();
+    const full = await fetch(url + cur.src);
+    check('音乐：给音频，类型对', full.status === 200 && full.headers.get('accept-ranges') === 'bytes' && /audio/.test(full.headers.get('content-type')));
+    const part = await fetch(url + cur.src, { headers: { Range: 'bytes=2-5' } });
+    const pb = Buffer.from(await part.arrayBuffer());
+    check('音乐：Range 拿一段（能跳到中间）', part.status === 206 && pb.length === 4 && /^bytes 2-5\//.test(part.headers.get('content-range')));
+    check('音乐：Range 超出：416', (await fetch(url + cur.src, { headers: { Range: 'bytes=99999-' } })).status === 416);
+    check('音乐：不在曲库里的编号不给', (await fetch(url + 'music/0123456789ab')).status === 404 && (await fetch(url + 'music/..%2Fnotes.txt')).status === 404);
+    const ctl = new AbortController(), g = [];
+    fetch(url + 'events', { signal: ctl.signal }).then(async res => { const rd = res.body.getReader(); const dec = new TextDecoder(); let buf = ''; for (;;) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value); let i; while ((i = buf.indexOf('\n\n')) >= 0) { const chunk = buf.slice(0, i); buf = buf.slice(i + 2); const m = chunk.match(/^data: (.*)$/m); if (m) g.push(JSON.parse(m[1])); } } }).catch(() => {});
+    await sleep(150);
+    check('音乐：新连上的画面拿到现在放什么', g.some(x => x.type === 'music' && x.op === 'play' && x.play === cur.play));
+    await fetch(url + 'music-ended', { method: 'POST', body: JSON.stringify({ play: cur.play }) });
+    check('音乐：画面说放完了就换下一首', mu.snapshot().play === cur.play + 1);
+    ov.music(mu.snapshot()); await sleep(100);
+    check('音乐：换歌广播给画面', g.some(x => x.type === 'music' && x.play === cur.play + 1));
+    ctl.abort(); ov.close(); mu.stop();
+    fs.rmSync(d, { recursive: true, force: true });
   }
 
   console.log(failed ? `\n${failed} 项失败` : '\n全部通过');

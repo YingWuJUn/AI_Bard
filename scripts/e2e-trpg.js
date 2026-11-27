@@ -18,6 +18,9 @@ fs.mkdirSync(DATA + '/plugin-data/multi-pet', { recursive: true });
 fs.writeFileSync(DATA + '/plugin-data/multi-pet/config.json', JSON.stringify({ talkEvery: 0, rev: 1 }));
 fs.mkdirSync(DATA + '/plugin-data/trpg', { recursive: true });
 fs.writeFileSync(DATA + '/plugin-data/trpg/config.json', JSON.stringify({ perMinute: 60 }));
+// 联动直播：开着直播彩排跑团，她当 KP 的话念给观众、开场点评一句
+fs.mkdirSync(DATA + '/plugin-data/live', { recursive: true });
+fs.writeFileSync(DATA + '/plugin-data/live/config.json', JSON.stringify({ source: 'rehearsal', port: 47391, quietPet: true, director: { minGap: 0, coldSeconds: 0, useJudge: false, warmup: false, perMinute: 30 } }));
 
 (async () => {
   const app = await electron.launch({ executablePath: require('electron'), args: [APP, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, XIAOKE_PET_DATA: DATA }, cwd: APP });
@@ -43,6 +46,8 @@ fs.writeFileSync(DATA + '/plugin-data/trpg/config.json', JSON.stringify({ perMin
   await t.fill('#userAge', '24');
   check('选职业显示本职点公式', (await t.textContent('#occInfo')).includes('教育×4'));
   await t.screenshot({ path: OUT + '/trpg-new.png' });
+  const onAir = await pet.evaluate(() => window.pet.plugin.call('live', 'start').then(() => window.pet.plugin.call('live', 'state')).then(v => v.onAir));
+  check('直播彩排开着（桌宠免打扰，跑团照样跑）', onAir);
   await t.click('#newGo');
   const turn = () => t.textContent('#turn');
   let ok = false;
@@ -53,6 +58,14 @@ fs.writeFileSync(DATA + '/plugin-data/trpg/config.json', JSON.stringify({ perMin
   ok = false;
   for (let i = 0; i < 60 && !ok; i++) { await sleep(1000); ok = /轮到你/.test(await turn()); }
   check('KP 读模组、大家车卡、开场后轮到用户', ok);
+  {
+    const lv = await pet.evaluate(() => window.pet.plugin.call('live', 'state'));
+    const kpLine = lv.log.find(e => e.kind === 'say' && /灯塔|雾|海/.test(e.text));
+    check('联动直播：她当 KP 说的话念给观众', !!kpLine);
+    check('联动直播：开场是件大事，记进直播记录', lv.log.some(e => e.kind === 'game' && e.text.includes('跑团开场了')));
+    check('联动直播：直播提示里带上这局的情况', /正在跑团/.test(lv.game) && lv.game.includes('你是守秘人'));
+    await pet.evaluate(() => window.pet.plugin.call('live', 'stop'));
+  }
   check('线索板显示在右边', (await t.textContent('#side')).includes('线索板') && (await t.textContent('#side')).includes('湿脚印'));
   check('能让 KP 重说', await t.isVisible('#redo'));
   check('开场背景显示出来', (await t.textContent('#side')).includes('灯塔看守失踪'));

@@ -12,6 +12,7 @@ const ttsEngine = require('../tts/engine');
 const rehearsal = require('./rehearsal');
 const { makeCrowd } = require('./crowd');
 const { readPack } = require('./pack');
+const { spireContext, spireEvents, trpgContext, trpgLine } = require('./games');
 
 const DEFAULTS = {
   pet: 'main',
@@ -26,7 +27,8 @@ const DEFAULTS = {
   bili: { appId: '', code: '', keyEnv: 'BILI_ACCESS_KEY_ID', secretEnv: 'BILI_ACCESS_KEY_SECRET', base: bili.BASE },
   auto: { on: false, every: 8, ai: false, model: { adapter: '', model: '' } },// 彩排时自动冒假弹幕，几秒一条；ai：让模型扮观众，看着刚才的对话和游戏打弹幕（model 空 = 她的待机模型）
   model: { adapter: '', model: '', effort: '' },   // 直播回弹幕用的模型（空 = 用她自己的语言模型；冷场找话题也用它）
-  spire: { on: true, say: true },   // 联动爬塔：开着爬塔时，她知道游戏里的情况（回弹幕时带上），say 把她在游戏里说的话也念给观众
+  spire: { on: true, say: true, react: true },   // 联动爬塔：开着爬塔时，她知道游戏里的情况（回弹幕时带上），say 把她在游戏里说的话也念给观众，react 出了大事（Boss 战、打赢、血量危险、换幕）点评一句
+  trpg: { on: true, say: true, react: true },    // 联动跑团：同上；她当 KP 或调查员时的台词念出来，大成功、大失败、疯狂、倒下、开场和结局点评一句
   persona: { dir: '' },
   live2d: { model: '', core: '', moods: {}, scale: 1, lip: 1 },   // Live2D：model 填 .model3.json 的位置，core 填 live2dcubismcore.min.js 的位置；空 = 用立绘。moods：表情名 → 模型里的表情（不填按名字猜）         // 自己的设定文件夹（比如私人的人设仓库）：里面的 desk-pet.json 写直播用哪些人设文件、配音参数；空 = 用角色包里的人设
   director: {},
@@ -36,7 +38,7 @@ module.exports = function activate(api) {
   fs.mkdirSync(api.dataDir, { recursive: true });
   const file = path.join(api.dataDir, 'config.json');
   let cfg = JSON.parse(JSON.stringify(DEFAULTS));
-  try { const s = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...s, bili: { ...cfg.bili, ...(s.bili || {}) }, forward: { ...cfg.forward, ...(s.forward || {}) }, model: { ...cfg.model, ...(s.model || {}) }, persona: { ...cfg.persona, ...(s.persona || {}) }, spire: { ...cfg.spire, ...(s.spire || {}) }, live2d: { ...cfg.live2d, ...(s.live2d || {}) }, auto: { ...cfg.auto, ...(s.auto || {}) }, director: { ...(s.director || {}) } }; } catch {}
+  try { const s = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...s, bili: { ...cfg.bili, ...(s.bili || {}) }, forward: { ...cfg.forward, ...(s.forward || {}) }, model: { ...cfg.model, ...(s.model || {}) }, persona: { ...cfg.persona, ...(s.persona || {}) }, spire: { ...cfg.spire, ...(s.spire || {}) }, trpg: { ...cfg.trpg, ...(s.trpg || {}) }, live2d: { ...cfg.live2d, ...(s.live2d || {}) }, auto: { ...cfg.auto, ...(s.auto || {}) }, director: { ...(s.director || {}) } }; } catch {}
   if (!cfg.token) cfg.token = require('crypto').randomBytes(9).toString('base64url');
   const save = () => { try { writeAtomic(file, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('直播设置没存上', e.message); } };
   save();
@@ -140,23 +142,43 @@ module.exports = function activate(api) {
     return packCache;
   };
 
-  // ---------- 联动爬塔 ----------
-  // 爬塔插件每次画面变了发 spire:state、她说话时发 spire:say。只认当前主播这只的
-  let game = null;   // { t, running, mode, game }
+  // ---------- 联动游戏（爬塔、跑团） ----------
+  // 爬塔每次画面变了发 spire:state、她说话时发 spire:say；跑团每条记录发 trpg:log、局面变了发 trpg:state。只认当前主播这只的
+  let game = null, trpg = null;
+  const spireMemo = {};
   const mine = d => { const p = pet(); return d && (!d.pet || !p || d.pet === p.id); };
+  const onAir = () => director.view().onAir;
   function gameContext() {
-    if (!cfg.spire.on || !game || Date.now() - game.t > 120e3 || !game.game) return '';
-    const g = game.game;
-    if (!g.floor) return game.running ? '你开着《杀戮尖塔2》，现在在菜单里。' : '';
-    const who = game.mode === 'advise' ? '用户在玩《杀戮尖塔2》，你在旁边看着出主意' : '你在玩《杀戮尖塔2》';
-    const parts = [`${who}：${g.character || ''} 第 ${g.act || '?'} 幕第 ${g.floor} 层`, g.hp != null ? `血 ${g.hp}/${g.maxHp}` : ''];
-    if (g.enemies && g.enemies.length) parts.push('正在打 ' + g.enemies.map(e => `${e.name}（${e.hp}/${e.maxHp}${e.intent ? '，意图 ' + e.intent : ''}）`).join('、'));
-    else if (g.type) parts.push(`画面：${g.type}`);
-    return parts.filter(Boolean).join('，') + '。观众问游戏的事就照这个说，别编没发生的。';
+    const now = Date.now();
+    // 两个都开着：最近有动静的那个放前面
+    const parts = [cfg.spire.on && { t: game ? game.t : 0, text: spireContext(game, now) }, cfg.trpg.on && { t: trpg ? trpg.t : 0, text: trpgContext(trpg, now) }].filter(x => x && x.text);
+    return parts.sort((a, b) => b.t - a.t).map(x => x.text).join('\n');
   }
+  const gameEvent = (text, which) => { if (onAir()) director.ingest({ kind: 'event', text, game: which }); };
   if (api.on) {
-    api.on('spire:state', d => { if (mine(d)) game = { t: Date.now(), running: !!d.running, mode: d.mode || '', game: d.game || null }; });
-    api.on('spire:say', d => { if (mine(d) && cfg.spire.on && cfg.spire.say && director.view().onAir && d.text) director.ingest({ kind: 'game', text: d.text, mood: d.mood }); });
+    api.on('spire:state', d => {
+      if (!mine(d)) return;
+      const next = { t: Date.now(), running: !!d.running, mode: d.mode || '', game: d.game || null };
+      const evs = spireEvents(game, next, spireMemo);
+      game = next;
+      if (cfg.spire.on && d.running) director.touchGame();
+      if (cfg.spire.on && cfg.spire.react) for (const e of evs) gameEvent(e, 'spire');
+    });
+    api.on('spire:say', d => { if (mine(d) && cfg.spire.on && cfg.spire.say && onAir() && d.text) director.ingest({ kind: 'game', text: d.text, mood: d.mood }); });
+    api.on('trpg:state', d => {
+      if (!d) return;
+      const p = pet(), me = p ? p.id : '';
+      const pc = (d.players || []).find(x => x.id === me);
+      trpg = { ...d, t: Date.now(), meIs: d.kp === me ? 'kp' : pc ? 'pc' : '', meName: pc ? pc.name : '' };
+    });
+    api.on('trpg:log', d => {
+      if (!d || !cfg.trpg.on || !onAir()) return;
+      director.touchGame();
+      const p = pet(), r = trpgLine(d.entry, p ? p.id : '');
+      if (!r) return;
+      if (r.say && cfg.trpg.say) director.ingest({ kind: 'game', text: r.say, mood: r.mood });
+      else if (r.event && cfg.trpg.react) gameEvent(r.event, 'trpg');
+    });
   }
 
   // ---------- 导播 ----------
@@ -278,7 +300,10 @@ module.exports = function activate(api) {
     if (pushT) return;
     pushT = setTimeout(() => { pushT = null; const w = api.window && api.window('console'); if (w && w.isOpen) w.send('live', view()); }, 150);
   }
-  director.onChange(push);
+  // 游戏插件等她在直播里把游戏里的话说完再往下玩：积压的句数变了就广播（她既是玩家又是主播）
+  let backlogSent = -1;
+  const sendBacklog = () => { const n = director.view().onAir ? director.gameBacklog() : 0; if (n !== backlogSent) { backlogSent = n; try { api.emit('live:backlog', { n, pet: (pet() || {}).id || '' }); } catch {} } };
+  director.onChange(() => { sendBacklog(); push(); });
   function view() {
     const t = readTts(), b = cfg.bili;
     return {
@@ -319,7 +344,7 @@ module.exports = function activate(api) {
   api.handle('cfg', (patch = {}) => {
     for (const [k, v] of Object.entries(patch)) {
       if (k === 'director') director.setCfg(v);
-      else if (k === 'bili' || k === 'auto' || k === 'forward' || k === 'model' || k === 'persona' || k === 'spire' || k === 'live2d') cfg[k] = { ...cfg[k], ...(v || {}) };
+      else if (k === 'bili' || k === 'auto' || k === 'forward' || k === 'model' || k === 'persona' || k === 'spire' || k === 'trpg' || k === 'live2d') cfg[k] = { ...cfg[k], ...(v || {}) };
       else if (k in DEFAULTS && k !== 'token') cfg[k] = v;
     }
     cfg.director = { ...director.cfg };
