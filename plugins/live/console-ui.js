@@ -48,9 +48,21 @@
     $('obs').innerHTML = o.url
       ? `<div class="sub">OBS 里加「浏览器源」，地址：</div><div class="url" id="url">${esc(o.url)}</div>
          <div class="row"><button class="secondary" type="button" id="copy">复制地址</button><span class="sub">${o.clients ? `<span class="ok">● 画面连着（${o.clients}）</span>` : '画面还没连上'}</span></div>
-         <div class="sub">地址后面加 <code>?side=left</code> 立绘放左边，<code>?h=60</code> 立绘高度占六成，<code>?ai=0</code> 去掉角落的「AI 主播」。</div>`
+         <div class="sub">地址后面加 <code>?side=left</code> 立绘放左边，<code>?h=60</code> 立绘高度占六成，<code>?ai=0</code> 去掉角落的「AI 主播」。</div>
+         <div class="sub" style="margin-top:8px">整个直播间（背景、标题、爬塔状态、弹幕都在里面） <span class="i" tabindex="0" data-tip="OBS 里先放「游戏采集」，再在它上面加一个 1920×1080 的浏览器源填这个地址。中间的大框是透明的，把游戏画面挪进框里就行（框在 x 48、y 150，大小 1424×801）。">!</span></div><div class="url">${esc(o.room || '')}</div>
+         <div class="row"><button class="secondary" type="button" id="copyRoom">复制直播间地址</button></div>`
       : `<span class="bad">画面网页没开起来：${esc(o.error || '端口被占了')}</span>`;
     const cp = $('copy'); if (cp) cp.onclick = () => { navigator.clipboard.writeText(o.url).then(() => { cp.textContent = '复制好了'; }).catch(() => {}); };
+    const cr = $('copyRoom'); if (cr) cr.onclick = () => { navigator.clipboard.writeText(o.room).then(() => { cr.textContent = '复制好了'; }).catch(() => {}); };
+
+    const M = S.music || {};
+    $('music').innerHTML = !M.count && !M.error ? '<span class="sub">没填曲库（设置 → 音乐）</span>'
+      : M.error ? `<span class="bad">${esc(M.error)}</span>`
+      : `${M.current ? `<div>♪ ${esc(M.current.title)}${M.current.artist ? ` <span class="sub">— ${esc(M.current.artist)}</span>` : ''}</div><div class="sub">${M.paused ? '暂停了' : '在放'} · 歌单：${esc(M.current.scene)}${M.current.license ? ` · ${esc(M.current.license)}` : ''}</div>`
+        : `<span class="sub">${S.onAir ? (M.on ? '没在放' : '「开播就放」没勾') : '开播后放'}（曲库 ${M.count} 首）</span>`}
+       <div class="row" style="margin-top:6px">${M.current ? `<button class="secondary" type="button" id="muNext">下一首</button><button class="secondary" type="button" id="muPause">${M.paused ? '接着放' : '暂停'}</button>` : S.onAir && M.count ? '<button class="secondary" type="button" id="muStart">放起来</button>' : ''}<button class="quiet" type="button" id="muScan" data-tip="往文件夹里加了歌、改了名以后点一下">重新读曲库</button></div>`;
+    const mb = (id, op) => { const b = $(id); if (b) b.onclick = () => call('music', { op }).then(v => { S = v; render(); }); };
+    mb('muNext', 'next'); mb('muPause', M.paused ? 'resume' : 'pause'); mb('muStart', 'start'); mb('muScan', 'rescan');
 
     $('now').innerHTML = S.current ? `${S.current.reply && S.current.reply.name ? `<div class="sub">回 ${esc(S.current.reply.name)}</div>` : ''}${esc(S.current.text)}` : `<span class="sub">${S.busy ? '在想…' : '没在说话'}</span>`;
     $('queue').innerHTML = S.queue.length
@@ -96,6 +108,11 @@
     $('l2dModel').value = l2.model || ''; $('l2dCore').value = l2.core || ''; $('l2dScale').value = l2.scale || 1; $('l2dLip').value = l2.lip || 1;
     $('l2dOk').innerHTML = !L2 ? '用立绘' : L2.error ? `<span class="bad">${esc(L2.error)}</span>`
       : `<span class="ok">模型读上了</span>：表情 ${esc(L2.expressions.join('、') || '（没有）')}。她的表情对上的：${esc(Object.entries(L2.map).filter(([, v]) => v).map(([k, v]) => k + '→' + v).join('、') || '（没有，说话时只动嘴）')}`;
+    const rm = c.room || {};
+    $('roomTitle').value = rm.title || ''; $('roomSub').value = rm.sub || ''; $('roomBg').value = rm.bg || ''; $('roomBgDay').value = rm.bgDay || ''; $('roomNight').value = rm.night || '18:00'; $('roomDay').value = rm.day || '06:00'; $('roomPose').value = rm.pose === 'stage' ? 'stage' : 'bust';
+    const mu = c.music || {}, MV = S.music || {};
+    $('muDir').value = mu.dir || ''; $('muOn').checked = mu.on !== false; $('muVol').value = mu.volume ?? 35; $('muDuck').value = mu.duck ?? 25; $('muFade').value = mu.fade ?? 2; $('muOrder').value = mu.order === 'list' ? 'list' : 'shuffle'; $('muScene').checked = mu.scene !== false;
+    $('muOk').innerHTML = !mu.dir ? '不放音乐' : MV.error ? `<span class="bad">${esc(MV.error)}</span>` : MV.count ? `<span class="ok">读上了 ${MV.count} 首</span>：${esc(MV.scenes)}` : '开播时读曲库';
     const pk = S.persona || {};
     $('pDirOk').innerHTML = !pk.dir ? '用角色包里的人设' : pk.error ? `<span class="bad">${esc(pk.error)}</span>` + (pk.files.length ? `，读上了 ${esc(pk.files.join('、'))}` : '')
       : `<span class="ok">读上了</span> ${esc(pk.files.join('、'))}（${pk.chars} 字）${pk.voice ? '，有配音参数' : ''}`;
@@ -128,6 +145,8 @@
       live2d: { model: $('l2dModel').value.trim().replace(/^"|"$/g, ''), core: $('l2dCore').value.trim().replace(/^"|"$/g, ''), scale: Math.min(3, Math.max(0.2, Number($('l2dScale').value) || 1)), lip: Math.min(3, Math.max(0.2, Number($('l2dLip').value) || 1)) },
       spire: { on: $('spireOn').checked, say: $('spireSay').checked, react: $('spireReact').checked },
       trpg: { on: $('trpgOn').checked, say: $('trpgSay').checked, react: $('trpgReact').checked },
+      music: { dir: $('muDir').value.trim().replace(/^"|"$/g, ''), on: $('muOn').checked, volume: Math.min(100, num('muVol', 35)), duck: Math.min(100, num('muDuck', 25)), fade: Math.min(10, num('muFade', 2)), order: $('muOrder').value, scene: $('muScene').checked },
+      room: { title: $('roomTitle').value.trim().slice(0, 30), sub: $('roomSub').value.trim().slice(0, 40), bg: $('roomBg').value.trim().replace(/^"|"$/g, ''), bgDay: $('roomBgDay').value.trim().replace(/^"|"$/g, ''), night: /^\d{1,2}:\d{2}$/.test($('roomNight').value) ? $('roomNight').value : '18:00', day: /^\d{1,2}:\d{2}$/.test($('roomDay').value) ? $('roomDay').value : '06:00', pose: $('roomPose').value },
       director: {
         topic: $('topic').value.trim().slice(0, 40),
         minGap: num('minGap', d.minGap), perMinute: Math.max(1, num('perMinute', d.perMinute)), costCap: num('costCap', d.costCap), coldSeconds: num('coldSeconds', d.coldSeconds), maxAge: Math.max(10, num('maxAge', d.maxAge)),
