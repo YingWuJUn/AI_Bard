@@ -96,16 +96,14 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     srv.close();
   }
   {
-    // 直播联动：她在直播里还有游戏里的话没说完，先等她说完再出手
+    // 直播时她还有话没说完也照常出手，不等（用户 2026-11-27）
     const srv = await fake.start();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), fa = fakeApi(tmp, [], []);
     const game = require('../plugins/spire/game')(fa);
     fa._fire('live:backlog', { n: 2, pet: 'main' });
-    game.setCfg({ url: srv.url, delay: 0, perMinute: 60 }); game.start();
-    const moved = await runUntil(game, v => v.log.some(e => e.kind === 'act'), 3000);
-    check('直播联动：她在直播里还没说完，先不出手', !moved && game.view().status === '等她在直播里说完');
-    fa._fire('live:backlog', { n: 0, pet: 'main' });
-    check('直播联动：说完了接着玩', await runUntil(game, v => v.log.some(e => e.kind === 'act'), 6000));
+    game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60 }); game.start();
+    const ok = await runUntil(game, v => v.log.some(e => e.kind === 'act'), 12000);
+    check('直播时还有话没说完也照常出手', ok || (console.log(game.view().status, game.view().log.slice(-5).map(e => e.kind + ':' + e.text)), false));
     game.stop(); srv.close();
   }
   {
