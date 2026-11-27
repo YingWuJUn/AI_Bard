@@ -122,6 +122,18 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     srv.close();
   }
   {
+    // 模型出错一次（2026-11-27 真局：反重力报了一次错，她在同一个画面干等了 24 分钟）：过 10 秒在同一个画面再问
+    const srv = await fake.start();
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), fa = fakeApi(tmp, [], []), pet = fa.pets.list()[0], real = pet.actAs;
+    let calls = 0, sawWait = false; pet.actAs = async o => { if (++calls === 1) throw new Error('failed to start conversation'); return real(o); };
+    const game = require('../plugins/spire/game')(fa);
+    game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60 }); game.start();
+    const ok = await runUntil(game, v => { if (/秒后再问一次/.test(v.status || '')) sawWait = true; return v.history.length === 1 && !v.running; }, 60000);
+    game.stop();
+    check('模型出错一次：等一下在同一个画面再问，接着打完这局', ok && calls > 1 && sawWait || (console.log({ ok, calls, sawWait, status: game.view().status }), false));
+    srv.close();
+  }
+  {
     const srv = await fake.start({ mp: true });
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), said = [], notes = [];
     const game = require('../plugins/spire/game')(fakeApi(tmp, said, notes));

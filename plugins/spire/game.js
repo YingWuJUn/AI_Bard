@@ -360,6 +360,7 @@ module.exports = function makeGame(api) {
     }
     if (cheatOn() && client.raw && client.raw.run && !['menu', 'game_over', 'unknown'].includes(s.state_type)) { const r = await cheatStep(s); if (r) return r; }
     if (curFp === decidedFp) { status = cfg.mode === 'advise' ? '在看你玩' : '等画面变化'; return; }
+    if (Date.now() < retryAt) return;   // 模型刚出错，等一下再问（status 在出错时写好了）
     if (cfg.mode === 'advise' && !shouldAdvise(s)) { decidedFp = curFp; status = '在看你玩'; if (proposal && proposal.fp !== curFp) proposal = null; return; }
     const now = Date.now(); while (aiTimes.length && now - aiTimes[0] > 60000) aiTimes.shift();
     if (aiTimes.length >= cfg.perMinute) { status = '想得太快了，歇一下（每分钟次数上限）'; return; }
@@ -506,7 +507,7 @@ module.exports = function makeGame(api) {
     await execute([q.step], s);
     return true;
   }
-  let quickFp = '', fastUntil = 0;   // fastUntil：刚替她做了一步不用想的，这几秒读画面读勤一点
+  let quickFp = '', fastUntil = 0, modelFails = 0, retryAt = 0;   // fastUntil：刚替她做了一步不用想的，这几秒读画面读勤一点；modelFails / retryAt：模型连着出错几次、下次什么时候再问
 
   // 直觉很有把握就直接照做（用户 2026-11-26：「大概 90% 以上的直觉，就停顿 0.4 秒后直接按直觉选，不用思考」）。
   // 2026-11-26 重放她的 6 局：直觉最看好的那一步平均把握 87%，一半以上的步子在 97% 以上，九成以上把握的占 64%。做了返回 true
@@ -568,7 +569,16 @@ module.exports = function makeGame(api) {
       if (++convo.steps % CONVO_MAX === 0) convo.session = { id: '' };
     }
     decidedFp = fp; const note = userNote; userNote = '';
-    if (!r) { lastFail = ''; status = `${p.name}没回出来（模型没设好，或者被审核拦下）`; if (note) userNote = note; return; }
+    // 模型出错（命令行偶尔报错、网络抖一下）：过一会儿在同一个画面再问，不能一直等画面变（2026-11-27 真局：反重力报了一次
+    // 「failed to start conversation」，她在第 37 层干等了 24 分钟）。连着出错 4 次才停下
+    if (!r) {
+      lastFail = ''; if (note) userNote = note;
+      modelFails++; decidedFp = '';
+      if (modelFails >= 4) { running = false; modelFails = 0; retryAt = 0; status = ''; add('sys', `${p.name}的模型连着 4 次没回出来，先停下了。看看模型设置，再按「开始」`); return; }
+      retryAt = Date.now() + 10000 * modelFails;
+      status = `${p.name}没回出来，${10 * modelFails} 秒后再问一次`; return;
+    }
+    modelFails = 0; retryAt = 0;
     const say = String(r.say || '').trim(), plan = String(r.plan || '').trim();
     if (String(r.question || '').trim()) research.ask(r.question, S.brief(s, client.mp));   // 后台去查，这次照常做
     const actions = Array.isArray(r.actions) ? r.actions.slice(0, 12) : [];
@@ -750,7 +760,7 @@ module.exports = function makeGame(api) {
   return {
     view,
     open: () => { api.openWindow({ id: 'spire', page: 'spire.html', title: '爬塔', width: 980, height: 760, minWidth: 560, minHeight: 480 }); setTimeout(() => { push(); if (!timer) tick(); }, 300); },
-    start: () => { if (!pet()) return { ok: false, text: '桌面上没有角色' }; running = true; failStreak = 0; lastFail = ''; research.newRun(); decidedFp = ''; overFp = ''; status = '开始了'; add('sys', cfg.mode === 'advise' ? `${pet().name}开始看你玩` : `${pet().name}开始玩${client.mp ? '（双排）' : ''}`); if (!timer || !busy) schedule(50); push(); return view(); },
+    start: () => { if (!pet()) return { ok: false, text: '桌面上没有角色' }; running = true; failStreak = 0; modelFails = 0; retryAt = 0; lastFail = ''; research.newRun(); decidedFp = ''; overFp = ''; status = '开始了'; add('sys', cfg.mode === 'advise' ? `${pet().name}开始看你玩` : `${pet().name}开始玩${client.mp ? '（双排）' : ''}`); if (!timer || !busy) schedule(50); push(); return view(); },
     stop: () => { running = false; status = ''; add('sys', '停下了'); push(); return view(); },
     // 你玩她看：现在就问她（不管是不是关键时刻）
     askNow: async () => {
