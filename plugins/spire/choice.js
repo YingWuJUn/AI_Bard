@@ -29,6 +29,8 @@ function build(state) {
     const c = state.card_reward || {};
     const opts = (c.cards || []).map(x => ({ label: `[${x.index}] ${x.name}${x.is_upgraded ? '+' : ''}（${x.type}，${x.cost}费，${x.rarity || ''}）：${short(x.description)}`, step: step('select_card_reward', x.index) }));
     if (c.can_skip !== false) opts.push({ label: '跳过，不拿牌', step: step('skip_card_reward') });
+    // 遗物多给的按钮（佩尔之翼的「献祭」、重掷）：效果写在那件遗物的说明里
+    for (const a of c.alts || []) opts.push({ label: `按「${a.label}」（遗物多给的按钮，不是拿牌；效果看遗物说明）`, step: step('card_reward_alt', a.index) });
     return pack(t, opts);
   }
   if (t === 'map') {

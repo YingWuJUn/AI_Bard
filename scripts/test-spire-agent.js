@@ -61,6 +61,25 @@ check('药水：slot → option_index，带目标', JSON.stringify(act({ action:
 const m2 = {};
 check('走地图：记下进的是什么房间', act({ action: 'choose_map_node', index: 0 }, map, m2).list[0].option_index === 0 && m2.room === 'elite');
 check('领不了的奖励直接说为什么', !!act({ action: 'claim_reward', index: 1 }, reward).error);
+// 选牌画面上遗物多给的按钮（佩尔之翼的「献祭」）：2026-11-26 赢的那一局，网络每次都要献祭，模组只会按第一个按钮（跳过），她一次也点不了
+{
+  const alt = (list, extra = {}) => ({ ...cardReward, reward: { ...cardReward.reward, alternatives: list }, ...extra });
+  const old = alt([{ index: 0, label: '跳过' }, { index: 1, label: '献祭' }]);                                     // 原版模组：按钮不带 enabled
+  const neu = alt([{ index: 0, label: '跳过', enabled: true }, { index: 1, label: '献祭', enabled: true }]);       // 打了本地补丁的模组
+  check('选牌的别的按钮：原版模组点不了，不列出来', A.toState(old).card_reward.alts.length === 0 && !S.allowedActions(A.toState(old)).includes('card_reward_alt') && !!act({ action: 'card_reward_alt', index: 1 }, old).error);
+  const sn = A.toState(neu);
+  check('选牌的别的按钮：补丁模组列出「献祭」', sn.card_reward.alts.length === 1 && sn.card_reward.alts[0].label === '献祭' && sn.card_reward.alts[0].key === 'SACRIFICE' && S.allowedActions(sn).includes('card_reward_alt'));
+  check('选牌的别的按钮：按第几个发给模组，跳过照旧', JSON.stringify(act({ action: 'card_reward_alt', index: 1 }, neu).list) === '[{"action":"skip_reward_cards","option_index":1}]' && JSON.stringify(act({ action: 'skip_card_reward' }, neu).list) === '[{"action":"skip_reward_cards"}]');
+  const flip = alt([{ index: 0, label: '献祭', enabled: true }, { index: 1, label: '跳过', enabled: true }]);
+  check('选牌的别的按钮：跳过不在第一个时带上编号', JSON.stringify(act({ action: 'skip_card_reward' }, flip).list) === '[{"action":"skip_reward_cards","option_index":1}]' && JSON.stringify(act({ action: 'card_reward_alt', index: 0 }, flip).list) === '[{"action":"skip_reward_cards","option_index":0}]');
+  check('选牌的别的按钮：按不了的（灰的）不列', A.toState(alt([{ index: 0, label: '跳过', enabled: true }, { index: 1, label: '重掷', enabled: false }])).card_reward.alts.length === 0);
+  const ch = C.build(sn);
+  check('选牌的别的按钮：选择题里多一项', ch.options.length === 4 && ch.options[3].step.action === 'card_reward_alt' && ch.options[3].step.index === 1 && /献祭/.test(ch.options[3].label));
+  const I = require('../plugins/spire/intuition');
+  check('选牌的别的按钮：直觉那边是另一种走法，跳过还是跳过', JSON.stringify(I.wantOf(neu, { action: 'skip_reward_cards', option_index: 1 })) === '{"k":"card_alt","key":"SACRIFICE"}' && I.wantOf(neu, { action: 'skip_reward_cards' }).k === 'card_skip' && I.wantOf(old, { action: 'skip_reward_cards', option_index: 1 }).k === 'card_skip');
+  const cs = I.candidates(neu).filter(b => b.action === 'skip_reward_cards');
+  check('选牌的别的按钮：候选里有跳过和献祭，名字用画面上的', cs.length === 2 && cs[0].option_index === undefined && cs[1].option_index === 1 && I.candLabel(neu, cs[1]) === '按「献祭」' && I.candLabel(neu, cs[0]) === '不拿牌' && I.candidates(old).filter(b => b.action === 'skip_reward_cards').length === 1);
+}
 check('商店没开：先开再买', JSON.stringify(act({ action: 'shop_purchase', index: 0 }, shop).list) === '[{"action":"open_shop_inventory"},{"action":"buy_card","option_index":0}]');
 check('商店：买不起的不买', !!act({ action: 'shop_purchase', index: 1 }, shop).error);
 check('设进阶：连点几下', act({ action: 'set_ascension', ascension: 5 }, charSel).list.length === 2 && act({ action: 'set_ascension', ascension: 5 }, charSel).list[0].action === 'increase_ascension');
@@ -87,7 +106,7 @@ if (PY) {
 import sys, json
 sys.dont_write_bytecode = True
 sys.path.insert(0, ${JSON.stringify(path.join(__dirname, '..', 'plugins', 'spire', 'intuition'))})
-from alphadefect_bridge import match
+from alphadefect_bridge import match, _audit_summary
 st = {"in_combat": True, "enemies": [{"id": "LOUSE", "alive": False}, {"id": "LOUSE", "alive": True}, {"id": "CULTIST", "alive": True}]}
 ch = [["play", 0, 1], ["play", 0, 2], ["play", 1, None], ["end_turn"], ["potion", "FIRE_POTION", 2]]
 out = [
@@ -104,6 +123,23 @@ out = [
   match({"k": "event", "text_key": "B", "index": 1}, [["event", "A"], ["event", "B"]], {}),
   match({"k": "play", "hand": 5, "target": None}, ch, st),
 ]
+R = lambda kind, her, top, p_her, p_top, loss=None, room="": {"kind": kind, "her": her, "top": top, "p_her": p_her, "p_top": p_top, "agree": her == top, "room": room, **({"loss": loss} if loss is not None else {})}
+out.append(_audit_summary([
+  R("COMBAT", "出 A", "出 A", 0.9, 0.9, room="Monster"),
+  R("COMBAT", "出 A", "结束回合", 0.05, 0.8, 0.5, room="Elite"),
+  R("COMBAT", "结束回合", "出 B", 0.3, 0.6, 0.05, room="Boss"),
+  R("MAP", "→ (2,6) Unknown", "→ (3,6) Elite", 0.0, 1.0, 0.3),
+  R("MAP", "→ (3,7) Elite", "→ (3,7) Elite", 0.7, 0.7),
+  R("CARD_REWARD", "拿 X", "Skip", 0.01, 0.99, 0.2),
+  R("REWARDS", "领 金币", "领 卡牌奖励", 0.2, 0.8, 0.0),
+], 2))
+out.append([match(w, [["card_reward", "ANGER", 0], ["card_alt", "ALT:SKIP"], ["card_alt", "ALT:SACRIFICE"]], {}) for w in ({"k": "card_skip"}, {"k": "card_alt", "key": "SACRIFICE"}, {"k": "card_alt", "key": ""}, {"k": "card_alt", "key": "REROLL"})] + [match({"k": "card_alt", "key": "SACRIFICE"}, [["card_alt", "ALT:SKIP"]], {})])
+from alphadefect_bridge import Bridge
+b = Bridge.__new__(Bridge); b.card_skips = 1; b.reopened = False; b._kind = lambda: "REWARDS"
+ro = [b._reopen({"k": "reward", "type": "CARD", "nth": 0}), b._reopen({"k": "card_skip"}), b._reopen({"k": "card_skip"}), b._reopen({"k": "reward", "type": "CARD", "nth": 1}), b._reopen({"k": "reward", "type": "GOLD", "nth": 0})]
+b.card_skips = 0; ro.append(b._reopen({"k": "reward", "type": "CARD", "nth": 0}))
+b.card_skips = 1; b._reopen({"k": "reward", "type": "CARD", "nth": 0}); b._kind = lambda: "MAP"; ro.append(b._reopen({"k": "card_skip"}))
+out.append(ro)
 print(json.dumps(out))`;
   const out = JSON.parse(execFileSync(PY, ['-c', code], { encoding: 'utf8' }).trim());
   check('Python match()：出牌带目标（按含死了的敌人数）', out[0] === 1);
@@ -111,6 +147,13 @@ print(json.dumps(out))`;
   check('Python match()：地图、奖励、选牌（ID 前缀不一样也认）、不拿牌', out[4] === 1 && out[5] === 1 && out[6] === 1 && out[7] === 1);
   check('Python match()：商店、离开、事件', out[8] === 1 && out[9] === 1 && out[10] === 1);
   check('Python match()：找不到返回 None', out[11] === null);
+  check('Python match()：选牌底下的按钮，跳过和献祭分得开，没有的返回 None', JSON.stringify(out[13]) === '[1,2,2,null,null]');
+  check('Python 桥：跳过的选牌又点开、再跳过，这两步不用跟；别的照常', JSON.stringify(out[14]) === '[true,true,false,false,false,false,false]');
+  const au = out[12];
+  check('Python 复盘对照：领奖励的先后不算，一致和很有把握的各数对', au.decisions === 6 && au.agree === 2 && au.sure === 5 && au.sure_agree === 2 && au.overruled === 3 && au.loss === 1.05);
+  check('Python 复盘对照：战斗分普通 / 精英 / Boss', au.by.combat_monster.n === 1 && au.by.combat_elite.loss === 0.5 && au.by.combat_boss.n === 1 && au.by.map.n === 2 && au.by.card_reward.n === 1 && !au.by.rewards);
+  check('Python 复盘对照：常见的分歧（精英、收手、跳过）', au.habits.elite_wanted === 2 && au.habits.elite_taken === 1 && au.habits.kept_playing === 1 && au.habits.ended_early === 1 && au.habits.took_not_skip === 1 && au.habits.skipped_not_take === 0);
+  check('Python 复盘对照：代价最大的排前面，太小的不列', au.worst.length === 2 && au.worst[0].loss === 0.5 && au.worst[1].loss === 0.3);
 } else console.log('（没有 Python，跳过 match() 的测试）');
 
 (async () => {
@@ -157,10 +200,13 @@ let tape = [];
 rl.on('line', l => {
   const q = JSON.parse(l); let r;
   if (q.op === 'start') { tape = q.replay || []; r = { ok: true, steps: tape.length, got: q }; require('fs').writeFileSync(process.env.GUT_LOG, JSON.stringify(q)); }
+  else if (q.op === 'advise' && q.k === 4) { require('fs').writeFileSync(process.env.GUT_LOG + '.advise', JSON.stringify(q)); r = { ok: true, top: [{ index: 1, p: 0.82, label: '出 STRIKE_IRONCLAD → CULTIST', cand: q.cands.findIndex(w => w.k === 'play' && w.hand === 0 && w.target.id === 'CULTIST') }, { index: 3, p: 0.1, label: '结束回合', cand: q.cands.findIndex(w => w.k === 'end_turn') }, { index: 2, p: 0.03, label: '出 DEFEND_IRONCLAD' }],
+    ...(q.line ? { line: [{ p: 0.82, label: '出 STRIKE_IRONCLAD → CULTIST', canon: ['play', 0, 2], hand: 0, target: { id: 'CULTIST', nth: 0 } }, { p: 0.64, label: '出 DEFEND_IRONCLAD', canon: ['play', 0, null], hand: 1 }, { p: 0.91, label: '结束回合', canon: ['end_turn'] }], line_more: 'draw' } : {}) }; }
   else if (q.op === 'advise') r = q.real.screen === 'MAP' ? { ok: false, off: '画面不一样' } : { ok: true, top: [{ index: 0, p: 0.62, label: 'Play Strike → Cultist' }, { index: 3, p: 0.2, label: 'End turn' }] };
   else if (q.op === 'step') { tape.push(tape.length); r = { ok: true, index: 0, tape }; }
   else if (q.op === 'resync') { require('fs').writeFileSync(process.env.GUT_LOG + '.resync', JSON.stringify(q)); r = q.save.includes('SEED123') ? { ok: true, floor: 7, steps: q.wants.length } : { ok: false, off: '对不上' }; }
   else if (q.op === 'hello') r = { ok: true, python: 'fake', engine_game_version: 'v0.113.1' };
+  else if (q.op === 'audit') { process.stdout.write(JSON.stringify({ id: q.id, progress: { done: 1, of: 2, floor: 3, secs: 1 } }) + '\\n'); r = tape.length ? JSON.parse(process.env.GUT_AUDIT) : { ok: false, error: '这局没有记下步子' }; }
   else r = { ok: true };
   process.stdout.write(JSON.stringify({ id: q.id, ...r }) + '\\n');
   if (q.op === 'close') process.exit(0);
@@ -168,7 +214,13 @@ rl.on('line', l => {
   const logs = [], gutLog = path.join(tmp, 'start.json');
   const saveFile = path.join(tmp, 'current_run.save');
   const cfg = { on: true, adDir, gameDir: tmp, topK: 3, saveFile };
-  const spawnImpl = (cmd, args, o) => spawn(process.execPath, [fakeBridge], { ...o, env: { ...process.env, GUT_LOG: gutLog } });
+  // 复盘对照：桥回的摘要（和 alphadefect_bridge.py 的 audit 一个样子）
+  const auditRes = { ok: true, decisions: 40, agree: 24, sure: 20, sure_agree: 14, overruled: 5, loss: 3.26, steps: 55, from_floor: 1, secs: 12,
+    by: { combat_elite: { n: 10, agree: 4, sure: 5, sure_agree: 2, loss: 2.1 }, map: { n: 5, agree: 3, sure: 3, sure_agree: 2, loss: 0.9 }, combat_monster: { n: 25, agree: 17, sure: 12, sure_agree: 10, loss: 0.26 } },
+    habits: { elite_wanted: 3, elite_taken: 1, kept_playing: 4, ended_early: 0, took_not_skip: 2, skipped_not_take: 0 },
+    worst: [{ step: 30, kind: 'COMBAT', act: 0, floor: 7, hp: 31, max_hp: 80, room: 'Elite', enc: 'BYGONE_EFFIGY_ELITE', her: '出 STRIKE_IRONCLAD → BYGONE_EFFIGY', p_her: 0.04, top: '出 DEFEND_IRONCLAD', p_top: 0.83, agree: false, loss: 0.82, energy: 2, block: 0, hand: ['STRIKE_IRONCLAD', 'DEFEND_IRONCLAD+'], enemies: [{ id: 'BYGONE_EFFIGY', hp: 60, block: 5, intents: [['Attack', 12, 2]] }] },
+      { step: 12, kind: 'MAP', act: 0, floor: 5, hp: 57, max_hp: 80, room: '', enc: '', her: '→ (2,6) Unknown', p_her: 0, top: '→ (3,6) Elite', p_top: 1, agree: false, loss: 0.34 }] };
+  const spawnImpl = (cmd, args, o) => spawn(process.execPath, [fakeBridge], { ...o, env: { ...process.env, GUT_LOG: gutLog, GUT_AUDIT: JSON.stringify(auditRes) } });
   const gut = makeIntuition({ cfg: () => cfg, dataDir: tmp, log: t => logs.push(t), spawnImpl });
   check('直觉：检查准备好了没', (await gut.hello()).ok);
   // 中途接上的局：不给
@@ -185,6 +237,85 @@ rl.on('line', l => {
   await sleep(300);
   const tape = JSON.parse(fs.readFileSync(path.join(tmp, 'intuition', 'SEED123.json'), 'utf8'));
   check('直觉：走过的步子存下来（开商店这类不算）', tape.tape.length === 1 && tape.character === 'IRONCLAD');
+  // 默认信直觉（用户 2026-11-26）：战斗里给这一回合的整套打法，用画面上的名字写（引擎的标签是内部英文 ID）
+  {
+    const g4 = makeIntuition({ cfg: () => ({ ...cfg, topK: 4 }), dataDir: tmp, spawnImpl });
+    g4.sync(event);
+    const a = await g4.advise(combat, 'fpL');
+    const q = JSON.parse(fs.readFileSync(gutLog + '.advise', 'utf8'));
+    check('整回合直觉：把真游戏能点的动作带给桥，战斗里要整回合的打法', q.line === true && q.cands.some(w => w.k === 'end_turn') && q.cands.filter(w => w.k === 'play').length === 3);
+    check('整回合直觉：一步步写出来，用画面上的名字和手牌编号', a && /这一回合它会这样打/.test(a.text) && /1\. 出 Strike（手牌 0） → Cultist（82%）\n2\. 出 Defend（手牌 1）（64%）\n3\. 结束回合（91%）/.test(a.text));
+    check('整回合直觉：要抽牌就说到这儿为止；第一步的其他选项只列有点分量的', /再往后要抽牌/.test(a.text) && /第一步它还考虑过：结束回合（10%）$/.test(a.text));
+    check('整回合直觉：这一步的选项也换成画面上的名字', a.top[0].label === '出 Strike → Cultist' && a.line.length === 3 && a.more === 'draw');
+    check('直接照做：最看好的选项带着真游戏里要发的动作', a.top[0].body && a.top[0].body.action === 'play_card' && a.top[0].body.card_index === 0 && a.top[0].body.target_index === 2);
+    const sure = await g4.advise(combat, 'fpSure', { lineBelow: 0.8 });
+    check('直接照做：把握够了就不让桥推整回合', JSON.parse(fs.readFileSync(gutLog + '.advise', 'utf8')).line_below === 0.8 && sure.top[0].body.action === 'play_card');
+    const a2 = await makeIntuition.hintText([{ label: 'A', p: 0.5 }, { label: 'B', p: 0.3 }]);
+    check('整回合直觉：没有整回合打法（不在战斗里）照旧列前几个', a2 === '1. A（50%）\n2. B（30%）');
+    const two = { combat: { hand: [{ index: 0, name: 'Strike' }], enemies: [{ index: 0, enemy_id: 'MONSTER.LOUSE', name: 'Louse', is_alive: true }, { index: 1, enemy_id: 'MONSTER.LOUSE', name: 'Louse', is_alive: true }] } };
+    check('整回合直觉：同名敌人有几只时带上 entity_id', makeIntuition.lineLabel(two, { canon: ['play', 0, 1], hand: 0, target: { id: 'LOUSE', nth: 1 } }) === '出 Strike（手牌 0） → Louse（MONSTER.LOUSE_1）');
+    check('整回合直觉：对不上名字就用引擎的标签', makeIntuition.lineLabel(two, { canon: ['play', 3, null], hand: null, label: '出 X' }) === '出 X');
+    const noLine = makeIntuition({ cfg: () => ({ ...cfg, topK: 4, line: false }), dataDir: tmp, spawnImpl });
+    noLine.sync(event);
+    check('整回合直觉：设置里关了就只给这一步', (t => t && !/这一回合/.test(t.text) && /^1\. 出 Strike → Cultist（82%）/.test(t.text))(await noLine.advise(combat, 'fpM')));
+    g4.close(); noLine.close();
+  }
+  // 不用想的步子（用户 2026-11-26）：金币、有空位时的药水直接领，选牌奖励先点开，遗物留给她想
+  {
+    const Q = require('../plugins/spire/quick');
+    const rs = (items, player = {}) => ({ state_type: 'rewards', player: { potions: [{}], max_potion_slots: 3, relics: [{ name: '金刚杵', description: '每场战斗开始时获得 1 点力量。' }], ...player }, rewards: { items } });
+    const all = [{ index: 0, type: 'gold', description: '25 金币' }, { index: 1, type: 'potion', description: '药水' }, { index: 2, type: 'relic', description: '遗物 A' }, { index: 3, type: 'card', description: '选牌' }];
+    check('不用想：先领金币', Q.reward(rs(all)).why === 'gold' && Q.reward(rs(all)).step.index === 0);
+    check('不用想：身上有拿不了金币的遗物，金币让她自己想', Q.reward(rs(all, { relics: [{ description: '你无法再获得金币。' }] })) === null && Q.reward(rs(all, { relics: [{ description: 'You can no longer gain Gold.' }] })) === null);
+    check('不用想：药水栏有空位就领药水', Q.reward(rs(all.slice(1))).why === 'potion');
+    check('不用想：药水栏满了不领，和遗物一起让她想（要不要扔一瓶换）', (r => r && r.think === 'potion(满):药水|relic:遗物 A')(Q.reward(rs(all.slice(1), { potions: [{}, {}, {}] }))));
+    check('不用想：不知道药水栏几格就不替她领', (r => r && r.think)(Q.reward(rs(all.slice(1), { max_potion_slots: undefined }))));
+    check('不用想：遗物想过一次还没拿，接着点开选牌', (r => r && r.why === 'card' && r.step.index === 3)(Q.reward(rs(all.slice(2)), { asked: 'relic:遗物 A' })));
+    check('不用想：只剩选牌奖励就点开', Q.reward(rs(all.slice(3))).why === 'card');
+    const two = [{ index: 0, type: 'card' }, { index: 1, type: 'card' }];
+    check('不用想：跳过的选牌奖励还留在前面，点开下一个；都看过了就往前走', Q.reward(rs(two), { skips: 1 }).step.index === 1 && Q.reward(rs(two), { skips: 2 }).step.action === 'proceed');
+    const m1 = {}; Q.reward(rs(two), m1); m1.alt = true;
+    const m2b = {}; Q.reward(rs(two), m2b); m2b.alt = true;
+    check('不用想：献祭以后那份选牌没了，接着点开剩下的；要是还在就当跳过', Q.reward(rs(two.slice(1)), m1).step.index === 1 && !m1.alt && !m1.skips && Q.reward(rs(two), m2b).step.index === 1 && m2b.skips === 1);
+    check('不用想：想过不要的遗物不再问，往前走', Q.reward(rs(all.slice(2, 3)), { asked: 'relic:遗物 A' }).step.action === 'proceed');
+    const fight = { state_type: 'monster' };
+    check('不用想：战斗里只剩结束回合（没牌可出、没药可喝）就直接结束', Q.onlyEndTurn(fight, { available_actions: ['end_turn', 'discard_potion'] }) && !Q.onlyEndTurn(fight, { available_actions: ['end_turn', 'play_card'] }) && !Q.onlyEndTurn(fight, { available_actions: ['end_turn', 'use_potion'] }) && !Q.onlyEndTurn({ state_type: 'hand_select' }, { available_actions: ['end_turn'] }) && !Q.onlyEndTurn(fight, null));
+    const mk = { skips: 0 }, k0 = Q.doneKey(rs(two), 'fpR', mk); mk.skips++;
+    check('不用想：跳过选牌回来的奖励画面（画面一样）算新的一步；别的画面照画面算', k0 !== Q.doneKey(rs(two), 'fpR', mk) && Q.doneKey(fight, 'fpF', mk) === 'fpF' && Q.doneKey(rs(two), 'fpR', null) === 'fpR');
+    check('不用想：领不了的、别的画面不管', Q.reward(rs([{ index: 0, type: 'gold', claimable: false }])) === null && Q.reward({ state_type: 'map' }) === null);
+  }
+  // 爬塔单独用一个连接和模型（用户 2026-11-27：换成反重力的 gemini neon），名字里的档位按爬塔的档位换
+  {
+    const E = require('../plugins/spire/game').effortUseOf;
+    const pm = { models: { isSet: () => true, cfg: () => ({ adapter: 'claude', model: 'opus' }) } };
+    const own = { play: { adapter: 'agy', model: 'gemini-4-neon-medium' }, effort: '', effortMonster: 'low' };
+    check('爬塔单独的模型：选了就用它，档位换进名字里（小怪战低档）', JSON.stringify(E(own, pm, 'elite')) === '{"use":{"adapter":"agy","model":"gemini-4-neon-medium"}}' && E(own, pm, 'monster').use.model === 'gemini-4-neon-low');
+    check('爬塔单独的模型：没选就照旧用她的模型', JSON.stringify(E({ play: { adapter: '' }, effort: '' }, pm, 'elite')) === '{}' && E({ effort: 'high' }, pm, 'elite').use.adapter === 'claude');
+  }
+  // 选牌：「不拿」的把握单独写出来；直觉的选项带着真游戏里要发的动作（九成以上把握时直接照做用）
+  {
+    const t = makeIntuition.hintText([{ label: '拿 A', p: 0.6 }, { label: '拿 B', p: 0.3 }], null, '', { p: 0.08 });
+    check('选牌直觉：不拿排不进前几个也写出来', t === '1. 拿 A（60%）\n2. 拿 B（30%）\n不拿牌（跳过）：8%');
+    check('选牌直觉：不拿已经在前几个里就不重复', makeIntuition.hintText([{ label: '不拿牌', p: 0.9, skip: true }, { label: '拿 B', p: 0.1 }], null, '', { p: 0.9 }) === '1. 不拿牌（90%）\n2. 拿 B（10%）');
+  }
+  // 复盘对照：一局打完照走过的步子重放，写成给她复盘看的一段，存一份
+  {
+    const seenPr = [];
+    const au = await gut.audit(pr => seenPr.push(pr));
+    check('复盘对照：桥的摘要拿回来，进度也传到', au && au.decisions === 40 && au.overruled === 5 && seenPr.length === 1 && seenPr[0].floor === 3);
+    check('复盘对照：说清一致多少、很有把握却反着选几次', /一共 40 个，你和直觉一样的 24 个（60%）/.test(au.text) && /七成以上把握的 20 个里你照做了 14 个，其中 5 次/.test(au.text) && /累计丢了约 3\.3/.test(au.text));
+    check('复盘对照：分类按丢得多少排，名字是中文', (t => t.indexOf('精英战') > 0 && t.indexOf('精英战') < t.indexOf('路线') && t.indexOf('路线') < t.indexOf('普通战斗'))(au.text));
+    check('复盘对照：常见的分歧只写有的', /直觉首选走精英 3 次，你走了 1 次/.test(au.text) && /你还在出牌 4 次/.test(au.text) && /你拿了牌 2 次/.test(au.text) && !/你结束了回合/.test(au.text) && !/你跳过了/.test(au.text));
+    check('复盘对照：代价最大的几步带当时的局面', /1\. 第 1 幕第 7 层 精英（BYGONE_EFFIGY_ELITE），HP 31\/80，能量 2，手牌 STRIKE_IRONCLAD、DEFEND_IRONCLAD\+；敌人 BYGONE_EFFIGY 60 血\+5 挡（打 12×2）。你：出 STRIKE_IRONCLAD → BYGONE_EFFIGY（直觉给 4%）；直觉：出 DEFEND_IRONCLAD（83%）；丢 0\.8/.test(au.text) && /2\. 第 1 幕第 5 层，HP 57\/80。你：→ \(2,6\) Unknown/.test(au.text));
+    const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'intuition', 'audit-SEED123.json'), 'utf8'));
+    check('复盘对照：结果存一份（种子、角色、进阶）', saved.seed === 'SEED123' && saved.character === 'IRONCLAD' && saved.ascension === 10 && saved.worst.length === 2 && !('id' in saved));
+    check('复盘对照：没东西可对照就是空', makeIntuition.auditText(null) === '' && makeIntuition.auditText({ decisions: 0 }) === '');
+    check('复盘对照：中途接上的局说明只有后半段；超时说明没估到哪', /只有第 12 层以后的/.test(makeIntuition.auditText({ ...auditRes, from_floor: 12 })) && /第 30 层以后只对照了/.test(makeIntuition.auditText({ ...auditRes, loss_upto: 30 })));
+    const off = makeIntuition({ cfg: () => ({ ...cfg, audit: false }), dataDir: tmp, spawnImpl });
+    off.sync(event); await off.advise(combat, 'fpX');
+    check('复盘对照：设置里关了就不做', (await off.audit()) === null);
+    off.close();
+  }
   // 桌宠重开：照着存下的步子重放
   const gut2 = makeIntuition({ cfg: () => cfg, dataDir: tmp, log: t => logs.push(t), spawnImpl });
   gut2.sync({ ...combat });
@@ -201,6 +332,14 @@ rl.on('line', l => {
   const tapeBefore = fs.readFileSync(path.join(tmp, 'intuition', 'SEED123.json'), 'utf8');
   gut2.observe(combat, { action: 'end_turn' }); await sleep(300);
   check('直觉：按存档接上以后不拿新步子覆盖开局重放的记录', fs.readFileSync(path.join(tmp, 'intuition', 'SEED123.json'), 'utf8') === tapeBefore);
+  // 水晶球小游戏：引擎跟不了，但打完（游戏写了新存档）以后要按存档接上（2026-11-26 赢的那一局：进了水晶球以后 165 步没有直觉）
+  try { fs.unlinkSync(gutLog + '.resync'); } catch {}
+  gut2.observe(event, { action: 'crystal_clear_cell', x: 3, y: 3 });
+  gut2.observe(event, { action: 'crystal_clear_cell', x: 2, y: 3 });
+  check('直觉：水晶球里先不给，存档没更新也不去接', (await gut2.advise(combat, 'fpE')) === null && !fs.existsSync(gutLog + '.resync') && /等存档接上/.test(gut2.view().status));
+  const later = new Date(Date.now() + 60000); fs.utimesSync(saveFile, later, later);
+  const back2 = await gut2.advise(combat, 'fpF');
+  check('直觉：水晶球打完、有了新存档就接上', back2 && /Play Strike/.test(back2.text) && fs.existsSync(gutLog + '.resync') && JSON.parse(fs.readFileSync(gutLog + '.resync', 'utf8')).wants.length === 0);
   // 没有网络的角色
   gut.sync({ ...event, run_id: 'REGENT1', run: { ...event.run, players: [{ character_id: 'CHARACTER.REGENT', is_local: true }] } });
   check('直觉：没有网络的角色说一声', /REGENT/.test(gut.view().status));

@@ -3,7 +3,7 @@
 // require('./fake-sts2').start({ mp }) → { port, url, actions, state(), close() }；也可以直接 node scripts/fake-sts2.js [端口] 跑起来手动看。
 const http = require('http');
 
-function makeGame({ mp = false } = {}) {
+function makeGame({ mp = false, overTwice = false } = {}) {   // overTwice：结算画面第一次点回主菜单只翻过结算动画（像 STS2-Agent 先要 continue），画面不变
   let g = { screen: 'main', type: 'menu', picked: null, floor: 0, hp: 80, gold: 99, round: 0, hand: [], enemy: null, rewards: [], energy: 3, deck: ['Strike', 'Strike', 'Strike', 'Defend', 'Defend'], ended: false, mateReady: false };
   const card = (name, i) => ({ index: i, id: name.toUpperCase() + '_R', name, type: name === 'Strike' ? 'Attack' : 'Skill', cost: '1', description: name === 'Strike' ? 'Deal 6 damage.' : 'Gain 5 Block.', target_type: name === 'Strike' ? 'AnyEnemy' : 'Self', can_play: g.energy >= 1, is_upgraded: false, keywords: [] });
   const reindex = () => { g.hand = g.hand.map((c, i) => card(c.name, i)); };
@@ -80,14 +80,15 @@ function makeGame({ mp = false } = {}) {
     }
     if (g.type === 'card_reward' && (a === 'select_card_reward' || a === 'skip_card_reward')) { g.type = 'rewards'; return ok('Picked'); }
     if (g.type === 'event' && a === 'choose_event_option') { g.type = 'game_over'; g.hp = 0; return ok('Chosen'); }
-    if (g.type === 'game_over' && a === 'menu_select' && b.option === 'main_menu') { g = { ...g, type: 'menu', screen: 'main', picked: null, hp: 80, floor: 0 }; return ok('Main menu'); }
+    if (g.type === 'game_over' && a === 'menu_select' && b.option === 'main_menu' && overTwice && !g.overSeen) { g.overSeen = true; return ok('Summary shown'); }
+    if (g.type === 'game_over' && a === 'menu_select' && b.option === 'main_menu') { g = { ...g, overSeen: false, type: 'menu', screen: 'main', picked: null, hp: 80, floor: 0 }; return ok('Main menu'); }
     return bad(`Action '${a}' not valid in ${g.type}`);
   }
   return { state, md, act, get raw() { return g; } };
 }
 
-function start({ mp = false, port = 0 } = {}) {
-  const game = makeGame({ mp });
+function start({ mp = false, overTwice = false, port = 0 } = {}) {
+  const game = makeGame({ mp, overTwice });
   const actions = [];
   const srv = http.createServer((q, res) => {
     const send = (code, obj, type = 'application/json') => { res.writeHead(code, { 'content-type': type + '; charset=utf-8' }); res.end(typeof obj === 'string' ? obj : JSON.stringify(obj)); };
