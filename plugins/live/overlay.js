@@ -10,6 +10,8 @@
 //   /o/<口令>/l2d/…       Live2D 模型文件夹里的文件（只给这个文件夹里的）
 //   /o/<口令>/room        整个直播间（1920×1080）：背景图、正上方标题和爬塔状态、右边 Live2D 和弹幕、底部状态栏，中间留空给游戏画面
 //   /o/<口令>/room-bg     直播间背景图（设置里填的图片；?t=day 白天那张）
+//   /o/<口令>/music/<号>  直播音乐：曲库里的这首（支持 Range，能拖进度）；music.js 是直播间放音乐的脚本
+//   POST /o/<口令>/music-ended  直播间放完一首（或者放不出来）
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -19,6 +21,7 @@ const PAGE = path.join(__dirname, 'overlay.html');
 const SCRIPT = path.join(__dirname, 'overlay-page.js');
 const ROOM = path.join(__dirname, 'room.html');
 const ROOM_SCRIPT = path.join(__dirname, 'room-page.js');
+const MUSIC_SCRIPT = path.join(__dirname, 'music-page.js');
 const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.json': 'application/json; charset=utf-8', '.moc3': 'application/octet-stream', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.js': 'text/javascript; charset=utf-8' };
 // Live2D 用的库（MIT，npm 装好的）。Cubism Core 是 Live2D 公司的，不随程序发，由 live2d().core 指过去
 // 包的 exports 不让 require.resolve 直接拿 dist 里的文件，所以从 node_modules 拼路径
@@ -31,7 +34,8 @@ const LIBS = {
 const inside = (root, p) => { const r = path.relative(root, p); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
 
 // live2d()：{ dir: 模型文件夹, core: live2dcubismcore.min.js 的位置 } 或 null（用立绘）
-function makeOverlay({ moods, live2d = () => null, roomBg = (/* 'night' | 'day' */) => '', onEnded = () => {}, onDanmaku = () => 0, onClients = () => {}, log = () => {}, token } = {}) {
+// music：{ file(号) → { file, mime } | null, snapshot() → 现在放什么, ended(play, error) }（music.js 的 makeMusic），不传就没有音乐
+function makeOverlay({ moods, live2d = () => null, roomBg = (/* 'night' | 'day' */) => '', music = null, onEnded = () => {}, onDanmaku = () => 0, onClients = () => {}, log = () => {}, token } = {}) {
   token = token || crypto.randomBytes(9).toString('base64url');
   const clients = new Set();
   const audios = new Map();   // 序号 → { mime, data(Buffer) }，只留最近几句
@@ -62,7 +66,30 @@ function makeOverlay({ moods, live2d = () => null, roomBg = (/* 'night' | 'day' 
       });
       return;
     }
+    if (req.method === 'POST' && rest === 'music-ended') {
+      let b = ''; req.on('data', d => { b += d; if (b.length > 1000) req.destroy(); });
+      req.on('end', () => { let j = {}; try { j = JSON.parse(b); } catch {} if (music) music.ended(Number(j.play), String(j.error || '')); res.writeHead(204); res.end(); });
+      return;
+    }
     if (req.method !== 'GET') { res.writeHead(405); return res.end(); }
+    if (rest === 'music.js') { res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }); return res.end(fs.readFileSync(MUSIC_SCRIPT)); }
+    const mm = rest.match(/^music\/([a-f0-9]{12})$/);
+    if (mm) {
+      const t = music && music.file(mm[1]);
+      let st; try { st = t && fs.statSync(t.file); } catch {}
+      if (!st || !st.isFile()) { res.writeHead(404); return res.end(); }
+      // <audio> 要能跳到中间（新连上的画面从这首放到的地方接着放）：给 Range
+      const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+      if (r && (r[1] || r[2])) {
+        let a = r[1] ? Number(r[1]) : st.size - Number(r[2]), z = r[1] && r[2] ? Number(r[2]) : st.size - 1;
+        a = Math.max(0, a); z = Math.min(st.size - 1, z);
+        if (a > z) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}` }); return res.end(); }
+        res.writeHead(206, { 'Content-Type': t.mime, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${a}-${z}/${st.size}`, 'Content-Length': z - a + 1 });
+        return fs.createReadStream(t.file, { start: a, end: z }).pipe(res);
+      }
+      res.writeHead(200, { 'Content-Type': t.mime, 'Accept-Ranges': 'bytes', 'Content-Length': st.size });
+      return fs.createReadStream(t.file).pipe(res);
+    }
     if (rest === '') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(fs.readFileSync(PAGE)); }
     if (rest === 'page.js') { res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }); return res.end(fs.readFileSync(SCRIPT)); }
     // 直播间：和画面网页在同一层（地址没有结尾的 /），events、l2d/、lib/ 这些相对地址照用
@@ -82,6 +109,7 @@ function makeOverlay({ moods, live2d = () => null, roomBg = (/* 'night' | 'day' 
       if (room.game) send(res, room.game);
       if (room.status) send(res, room.status);
       if (room.dm.length) send(res, { type: 'dms', list: room.dm });
+      if (music) { const m = music.snapshot(); if (m) send(res, m); }
       if (last) send(res, last);
       const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch {} }, 15000);
       req.on('close', () => { clearInterval(ping); clients.delete(res); onClients(clients.size); });
@@ -150,6 +178,8 @@ function makeOverlay({ moods, live2d = () => null, roomBg = (/* 'night' | 'day' 
     // 直播间用：爬塔画面变了（game）、她在想 / 出手 / 直觉（status）、进来一条弹幕礼物（dm）
     game(g) { room.game = { type: 'game', ...g, at: Date.now() }; broadcast(room.game); },
     status(st) { room.status = { type: 'status', ...st, at: Date.now() }; broadcast(room.status); },
+    // 直播音乐：现在放什么（music.js 的 snapshot）
+    music(m) { if (m) broadcast(m); },
     dm(d) { const x = { ...d, at: Date.now() }; room.dm.push(x); while (room.dm.length > 12) room.dm.shift(); broadcast({ type: 'dm', ...x }); },
   };
 }
