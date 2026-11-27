@@ -32,6 +32,9 @@ function catsForChoice(type) {
 // 挑出要带上的心得：对应类 + 通用的
 const pick = (lessons, cats) => (lessons || []).filter(x => { const c = catOf(x); return !c || cats.includes(c); });
 // 按类分好（窗口里显示数量）
+// 上限按类算（用户 2026-11-15：放进视频心得后，总数 30 的上限把她自己打出来的战斗心得挤掉了）：每类（含通用）最多 PER_CAT 条，按原顺序留前面的
+const PER_CAT = 20;
+const cap = (lessons, per = PER_CAT) => { const n = {}; return (lessons || []).filter(x => { const c = catOf(x) || '通用'; n[c] = (n[c] || 0) + 1; return n[c] <= per; }); };
 const count = lessons => { const n = { 构筑: 0, 战斗: 0, 路线: 0, 通用: 0 }; for (const x of lessons || []) n[catOf(x) || '通用']++; return n; };
 
-module.exports = { CATS, catOf, bodyOf, norm, catsFor, catsForChoice, pick, count };
+module.exports = { CATS, catOf, bodyOf, norm, catsFor, catsForChoice, pick, count, cap, PER_CAT };

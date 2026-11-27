@@ -99,12 +99,12 @@ const HINTS = {
 };
 // 选牌画面上遗物多给的按钮（佩尔之翼的「献祭」、重掷）：告诉她有这个按钮、怎么按
 const altHint = s => { const al = (s && s.state_type === 'card_reward' && (s.card_reward || {}).alts) || []; return al.length ? `\n这个画面除了拿牌和跳过，还有遗物多给的按钮：${al.map(a => `「${a.label}」（动作 card_reward_alt，index 写 ${a.index}）`).join('、')}。它做什么看那件遗物的说明，要和拿牌、跳过放在一起比。` : ''; };
-const NOTES_MAX = 30;      // 心得最多几条（构筑 / 战斗 / 路线三类加起来）
+const NOTES_MAX = L.PER_CAT * 4;   // 心得最多几条：构筑 / 战斗 / 路线 / 通用每类最多 L.PER_CAT 条
 const REVIEW_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['say', 'mood', 'diary', 'lessons', 'jev', 'changes', 'enemy_notes', 'tools'],
   properties: {
     ...END_SCHEMA.properties,
-    lessons: { type: 'array', maxItems: NOTES_MAX, items: { type: 'string' }, description: `更新后的完整心得（最多 ${NOTES_MAX} 条，每条一句话、具体可用）。每条开头写类别：「构筑：」（拿牌、遗物、删牌、升级、商店、整副牌的方向）、「战斗：」（出牌顺序、目标、格挡、药水）、「路线：」（地图怎么走、篝火休息还是升级、事件），比如「路线：血量低于 40% 别走精英」；三类都通用的才不写类别。做决定时只会带上对应那一类。保留还有用的旧心得，合并重复的，删掉被这局证明不对的；没什么新东西就照抄旧的` },
+    lessons: { type: 'array', maxItems: NOTES_MAX, items: { type: 'string' }, description: `更新后的完整心得（每类最多 ${L.PER_CAT} 条，每条一句话、具体可用）。每条开头写类别：「构筑：」（拿牌、遗物、删牌、升级、商店、整副牌的方向）、「战斗：」（出牌顺序、目标、格挡、药水）、「路线：」（地图怎么走、篝火休息还是升级、事件），比如「路线：血量低于 40% 别走精英」；三类都通用的才不写类别。做决定时只会带上对应那一类。保留还有用的旧心得，合并重复的，删掉被这局证明不对的；没什么新东西就照抄旧的` },
     jev: { type: 'object', additionalProperties: false, required: C.TYPES, description: '每种画面给判断模型的新说明（它只看这段说明和局面给选项打分）。觉得它这局在这种画面选得不好就改写得更具体；不用改的留空字符串', properties: Object.fromEntries(C.TYPES.map(t => [t, { type: 'string' }])) },
     changes: { type: 'string', description: '这次改了什么、为什么（给用户看，80 字内）；什么都没改写「没改」' },
     tools: { type: 'array', maxItems: 2, description: '想新写或修改的小工具（没有就空数组）。工具是一段 JavaScript 函数体，每次画面变了跑一次：能用 state（这个画面的原始数据，和游戏接口给的一样）和 memory（这个工具自己的小本子，对象），要 return { text, memory }：text（300 字内）会在你下次想的时候给你看，memory 存起来下次再给它。只能用普通的 JS 运算（没有 require、网络、文件、定时器、eval），每次最多 200 毫秒。用来记录、统计、算东西帮你做决定，比如数每个敌人每回合打多少、记这局拿过的牌、算这回合能挡多少。改旧工具就用同样的名字', items: { type: 'object', additionalProperties: false, required: ['name', 'purpose', 'code'], properties: { name: { type: 'string' }, purpose: { type: 'string', description: '这个工具干什么（一句话）' }, code: { type: 'string', description: '函数体，比如：memory.n = (memory.n || 0) + 1; return { text: "看过 " + memory.n + " 个画面", memory };' } } } },
@@ -128,7 +128,7 @@ module.exports = function makeGame(api) {
   const saveNotes = (next, why) => {
     const old = readJson(notesHist, []); old.push(notes);
     try { writeAtomic(notesHist, JSON.stringify(old.slice(-20), null, 1)); } catch {}
-    notes = { rev: (notes.rev || 0) + 1, lessons: (next.lessons || []).map(L.norm).filter(Boolean).slice(0, NOTES_MAX), jev: Object.fromEntries(C.TYPES.map(t => [t, String((next.jev || {})[t] || '').trim().slice(0, 600)]).filter(([, v]) => v)), changes: String(why || '').slice(0, 300), t: Date.now() };
+    notes = { rev: (notes.rev || 0) + 1, lessons: L.cap((next.lessons || []).map(L.norm).filter(Boolean)), jev: Object.fromEntries(C.TYPES.map(t => [t, String((next.jev || {})[t] || '').trim().slice(0, 600)]).filter(([, v]) => v)), changes: String(why || '').slice(0, 300), t: Date.now() };
     try { writeAtomic(notesFile, JSON.stringify(notes, null, 1)); } catch (e) { api.log('心得没存上', e.message); }
     remember();
   };
