@@ -72,6 +72,23 @@ const { pathToFileURL } = require('url');
   const esc = escapeCmdArg('a" & calc.exe %PATH% | x');
   check('Windows 批处理：& | % " 都用 ^ 转义了，换行换成空格', !/(^|[^^])[&|%]/.test(esc) && !escapeCmdArg('a\nb').includes('\n'));
   check('Windows 批处理：走 cmd /d /s /c，参数不再让系统二次加引号', launchSpec('C:\\x\\tool.cmd', ['a b']).args.includes('/c'));
+  // 反重力常驻（ACP）：进程开一次、每次新开一段对话；它要权限一律不给；不带 MCP；对话问完就关
+  const acp = require('../src/core/acp');
+  const fakeAcp = path.join(__dirname, 'fake-acp.js');
+  const a1 = JSON.parse((await acp.chat({ cmd: process.execPath, args: [fakeAcp], cwd: tmp, model: 'gemini-4-neon-low', prompt: '-- 第一句' })).text);
+  const a2r = await acp.chat({ cmd: process.execPath, args: [fakeAcp], cwd: tmp, model: 'gemini-4-neon-medium', prompt: '第二句' }), a2 = JSON.parse(a2r.text);
+  check('ACP 常驻：两次问话是同一个进程，各开一段对话（问完就关）', a1.pid === a2.pid && a2.open === 1 && a1.head === '-- 第一句');
+  check('ACP 常驻：模型按每次的设，只回答（plan 模式），权限一律不给，不带 MCP，用量带回来', a1.model === 'gemini-4-neon-low' && a2.model === 'gemini-4-neon-medium' && a1.mode === 'plan' && a1.perm === 'cancelled' && Array.isArray(a1.mcp) && !a1.mcp.length && a2r.usage.inputTokens === 100);
+  if (process.platform !== 'win32') {
+    const agy = adapters.find(a => a.id === 'cli-agy'), fakeAgy = path.join(tmp, 'fake-agy');
+    fs.writeFileSync(fakeAgy, `#!/bin/sh\nif [ "$1" = acp ]; then exec "${process.execPath}" "${fakeAcp}"; fi\necho "fallback $*"\n`); fs.chmodSync(fakeAgy, 0o755);
+    let used = null;
+    const g1 = JSON.parse(await agy.chat({ system: '你是小克', messages: [{ role: 'user', content: '出哪张' }], model: 'gemini-4-neon-medium', options: { command: fakeAgy }, onUsage: u => { used = u; } }));
+    check('反重力连接：参数没改过就走常驻，提示词带上人设，在专门的空文件夹里，用量记上', g1.model === 'gemini-4-neon-medium' && g1.head.startsWith('你是小克') && path.basename(g1.cwd) === 'xiaoke-pet-cli' && used && used.input === 150 && used.output === 7);
+    const g2 = await agy.chat({ system: '', messages: [{ role: 'user', content: 'x' }], model: 'm', options: { command: fakeAgy, args: '--model {model} -p {prompt}' } });
+    check('反重力连接：自己改过参数就照旧每次启动命令行', /^fallback --model m -p/.test(g2));
+  }
+  acp.closeAll();
   fs.rmSync(tmp, { recursive: true, force: true });
 
   // ---------- 4. 她自己写的工具 ----------

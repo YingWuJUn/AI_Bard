@@ -25,6 +25,7 @@ const S = require('./sts2');
 const A = require('./sts2agent');
 const makeIntuition = require('./intuition');
 const C = require('./choice');
+const Q = require('./quick');
 const makeResearch = require('./research');
 const makeBestiary = require('./bestiary');
 const makeTools = require('./tools');
@@ -33,13 +34,22 @@ const { makeLedger } = require('./ledger');
 
 // 底层模组（用户 2026-11-25 选的）：默认 STS2-Agent（游戏 v0.113 以上，能接 AlphaDefect 直觉），STS2MCP 留着可切回。两个各记各的地址
 const BACKENDS = { sts2agent: { name: 'STS2-Agent', url: A.DEFAULT_URL, make: u => A.makeClient(u) }, sts2mcp: { name: 'STS2MCP', url: S.DEFAULT_URL, make: u => S.makeClient(u) } };
-const DEFAULTS = { backend: 'sts2agent', urls: { sts2agent: A.DEFAULT_URL, sts2mcp: S.DEFAULT_URL }, intuition: { ...makeIntuition.DEFAULTS }, url: A.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', effort: '', effortMonster: '', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true, ascension: '' };
+const DEFAULTS = { backend: 'sts2agent', urls: { sts2agent: A.DEFAULT_URL, sts2mcp: S.DEFAULT_URL }, intuition: { ...makeIntuition.DEFAULTS }, url: A.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', effort: '', effortMonster: '', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, play: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true, ascension: '' };
 
 // 爬塔单独的档位（用户 2026-11-26「只想爬塔用中档」）：同一个连接和模型，只换档位；不设就跟「模型」页一样
 // 普通小怪战可以再单设一档（用户 2026-11-26「普通小怪战改用低档」），精英、Boss 和其他画面还用上面那档
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+// 爬塔单独用的连接和模型（用户 2026-11-27：「把小克爬塔用的模型改成 agycli 的 gemini neon」）：不改她平时聊天的模型。
+// 模型名自带档位的（反重力的 gemini-4-neon-medium 这种），按爬塔的档位换掉名字后面的档位
+const TIER = /-(low|medium|high|xhigh)$/;
 function effortUseOf(cfg, p, room) {
   const effort = (room === 'monster' && cfg.effortMonster) || cfg.effort;
+  const own = cfg.play && cfg.play.adapter ? cfg.play : null;
+  if (own) {
+    let model = String(own.model || '');
+    if (effort && TIER.test(model) && /^(low|medium|high|xhigh)$/.test(effort)) model = model.replace(TIER, `-${effort}`);
+    return { use: { adapter: own.adapter, model, ...(effort ? { effort } : {}) } };
+  }
   if (!effort || !p.models) return {};
   const role = cfg.model === 'idle' ? (p.models.isSet('idle') ? 'idle' : 'chat') : (p.models.isSet('chat') ? 'chat' : 'idle');
   if (!p.models.isSet(role)) return {};
@@ -78,12 +88,23 @@ const END_SCHEMA = {
   },
 };
 
-const NOTES_MAX = 30;      // 心得最多几条（构筑 / 战斗 / 路线三类加起来）
+// 复盘时有「和直觉的对照」才加的一段要求：让她拿对照当证据，自己找出是哪条心得、哪种习惯让她选错的
+const AUDIT_TASK = '\n还有一段「和直觉的对照」：先看哪一类画面丢得最多、常见的分歧是哪几种，再看代价最大的那几步当时的局面，想想你当时为什么那样选，是哪条心得、哪句给判断模型的说明或者哪种习惯让你那样选的。直觉自己打这个难度能赢六七成，分歧集中、丢得多的地方多半是你这边出了偏差：和它反着来、这局又吃了亏的心得和说明（比如总绕开精英、只挑防御牌、该收手还硬出牌）要改掉或删掉。新心得写你从这些局面里自己看懂的道理（什么局面该怎么做、为什么）；你仍然觉得直觉不对的地方可以坚持，在 changes 里说一句理由。牌和敌人在这一段里写的是内部英文 ID。';
+// 几种画面固定带的一句（用户 2026-11-26：「捡遗物只检查和其他遗物或卡牌的配合」「选牌的时候一定要考虑不捡卡的选项」）
+const RELIC_HINT = '拿遗物只看一件事：它和你现有的遗物、牌组有没有配合或者冲突。没有冲突就拿，别的不用多想。';
+const HINTS = {
+  rewards: `这个画面的金币、有空位时的药水、选牌奖励，程序会替你点开，你只管剩下的。${RELIC_HINT}`,
+  treasure: RELIC_HINT, relic_select: RELIC_HINT,
+  card_reward: '「不拿牌（跳过）」是正式的选项，每次都要和这几张牌一起比：拿了会不会让牌组变慢、变臃肿，抽到关键牌的机会变少？比不过「不拿」就跳过。',
+};
+// 选牌画面上遗物多给的按钮（佩尔之翼的「献祭」、重掷）：告诉她有这个按钮、怎么按
+const altHint = s => { const al = (s && s.state_type === 'card_reward' && (s.card_reward || {}).alts) || []; return al.length ? `\n这个画面除了拿牌和跳过，还有遗物多给的按钮：${al.map(a => `「${a.label}」（动作 card_reward_alt，index 写 ${a.index}）`).join('、')}。它做什么看那件遗物的说明，要和拿牌、跳过放在一起比。` : ''; };
+const NOTES_MAX = L.PER_CAT * 4;   // 心得最多几条：构筑 / 战斗 / 路线 / 通用每类最多 L.PER_CAT 条
 const REVIEW_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['say', 'mood', 'diary', 'lessons', 'jev', 'changes', 'enemy_notes', 'tools'],
   properties: {
     ...END_SCHEMA.properties,
-    lessons: { type: 'array', maxItems: NOTES_MAX, items: { type: 'string' }, description: `更新后的完整心得（最多 ${NOTES_MAX} 条，每条一句话、具体可用）。每条开头写类别：「构筑：」（拿牌、遗物、删牌、升级、商店、整副牌的方向）、「战斗：」（出牌顺序、目标、格挡、药水）、「路线：」（地图怎么走、篝火休息还是升级、事件），比如「路线：血量低于 40% 别走精英」；三类都通用的才不写类别。做决定时只会带上对应那一类。保留还有用的旧心得，合并重复的，删掉被这局证明不对的；没什么新东西就照抄旧的` },
+    lessons: { type: 'array', maxItems: NOTES_MAX, items: { type: 'string' }, description: `更新后的完整心得（每类最多 ${L.PER_CAT} 条，每条一句话、具体可用）。每条开头写类别：「构筑：」（拿牌、遗物、删牌、升级、商店、整副牌的方向）、「战斗：」（出牌顺序、目标、格挡、药水）、「路线：」（地图怎么走、篝火休息还是升级、事件），比如「路线：血量低于 40% 别走精英」；三类都通用的才不写类别。做决定时只会带上对应那一类。保留还有用的旧心得，合并重复的，删掉被这局证明不对的；没什么新东西就照抄旧的` },
     jev: { type: 'object', additionalProperties: false, required: C.TYPES, description: '每种画面给判断模型的新说明（它只看这段说明和局面给选项打分）。觉得它这局在这种画面选得不好就改写得更具体；不用改的留空字符串', properties: Object.fromEntries(C.TYPES.map(t => [t, { type: 'string' }])) },
     changes: { type: 'string', description: '这次改了什么、为什么（给用户看，80 字内）；什么都没改写「没改」' },
     tools: { type: 'array', maxItems: 2, description: '想新写或修改的小工具（没有就空数组）。工具是一段 JavaScript 函数体，每次画面变了跑一次：能用 state（这个画面的原始数据，和游戏接口给的一样）和 memory（这个工具自己的小本子，对象），要 return { text, memory }：text（300 字内）会在你下次想的时候给你看，memory 存起来下次再给它。只能用普通的 JS 运算（没有 require、网络、文件、定时器、eval），每次最多 200 毫秒。用来记录、统计、算东西帮你做决定，比如数每个敌人每回合打多少、记这局拿过的牌、算这回合能挡多少。改旧工具就用同样的名字', items: { type: 'object', additionalProperties: false, required: ['name', 'purpose', 'code'], properties: { name: { type: 'string' }, purpose: { type: 'string', description: '这个工具干什么（一句话）' }, code: { type: 'string', description: '函数体，比如：memory.n = (memory.n || 0) + 1; return { text: "看过 " + memory.n + " 个画面", memory };' } } } },
@@ -107,7 +128,7 @@ module.exports = function makeGame(api) {
   const saveNotes = (next, why) => {
     const old = readJson(notesHist, []); old.push(notes);
     try { writeAtomic(notesHist, JSON.stringify(old.slice(-20), null, 1)); } catch {}
-    notes = { rev: (notes.rev || 0) + 1, lessons: (next.lessons || []).map(L.norm).filter(Boolean).slice(0, NOTES_MAX), jev: Object.fromEntries(C.TYPES.map(t => [t, String((next.jev || {})[t] || '').trim().slice(0, 600)]).filter(([, v]) => v)), changes: String(why || '').slice(0, 300), t: Date.now() };
+    notes = { rev: (notes.rev || 0) + 1, lessons: L.cap((next.lessons || []).map(L.norm).filter(Boolean)), jev: Object.fromEntries(C.TYPES.map(t => [t, String((next.jev || {})[t] || '').trim().slice(0, 600)]).filter(([, v]) => v)), changes: String(why || '').slice(0, 300), t: Date.now() };
     try { writeAtomic(notesFile, JSON.stringify(notes, null, 1)); } catch (e) { api.log('心得没存上', e.message); }
     remember();
   };
@@ -120,6 +141,11 @@ module.exports = function makeGame(api) {
   const withNotes = fn => { const r = notesLock.then(fn); notesLock = r.catch(() => {}); return r; };
   const ledger = makeLedger();   // 这局账本（每层血量、局外选择、牌组），复盘用
   let gutTop = '';               // 现在这个画面直觉的第一选择（记进账本）
+  let gutView = null;            // 现在这个画面直觉的前三（给直播间的状态栏看）：{ fp, top: [{ label, p }] }
+  let rw = { key: '', skips: 0, asked: '' };   // 这一层奖励画面的小本子：跳过了几次选牌、上次让她想时还剩哪些要想的（quick.js）
+  let noAutoFp = '';             // 这个画面照直觉直接做没做成：改成让她自己想
+  // 读不到楼层（半截画面）时不清零：清了会把刚跳过的卡再点开一次（2026-11-27 真局 16 层，直觉因此断了 4 分钟）
+  const rwOf = s => { const key = s && s.run && s.run.floor != null ? `${s.run.act}-${s.run.floor}` : ''; if (key && rw.key !== key) rw = { key, skips: 0, asked: '' }; return rw; };
   let jevLog = [];   // 这局判断模型每次怎么选的（复盘用）
   let cfg = { ...DEFAULTS };
   try {
@@ -179,6 +205,7 @@ module.exports = function makeGame(api) {
     if (kind === 'say') { const p = pet(); emit('spire:say', { pet: p ? p.id : '', text: String(text || ''), mood: (extra && extra.mood) || '' }); }
   };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+  // 直播时不等她把话说完再出手（用户 2026-11-27）：游戏照常玩，说话那边自己一句一句排
 
   const research = makeResearch({
     models: () => { const p = pet(); return p && p.models && p.models.searchConnections ? p.models : null; }, cfg: () => cfg,
@@ -224,6 +251,7 @@ module.exports = function makeGame(api) {
       pets: pets().map(x => ({ id: x.id, name: x.name, avatar: x.avatar() })),
       game: cur ? summary(cur) : null, log: log.slice(-150), history: history().slice(-20).reverse(),
       research: research.view(),
+      playConns: (() => { const p = pet(); return p && p.models && p.models.chatConnections ? p.models.chatConnections() : []; })(),
       bestiary: bestiary.list().slice(0, 60),
       tools: tools.list(),
       notes: { ...notes, counts: L.count(notes.lessons), defaults: C.DEFAULT_INSTR, canUndo: readJson(notesHist, []).length > 0 }, judgeSet: !!(p && p.models && p.models.isSet && p.models.isSet('judge')),
@@ -260,10 +288,13 @@ module.exports = function makeGame(api) {
     };
   }
   let shownOn = null, shownKey = '';
+  // 直播间（plugins/live 的 room 页）也要这几盏灯和直觉的前三：变了就发 spire:status
   function showIndicator() {
-    const p = pet(), ind = cfg.indicator ? indicator() : null, key = JSON.stringify(ind) + (p ? p.id : '');
+    const p = pet(), full = indicator(), ind = cfg.indicator ? full : null, gut = gutView && gutView.fp === curFp ? gutView.top : null;
+    const key = JSON.stringify(ind) + JSON.stringify(full) + JSON.stringify(gut) + (p ? p.id : '');
     if (key === shownKey) return;
     shownKey = key;
+    emit('spire:status', { pet: p ? p.id : '', running, ind: full, gut });
     if (shownOn && (!p || shownOn.id !== p.id) && shownOn.activity) { try { shownOn.activity(null); } catch {} }
     shownOn = p;
     if (p && p.activity) { try { p.activity(ind); } catch {} }
@@ -296,7 +327,8 @@ module.exports = function makeGame(api) {
       prevType = cur ? cur.state_type : prevType;
       if (cur && S.isCombat(cur)) prevRound = (cur.battle || {}).round || 0; else prevRound = 0;
     }
-    push(); schedule(running ? (r === 'cheat' ? 400 : 1000) : 2500);
+    // 敌人回合、画面在变、等游戏反应时也读勤一点：回合一轮到她就能接上（2026-11-27 真局：每回合第一步要等 4.6–5.7 秒，大半是 1 秒一读）
+    push(); schedule(running ? (r === 'cheat' || r === 'waiting' || r === 'unsettled' || Date.now() < fastUntil ? 400 : 1000) : 2500);
   }
 
   async function step() {
@@ -306,18 +338,27 @@ module.exports = function makeGame(api) {
     if (s.state_type === 'game_over' && overFp !== curFp && running) { overFp = curFp; return gameOver(s); }
     if (!running) { status = conn.ok ? '' : conn.text; return; }
     if (busy) return;
+    // 结算画面记完结果以后只管回主菜单，不交给模型（2026-11-27 真局：STS2-Agent 先要「继续」一次才出「回主菜单」，画面指纹没变，
+    // 回主菜单那一步落到了模型手里；它写的动作名不对，连错三次就停下了，没接着开下一局）
+    if (s.state_type === 'game_over' && cfg.mode === 'play') {
+      if (Date.now() < overRetryAt) return 'waiting';
+      overRetryAt = Date.now() + 3000; status = '回主菜单';
+      const res = await client.act({ action: 'menu_select', option: 'main_menu' }).catch(e => ({ ok: false, text: e.message }));
+      if (res.ok) add('act', '回主菜单');
+      return 'waiting';
+    }
     // 全屏玩游戏时桌宠会自动进免打扰（真游戏 2026-11-14：塔2 全屏一开，她就停住了）。爬塔本来就是要她在游戏里玩，
     // 所以全屏自动的免打扰不算；只有你自己按的免打扰（老板键、菜单）才停
     // 直播这类插件开的免打扰（why 是 plugin:…）、单独打开插件窗口时的免打扰（standalone）也不算：直播时她照样爬塔
     if (api.quiet && api.quiet() && !(api.quietWhy && /^(fullscreen|plugin:|standalone)/.test(String(api.quietWhy() || '')))) { status = '免打扰中，先停着'; return; }
     if (cfg.indicator && api.quietWhy && api.quietWhy() === 'fullscreen') { const p = pet(); if (p && !p.visible && p.show) p.show(); }   // 让她站在游戏上面，状态牌看得见
-    const w = S.waiting(s); if (w) { status = w; return; }
+    const w = S.waiting(s); if (w) { status = w; return 'waiting'; }
     // 画面刚变（真游戏切画面时会先读到旧画面或半截画面）：连着两次读到一样的才动手，免得照着旧画面做
     if (curFp !== lastFp) { status = '画面在变，等它停下'; return 'unsettled'; }
     // 刚做完的动作游戏还没反应过来（比如点了「出发」还停在选角色画面）：等它变，最多 6 秒
     if (curFp === actFp && Date.now() - actAt < 6000) { status = '等游戏反应'; return 'unsettled'; }
     // 等了 6 秒画面还是没变：模组说做了，其实没做成（比如药水栏满了还领药水），算一次失败，换个做法
-    if (curFp === actFp && actAt) { actFp = ''; actAt = 0; add('err', '做了但游戏没反应（画面没变）'); fail('上一步游戏说做了，但画面没变，可能没做成'); return; }
+    if (curFp === actFp && actAt) { if (autoFp === curFp) noAutoFp = curFp; actFp = ''; actAt = 0; add('err', '做了但游戏没反应（画面没变）'); fail('上一步游戏说做了，但画面没变，可能没做成'); return; }
     // 开局设进阶（用户 2026-11-14：「我可以在小克那里选择进阶吗」）：要新编译的模组（加了 set_ascension 动作，选角色画面带 ascension / max_ascension）
     if (cfg.mode === 'play' && cfg.ascension !== '' && s.state_type === 'menu' && s.menu_screen === 'character_select') {
       if (!Number.isFinite(Number(s.ascension))) { if (!ascWarned) { ascWarned = true; add('sys', '这个模组还不能设进阶（要用加了 set_ascension 的新模组），这局用游戏里上次选的进阶'); } }
@@ -333,6 +374,7 @@ module.exports = function makeGame(api) {
     }
     if (cheatOn() && client.raw && client.raw.run && !['menu', 'game_over', 'unknown'].includes(s.state_type)) { const r = await cheatStep(s); if (r) return r; }
     if (curFp === decidedFp) { status = cfg.mode === 'advise' ? '在看你玩' : '等画面变化'; return; }
+    if (Date.now() < retryAt) return;   // 模型刚出错，等一下再问（status 在出错时写好了）
     if (cfg.mode === 'advise' && !shouldAdvise(s)) { decidedFp = curFp; status = '在看你玩'; if (proposal && proposal.fp !== curFp) proposal = null; return; }
     const now = Date.now(); while (aiTimes.length && now - aiTimes[0] > 60000) aiTimes.shift();
     if (aiTimes.length >= cfg.perMinute) { status = '想得太快了，歇一下（每分钟次数上限）'; return; }
@@ -398,6 +440,7 @@ module.exports = function makeGame(api) {
       (cfg.tools && tools.hint() ? `\n\n你的工具算出来的：\n${tools.hint()}` : '') +
       (research.hint() ? `\n\n你刚查到的攻略思路：\n${research.hint()}` : '') +
       (gut ? `\n\n${gutText(gut)}` : '') +
+      (HINTS[s.state_type] && !advise ? `\n\n${HINTS[s.state_type]}${altHint(s)}` : '') +
       `\n\n${advise ? '你的建议？' : '轮到你了。'}`;
     return { task, content, p };
   }
@@ -411,7 +454,12 @@ module.exports = function makeGame(api) {
   }
 
   // 直觉（AlphaDefect 网络）：问一下这一步的前几个选项；没开、跟不上、超时都当没有
-  const gutText = g => g.duo ? `${g.text}\n这只是参考，你自己拿主意；和推演最好的不一样的话，在 plan 里说一句为什么。` : `你的直觉（一个打了很多局的强化学习网络，只看这一步；概率是它觉得每个选项该选的程度）：\n${g.text}\n直觉只是参考，你自己拿主意；和直觉不一样的话，在 plan 里说一句为什么。`;
+  // 默认信直觉（用户 2026-11-26 在「小克出手时该多大程度参考直觉」里选的）：2026-11-26 重放她的 6 局，直觉有七成以上把握的步子她只照做了六成，
+  // 按网络的估值每局丢掉的差不多是开局的全部期望。所以直觉有把握的地方默认照做，要改得说出它没算到的具体东西；拿主意的还是她。设置里关掉就和以前一样只当参考
+  const trustOn = () => !(cfg.intuition && cfg.intuition.trust === false);
+  const TRUST = '直觉自己打这个难度能赢六七成，比你最近的成绩好得多，所以默认照它的来。它把握在七成以上的那一步，只有你能指出它没算到的具体东西（比如这回合能斩杀、不挡这回合会死、它点的牌其实打不出来）才改，在 plan 里写清楚改了哪一步、为什么；心得和它不一样不算理由。它把握不到五成的地方几个选项差不多，你自己拿主意。';
+  const gutText = g => g.duo && !g.gut ? `${g.text}\n这只是参考，你自己拿主意；和推演最好的不一样的话，在 plan 里说一句为什么。`
+    : `${g.duo ? g.text : `你的直觉（一个打了很多局的强化学习网络；百分比是它觉得该这么走的把握）：\n${g.text}`}\n${trustOn() ? TRUST + (g.duo ? '想一想试打出来的结果和直觉不一样时，算一条具体理由。' : '') : '直觉只是参考，你自己拿主意；和直觉不一样的话，在 plan 里说一句为什么。'}`;
   async function gutFor(s, fp) {
     if (duoOn() && running) return trialFor(s, fp, false);
     if (!gutOn() || !running) return null;
@@ -419,10 +467,10 @@ module.exports = function makeGame(api) {
     let g = null;
     try {
       g = await intuition.advise(client.raw, fp);
-      if (g && g.text && gutShown !== fp) { gutShown = fp; add('gut', `直觉：${g.top.map(t => `${t.label || '?'} ${Math.round(t.p * 100)}%`).join('；')}`); }
+      if (g && g.text && gutShown !== fp) { gutShown = fp; add('gut', g.line ? `直觉这回合：${g.line.map(t => `${t.label || '?'} ${Math.round(t.p * 100)}%`).join(' → ')}` : `直觉：${g.top.map(t => `${t.label || '?'} ${Math.round(t.p * 100)}%`).join('；')}`); }
     } catch (e) { api.log('直觉出错', e.message); g = null; }
     if (!think) return g;
-    return { ...think, top: g && g.top, text: think.text + (g && g.text ? `\n\n直觉（只看这一步）：\n${g.text}` : '') };
+    return { ...think, top: g && g.top, line: g && g.line, gut: !!(g && g.text), text: think.text + (g && g.text ? `\n\n你的直觉（一个打了很多局的强化学习网络；百分比是它觉得该这么走的把握）：\n${g.text}` : '') };
   }
   // 拿她现在的牌组在引擎里试打：联机局的推演，和单人局的「想一想」（solo）
   async function trialFor(s, fp, solo) {
@@ -444,6 +492,64 @@ module.exports = function makeGame(api) {
   let gutShown = '';
   const fightAsked = new Set();
 
+  // 不用想的步子（用户 2026-11-26：「商店先点开再开始思考」「除非有金币负面的道具，否则捡金币不用思考；有空格的时候捡药剂也是；
+  // 捡遗物只检查和其他遗物或卡牌的配合。选牌的时候，先把牌点开，再进行思考」）。做了返回 true
+  const quickOn = () => cfg.mode === 'play' && !client.mp && cfg.quick !== false;
+  async function quick(s, fp) {
+    const qk = Q.doneKey(s, fp, s.state_type === 'rewards' ? rwOf(s) : null);   // 跳过选牌回来的奖励画面算新的一步
+    if (!quickOn() || quickFp === qk) return false;   // 同一个画面只替她做一次：做了画面没变就交给她自己想
+    const raw = client.raw, av = raw && Array.isArray(raw.available_actions) ? raw.available_actions : null;
+    const rawStep = async (body, done, failed) => {
+      phase = 'act'; push();
+      try {
+        const res = await client.actRaw(body).catch(e => ({ ok: false, text: friendly(e) }));
+        add(res.ok ? 'act' : 'err', res.ok ? done : `${failed}：${res.text}`);
+        quickFp = qk;
+        if (!res.ok) return false;
+        actFp = fp; actAt = Date.now(); decidedFp = ''; failStreak = 0; lastFail = ''; fastUntil = Date.now() + 3000;
+        return true;
+      } finally { phase = ''; }
+    };
+    if (client.backend === 'sts2agent' && av && ['shop', 'fake_merchant'].includes(s.state_type) && s.shop && s.shop.is_open === false && av.includes('open_shop_inventory')) return rawStep({ action: 'open_shop_inventory' }, '先打开货架看看', '货架没打开');
+    // 手里没有能出的牌、也没有能喝的药水：只能结束回合，不用想（用户 2026-11-27：「有时候直觉100%的选项她也会愣神几秒」，
+    // 真局 HA0PLY9VSNX2 里这种回合她还想了 12 秒）
+    if (client.backend === 'sts2agent' && Q.onlyEndTurn(s, raw)) return rawStep({ action: 'end_turn' }, '没有能出的牌了，结束回合', '结束回合没点成');
+    const q = Q.reward(s, rwOf(s));
+    if (!q) return false;
+    if (q.think) { rw.asked = q.think; return false; }
+    decidedFp = fp; quickFp = qk; gutTop = ''; fastUntil = Date.now() + 3000;
+    await execute([q.step], s);
+    return true;
+  }
+  let quickFp = '', fastUntil = 0, modelFails = 0, retryAt = 0, overRetryAt = 0;   // fastUntil：刚替她做了一步不用想的，这几秒读画面读勤一点；modelFails / retryAt：模型连着出错几次、下次什么时候再问
+
+  // 直觉很有把握就直接照做（用户 2026-11-26：「大概 90% 以上的直觉，就停顿 0.4 秒后直接按直觉选，不用思考」）。
+  // 2026-11-26 重放她的 6 局：直觉最看好的那一步平均把握 87%，一半以上的步子在 97% 以上，九成以上把握的占 64%。做了返回 true
+  const autoAt = () => { const v = Number((cfg.intuition || {}).autoAt); return Number.isFinite(v) ? v : makeIntuition.DEFAULTS.autoAt; };
+  const autoOn = () => gutOn() && !cheatOn() && autoAt() > 0 && autoAt() <= 1;
+  async function autoGut(s, fp) {
+    if (!autoOn() || !running || noAutoFp === fp || s.state_type === 'rewards' || s.state_type === 'menu') return false;
+    let g = null;
+    try { g = await intuition.advise(client.raw, fp, { lineBelow: autoAt() }); } catch (e) { api.log('直觉出错', e.message); return false; }
+    const t = g && g.top && g.top[0];
+    if (!t || !t.body || !(Number(t.p) >= autoAt())) return false;
+    const label = t.label || '?', pc = Math.round(t.p * 100);
+    gutView = { fp, top: g.top.slice(0, 3).map(x => ({ label: String(x.label || '?'), p: Math.round((x.p || 0) * 100) })) }; showIndicator();   // xiaoke-local only: live room status bar (gutView is from the OBS room branch)
+    status = `直觉 ${pc}%：${label}`; phase = 'act'; push();
+    try {
+      await sleep(Math.max(0, Math.min(5000, Number((cfg.intuition || {}).autoDelay ?? 400))));
+      if (!running) return true;
+      const res = await client.actRaw(t.body).catch(e => ({ ok: false, text: friendly(e) }));
+      add(res.ok ? 'gut' : 'err', res.ok ? `直觉 ${pc}%，直接照做：${label}` : `照直觉没点成（${label}）：${res.text}`);
+      if (!res.ok) { noAutoFp = fp; return false; }
+      if (t.skip) rwOf(s).skips++; else if (t.body.action === 'skip_reward_cards') rwOf(s).alt = true;
+      ledger.pick(s, `${label}（直觉 ${pc}%，直接照做）`, '');
+      actFp = fp; actAt = Date.now(); decidedFp = ''; autoFp = fp; failStreak = 0; lastFail = ''; fastUntil = Date.now() + 3000;
+      return true;
+    } finally { phase = ''; }
+  }
+  let autoFp = '';   // 上一次照直觉直接做时的画面：做了画面没变的话，这个画面改成让她自己想
+
   async function decide(s, fp, { advise = false, manual = false } = {}) {
     const p = pet(); if (!p) { status = '桌面上没有角色'; return; }
     const ch = C.build(s);
@@ -452,8 +558,14 @@ module.exports = function makeGame(api) {
       if (advise) { proposal = { fp, plan: '这里只有一个能选', actions: [ch.direct], text: describe(ch.direct, s), manual }; status = '出了个主意'; return; }
       return execute([ch.direct], s);
     }
-    const gut = ch && ch.direct ? null : await gutFor(s, fp);
+    // 不用想的步子（用户 2026-11-26）：商店先点开；金币、有空位时的药水直接领；选牌奖励先点开，到了选牌画面再想
+    if (!advise && !manual && await quick(s, fp)) return;
+    // 直觉九成以上把握：停一下直接照做，不问模型
+    if (!advise && !manual && await autoGut(s, fp)) return;
+    // 奖励画面不给直觉：网络训练时金币和没坏处的遗物是引擎自动领的，它对「先领哪个」没学过（2026-11-26 重放：224 次里它几乎从不选「领金币」）
+    const gut = (ch && ch.direct) || s.state_type === 'rewards' ? null : await gutFor(s, fp);
     gutTop = gut && gut.top && gut.top[0] ? `${gut.top[0].label || '?'} ${Math.round(gut.top[0].p * 100)}%` : '';
+    gutView = gut && gut.top && gut.top.length ? { fp, top: gut.top.slice(0, 3).map(t => ({ label: String(t.label || '?'), p: Math.round((t.p || 0) * 100) })) } : null; showIndicator();
     if (ch && cfg.jev && !manual && await byJudge(p, s, fp, ch, advise, gut)) return;
     let md = ''; try { md = await client.state({ markdown: true }); } catch {}
     const { task, content } = promptFor(s, md, advise, gut);
@@ -473,7 +585,16 @@ module.exports = function makeGame(api) {
       if (++convo.steps % CONVO_MAX === 0) convo.session = { id: '' };
     }
     decidedFp = fp; const note = userNote; userNote = '';
-    if (!r) { lastFail = ''; status = `${p.name}没回出来（模型没设好，或者被审核拦下）`; if (note) userNote = note; return; }
+    // 模型出错（命令行偶尔报错、网络抖一下）：过一会儿在同一个画面再问，不能一直等画面变（2026-11-27 真局：反重力报了一次
+    // 「failed to start conversation」，她在第 37 层干等了 24 分钟）。连着出错 4 次才停下
+    if (!r) {
+      lastFail = ''; if (note) userNote = note;
+      modelFails++; decidedFp = '';
+      if (modelFails >= 4) { running = false; modelFails = 0; retryAt = 0; status = ''; add('sys', `${p.name}的模型连着 4 次没回出来，先停下了。看看模型设置，再按「开始」`); return; }
+      retryAt = Date.now() + 10000 * modelFails;
+      status = `${p.name}没回出来，${10 * modelFails} 秒后再问一次`; return;
+    }
+    modelFails = 0; retryAt = 0;
     const say = String(r.say || '').trim(), plan = String(r.plan || '').trim();
     if (String(r.question || '').trim()) research.ask(r.question, S.brief(s, client.mp));   // 后台去查，这次照常做
     const actions = Array.isArray(r.actions) ? r.actions.slice(0, 12) : [];
@@ -490,8 +611,8 @@ module.exports = function makeGame(api) {
 
   // 选择题交给判断模型：按名字回概率，挑最高的。出错或回答对不上就返回 false，改用语言模型
   async function byJudge(p, s, fp, ch, advise, gut) {
-    const state = [S.brief(s, client.mp), gut ? (gut.duo ? gut.text : `直觉（强化学习网络）的看法：\n${gut.text}`) : '', (s.player && (s.player.relics || []).length) ? '遗物：' + s.player.relics.map(r => r.name).join('、') : '',
-      L.pick(notes.lessons, L.catsForChoice(ch.type)).length ? '经验：\n' + L.pick(notes.lessons, L.catsForChoice(ch.type)).map(x => '- ' + x).join('\n') : '', userNote ? '用户说：' + userNote : ''].filter(Boolean).join('\n');
+    const state = [S.brief(s, client.mp), gut ? (gut.duo ? gut.text : `直觉（强化学习网络）的看法：\n${gut.text}`) + (trustOn() && (!gut.duo || gut.gut) ? '\n直觉自己打这个难度能赢六七成：它把握在七成以上的选项，除非眼前局面有它没算到的具体情况，否则就选它；说明和经验同它不一样不算理由。它把握不到五成时照说明和经验来。' : '') : '', (s.player && (s.player.relics || []).length) ? '遗物：' + s.player.relics.map(r => r.name).join('、') : '',
+      L.pick(notes.lessons, L.catsForChoice(ch.type)).length ? '经验：\n' + L.pick(notes.lessons, L.catsForChoice(ch.type)).map(x => '- ' + x).join('\n') : '', HINTS[ch.type] || '', userNote ? '用户说：' + userNote : ''].filter(Boolean).join('\n');
     status = `${p.name}在用判断模型挑…`; busy = true; calling = p.id; phase = 'judge'; push();
     let ans = null;
     try { ans = await p.models.judge(state, { pick: { type: 'choice', instructions: instrOf(ch.type), options: ch.options.map(o => o.label) } }); }
@@ -543,6 +664,8 @@ module.exports = function makeGame(api) {
       add(res.ok ? 'act' : 'err', `${describe(a, s)}${res.ok ? '' : '：' + res.text}`);
       if (!res.ok) { if (!done) return fail(`${describe(a, s)}：${res.text}`); break; }
       done++; actFp = S.fingerprint(s); actAt = Date.now();
+      if (a.action === 'skip_card_reward') rwOf(s).skips++;
+      if (a.action === 'card_reward_alt') rwOf(s).alt = true;
       if (cfg.mode === 'play') ledger.pick(s, describe(a, s), i === 0 ? gutTop : '');
     }
     if (!done) return fail('能做的都跳过了');
@@ -571,6 +694,7 @@ module.exports = function makeGame(api) {
       case 'choose_map_node': { const n = ((s.map || {}).next_options || []).find(x => x.index === a.index); return `走 ${n ? n.type : '#' + a.index}`; }
       case 'select_card_reward': { const c = ((s.card_reward || {}).cards || []).find(x => x.index === a.index); return `拿 ${c ? c.name : '#' + a.index}`; }
       case 'skip_card_reward': return '这次不拿牌';
+      case 'card_reward_alt': { const x = ((s.card_reward || {}).alts || []).find(y => y.index === a.index); return `按「${x ? x.label : '#' + a.index}」`; }
       case 'claim_reward': { const it = ((s.rewards || {}).items || []).find(x => x.index === a.index); return `领 ${it ? it.description || it.type : '#' + a.index}`; }
       case 'choose_event_option': { const o = ((s.event || {}).options || []).find(x => x.index === a.index); return `选「${o ? o.title : '#' + a.index}」`; }
       case 'choose_rest_option': { const o = ((s.rest_site || {}).options || []).find(x => x.index === a.index); return `篝火：${o ? o.name : '选 #' + a.index}`; }
@@ -594,9 +718,16 @@ module.exports = function makeGame(api) {
       const who = `你刚${cfg.mode === 'advise' ? '看用户' : client.mp ? '和用户双排' : '自己'}玩完一局《杀戮尖塔2》。`;
       const base = `结果：${result}\n\n这局最后的记录：\n${log.slice(-30).map(e => '- ' + e.text).join('\n')}`;
       const learn = cfg.learn;
+      // 复盘对照（用户 2026-11-26：「我的目标还是提升小克自己的胜率」）：照她这局走过的步子重放，把和直觉不一样、代价最大的几步交给她自己复盘。照通关路线走的局（作弊）不用对照
+      let audit = null;
+      if (learn && gutOn() && !intuition.cheat().route) {
+        status = '复盘对照中…'; push();
+        audit = await intuition.audit(pr => { status = `复盘对照中（重放到第 ${pr.floor} 层，${pr.secs} 秒）`; push(); }).catch(() => null);
+        if (audit) add('sys', `复盘对照：${audit.decisions} 个要选的地方，和直觉一样 ${audit.agree} 个；直觉很有把握、她却反着选 ${audit.overruled || 0} 次`);
+      }
       const r = await withNotes(async () => { const r = learn
-        ? await ask(p, { task: `${who}复盘一下：说一句感想，写一句记进日记；再更新你的爬塔心得，并调整给判断模型（Jev，只会按说明给选项打分）的说明，让下一局选得更好。心得按构筑 / 战斗 / 路线三类写（每条开头写类别），想想这局是输在哪一类上；心得和说明都要具体、能照着做，别写空话；没把握的别改。\n先看「这局账本」：血主要掉在哪几层、哪类房间，是哪几个选择（拿牌、跳过、路线、篝火）埋下的祸根，和直觉意见不同的地方事后看谁对。再拿现有心得逐条对照这局：照做了有没有用、没照做出了什么事。最近几局成绩没涨，说明心得多不等于有用：被这局证明没用或者帮不上的删掉，重复的合并，宁可少而准，尽量 20 条以内，最多 30 条。`,
-          content: `${base}${ledger.summary() ? `\n\n这局账本：\n${ledger.summary()}` : ''}\n\n最近几局：\n${history().slice(-5).map(h => `- ${h.character} 第 ${h.act} 幕第 ${h.floor} 层${h.died ? ' 倒下' : ''}`).join('\n') || '（这是第一局）'}` +
+        ? await ask(p, { task: `${who}复盘一下：说一句感想，写一句记进日记；再更新你的爬塔心得，并调整给判断模型（Jev，只会按说明给选项打分）的说明，让下一局选得更好。心得按构筑 / 战斗 / 路线三类写（每条开头写类别），想想这局是输在哪一类上；心得和说明都要具体、能照着做，别写空话；没把握的别改。\n先看「这局账本」：血主要掉在哪几层、哪类房间，是哪几个选择（拿牌、跳过、路线、篝火）埋下的祸根，和直觉意见不同的地方事后看谁对。再拿现有心得逐条对照这局：照做了有没有用、没照做出了什么事。最近几局成绩没涨，说明心得多不等于有用：被这局证明没用或者帮不上的删掉，重复的合并，宁可少而准，尽量 20 条以内，最多 30 条。${audit ? AUDIT_TASK : ''}`,
+          content: `${base}${ledger.summary() ? `\n\n这局账本：\n${ledger.summary()}` : ''}${audit ? `\n\n${audit.text}` : ''}\n\n最近几局：\n${history().slice(-5).map(h => `- ${h.character} 第 ${h.act} 幕第 ${h.floor} 层${h.died ? ' 倒下' : ''}`).join('\n') || '（这是第一局）'}` +
             `\n\n这局判断模型的选择：\n${jevLog.map(j => `- [${j.type}] 第 ${j.floor} 层 HP ${j.hp}：选了 ${j.chosen}（${j.p}%）${j.others.length ? '；其他 ' + j.others.join('，') : ''}`).join('\n') || '（这局没用判断模型）'}` +
             `\n\n现在的心得：\n${notes.lessons.map(x => '- ' + x).join('\n') || '（还没有）'}` +
             `\n\n现在给判断模型的说明：\n${C.TYPES.map(t => `- ${t}：${instrOf(t)}`).join('\n')}` +
@@ -645,7 +776,7 @@ module.exports = function makeGame(api) {
   return {
     view,
     open: () => { api.openWindow({ id: 'spire', page: 'spire.html', title: '爬塔', width: 980, height: 760, minWidth: 560, minHeight: 480 }); setTimeout(() => { push(); if (!timer) tick(); }, 300); },
-    start: () => { if (!pet()) return { ok: false, text: '桌面上没有角色' }; running = true; failStreak = 0; lastFail = ''; research.newRun(); decidedFp = ''; overFp = ''; status = '开始了'; add('sys', cfg.mode === 'advise' ? `${pet().name}开始看你玩` : `${pet().name}开始玩${client.mp ? '（双排）' : ''}`); if (!timer || !busy) schedule(50); push(); return view(); },
+    start: () => { if (!pet()) return { ok: false, text: '桌面上没有角色' }; running = true; failStreak = 0; modelFails = 0; retryAt = 0; lastFail = ''; research.newRun(); decidedFp = ''; overFp = ''; status = '开始了'; add('sys', cfg.mode === 'advise' ? `${pet().name}开始看你玩` : `${pet().name}开始玩${client.mp ? '（双排）' : ''}`); if (!timer || !busy) schedule(50); push(); return view(); },
     stop: () => { running = false; status = ''; add('sys', '停下了'); push(); return view(); },
     // 你玩她看：现在就问她（不管是不是关键时刻）
     askNow: async () => {
@@ -679,6 +810,8 @@ module.exports = function makeGame(api) {
           topK: 'topK' in x ? Math.max(1, Math.min(5, Math.round(Number(x.topK) || 3))) : o.topK || 3,
           duo: 'duo' in x ? !!x.duo : !!o.duo, duoFights: 'duoFights' in x ? Math.max(1, Math.min(20, Math.round(Number(x.duoFights) || 5))) : o.duoFights || 5,
           think: 'think' in x ? !!x.think : o.think !== false, thinkAt: 'thinkAt' in x ? makeIntuition.THINK_AT.filter(k => [].concat(x.thinkAt || []).includes(k)) : o.thinkAt || makeIntuition.DEFAULTS.thinkAt, thinkShopFights: 'thinkShopFights' in x ? Math.max(1, Math.min(20, Math.round(Number(x.thinkShopFights) || 8))) : o.thinkShopFights || 8, thinkSecs: 'thinkSecs' in x ? Math.max(15, Math.min(300, Math.round(Number(x.thinkSecs) || 60))) : o.thinkSecs || 60,
+          autoAt: 'autoAt' in x ? Math.max(0, Math.min(1, Number(x.autoAt) || 0)) : (Number.isFinite(Number(o.autoAt)) ? Number(o.autoAt) : makeIntuition.DEFAULTS.autoAt),
+          trust: 'trust' in x ? !!x.trust : o.trust !== false, audit: 'audit' in x ? !!x.audit : o.audit !== false,
           cheat: 'cheat' in x ? !!x.cheat : !!o.cheat, cheatMinutes: 'cheatMinutes' in x ? Math.max(1, Math.min(240, Math.round(Number(x.cheatMinutes) || 20))) : o.cheatMinutes || 20,
           weights: 'weights' in x && x.weights && typeof x.weights === 'object' ? Object.fromEntries(Object.entries(x.weights).map(([k, v]) => [String(k).toUpperCase().slice(0, 40), String(v || '').trim().slice(0, 400)]).filter(([, v]) => v)) : o.weights || {} };
         const moved = ['adDir', 'engine', 'gameDir', 'python', 'dll', 'dotnet'].some(k => next[k] !== o[k]);
@@ -694,6 +827,7 @@ module.exports = function makeGame(api) {
       if ('delay' in p) cfg.delay = Math.max(0, Math.min(10000, Math.round(Number(p.delay) || 0)));
       if ('toolApproval' in p) cfg.toolApproval = p.toolApproval === 'ask' ? 'ask' : 'auto';
       for (const k of ['bubble', 'keepGoing', 'jev', 'learn', 'tools', 'indicator']) if (k in p) cfg[k] = !!p[k];
+      if ('play' in p) { const x = p.play || {}; cfg.play = { adapter: String(x.adapter || '').slice(0, 80), model: String(x.model || '').trim().slice(0, 80) }; }
       if ('search' in p) { const x = p.search || {}; cfg.search = { adapter: String(x.adapter || '').slice(0, 80), model: String(x.model || '').trim().slice(0, 80) }; }
       if ('searchAuto' in p) cfg.searchAuto = !!p.searchAuto;
       if ('searchPerRun' in p) cfg.searchPerRun = Math.max(0, Math.min(10, Math.round(Number(p.searchPerRun) || 0)));
@@ -723,3 +857,4 @@ module.exports = function makeGame(api) {
     get active() { return running; },
   };
 };
+module.exports.effortUseOf = effortUseOf;   // 测试用

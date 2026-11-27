@@ -82,6 +82,21 @@ function battle(raw) {
 }
 
 // 插件认得的画面（STS2MCP 的样子）；mem 记着上一次走进的地图节点类型（战斗里分不出小怪 / 精英 / Boss）
+
+// 选牌画面底下的按钮（游戏里叫 CardRewardAlternative）：平常只有「跳过」，有的遗物会多一个，比如佩尔之翼的「献祭」（这次选牌换遗物进度）、重掷类遗物的「重掷」。
+// 游戏里最多两个。模组原版的 skip_reward_cards 只会按第一个能按的；本地补丁加了 option_index（按第几个）并给每个按钮带上 enabled，带了 enabled 才说明点得了别的。
+// 游戏代码（v0.114.0 的 PostAlternateCardRewardAction）：跳过 = 关掉画面、奖励还留着；献祭 = 关掉画面、奖励没了；重掷 = 留在画面上换一批牌。
+// （2026-11-26 赢的那一局：拿了佩尔之翼以后网络每次选牌都九成以上把握选献祭，她一次也点不了，RewardsSacrificed 到最后是 0。）
+const ALT_KEYS = [['SKIP', /跳过|略过|skip/i], ['SACRIFICE', /献祭|牺牲|sacrifice/i], ['REROLL', /重掷|重投|重抽|重随|重新|刷新|reroll/i]];
+const altKey = label => (ALT_KEYS.find(([, re]) => re.test(String(label || ''))) || [''])[0];
+function rewardAlts(raw) {
+  const al = (((raw || {}).reward || {}).alternatives || []).map((a, i) => ({ index: a.index ?? i, label: String(a.label || '').trim(), key: altKey(a.label), enabled: a.enabled !== false, indexed: a && 'enabled' in a }));
+  const indexed = al.some(a => a.indexed);
+  const skip = al.find(a => a.key === 'SKIP') || al.find(a => a.enabled && !a.key) || null;
+  const others = indexed ? al.filter(a => a !== skip && a.enabled).map(a => ({ ...a, label: a.label || `按钮 ${a.index}` })) : [];
+  return { skip, others, indexed, all: al };
+}
+
 function toState(raw, mem = {}) {
   if (!raw || typeof raw !== 'object') return { state_type: 'unknown' };
   const scr = String(raw.screen || 'UNKNOWN').toUpperCase();
@@ -112,7 +127,11 @@ function toState(raw, mem = {}) {
   }
   if (scr === 'REWARD') {
     const r = raw.reward || {};
-    if (r.pending_card_choice) return { state_type: 'card_reward', ...base, card_reward: { cards: (r.card_options || []).map(card), can_skip: (r.alternatives || []).length > 0 || has(raw, 'skip_reward_cards') } };
+    if (r.pending_card_choice) {
+      const { skip, others, indexed } = rewardAlts(raw);
+      return { state_type: 'card_reward', ...base, card_reward: { cards: (r.card_options || []).map(card), can_skip: (r.alternatives || []).length > 0 || has(raw, 'skip_reward_cards'),
+        ...(indexed && skip && skip.index >= 1 ? { skip_index: skip.index } : {}), alts: others.map(a => ({ index: a.index, label: a.label, key: a.key })) } };
+    }
     return { state_type: 'rewards', ...base, rewards: { items: (r.rewards || []).map((x, i) => ({ index: x.index ?? i, type: lower(x.reward_type), description: x.description || x.reward_type, claimable: x.claimable !== false })), can_proceed: r.can_proceed !== false } };
   }
   if (scr === 'CARD_SELECTION') return { state_type: 'card_select', ...base, card_select: selection(raw) };
@@ -223,7 +242,12 @@ function toActions(body, raw, st, mem = {}) {
       return one(opt('claim_reward'));
     }
     case 'select_card_reward': return one(opt('choose_reward_card'));
-    case 'skip_card_reward': return one({ action: 'skip_reward_cards' });
+    case 'skip_card_reward': { const k = (st.card_reward || {}).skip_index; return one({ action: 'skip_reward_cards', ...(k >= 1 ? { option_index: k } : {}) }); }
+    case 'card_reward_alt': {
+      const a = ((st.card_reward || {}).alts || []).find(x => x.index === b.index);
+      if (!a) return { error: '这个选牌画面上没有这个按钮（只能拿牌或者跳过）' };
+      return one({ action: 'skip_reward_cards', option_index: a.index });
+    }
     case 'choose_event_option': {
       const o = ((st.event || {}).options || []).find(x => x.index === b.index);
       if (o && o.is_proceed && !((raw.event || {}).options || []).length) return one({ action: 'proceed' });
@@ -378,4 +402,4 @@ function makeClient(base = DEFAULT_URL, { timeout = 8000 } = {}) {
   return client;
 }
 
-module.exports = { DEFAULT_URL, makeClient, toState, toActions, enemyIds };
+module.exports = { DEFAULT_URL, makeClient, toState, toActions, enemyIds, rewardAlts, altKey };

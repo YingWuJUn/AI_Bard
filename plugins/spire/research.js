@@ -6,6 +6,7 @@
 // 搜到的东西先简单写成几条思路，再在后台和现有心得合并（去重、合并、删掉矛盾的），存成心得的新一版，跟复盘一样能看、能改、能退回。
 // 一次只搜一个，排队最多 2 个；自动触发的每局最多 cfg.searchPerRun 次、两次之间至少隔 90 秒（手动点不受这两个限制）。
 
+const L = require('./lessons');
 const SEARCH_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['answer', 'tips'],
   properties: {
@@ -93,10 +94,10 @@ module.exports = function makeResearch({ models, cfg, getNotes, saveNotes, withN
       const r = await models().llm('chat', {
         use, label: 'spire-search', schema: MERGE_SCHEMA, maxTokens: 1500,
         system: `你在整理一份《杀戮尖塔2》的打法心得（玩的人每次做决定都会看）。把新查到的思路合并进去：重复的合成一条，和新思路矛盾、更不靠谱的旧心得改掉或删掉，太空泛的不要。` +
-          `心得分构筑（拿牌、遗物、删牌、升级、商店）、战斗（出牌、目标、格挡、药水）、路线（地图、篝火、事件）三类，每条开头写类别。每条一句话，具体、能照着做。最多 ${maxLessons} 条，超了就删最不重要的。旧心得里玩的人自己写的、复盘出来的经验，没有明确理由别删。`,
+          `心得分构筑（拿牌、遗物、删牌、升级、商店）、战斗（出牌、目标、格挡、药水）、路线（地图、篝火、事件）三类，每条开头写类别。每条一句话，具体、能照着做。每类最多 ${L.PER_CAT} 条，超了就删那一类里最不重要的。旧心得里玩的人自己写的、复盘出来的经验，没有明确理由别删。`,
         messages: [{ role: 'user', content: `现在的心得：\n${notes.lessons.map(x => '- ' + x).join('\n') || '（还没有）'}\n\n新查到的（问题：${item.q}）：\n${item.tips.map(x => '- ' + x).join('\n')}` }],
       });
-      const lessons = (Array.isArray(r.lessons) ? r.lessons : []).map(x => String(x).trim()).filter(Boolean).slice(0, maxLessons);
+      const lessons = L.cap((Array.isArray(r.lessons) ? r.lessons : []).map(x => String(x).trim()).filter(Boolean)).slice(0, maxLessons);
       const changes = String(r.changes || '').trim() || '没改';
       if (!lessons.length || /^没改/.test(changes)) { item.merged = '没改'; add('learn', `合并心得：${changes}`); return; }
       saveNotes({ lessons, jev: notes.jev }, `查攻略：${changes}`);

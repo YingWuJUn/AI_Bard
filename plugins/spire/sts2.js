@@ -12,7 +12,7 @@ const BY_STATE = {
   monster: COMBAT, elite: COMBAT, boss: COMBAT,
   hand_select: ['combat_select_card', 'combat_confirm_selection'],
   rewards: ['claim_reward', 'proceed', 'discard_potion'],
-  card_reward: ['select_card_reward', 'skip_card_reward'],
+  card_reward: ['select_card_reward', 'skip_card_reward', 'card_reward_alt'],
   map: ['choose_map_node', 'use_potion', 'discard_potion'],
   event: ['choose_event_option', 'advance_dialogue', 'use_potion'],
   rest_site: ['choose_rest_option', 'proceed', 'use_potion'],
@@ -30,7 +30,7 @@ const INDEX_PARAM = {
   play_card: 'card_index', combat_select_card: 'card_index', select_card_reward: 'card_index',
   use_potion: 'slot', discard_potion: 'slot',
   claim_reward: 'index', choose_map_node: 'index', choose_event_option: 'index', choose_rest_option: 'index', shop_purchase: 'index',
-  claim_treasure_relic: 'index', select_card: 'index', select_bundle: 'index', select_relic: 'index',
+  claim_treasure_relic: 'index', select_card: 'index', select_bundle: 'index', select_relic: 'index', card_reward_alt: 'index',
 };
 const TARGETED = new Set(['play_card', 'use_potion']);
 // 菜单里她不能点的：退出游戏、放弃存档、设置、图鉴、时间线、换存档槽
@@ -44,6 +44,8 @@ const optEnabled = o => !(o && typeof o === 'object' && o.enabled === false);
 // 这个画面上能做的动作；多人联机时多一个「撤回结束回合」
 function allowedActions(state, mp) {
   let list = BY_STATE[state && state.state_type] || [];
+  // 选牌画面上「跳过」以外的按钮（佩尔之翼的献祭、重掷）：有才列出来
+  if (state && state.state_type === 'card_reward' && !((state.card_reward || {}).alts || []).length) list = list.filter(a => a !== 'card_reward_alt');
   // 奖励领完了 / 宝箱拿过了：只剩「继续」（真游戏 2026-11-14：拿完牌回到奖励画面 items 是空的；宝箱拿完没有 relics 字段）
   if (state && state.state_type === 'rewards' && !((state.rewards || {}).items || []).filter(it => !unclaimable(state, it)).length) list = list.filter(a => a !== 'claim_reward');
   if (state && state.state_type === 'treasure' && !((state.treasure || {}).relics || []).length) list = list.filter(a => a !== 'claim_treasure_relic');

@@ -12,6 +12,8 @@ const ttsEngine = require('../tts/engine');
 const rehearsal = require('./rehearsal');
 const { makeCrowd } = require('./crowd');
 const { readPack } = require('./pack');
+const { spireContext, spireEvents, trpgContext, trpgLine } = require('./games');
+const { makeMusic, DEFAULTS: MUSIC_DEFAULTS } = require('./music');
 
 const DEFAULTS = {
   pet: 'main',
@@ -20,15 +22,23 @@ const DEFAULTS = {
   port: 47330,
   token: '',                    // 画面网页地址里的口令（第一次生成后不变，OBS 里填一次就行）
   voice: 'tts',                 // tts 用「朗读」插件选的语音 / pack 用人设文件夹 desk-pet.json 里的音色（VoiceStudio）/ off 只出字幕
+  voiceDb: -3,                  // 语音音量（分贝，0 = 原样；用户 2026-11-27 要 -3dB）
   bubble: false,                // 桌面上的她也冒气泡
   quietPet: true,               // 开播时桌面上的角色先藏起来，朗读、自言自语、闲聊这些都停（免打扰），下播恢复
   diary: true,                  // 下播后写一篇直播日记
   bili: { appId: '', code: '', keyEnv: 'BILI_ACCESS_KEY_ID', secretEnv: 'BILI_ACCESS_KEY_SECRET', base: bili.BASE },
   auto: { on: false, every: 8, ai: false, model: { adapter: '', model: '' } },// 彩排时自动冒假弹幕，几秒一条；ai：让模型扮观众，看着刚才的对话和游戏打弹幕（model 空 = 她的待机模型）
   model: { adapter: '', model: '', effort: '' },   // 直播回弹幕用的模型（空 = 用她自己的语言模型；冷场找话题也用它）
-  spire: { on: true, say: true },   // 联动爬塔：开着爬塔时，她知道游戏里的情况（回弹幕时带上），say 把她在游戏里说的话也念给观众
+  spire: { on: true, say: true, react: true },   // 联动爬塔：开着爬塔时，她知道游戏里的情况（回弹幕时带上），say 把她在游戏里说的话也念给观众，react 出了大事（Boss 战、打赢、血量危险、换幕）点评一句
+  trpg: { on: true, say: true, react: true },    // 联动跑团：同上；她当 KP 或调查员时的台词念出来，大成功、大失败、疯狂、倒下、开场和结局点评一句
   persona: { dir: '' },
   live2d: { model: '', core: '', moods: {}, scale: 1, lip: 1 },   // Live2D：model 填 .model3.json 的位置，core 填 live2dcubismcore.min.js 的位置；空 = 用立绘。moods：表情名 → 模型里的表情（不填按名字猜）         // 自己的设定文件夹（比如私人的人设仓库）：里面的 desk-pet.json 写直播用哪些人设文件、配音参数；空 = 用角色包里的人设
+  // 直播间（OBS 浏览器源 /room，1920×1080）：title 正上方的大标题，sub 标题下面一行小字，bg 夜晚背景图、bgDay 白天背景图（png/jpg/webp，空 = 深色木纹底；只填一张就一直用那张），
+  // night 几点换夜晚、day 几点换白天（按这台电脑的时间）
+  // pose：bust 放大的半身像（默认）/ stage 全身站在舞台上
+  room: { title: '吟游诗人小克的酒馆', sub: '今天也在爬塔', bg: '', bgDay: '', night: '18:00', day: '06:00', pose: 'bust' },
+  // 音乐：开播后在直播间页面里放本机曲库的 BGM，她说话时压低；开着爬塔时战斗、Boss、商店、篝火各放各的（曲库里的子文件夹）。不开放点歌
+  music: { ...MUSIC_DEFAULTS },
   director: {},
 };
 
@@ -36,7 +46,7 @@ module.exports = function activate(api) {
   fs.mkdirSync(api.dataDir, { recursive: true });
   const file = path.join(api.dataDir, 'config.json');
   let cfg = JSON.parse(JSON.stringify(DEFAULTS));
-  try { const s = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...s, bili: { ...cfg.bili, ...(s.bili || {}) }, forward: { ...cfg.forward, ...(s.forward || {}) }, model: { ...cfg.model, ...(s.model || {}) }, persona: { ...cfg.persona, ...(s.persona || {}) }, spire: { ...cfg.spire, ...(s.spire || {}) }, live2d: { ...cfg.live2d, ...(s.live2d || {}) }, auto: { ...cfg.auto, ...(s.auto || {}) }, director: { ...(s.director || {}) } }; } catch {}
+  try { const s = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...s, bili: { ...cfg.bili, ...(s.bili || {}) }, forward: { ...cfg.forward, ...(s.forward || {}) }, model: { ...cfg.model, ...(s.model || {}) }, persona: { ...cfg.persona, ...(s.persona || {}) }, spire: { ...cfg.spire, ...(s.spire || {}) }, trpg: { ...cfg.trpg, ...(s.trpg || {}) }, live2d: { ...cfg.live2d, ...(s.live2d || {}) }, room: { ...cfg.room, ...(s.room || {}) }, music: { ...cfg.music, ...(s.music || {}) }, auto: { ...cfg.auto, ...(s.auto || {}) }, director: { ...(s.director || {}) } }; } catch {}
   if (!cfg.token) cfg.token = require('crypto').randomBytes(9).toString('base64url');
   const save = () => { try { writeAtomic(file, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('直播设置没存上', e.message); } };
   save();
@@ -94,10 +104,12 @@ module.exports = function activate(api) {
 
   // ---------- 画面网页 ----------
   const waits = new Map();   // seq → resolve：等画面念完
-  const overlay = makeOverlay({ moods: moodFiles, live2d: () => { const L = l2d(); return L && L.dir && !L.error ? { dir: L.dir, core: L.core } : null; }, token: cfg.token, log: api.log, onDanmaku: list => forwardIn(list), onClients: () => push(), onEnded: seq => { const r = waits.get(seq); if (r) { waits.delete(seq); r(); } } });
+  // 音乐（music.js）：放什么由这边定，直播间页面只管放、放完了说一声
+  const music = makeMusic({ cfg: () => cfg.music, send: m => { if (overlay) overlay.music(m); push(); }, log: t => api.log('直播音乐：' + t) });
+  const overlay = makeOverlay({ moods: moodFiles, music, roomBg: t => { const r = cfg.room || {}; return (t === 'day' ? r.bgDay || r.bg : r.bg || r.bgDay) || ''; }, live2d: () => { const L = l2d(); return L && L.dir && !L.error ? { dir: L.dir, core: L.core } : null; }, token: cfg.token, log: api.log, onDanmaku: list => forwardIn(list), onClients: () => push(), onEnded: seq => { const r = waits.get(seq); if (r) { waits.delete(seq); r(); } } });
   let listenErr = '';
   overlay.listen(Number(cfg.port) || 47330).then(() => hello()).catch(e => { listenErr = e.message; api.log('直播画面网页没开起来', e.message); });
-  const hello = () => { const p = pet(), c = charOf(p); overlay.hello({ name: p ? p.name : '', idle: c && c.states ? c.states.idle : '', live2d: l2dHello() }); };
+  const hello = () => { const p = pet(), c = charOf(p), r = cfg.room || {}; overlay.hello({ name: p ? p.name : '', idle: c && c.states ? c.states.idle : '', live2d: l2dHello(), room: { title: String(r.title || ''), sub: String(r.sub || ''), bg: !!String(r.bg || '').trim(), bgDay: !!String(r.bgDay || '').trim(), night: String(r.night || '18:00'), day: String(r.day || '06:00'), pose: r.pose === 'stage' ? 'stage' : 'bust' } }); };
 
   // 一句话：先拿语音，交给画面，等画面念完（没有画面连着就按字数等一会儿）
   async function show(line) {
@@ -121,10 +133,27 @@ module.exports = function activate(api) {
       }
     }
     if (cfg.bubble && p) try { p.say(line.text, mood); } catch {}
-    const est = 1500 + [...line.text].length * 230;
-    const done = new Promise(r => { waits.set(line.seq, r); setTimeout(() => { if (waits.get(line.seq) === r) { waits.delete(line.seq); r(); } }, overlay.clients ? est + (audio ? 30000 : 6000) : est); });
-    overlay.line({ seq: line.seq, text: line.text, mood, expr: exprFor(mood), reply: line.reply, audio, speak });
+    // 有语音就按它的实际长度等：画面早早报「念完」（没放出来、出错）也至少等够这么久，上一句真说完了下一句才去要语音
+    const est = 1500 + [...line.text].length * 230, secs = audio ? wavSeconds(audio) : 0, t0 = Date.now();
+    const done = new Promise(r => { waits.set(line.seq, r); setTimeout(() => { if (waits.get(line.seq) === r) { waits.delete(line.seq); r(); } }, overlay.clients ? (secs ? secs * 1000 + 8000 : est + (audio ? 30000 : 6000)) : Math.max(est, secs * 1000)); });
+    overlay.line({ seq: line.seq, text: line.text, mood, expr: exprFor(mood), reply: line.reply, audio, speak, gain: Number(cfg.voiceDb) || 0 });
     await done;
+    const left = secs * 1000 - (Date.now() - t0); if (left > 300 && director.view().onAir) await new Promise(r => setTimeout(r, left));
+  }
+  // WAV 有几秒（看文件头）；不是 WAV 就当不知道（0）
+  function wavSeconds(a) {
+    try {
+      const b = Buffer.from(String(a.data || ''), 'base64');
+      if (b.toString('ascii', 0, 4) !== 'RIFF') return 0;
+      let i = 12, rate = 0;
+      while (i + 8 <= b.length) {
+        const id = b.toString('ascii', i, i + 4), n = b.readUInt32LE(i + 4);
+        if (id === 'fmt ') rate = b.readUInt32LE(i + 16);
+        if (id === 'data') return rate ? Math.min(n, b.length - i - 8) / rate : 0;
+        i += 8 + n + (n & 1);
+      }
+    } catch {}
+    return 0;
   }
   function readTts() {
     try { const t = JSON.parse(fs.readFileSync(path.join(api.dataDir, '..', 'tts', 'config.json'), 'utf8')); return { engine: 'system', rate: 1, openai: {}, http: {}, ...t }; }
@@ -140,23 +169,46 @@ module.exports = function activate(api) {
     return packCache;
   };
 
-  // ---------- 联动爬塔 ----------
-  // 爬塔插件每次画面变了发 spire:state、她说话时发 spire:say。只认当前主播这只的
-  let game = null;   // { t, running, mode, game }
+  // ---------- 联动游戏（爬塔、跑团） ----------
+  // 爬塔每次画面变了发 spire:state、她说话时发 spire:say；跑团每条记录发 trpg:log、局面变了发 trpg:state。只认当前主播这只的
+  let game = null, trpg = null;
+  const spireMemo = {};
   const mine = d => { const p = pet(); return d && (!d.pet || !p || d.pet === p.id); };
+  const onAir = () => director.view().onAir;
   function gameContext() {
-    if (!cfg.spire.on || !game || Date.now() - game.t > 120e3 || !game.game) return '';
-    const g = game.game;
-    if (!g.floor) return game.running ? '你开着《杀戮尖塔2》，现在在菜单里。' : '';
-    const who = game.mode === 'advise' ? '用户在玩《杀戮尖塔2》，你在旁边看着出主意' : '你在玩《杀戮尖塔2》';
-    const parts = [`${who}：${g.character || ''} 第 ${g.act || '?'} 幕第 ${g.floor} 层`, g.hp != null ? `血 ${g.hp}/${g.maxHp}` : ''];
-    if (g.enemies && g.enemies.length) parts.push('正在打 ' + g.enemies.map(e => `${e.name}（${e.hp}/${e.maxHp}${e.intent ? '，意图 ' + e.intent : ''}）`).join('、'));
-    else if (g.type) parts.push(`画面：${g.type}`);
-    return parts.filter(Boolean).join('，') + '。观众问游戏的事就照这个说，别编没发生的。';
+    const now = Date.now();
+    // 两个都开着：最近有动静的那个放前面
+    const parts = [cfg.spire.on && { t: game ? game.t : 0, text: spireContext(game, now) }, cfg.trpg.on && { t: trpg ? trpg.t : 0, text: trpgContext(trpg, now) }].filter(x => x && x.text);
+    return parts.sort((a, b) => b.t - a.t).map(x => x.text).join('\n');
   }
+  const gameEvent = (text, which) => { if (onAir()) director.ingest({ kind: 'event', text, game: which }); };
   if (api.on) {
-    api.on('spire:state', d => { if (mine(d)) game = { t: Date.now(), running: !!d.running, mode: d.mode || '', game: d.game || null }; });
-    api.on('spire:say', d => { if (mine(d) && cfg.spire.on && cfg.spire.say && director.view().onAir && d.text) director.ingest({ kind: 'game', text: d.text, mood: d.mood }); });
+    api.on('spire:state', d => {
+      if (!mine(d)) return;
+      if (cfg.spire.on) music.scene(d.game && d.game.floor ? d.game.type : '');
+      const next = { t: Date.now(), running: !!d.running, mode: d.mode || '', game: d.game || null };
+      const evs = spireEvents(game, next, spireMemo);
+      game = next;
+      if (cfg.spire.on) overlay.game({ running: game.running, mode: game.mode, game: game.game });
+      if (cfg.spire.on && d.running) director.touchGame();
+      if (cfg.spire.on && cfg.spire.react) for (const e of evs) gameEvent(e, 'spire');
+    });
+    api.on('spire:status', d => { if (mine(d) && cfg.spire.on) overlay.status({ running: !!d.running, ind: d.ind || null, gut: d.gut || null }); });
+    api.on('spire:say', d => { if (mine(d) && cfg.spire.on && cfg.spire.say && onAir() && d.text) director.ingest({ kind: 'game', text: d.text, mood: d.mood }); });
+    api.on('trpg:state', d => {
+      if (!d) return;
+      const p = pet(), me = p ? p.id : '';
+      const pc = (d.players || []).find(x => x.id === me);
+      trpg = { ...d, t: Date.now(), meIs: d.kp === me ? 'kp' : pc ? 'pc' : '', meName: pc ? pc.name : '' };
+    });
+    api.on('trpg:log', d => {
+      if (!d || !cfg.trpg.on || !onAir()) return;
+      director.touchGame();
+      const p = pet(), r = trpgLine(d.entry, p ? p.id : '');
+      if (!r) return;
+      if (r.say && cfg.trpg.say) director.ingest({ kind: 'game', text: r.say, mood: r.mood });
+      else if (r.event && cfg.trpg.react) gameEvent(r.event, 'trpg');
+    });
   }
 
   // ---------- 导播 ----------
@@ -178,6 +230,18 @@ module.exports = function activate(api) {
   api.on('usage', u => { if (!u || !director.view().onAir) return; const p = pet(); if (p && u.pet !== p.id) return; if (u.role === 'live' || u.role === 'judge') director.usage(u); });
 
   // ---------- 弹幕源 ----------
+  // 进来的弹幕、礼物先给直播间的弹幕栏看一眼（屏蔽词和想改她设定的不上屏），再交给导播
+  const ROOM_KINDS = new Set(['dm', 'sc', 'gift', 'guard']);
+  function take(ev) {
+    const r = director.ingest(ev);
+    if (ev && ROOM_KINDS.has(ev.kind)) {
+      const box = ev.kind === 'dm' ? director.inbox[director.inbox.length - 1] : null;
+      const hide = box && /屏蔽词|设定/.test(box.why || '');
+      const text = String(ev.text || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      if (!hide && (text || ev.kind !== 'dm')) overlay.dm({ kind: ev.kind, name: String((ev.user && ev.user.name) || '观众').slice(0, 20), text, gift: ev.gift || '', num: ev.num || 0, yuan: ev.yuan || 0 });
+    }
+    return r;
+  }
   let session = null, srcStatus = 'idle', srcText = '', anchor = null, autoTimer = null, startedAt = 0;
   const setStatus = (s, text) => { srcStatus = s; srcText = text && typeof text !== 'object' ? String(text) : ''; if (s === 'live' && text && typeof text === 'object') anchor = text; push(); };
   async function goLive() {
@@ -187,7 +251,7 @@ module.exports = function activate(api) {
       const b = cfg.bili;
       session = new bili.Session({
         appId: b.appId, code: b.code, keyId: getEnv(b.keyEnv), secret: getEnv(b.secretEnv), base: b.base || bili.BASE,
-        onEvent: ev => director.ingest(ev), onStatus: setStatus, log: api.log,
+        onEvent: ev => take(ev), onStatus: setStatus, log: api.log,
       });
       try { const r = await session.start(); anchor = r.anchor; }
       catch (e) { session = null; setStatus('error', e.message); return { ok: false, text: e.message }; }
@@ -195,12 +259,14 @@ module.exports = function activate(api) {
     else { setStatus('live', null); srcText = '彩排中（弹幕是你自己打的）'; }
     hello(); startedAt = Date.now();
     if (cfg.quietPet && api.setQuiet) api.setQuiet(true);
-    director.start(); restartAuto(); connectWs(); push();
+    director.start(); restartAuto(); connectWs();
+    if (!music.start()) { const mv = music.view(); if (cfg.music.on && String(cfg.music.dir || '').trim()) director.log.push({ t: Date.now(), kind: 'err', text: `音乐没放起来：${mv.error || '曲库是空的'}` }); }
+    push();
     return view();
   }
   async function stopLive() {
     const wasOn = director.view().onAir;
-    director.stop(); overlay.clear(); stopAuto(); closeWs();
+    director.stop(); overlay.clear(); stopAuto(); closeWs(); music.stop();
     for (const r of waits.values()) r(); waits.clear();
     if (session) { const s = session; session = null; await s.stop(); }
     setStatus('idle', '');
@@ -213,7 +279,7 @@ module.exports = function activate(api) {
   function forwardIn(list) {
     forwardSeen += list.length; forwardLast = Date.now();
     if (cfg.source !== 'forward' || !director.view().onAir) { push(); return 0; }
-    let n = 0; for (const m of list) { const ev = bili.normalizeAny(m); if (ev && (director.ingest(ev), true)) n++; }
+    let n = 0; for (const m of list) { const ev = bili.normalizeAny(m); if (ev && (take(ev), true)) n++; }
     push(); return n;
   }
   function connectWs() {
@@ -235,9 +301,9 @@ module.exports = function activate(api) {
     if (cfg.source !== 'rehearsal' || !cfg.auto.on || !director.view().onAir) return;
     if (cfg.auto.ai) crowd.refill();
     autoTimer = setInterval(() => {
-      if (!cfg.auto.ai) return director.ingest(rehearsal.random());
+      if (!cfg.auto.ai) return take(rehearsal.random());
       const c = crowd.next();
-      if (c) director.ingest(rehearsal.make({ kind: 'dm', name: c.name, text: c.text }));
+      if (c) take(rehearsal.make({ kind: 'dm', name: c.name, text: c.text }));
     }, Math.max(2, Number(cfg.auto.every) || 8) * 1000);
   }
   // AI 弹幕：一个便宜的模型扮几个观众
@@ -278,14 +344,17 @@ module.exports = function activate(api) {
     if (pushT) return;
     pushT = setTimeout(() => { pushT = null; const w = api.window && api.window('console'); if (w && w.isOpen) w.send('live', view()); }, 150);
   }
-  director.onChange(push);
+  // 游戏插件等她在直播里把游戏里的话说完再往下玩：积压的句数变了就广播（她既是玩家又是主播）
+  let backlogSent = -1;
+  const sendBacklog = () => { const n = director.view().onAir ? director.gameBacklog() : 0; if (n !== backlogSent) { backlogSent = n; try { api.emit('live:backlog', { n, pet: (pet() || {}).id || '' }); } catch {} } };
+  director.onChange(() => { sendBacklog(); push(); });
   function view() {
     const t = readTts(), b = cfg.bili;
     return {
       ...director.view(),
       cfg: { ...cfg, token: undefined, director: director.cfg },
       source: { status: srcStatus, text: srcText, anchor },
-      overlay: { url: overlay.url(), clients: overlay.clients, error: listenErr },
+      overlay: { url: overlay.url(), room: overlay.url() ? overlay.url() + 'room' : '', clients: overlay.clients, error: listenErr },
       forward: { url: overlay.url() ? overlay.url() + 'danmaku' : '', seen: forwardSeen, last: forwardLast, ws: !!wsConn },
       tts: { engine: t.engine },
       game: gameContext(),
@@ -297,6 +366,7 @@ module.exports = function activate(api) {
       petName: (pet() || {}).name || '',
       samples: rehearsal.SAMPLES.length,
       crowd: crowd.view(),
+      music: music.view(),
     };
   }
   const open = () => { api.openWindow({ id: 'console', page: 'console.html', title: '直播', width: 1040, height: 760, minWidth: 620, minHeight: 500 }); setTimeout(push, 300); };
@@ -314,12 +384,12 @@ module.exports = function activate(api) {
     if (!director.view().onAir) return { ok: false, text: '先点「开始」' };
     const ev = rehearsal.make(o);
     if (!ev) return { ok: false, text: '没写内容' };
-    director.ingest(ev); return view();
+    take(ev); return view();
   });
   api.handle('cfg', (patch = {}) => {
     for (const [k, v] of Object.entries(patch)) {
       if (k === 'director') director.setCfg(v);
-      else if (k === 'bili' || k === 'auto' || k === 'forward' || k === 'model' || k === 'persona' || k === 'spire' || k === 'live2d') cfg[k] = { ...cfg[k], ...(v || {}) };
+      else if (k === 'bili' || k === 'auto' || k === 'forward' || k === 'model' || k === 'persona' || k === 'spire' || k === 'trpg' || k === 'live2d' || k === 'room' || k === 'music') cfg[k] = { ...cfg[k], ...(v || {}) };
       else if (k in DEFAULTS && k !== 'token') cfg[k] = v;
     }
     cfg.director = { ...director.cfg };
@@ -327,6 +397,8 @@ module.exports = function activate(api) {
     if (patch.pet) hello();
     if (patch.persona) packCache = null;
     if (patch.live2d) { l2dCache = null; hello(); }
+    if (patch.room) hello();
+    if (patch.music) { if (patch.music.dir != null) music.rescan(); if (cfg.music.on === false || !String(cfg.music.dir || '').trim()) music.stop(); else { music.resend(); if (director.view().onAir) music.start(); } }
     save(); restartAuto(); if (patch.forward) connectWs(); push(); return view();
   });
   // 试一下开放平台的 key 和身份码（真的会开一局再马上结束；不发任何东西）
@@ -344,7 +416,18 @@ module.exports = function activate(api) {
     try { keys.set(name, String(value || '').trim()); require('../../src/core/env').clearEnvCache(); return { ok: true }; }
     catch (e) { return { ok: false, text: e.message }; }
   });
+  // 音乐：下一首、暂停 / 接着放、重新读曲库
+  api.handle('music', ({ op } = {}) => {
+    if (op === 'next') music.skip();
+    else if (op === 'pause') music.pause(true);
+    else if (op === 'resume') music.pause(false);
+    else if (op === 'rescan') music.rescan();
+    else if (op === 'start' && director.view().onAir) music.start();
+    else if (op === 'stop') music.stop();
+    return view();
+  });
   api.handle('preview', () => overlay.url() + '?preview=1');
+  api.handle('roomPreview', () => (overlay.url() ? overlay.url() + 'room' : ''));
   // 按了老板键（手动免打扰）就先别说话；全屏打游戏引起的免打扰不算
   api.on('quiet', ({ on, why }) => { if (on && why === 'manual' && director.view().onAir) director.pause(true); });
   if (api.on) api.on('ready', hello);

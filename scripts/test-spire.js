@@ -63,7 +63,7 @@ function fakeApi(tmp, said, notes, { judge, prompts, search } = {}) {
   });
   return {
     dataDir: path.join(tmp, 'data'), syncDir: n => path.join(tmp, 'mem', '_' + n), window: () => null, openWindow: () => null,
-    pets: { list: () => [pet] }, on: (e, f) => { handlers[e] = f; }, log: () => {}, costOf: () => 0, quiet: () => false,
+    pets: { list: () => [pet] }, on: (e, f) => { handlers[e] = f; }, _fire: (e, d) => handlers[e] && handlers[e](d), log: () => {}, costOf: () => 0, quiet: () => false,
   };
 }
 async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (ok(game.view())) return true; await sleep(100); } return false; }
@@ -96,9 +96,20 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     srv.close();
   }
   {
+    // 直播时她还有话没说完也照常出手，不等（用户 2026-11-27）
     const srv = await fake.start();
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), said = [], notes = [];
-    const game = require('../plugins/spire/game')(fakeApi(tmp, said, notes));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), fa = fakeApi(tmp, [], []);
+    const game = require('../plugins/spire/game')(fa);
+    fa._fire('live:backlog', { n: 2, pet: 'main' });
+    game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60 }); game.start();
+    const ok = await runUntil(game, v => v.log.some(e => e.kind === 'act'), 12000);
+    check('直播时还有话没说完也照常出手', ok || (console.log(game.view().status, game.view().log.slice(-5).map(e => e.kind + ':' + e.text)), false));
+    game.stop(); srv.close();
+  }
+  {
+    const srv = await fake.start();
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), said = [], notes = [], prompts = [];
+    const game = require('../plugins/spire/game')(fakeApi(tmp, said, notes, { prompts }));
     game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60 });
     const t = await game.test();
     check('测试连接：说清楚连上了、在哪个画面', t.ok && /单人/.test(t.text) && /menu/.test(t.text));
@@ -112,10 +123,36 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('打 Strike 带了目标', srv.actions.filter(a => a.action === 'play_card').every(a => a.target === 'JAW_WORM_0' || a.card_index != null));
     check('打赢了领奖励、拿牌、继续走', ['claim_reward', 'select_card_reward', 'proceed', 'choose_event_option'].every(x => acts.some(a => a.startsWith(x))));
     check('奖励领完了直接继续，不再对着空画面领', !v.log.some(e => e.kind === 'err' && /No reward/.test(e.text)) && acts.includes('proceed'));
+    // 用户 2026-11-26：捡金币不用思考；选牌先点开再想；选牌时一定要考虑不拿
+    check('奖励画面不问模型：金币直接领、选牌奖励直接点开', acts.filter(a => a === 'claim_reward').length >= 2 && !prompts.some(c => /游戏画面：\n# rewards/.test(c)) || (console.log(prompts.filter(c => /# rewards/.test(c)).map(c => c.slice(0, 200))), false));
+    check('选牌画面才想，提示里提醒「不拿」是正式选项', prompts.some(c => /游戏画面：\n# card_reward/.test(c) && /「不拿牌（跳过）」是正式的选项/.test(c)));
     check('结算后回主菜单', acts.at(-1) === 'menu_select:main_menu');
     check('她说的话冒了气泡、结局记进日记', said.includes('看我的！') && notes.length === 1 && /倒下了/.test(notes[0].content));
     check('往期存在同步文件夹', JSON.parse(fs.readFileSync(path.join(tmp, 'mem', '_spire', 'history.json'), 'utf8'))[0].character === 'The Ironclad');
     check('不碰存档槽接口', !srv.actions.some(a => /profile/i.test(JSON.stringify(a))));
+    srv.close();
+  }
+  {
+    // 模型出错一次（2026-11-27 真局：反重力报了一次错，她在同一个画面干等了 24 分钟）：过 10 秒在同一个画面再问
+    const srv = await fake.start();
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), fa = fakeApi(tmp, [], []), pet = fa.pets.list()[0], real = pet.actAs;
+    let calls = 0, sawWait = false; pet.actAs = async o => { if (++calls === 1) throw new Error('failed to start conversation'); return real(o); };
+    const game = require('../plugins/spire/game')(fa);
+    game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60 }); game.start();
+    const ok = await runUntil(game, v => { if (/秒后再问一次/.test(v.status || '')) sawWait = true; return v.history.length === 1 && !v.running; }, 60000);
+    game.stop();
+    check('模型出错一次：等一下在同一个画面再问，接着打完这局', ok && calls > 1 && sawWait || (console.log({ ok, calls, sawWait, status: game.view().status }), false));
+    srv.close();
+  }
+  {
+    // 连着打：结算画面点一次回主菜单没走（STS2-Agent 先要翻过结算动画，画面指纹不变），不交给模型，自己再点，接着开下一局
+    const srv = await fake.start({ overTwice: true });
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), prompts = [], game = require('../plugins/spire/game')(fakeApi(tmp, [], [], { prompts }));
+    game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60, keepGoing: true }); game.start();
+    const ok = await runUntil(game, v => v.history.length >= 2, 120000);
+    game.stop();
+    const mains = srv.actions.filter(a => a.action === 'menu_select' && a.option === 'main_menu').length;
+    check('连着打：结算画面回主菜单自己点到成，不问模型，接着开下一局', ok && mains >= 2 && !prompts.some(c => /游戏画面：\n# game_over/.test(c)) || (console.log({ ok, mains, n: game.view().history.length }), false));
     srv.close();
   }
   {
@@ -160,6 +197,9 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
       check('心得分类：按画面挑（战斗 / 地图 / 选牌 / 篝火）', L.pick(ls, L.catsFor({ state_type: 'monster', battle: {} })).join('|') === '战斗：先打会叠力量的|【战斗】：药水留给 Boss|多看看画面' &&
         L.pick(ls, L.catsFor({ state_type: 'map' })).length === 2 && L.pick(ls, L.catsFor({ state_type: 'card_reward' }))[0] === '构筑：前期多拿攻击牌' && L.pick(ls, L.catsFor({ state_type: 'rest_site' })).length === 3);
       check('心得分类：统一写法、数量', L.norm(' 【战斗】：药水留给 Boss ') === '战斗：药水留给 Boss' && L.norm('路线:多走篝火') === '路线：多走篝火' && L.norm('通用：别急') === '别急' && JSON.stringify(L.count(ls)) === '{"构筑":1,"战斗":2,"路线":1,"通用":1}');
+      const many = [...Array(25)].map((_, i) => `构筑：第${i}条`).concat([...Array(16)].map((_, i) => `战斗：第${i}条`));
+      const capped = L.cap(many);
+      check('心得上限按类算：构筑留前 20 条，战斗 16 条一条不丢', capped.length === 36 && capped.filter(x => x.startsWith('构筑')).length === 20 && capped[19] === '构筑：第19条' && capped.filter(x => x.startsWith('战斗')).length === 16);
     }
     const best = JSON.parse(fs.readFileSync(path.join(tmp, 'mem', '_spire', 'bestiary.json'), 'utf8'));
     check('怪物图鉴：记下 Jaw Worm 每回合的意图和血量', best.JAW_WORM && best.JAW_WORM.seen >= 2 && /1:Attack 5/.test(best.JAW_WORM.fights[0].seq) && best.JAW_WORM.hp[1] === 20 || (console.log(JSON.stringify(best)), false));
