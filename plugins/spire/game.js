@@ -333,6 +333,15 @@ module.exports = function makeGame(api) {
     if (s.state_type === 'game_over' && overFp !== curFp && running) { overFp = curFp; return gameOver(s); }
     if (!running) { status = conn.ok ? '' : conn.text; return; }
     if (busy) return;
+    // 结算画面记完结果以后只管回主菜单，不交给模型（2026-11-27 真局：STS2-Agent 先要「继续」一次才出「回主菜单」，画面指纹没变，
+    // 回主菜单那一步落到了模型手里；它写的动作名不对，连错三次就停下了，没接着开下一局）
+    if (s.state_type === 'game_over' && cfg.mode === 'play') {
+      if (Date.now() < overRetryAt) return 'waiting';
+      overRetryAt = Date.now() + 3000; status = '回主菜单';
+      const res = await client.act({ action: 'menu_select', option: 'main_menu' }).catch(e => ({ ok: false, text: e.message }));
+      if (res.ok) add('act', '回主菜单');
+      return 'waiting';
+    }
     // 全屏玩游戏时桌宠会自动进免打扰（真游戏 2026-11-14：塔2 全屏一开，她就停住了）。爬塔本来就是要她在游戏里玩，
     // 所以全屏自动的免打扰不算；只有你自己按的免打扰（老板键、菜单）才停
     // 直播这类插件开的免打扰（why 是 plugin:…）、单独打开插件窗口时的免打扰（standalone）也不算：直播时她照样爬塔
@@ -507,7 +516,7 @@ module.exports = function makeGame(api) {
     await execute([q.step], s);
     return true;
   }
-  let quickFp = '', fastUntil = 0, modelFails = 0, retryAt = 0;   // fastUntil：刚替她做了一步不用想的，这几秒读画面读勤一点；modelFails / retryAt：模型连着出错几次、下次什么时候再问
+  let quickFp = '', fastUntil = 0, modelFails = 0, retryAt = 0, overRetryAt = 0;   // fastUntil：刚替她做了一步不用想的，这几秒读画面读勤一点；modelFails / retryAt：模型连着出错几次、下次什么时候再问
 
   // 直觉很有把握就直接照做（用户 2026-11-26：「大概 90% 以上的直觉，就停顿 0.4 秒后直接按直觉选，不用思考」）。
   // 2026-11-26 重放她的 6 局：直觉最看好的那一步平均把握 87%，一半以上的步子在 97% 以上，九成以上把握的占 64%。做了返回 true

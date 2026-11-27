@@ -134,6 +134,17 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     srv.close();
   }
   {
+    // 连着打：结算画面点一次回主菜单没走（STS2-Agent 先要翻过结算动画，画面指纹不变），不交给模型，自己再点，接着开下一局
+    const srv = await fake.start({ overTwice: true });
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), prompts = [], game = require('../plugins/spire/game')(fakeApi(tmp, [], [], { prompts }));
+    game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60, keepGoing: true }); game.start();
+    const ok = await runUntil(game, v => v.history.length >= 2, 120000);
+    game.stop();
+    const mains = srv.actions.filter(a => a.action === 'menu_select' && a.option === 'main_menu').length;
+    check('连着打：结算画面回主菜单自己点到成，不问模型，接着开下一局', ok && mains >= 2 && !prompts.some(c => /游戏画面：\n# game_over/.test(c)) || (console.log({ ok, mains, n: game.view().history.length }), false));
+    srv.close();
+  }
+  {
     const srv = await fake.start({ mp: true });
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), said = [], notes = [];
     const game = require('../plugins/spire/game')(fakeApi(tmp, said, notes));
