@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { run, which } = require('../proc');
+const acp = require('../acp');
 
 const IMG_RE = /\.(png|jpe?g|webp)$/i;
 // 找 dirs 里（往下 depth 层）比 since 新的图片，最新的在前
@@ -53,7 +54,10 @@ const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // lean：精简模式（只有 Claude Code）。它每次默认带上自己的整套系统提示、所有工具说明、你装的 MCP 服务和 ~/.claude 里的记忆，
 //   回一个字也要 4 万 token（用户 2026-11-14 在 Mac 上实测：爬塔一步 32K）。精简后用我们自己的系统提示（--system-prompt），
 //   不加载工具（--tools ""，联网时只加载 WebSearch、WebFetch）和 MCP 服务（--strict-mcp-config），在临时文件夹里跑（不读项目里的 CLAUDE.md），同样的话只要几百 token。
-function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', models = [], env, imageModels, generateImage, efforts = [], effortArgs, webSearchArgs, lean }) {
+// acpCmd：这个工具有常驻的 ACP 服务（反重力的 agy acp）。参数没改过时，进程一直开着、每次新开一段对话问，省掉每次启动的几秒；
+//   ACP 出错就退回每次启动一遍命令行，5 分钟后再试 ACP
+function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', models = [], env, imageModels, generateImage, efforts = [], effortArgs, webSearchArgs, lean, acpCmd }) {
+  let acpOffUntil = 0;
   return {
     id, name, description, setup, group: '命令行工具（用账号登录）', kinds: generateImage ? ['llm', 'image'] : ['llm'], models,
     ...(generateImage ? { imageModels, generateImage } : {}),
@@ -71,6 +75,18 @@ function makeCli({ id, name, description, setup, command, args, promptVia = 'arg
       const prompt = [slim ? '' : system, ...said.map(m => resume ? m.content : `${m.role === 'user' ? '用户' : '你'}：${m.content}`),
         web ? `先用 WebSearch 联网搜索（最多 ${Math.max(1, Math.min(10, Number(webSearch.maxUses) || 5))} 次），需要时用 WebFetch 打开网页细看，再回答。JSON 里另外加一个 "sources" 字段：用到的网页 [{"title": "...", "url": "https://..."}]。` : '',
         schema && !slim ? jsonAsk(schema) : ''].filter(Boolean).join('\n\n');
+      if (acpCmd && !web && !slim && (o.args || args) === args && o.acp !== false && Date.now() > acpOffUntil) {
+        try {
+          const r = await acp.chat({ cmd: o.command || command, cwd: jail(), env, model, prompt, timeout: 180000 });
+          const u = r.usage || {};
+          if (onUsage && (u.inputTokens || u.outputTokens)) onUsage({ input: (u.inputTokens || 0) + (u.cachedReadTokens || 0), output: (u.outputTokens || 0), cacheRead: u.cachedReadTokens || 0, cacheWrite: u.cachedWriteTokens || 0 });
+          return r.text.trim();
+        } catch (e) {
+          if (/模型拒绝/.test(e.message)) throw e;
+          acpOffUntil = Date.now() + 5 * 60e3;
+          console.warn(`[${name}] 常驻模式出错，先改回每次启动命令行：${e.message}`);
+        }
+      }
       const tpl = o.args || args, argv = buildArgs(tpl, prompt, model, promptVia, effort);
       if (effort && !tpl.includes('{effort}') && effortArgs) argv.push(...effortArgs(effort));
       if (web) argv.push(...webSearchArgs);
@@ -135,7 +151,7 @@ const presets = [
   makeCli({ id: 'cli-agy', name: '反重力（Antigravity）', description: 'Google 的反重力命令行 agy，用 Google 账号（含免费和 Google One）登录，不需要 API key。能用 Gemini 4 Carbon、Neon、Argon、Hydrogen。',
     setup: ['安装反重力（antigravity.google），装好后命令行工具是 agy（Windows 在 %LOCALAPPDATA%\\agy\\bin，会自动找到）', '登录：终端运行 agy，按提示用 Google 账号登录', '终端运行 agy models 可以看你的账号能用哪些模型', '回到这里点"测试连接"'],
     // --mode plan 只回答、不改文件
-    command: 'agy', args: '--mode plan --model {model} -p {prompt}', models: ['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low', 'gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-4-argon-medium', 'gemini-4-hydrogen-medium', 'gemini-3.8-flash-medium'],   // 2026-11-25 用户电脑上 agy models 的结果
+    command: 'agy', args: '--mode plan --model {model} -p {prompt}', acpCmd: true, models: ['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low', 'gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-4-argon-medium', 'gemini-4-hydrogen-medium', 'gemini-3.8-flash-medium'],   // 2026-11-25 用户电脑上 agy models 的结果
     // 画图：agy 自带 generate_image 工具（交给 image-generator 子代理）。图存在 ~/.gemini/antigravity-cli/brain/<对话 id>/ 里，
     // 从 stream-json 里拿对话 id 去那里取。--mode auto --sandbox：不用确认、终端受限；提示词里让它别跑命令。2026-11-09 在 Windows 上试画成功。
     // 「模型」选的是调度画图的模型（画图本身由反重力决定用哪个），用便宜快的就行。
