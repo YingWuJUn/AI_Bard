@@ -89,7 +89,7 @@ const { pathToFileURL } = require('url');
     check('反重力连接：自己改过参数就照旧每次启动命令行', /^fallback --model m -p/.test(g2));
   }
   acp.closeAll();
-  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });   // Windows：ACP 子进程刚关，文件夹会被占用一会儿（EBUSY）
 
   // ---------- 4. 她自己写的工具 ----------
   const makeTools = require('../plugins/spire/tools.js');
