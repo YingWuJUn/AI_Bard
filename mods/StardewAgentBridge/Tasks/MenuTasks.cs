@@ -1,0 +1,283 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.Xna.Framework;
+using StardewAgentBridge.Game;
+using StardewValley;
+using StardewValley.Menus;
+using StardewValley.Objects;
+using static StardewAgentBridge.Game.Control;
+using SObject = StardewValley.Object;
+
+namespace StardewAgentBridge.Tasks
+{
+    /// <summary>
+    /// Does something to the open menu once it has been open long enough to accept input
+    /// (many menus ignore clicks for the first few hundred milliseconds).
+    /// </summary>
+    internal class MenuTask : AgentTask
+    {
+        private readonly Func<IClickableMenu, string> fn;
+        private readonly bool needsMenu;
+        private string result;
+        private int after = -1;
+
+        public MenuTask(string name, string desc, Func<IClickableMenu, string> fn, bool needsMenu = true) { Name = name; Desc = desc; this.fn = fn; this.needsMenu = needsMenu; }
+
+        public override bool AllowMenus => true;
+
+        public override Step Tick()
+        {
+            // after the click, give the UI ~1/3 s to react before the next action (dialogue pages animate in)
+            if (after >= 0) return ++after >= 20 ? Ok(result) : Step.Running;
+            IClickableMenu m = Menus.Active();
+            if (m == null && needsMenu) return Ticks > 60 ? Fail("现在没有打开的菜单或对话框") : Step.Running;
+            if (m != null && ModEntry.Instance.MenuAgeTicks < 30) return Step.Running;
+            try { result = fn(m); after = 0; return Step.Running; }
+            catch (ActionError e) { return Fail(e.Message); }
+        }
+    }
+
+    internal static class MenuActions
+    {
+        private static Farmer P => Game1.player;
+
+        private static void FinishTyping(DialogueBox db)
+        {
+            string text = db.getCurrentString() ?? "";
+            R.Set(db, "characterIndexInDialogue", Math.Max(0, text.Length));
+            R.Set(db, "safetyTimer", 0);
+        }
+
+        public static string Next(IClickableMenu m)
+        {
+            if (m is DialogueBox db)
+            {
+                if (R.Get<bool>(db, "isQuestion")) throw new ActionError("这是选择题，要用 dialogue_answer 选一个");
+                FinishTyping(db);
+                db.receiveLeftClick(0, 0, true);
+                return "翻到下一句";
+            }
+            if (m is LetterViewerMenu lv) { lv.receiveLeftClick(0, 0, true); if (Game1.activeClickableMenu == lv && lv.readyToClose()) lv.exitThisMenu(); return "看完信了"; }
+            if (m is ShippingMenu sm) { ClickComponent(sm, R.Get(sm, "okButton") as ClickableComponent); return "看完出货单"; }
+            if (m is LevelUpMenu lu && !lu.isProfessionChooser) { ClickComponent(lu, lu.okButton); return "确认升级"; }
+            m.receiveLeftClick(Game1.uiViewport.Width / 2, Game1.uiViewport.Height / 2, true);
+            return "点了一下";
+        }
+
+        public static string Answer(IClickableMenu m, int index)
+        {
+            if (m is not DialogueBox db) throw new ActionError("现在不是对话框");
+            var rs = (R.Get(db, "responses") as System.Collections.IEnumerable)?.Cast<Response>().ToList();
+            if (rs == null || rs.Count == 0) throw new ActionError("这个对话框没有选项");
+            if (index < 0 || index >= rs.Count) throw new ActionError($"选项编号 0~{rs.Count - 1}");
+            FinishTyping(db);
+            R.Set(db, "selectedResponse", index);
+            db.receiveLeftClick(0, 0, true);
+            return "选了：" + rs[index].responseText;
+        }
+
+        public static string Close(IClickableMenu m)
+        {
+            if (m is DialogueBox db && R.Get<bool>(db, "isQuestion")) throw new ActionError("选择题要先选一个（通常有「离开/不要」选项）");
+            if (!m.readyToClose()) throw new ActionError("这个菜单现在关不掉");
+            if (Game1.activeClickableMenu is TitleMenu && TitleMenu.subMenu == m) { TitleMenu.subMenu = null; return "回到标题画面"; }
+            m.exitThisMenu();
+            if (Game1.activeClickableMenu == m) Game1.exitActiveMenu();
+            return "关掉了 " + m.GetType().Name;
+        }
+
+        public static void ClickComponent(IClickableMenu m, ClickableComponent c, bool right = false)
+        {
+            if (c == null) throw new ActionError("找不到要点的按钮");
+            Point p = c.bounds.Center;
+            if (right) m.receiveRightClick(p.X, p.Y, true);
+            else m.receiveLeftClick(p.X, p.Y, true);
+        }
+
+        public static string Click(IClickableMenu m, string target, bool right)
+        {
+            ClickableComponent c = Menus.FindClickable(m, target) ?? throw new ActionError($"找不到按钮「{target}」，看 menu.buttons 里的 i / field / name");
+            ClickComponent(m, c, right);
+            return $"点了 {c.name ?? c.label ?? target}";
+        }
+
+        public static string Text(IClickableMenu m, string field, string text)
+        {
+            var boxes = Menus.TextBoxes(m).ToList();
+            if (boxes.Count == 0) throw new ActionError("这个菜单没有输入框");
+            var box = field == null ? boxes[0] : boxes.FirstOrDefault(b => b.Name.Equals(field, StringComparison.OrdinalIgnoreCase));
+            if (box.Box == null) throw new ActionError($"没有叫 {field} 的输入框（有：{string.Join("、", boxes.Select(b => b.Name))}）");
+            box.Box.Text = text ?? "";
+            return $"{box.Name} 填了「{text}」";
+        }
+
+        // ── shop ──────────────────────────────────────────
+
+        public static string Buy(IClickableMenu m, string item, int? index, int qty)
+        {
+            if (m is not ShopMenu sm) throw new ActionError("现在没开商店");
+            ISalable s = index is int i && i >= 0 && i < sm.forSale.Count ? sm.forSale[i]
+                : sm.forSale.FirstOrDefault(x => string.Equals(x.DisplayName, item, StringComparison.OrdinalIgnoreCase))
+                  ?? sm.forSale.FirstOrDefault(x => item != null && (x.DisplayName ?? "").Contains(item, StringComparison.OrdinalIgnoreCase));
+            if (s == null) throw new ActionError($"店里没有 {item ?? "第 " + index + " 个"}");
+            object info = sm.itemPriceAndStock.TryGetValue(s, out var v) ? v : null;
+            int price = R.Get<int>(info, "Price"), stock = R.Get<int>(info, "Stock");
+            qty = Math.Max(1, Math.Min(qty, stock <= 0 ? qty : stock));
+            if (s.maximumStackSize() < qty) qty = Math.Max(1, s.maximumStackSize());
+            if (sm.currency == 0 && price * qty > P.Money) throw new ActionError($"钱不够：{s.DisplayName} {price}g × {qty} = {price * qty}g，现在有 {P.Money}g");
+            int money = P.Money;
+            int before = P.Items.Where(x => x != null).Sum(x => x.Stack);
+            if (!R.TryCall(sm, "tryToPurchaseItem", out _, s, null, qty, 0, 0)) throw new ActionError("这个游戏版本的商店接口对不上（tryToPurchaseItem）");
+            if (R.Get(sm, "heldItem") is Item held)
+            {
+                if (P.addItemToInventoryBool(held)) R.Set(sm, "heldItem", null);
+                else { Game1.createItemDebris(held, P.getStandingPosition(), P.FacingDirection); R.Set(sm, "heldItem", null); }
+            }
+            int after = P.Items.Where(x => x != null).Sum(x => x.Stack);
+            if (P.Money == money && after == before && !(s is Item it2 && it2.IsRecipe)) throw new ActionError("没买成（背包满了或者不能买）");
+            return $"买了 {s.DisplayName}×{qty}，花了 {money - P.Money}g，还剩 {P.Money}g";
+        }
+
+        public static string Sell(IClickableMenu m, string item, int? slot, int? qty)
+        {
+            if (m is not ShopMenu sm) throw new ActionError("现在没开商店");
+            int s = FindSlot(item, slot);
+            if (s < 0) throw new ActionError($"背包里没有 {item ?? "第 " + slot + " 格"}");
+            Item it = P.Items[s];
+            if (!Menus.CanSell(sm, it)) throw new ActionError($"这家店不收 {it.DisplayName}");
+            int n = Math.Min(qty ?? it.Stack, it.Stack);
+            int unit = Menus.SellPrice(it);
+            P.Money += unit * n;
+            Item sold = it.getOne(); sold.Stack = n;
+            try { sm.buyBackItems.Add(sold); } catch { }
+            it.Stack -= n;
+            if (it.Stack <= 0) P.Items[s] = null;
+            Game1.playSound("purchaseClick");
+            return $"卖了 {sold.DisplayName}×{n}，得 {unit * n}g，现在有 {P.Money}g";
+        }
+
+        // ── chests / fridge ──────────────────────────────────────────
+
+        public static string ChestTake(IClickableMenu m, int index, int? qty)
+        {
+            if (m is not ItemGrabMenu ig) throw new ActionError("现在没开箱子");
+            IList<Item> inv = ig.ItemsToGrabMenu.actualInventory;
+            if (index < 0 || index >= inv.Count || inv[index] == null) throw new ActionError("箱子里这一格是空的");
+            Item it = inv[index];
+            int n = Math.Min(qty ?? it.Stack, it.Stack);
+            Item part = n < it.Stack ? it.getOne() : it;
+            if (n < it.Stack) part.Stack = n;
+            Item left = P.addItemToInventory(part);
+            int got = n - (left?.Stack ?? 0);
+            if (got <= 0) throw new ActionError("背包满了");
+            if (part == it) inv[index] = left;
+            else it.Stack -= got;
+            if (ig.context is Chest c) c.clearNulls();
+            Game1.playSound("dwop");
+            return $"拿了 {it.DisplayName}×{got}";
+        }
+
+        public static string ChestPut(IClickableMenu m, string item, int? slot, int? qty)
+        {
+            if (m is not ItemGrabMenu ig || ig.context is not Chest chest) throw new ActionError("现在没开能放东西的箱子（出货用 ship）");
+            int s = FindSlot(item, slot);
+            if (s < 0) throw new ActionError($"背包里没有 {item ?? "第 " + slot + " 格"}");
+            Item it = P.Items[s];
+            int n = Math.Min(qty ?? it.Stack, it.Stack);
+            Item part = n < it.Stack ? it.getOne() : it;
+            if (n < it.Stack) part.Stack = n;
+            Item left = chest.addItem(part);
+            int put = n - (left?.Stack ?? 0);
+            if (put <= 0) throw new ActionError("箱子满了");
+            if (part == it) P.Items[s] = left;
+            else it.Stack -= put;
+            Game1.playSound("Ship");
+            return $"放进去 {it.DisplayName}×{put}";
+        }
+
+        // ── title screen ──────────────────────────────────────────
+
+        public static string LoadSave(string save)
+        {
+            if (StardewModdingAPI.Context.IsWorldReady) throw new ActionError("已经在游戏里了");
+            var saves = Saves.List().Select(x => (string)x.GetType().GetProperty("save").GetValue(x)).ToList();
+            string name = saves.FirstOrDefault(x => x.Equals(save, StringComparison.OrdinalIgnoreCase))
+                ?? saves.FirstOrDefault(x => save != null && x.StartsWith(save + "_", StringComparison.OrdinalIgnoreCase))
+                ?? throw new ActionError($"没有存档 {save}（有：{string.Join("、", saves)}）");
+            TitleMenu.subMenu = null;
+            SaveGame.Load(name);
+            Game1.exitActiveMenu();
+            return "读档：" + name;
+        }
+
+        public static string Skip()
+        {
+            Event e = Game1.CurrentEvent;
+            if (e == null) throw new ActionError("现在没有剧情");
+            if (!R.Get<bool>(e, "skippable")) throw new ActionError("这段剧情不能跳过");
+            e.skipEvent();
+            return "跳过剧情";
+        }
+    }
+
+    /// <summary>new_game: on the title screen press New, fill the character form and start.</summary>
+    internal class NewGameTask : AgentTask
+    {
+        private readonly string name, farm, favorite, gender;
+        private readonly int farmType;
+        private int phase, wait;
+
+        public NewGameTask(string name, string farm, string favorite, int farmType, string gender)
+        {
+            Name = "new_game"; this.name = name; this.farm = farm; this.favorite = favorite; this.farmType = farmType; this.gender = gender;
+            Desc = $"开新档：{name} 的 {farm} 农场";
+        }
+
+        public override bool AllowMenus => true;
+
+        public override Step Tick()
+        {
+            wait++;
+            if (phase == 0)
+            {
+                if (StardewModdingAPI.Context.IsWorldReady) return Fail("已经在游戏里了");
+                if (Game1.activeClickableMenu is not TitleMenu tm) return wait > 300 ? Fail("不在标题画面") : Step.Running;
+                if (TitleMenu.subMenu is CharacterCustomization) { phase = 2; wait = 0; return Step.Running; }
+                if (wait < 30) return Step.Running;
+                if (!R.TryCall(tm, "performButtonAction", out _, "New")) return Fail("点不了「新游戏」");
+                phase = 1; wait = 0;
+                return Step.Running;
+            }
+            if (phase == 1)
+            {
+                if (TitleMenu.subMenu is CharacterCustomization) { phase = 2; wait = 0; }
+                else if (wait > 600) return Fail("等了 10 秒没出现建角色画面");
+                return Step.Running;
+            }
+            if (phase == 2)
+            {
+                if (wait < 40) return Step.Running;
+                var cc = (CharacterCustomization)TitleMenu.subMenu;
+                Game1.player.Name = name;
+                Game1.player.displayName = name;
+                Game1.player.farmName.Value = farm;
+                Game1.player.favoriteThing.Value = favorite;
+                foreach (var (field, box) in Menus.TextBoxes(cc))
+                {
+                    if (field.Contains("farm", StringComparison.OrdinalIgnoreCase)) box.Text = farm;
+                    else if (field.Contains("fav", StringComparison.OrdinalIgnoreCase)) box.Text = favorite;
+                    else if (field.Contains("name", StringComparison.OrdinalIgnoreCase)) box.Text = name;
+                }
+                if (gender is "female" or "male" or "女" or "男") R.TryCall(cc, "optionButtonClick", out _, gender is "female" or "女" ? "Female" : "Male");
+                Game1.whichFarm = Math.Clamp(farmType, 0, 7);
+                R.Set(cc, "skipIntro", true);
+                if (!R.TryCall(cc, "optionButtonClick", out _, "OK")) return Fail("点不了「确定」");
+                phase = 3; wait = 0;
+                return Step.Running;
+            }
+            if (StardewModdingAPI.Context.IsWorldReady) return Ok("新游戏开始了");
+            return wait > 60 * 60 ? Fail("一分钟了还没进游戏") : Step.Running;
+        }
+    }
+}

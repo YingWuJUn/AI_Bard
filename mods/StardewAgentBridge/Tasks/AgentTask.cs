@@ -1,0 +1,129 @@
+using System.Collections.Generic;
+using System.Linq;
+using StardewValley;
+
+namespace StardewAgentBridge.Tasks
+{
+    internal enum Step { Running, Done, Failed }
+
+    /// <summary>
+    /// One action from /api/act. Tick() is called once per game tick on the game thread until it returns Done or Failed.
+    /// Long actions (walking, watering many tiles) are state machines over several ticks.
+    /// </summary>
+    internal abstract class AgentTask
+    {
+        public string Name;           // action name as sent by the client
+        public string Desc;           // short human-readable description
+        public string Message = "";   // result or failure reason
+        public string Status = "queued";
+        public long Id;
+        public int Ticks;             // ticks since start
+
+        /// <summary>
+        /// World tasks stop when a menu, dialogue or cutscene pops up (the client decides what to do with it).
+        /// Menu tasks (answer dialogue, buy...) set this to true.
+        /// </summary>
+        public virtual bool AllowMenus => false;
+
+        /// <summary>Some tasks open a menu on purpose (talk, open shop); for them a new menu means success.</summary>
+        public virtual bool MenuMeansDone => false;
+
+        public abstract Step Tick();
+
+        public virtual void Cancel() { }
+
+        protected Step Fail(string why) { Message = why; return Step.Failed; }
+        protected Step Ok(string what) { Message = what; return Step.Done; }
+    }
+
+    /// <summary>Runs queued tasks one after another and remembers recent results.</summary>
+    internal class TaskRunner
+    {
+        private readonly Queue<AgentTask> queue = new();
+        private readonly List<object> history = new();
+        private long nextId = 1;
+        private int blockedTicks;
+        public AgentTask Current { get; private set; }
+        public bool Busy => Current != null || queue.Count > 0;
+        public int Pending => queue.Count;
+
+        public long Enqueue(AgentTask t)
+        {
+            t.Id = nextId++;
+            queue.Enqueue(t);
+            return t.Id;
+        }
+
+        public void CancelAll(string why)
+        {
+            if (Current != null) { Current.Cancel(); Finish(Current, "cancelled", why); Current = null; }
+            while (queue.Count > 0) Finish(queue.Dequeue(), "cancelled", why);
+        }
+
+        public void Tick()
+        {
+            if (Current == null)
+            {
+                if (queue.Count == 0) return;
+                Current = queue.Dequeue();
+                Current.Status = "running";
+                blockedTicks = 0;
+            }
+
+            AgentTask t = Current;
+            if (!t.AllowMenus && Blocked)
+            {
+                // a menu, dialogue or event appeared in the middle of the action
+                if (t.MenuMeansDone && (Game1.activeClickableMenu != null || Game1.dialogueUp)) { Finish(t, "done", t.Message == "" ? "打开了：" + MenuName() : t.Message); Current = null; return; }
+                if (++blockedTicks > 90)   // ~1.5s: give control back to the client
+                {
+                    t.Cancel();
+                    Finish(t, "interrupted", "被打断了：" + MenuName());
+                    Current = null;
+                    CancelAll("前一个动作被打断");
+                }
+                return;
+            }
+            blockedTicks = 0;
+
+            Step r;
+            try { t.Ticks++; r = t.Tick(); }
+            catch (System.Exception e) { r = Step.Failed; t.Message = "出错：" + e.GetBaseException().Message; ModEntry.Instance?.Monitor.Log(e.ToString(), StardewModdingAPI.LogLevel.Trace); }
+            if (r == Step.Running) return;
+            Finish(t, r == Step.Done ? "done" : "failed", t.Message);
+            Current = null;
+            if (r == Step.Failed) CancelAll("前一个动作没做成");
+        }
+
+        /// <summary>A menu, dialogue box or cutscene (not a festival) is in the way.</summary>
+        public static bool Blocked => Game1.activeClickableMenu != null || Game1.dialogueUp || (Game1.eventUp && Game1.CurrentEvent != null && !Game1.isFestival());
+
+        private static string MenuName()
+        {
+            if (Game1.CurrentEvent != null && Game1.eventUp) return "剧情事件";
+            if (Game1.activeClickableMenu != null) return Game1.activeClickableMenu.GetType().Name;
+            if (Game1.dialogueUp) return "对话框";
+            return "游戏状态（玩家暂时不能动）";
+        }
+
+        private void Finish(AgentTask t, string status, string message)
+        {
+            t.Status = status;
+            t.Message = message ?? "";
+            var rec = new Dictionary<string, object> { ["id"] = t.Id, ["action"] = t.Name, ["desc"] = t.Desc, ["status"] = status, ["message"] = t.Message, ["time"] = Game1.timeOfDay };
+            history.Add(rec);
+            if (history.Count > 30) history.RemoveAt(0);
+            Game.EventLog.Add("action", $"{t.Desc}：{(status == "done" ? "完成" : status == "failed" ? "没做成" : status == "interrupted" ? "被打断" : "取消")}{(string.IsNullOrEmpty(t.Message) ? "" : "（" + t.Message + "）")}", new Dictionary<string, object> { ["action"] = t.Name, ["status"] = status, ["actionId"] = t.Id });
+            if (ModEntry.Instance?.Config.LogActions == true) ModEntry.Instance.Monitor.Log($"[{status}] {t.Desc} {t.Message}", StardewModdingAPI.LogLevel.Debug);
+        }
+
+        public object View() => new Dictionary<string, object>
+        {
+            ["busy"] = Busy,
+            ["current"] = Current == null ? null : new Dictionary<string, object> { ["id"] = Current.Id, ["action"] = Current.Name, ["desc"] = Current.Desc, ["message"] = Current.Message },
+            ["queued"] = queue.Select(q => q.Desc).ToList(),
+            ["recent"] = history.TakeLast(8).ToList(),
+            ["lastId"] = nextId - 1,
+        };
+    }
+}

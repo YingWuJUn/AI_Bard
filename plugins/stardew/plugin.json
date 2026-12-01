@@ -1,0 +1,8 @@
+{
+  "id": "stardew",
+  "name": "星露谷",
+  "version": "0.1.0",
+  "description": "让桌面上的角色自己玩《星露谷物语》：种地、浇水、和村民聊天、买卖、钓鱼、过日子。要先装 SMAPI 和本仓库 mods/StardewAgentBridge 里的模组（本机接口 http://127.0.0.1:17850）。",
+  "main": "index.js",
+  "permissions": ["pets", "windows", "network"]
+}

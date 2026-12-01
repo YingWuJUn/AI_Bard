@@ -1,0 +1,390 @@
+// 星露谷：让桌面上的角色自己玩《星露谷物语》。
+//
+// 游戏里装 Stardew Agent Bridge 模组（本仓库 mods/StardewAgentBridge），它开一个本机接口：读状态、走路寻路、
+// 用工具、对话、买卖、菜单。模组负责「走过去、做这件事」这种整段动作，她只管拿主意（用户 2026-12-02：「直接做到可以完全控制游戏的插件」，
+// 目标是她自己玩，不是机器脚本）。
+//
+// 循环：每秒读一次状态（本机接口，不花钱）。她手上没有在做的动作时问一次模型，模型回一串动作，交给模组按顺序做完；
+// 做完（或者被对话框、商店、剧情打断）再问。钟默认「自动停」：她在想的时候游戏时间不走，动作在做时照常走。
+//
+// 每天结束（睡觉 / 晕倒）她看一遍这一天做了什么，写一句日记、改「心得」（她自己的经验，以后每次想的时候都带上）。
+const fs = require('fs');
+const path = require('path');
+const { writeAtomic } = require('../../src/core/safe');
+const D = require('./sdv');
+
+const DEFAULTS = { url: D.DEFAULT_URL, pet: 'main', model: 'chat', play: { adapter: '', model: '' }, effort: '', perMinute: 8, delay: 600, timeMode: 'auto', mapRadius: 10, bubble: true, learn: true, indicator: true };
+const LOG_MAX = 300;
+const NOTES_MAX = 24;
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const TIER = /-(low|medium|high|xhigh)$/;
+
+const STEP = {
+  type: 'object', additionalProperties: false,
+  required: ['action', 'x', 'y', 'tiles', 'location', 'item', 'npc', 'qty', 'index', 'target', 'text'],
+  properties: {
+    action: { type: 'string', enum: D.ACTIONS, description: '动作名' },
+    x: { type: 'integer', description: '格子 x；用不上写 -1' },
+    y: { type: 'integer', description: '格子 y；用不上写 -1' },
+    tiles: { type: 'array', items: { type: 'array', items: { type: 'integer' } }, description: '一次对很多格做同一件事时写 [[x,y],...]（比如浇一片地）；用不上写 []' },
+    location: { type: 'string', description: 'go_to 的地名（用状态里的英文名，比如 Town、SeedShop、Beach、Farm、FarmHouse、Mountain、Forest）；用不上写空' },
+    item: { type: 'string', description: '要拿在手上 / 买 / 卖 / 送 / 吃 / 放的东西（背包里的名字，工具可以写 hoe、watering can、axe、pickaxe、scythe、rod），craft/cook 写配方名，load_save 写存档名，new_game 写名字；用不上写空' },
+    npc: { type: 'string', description: 'talk / gift 的人名，animal 的动物名；用不上写空' },
+    qty: { type: 'integer', description: '数量（买、卖、出货、做东西）；wait 写分钟数；用不上写 -1' },
+    index: { type: 'integer', description: 'dialogue_answer 的选项编号、buy 的商品编号、chest_take 的格子编号、背包格子编号（select / gift / ship 等也可以用 index 当背包格子）；用不上写 -1' },
+    target: { type: 'string', description: 'menu_click 要点的按钮（menu 按钮列表里的编号或名字）；face / swing 写方向 up/right/down/left；open_menu 写 inventory/skills/social/map/crafting/journal；new_game 写农场名；用不上写空' },
+    text: { type: 'string', description: 'menu_text 要填的字；new_game 写最喜欢的东西；用不上写空' },
+  },
+};
+const DECIDE_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['say', 'mood', 'plan', 'today', 'actions'],
+  properties: {
+    say: { type: 'string', description: '想对看你玩的人说的一句话（用你自己的口吻，1~40 字）；不用每次都说，没什么好说的留空' },
+    mood: { type: 'string' },
+    plan: { type: 'string', description: '接下来这几步的打算和理由（60 字内）' },
+    today: { type: 'string', description: '今天的安排（几件事，按顺序，80 字内）；和之前一样就照抄' },
+    actions: { type: 'array', maxItems: 8, items: STEP, description: '按顺序要做的动作，模组会一件件做完；一次写一小段（比如去哪、做什么），做完或被打断会再问你' },
+  },
+};
+const DAY_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['say', 'mood', 'diary', 'notes', 'changes'],
+  properties: {
+    say: { type: 'string', description: '这一天结束时想说的话（1~50 字）' },
+    mood: { type: 'string' },
+    diary: { type: 'string', description: '记进你日记的一句话：今天做了什么、有什么收获（60 字内）' },
+    notes: { type: 'array', maxItems: NOTES_MAX, items: { type: 'string' }, description: '更新后的完整心得（每条一句，具体可用，比如「周三皮埃尔的店不开门」「防风草 4 天熟，春天前几天种最划算」）。保留还有用的，合并重复的，删掉被证明不对的；没有新东西就照抄' },
+    changes: { type: 'string', description: '心得这次改了什么（40 字内），没改写「没改」' },
+  },
+};
+
+function effortUseOf(cfg, p) {
+  const effort = cfg.effort;
+  if (cfg.play && cfg.play.adapter) {
+    let model = String(cfg.play.model || '');
+    if (effort && TIER.test(model) && /^(low|medium|high|xhigh)$/.test(effort)) model = model.replace(TIER, `-${effort}`);
+    return { use: { adapter: cfg.play.adapter, model, ...(effort ? { effort } : {}) } };
+  }
+  if (!effort || !p.models) return {};
+  const role = cfg.model === 'idle' ? (p.models.isSet('idle') ? 'idle' : 'chat') : (p.models.isSet('chat') ? 'chat' : 'idle');
+  if (!p.models.isSet(role)) return {};
+  const c = p.models.cfg(role);
+  return { use: { adapter: c.adapter, model: c.model, effort } };
+}
+
+const TASK = `你在玩电子游戏《星露谷物语》（Stardew Valley），这个存档由你自己操作，用户在旁边看你玩。
+每次给你游戏现在的状态（文字版，游戏原文可能是英文或中文），你决定接下来做什么，按 JSON 回。
+游戏里有一个模组替你走路和按键：你写「去哪、对哪几格做什么」，它会自己找路走过去、转向、按键，一整段做完再来问你。
+坐标是格子 (x,y)，x 向右变大，y 向下变大。工具和动作键都是对「旁边那一格」用的，模组会自动走到旁边。
+
+能用的动作（每个字段都要写，用不上的写 -1、空字符串或 []）：
+- move_to x,y：在这张地图里走到某一格。go_to location[,x,y]：去别的地方（自动穿过门和出口），可以顺便走到那里某一格。
+- use_tool item,tiles 或 x,y：拿着工具对这些格子用（锄地、浇水、砍树、敲石头、割草、挖东西）。浇一片地就把要浇的格子都写进 tiles。水壶空了对水面（~）用一次就装满。
+- interact x,y 或 tiles, item：按动作键：收菜、捡东西、开箱子 / 冰箱、进门、和柜台说话（开商店）、看信箱、播种（item 写种子，对耕过的空地）、放肥料、把东西放进机器、放置物品。
+- talk npc：走过去聊天。gift npc,item：送礼（每人每周两次、每天一次）。animal npc[,item]：摸动物，或者 item 写挤奶桶 / 剪刀。
+- select item：换手上的东西。eat item：吃东西回体力。equip item：戴戒指 / 穿鞋 / 戴帽子。swap index→qty：交换背包两格（index 是第一格，qty 是第二格）。trash item,qty：扔掉。
+- ship item,qty：走到出货箱把东西放进去（第二天早上按价结算）。
+- craft item,qty：用背包里的材料做东西。cook item,qty：在有厨房的家里做菜。
+- fish x,y：对着这格水钓鱼（钓鱼小游戏由模组控制）。swing target：挥武器（矿洞里打怪）。
+- wait qty：原地等几分钟（游戏时间）。sleep：回家上床睡觉，结束这一天并存档。
+- 菜单和对话：dialogue_next（翻到下一句 / 看完信 / 确认出货单和升级）、dialogue_answer index（选对话选项）、menu_click target（点菜单按钮）、menu_text text、menu_close、
+  buy item 或 index,qty（商店开着时买）、sell item,qty（卖给这家店）、chest_take index,qty、chest_put item,qty（箱子 / 冰箱开着时）、open_menu target、skip_event（跳过剧情）。
+- 标题画面：load_save item（存档名）读档；new_game item=名字 target=农场名 text=最喜欢的东西 开新档。
+
+玩法提示：每天早上 6 点起床，凌晨 2 点前一定要上床（不然会晕倒、丢钱）。体力用光会晕倒，低了就吃东西或早点睡。
+作物每天要浇水（下雨天不用），熟了收，收的东西放出货箱或卖给商店换钱，钱买种子、升级工具和房子。
+皮埃尔的杂货店（SeedShop）9:00~17:00 开门、周三休息；铁匠铺（Blacksmith）升级工具；海边（Beach）的威利卖鱼竿。
+和村民聊天、送他们喜欢的东西能涨好感。晚上商店关门就别跑过去了。
+一次写一小段动作（通常 1~5 个），做完会再问你；对话框、商店、剧情弹出来时先处理它们。
+
+say 是你想对用户说的话，用你自己的口吻，像朋友打游戏时随口说的那样，不用每次都说。别念屏幕上一眼就看得到的事；
+有趣的事（作物熟了、村民说了什么、钓到大鱼、今天的打算）、要拿主意、遇到麻烦时才值得说。
+别做删存档、退出游戏这类事。`;
+
+module.exports = function makeGame(api) {
+  const dir = api.syncDir('stardew');           // 心得、日记（跟着同步）
+  const cfgFile = path.join(api.dataDir, 'config.json');
+  for (const d of [dir, api.dataDir]) fs.mkdirSync(d, { recursive: true });
+  const notesFile = path.join(dir, 'notes.json'), daysFile = path.join(dir, 'days.json');
+  const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
+  let notes = { rev: 0, lessons: [], changes: '', t: 0, ...readJson(notesFile, {}) };
+  let cfg = { ...DEFAULTS };
+  try { const old = JSON.parse(fs.readFileSync(cfgFile, 'utf8')); cfg = { ...DEFAULTS, ...old, play: { ...DEFAULTS.play, ...(old.play || {}) } }; } catch {}
+  const saveCfg = () => { try { writeAtomic(cfgFile, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
+  let client = D.makeClient(cfg.url);
+
+  let running = false, timer = null, busy = false, calling = null, cur = null, curFp = '', lastFp = '', phase = '';
+  let conn = { ok: false, text: '还没连', hello: null }, status = '', lastFail = '', userNote = '', failStreak = 0, retryAt = 0, nextAskAt = 0;
+  let today = '', dayKey = null, dayLog = [], seenEvent = 0, sentIds = [], pendingEvents = [], lastAskT = 0, waitingAct = false;
+  const log = [], aiTimes = [], usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0, cost: 0, unknown: false };
+  const win = () => api.window('stardew');
+  const pets = () => api.pets.list().filter(p => p.alive);
+  const pet = () => pets().find(p => p.id === cfg.pet) || pets().find(p => p.isMain) || pets()[0] || null;
+  const emit = (ev, data) => { try { if (api.emit) api.emit(ev, data); } catch {} };
+  const add = (kind, text, extra) => {
+    log.push({ t: Date.now(), kind, text: String(text || ''), ...extra }); if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
+    if (kind === 'say') { const p = pet(); emit('stardew:say', { pet: p ? p.id : '', text: String(text || ''), mood: (extra && extra.mood) || '' }); }
+  };
+
+  api.on('usage', u => {
+    if (!(calling && u.pet === calling)) return;
+    usage.input += u.input || 0; usage.output += u.output || 0; usage.cacheRead += u.cacheRead || 0; usage.cacheWrite += u.cacheWrite || 0; usage.calls++;
+    const c = api.costOf(u.model, u.input || 0, u.output || 0, undefined, { read: u.cacheRead, write: u.cacheWrite });
+    if (c == null) usage.unknown = true; else usage.cost += c;
+  });
+
+  // ---- 记忆：心得和日记也写进她自己的记忆（设置「角色与记忆」→「插件记忆」能看，聊天时她读得到）----
+  const days = () => readJson(daysFile, []);
+  function remember(p = pet()) {
+    if (!p || !api.memory) return;
+    try {
+      const d = days().filter(x => !x.pet || x.pet === p.name);
+      if (!d.length && !notes.lessons.length) return;
+      const last = d[d.length - 1];
+      api.memory.note(p, {
+        keywords: ['星露谷', 'Stardew', '农场', '种地'],
+        brief: `《星露谷物语》玩了 ${d.length} 天${last ? `，最近一天是${last.date}，钱 ${last.money}g` : ''}；心得 ${notes.lessons.length} 条`,
+        sections: [{ title: '心得', items: notes.lessons }, { title: '最近几天', items: d.slice(-15).reverse().map(x => `${x.date}：${x.diary}`) }],
+      });
+    } catch (e) { api.log('插件记忆没写上', e.message); }
+  }
+  setTimeout(() => remember(), 8000);
+
+  function friendly(e) {
+    const m = String(e && (e.cause && e.cause.code || e.message) || e);
+    if (/ECONNREFUSED|fetch failed/i.test(m)) return '连不上游戏：游戏开着吗？SMAPI 和 Stardew Agent Bridge 模组装好了吗？';
+    if (/timeout|aborted/i.test(m)) return '游戏没回话（超时，可能在读档或者卡住了）';
+    return m;
+  }
+
+  // ---- 窗口和状态牌 ----
+  function summary(s) {
+    if (!s) return null;
+    if (!s.ready) return { title: true, saves: (s.saves || []).map(x => x.save), menu: s.menu && s.menu.type };
+    const p = s.player || {}, l = s.location || {}, a = s.action || {};
+    return {
+      date: D.dayLine(s), money: p.money, stamina: p.stamina, maxStamina: p.maxStamina, health: p.health, maxHealth: p.maxHealth,
+      location: l.display, tile: p.tile, active: p.active, menu: s.menu && s.menu.type, frozen: s.frozen, timeMode: s.timeMode,
+      doing: a.busy && a.current ? a.current.desc : '', queued: (a.queued || []).length,
+      inventory: (s.inventory || []).map(i => ({ slot: i.slot, name: i.name, stack: i.stack })),
+      skills: p.skills,
+    };
+  }
+  function indicator() {
+    if (!running) return null;
+    const recentErr = log.length && log[log.length - 1].kind === 'err' && Date.now() - log[log.length - 1].t < 8000;
+    const st = phase || (recentErr ? 'error' : 'wait');
+    const g = summary(cur);
+    return {
+      title: '星露谷', state: st, text: phase === 'think' ? '思考中' : phase === 'review' ? '写日记' : recentErr ? '刚才没做成' : status || '等着',
+      place: g && g.date ? g.date : '', hp: g && g.maxStamina ? [g.stamina || 0, g.maxStamina] : null, stats: g && g.money != null ? [`💰 ${g.money}`] : [], tags: [],
+      sub: g && g.date ? [g.location, g.money != null ? `💰 ${g.money}` : ''].filter(Boolean).join(' · ') : '',
+    };
+  }
+  let shownOn = null, shownKey = '';
+  function showIndicator() {
+    const p = pet(), ind = cfg.indicator ? indicator() : null, key = JSON.stringify(ind) + (p ? p.id : '');
+    if (key === shownKey) return;
+    shownKey = key;
+    emit('stardew:status', { pet: p ? p.id : '', running, ind });
+    if (shownOn && (!p || shownOn.id !== p.id) && shownOn.activity) { try { shownOn.activity(null); } catch {} }
+    shownOn = p;
+    if (p && p.activity) { try { p.activity(ind); } catch {} }
+  }
+  function view() {
+    const p = pet();
+    return {
+      cfg, running, busy, status, phase, conn: { ...conn, url: client.url }, usage, userNote, today, notes,
+      calling: calling && (pets().find(x => x.id === calling) || {}).name,
+      pet: p ? { id: p.id, name: p.name, avatar: p.avatar() } : null,
+      pets: pets().map(x => ({ id: x.id, name: x.name, avatar: x.avatar() })),
+      game: summary(cur), log: log.slice(-150), days: days().slice(-20).reverse(),
+      playConns: p && p.models && p.models.chatConnections ? p.models.chatConnections() : [],
+    };
+  }
+  const push = () => { const w = win(); if (w) w.send('stardew', view()); showIndicator(); };
+  const schedule = ms => { clearTimeout(timer); timer = setTimeout(tick, ms); };
+  const windowOpen = () => { const w = win(); return !!(w && w.isOpen); };
+
+  // ---- 主循环 ----
+  async function tick() {
+    timer = null;
+    if (!running && !windowOpen()) return;
+    try {
+      const s = await client.state(20);
+      if (!conn.ok) {
+        const h = await client.health().catch(() => null);
+        conn = { ok: true, text: '连上了', hello: h ? { mod: h.mod, game: h.game, smapi: h.smapi } : null };
+        add('sys', `连上游戏了${h ? `（星露谷 ${h.game}，模组 ${h.mod}）` : ''}`);
+        if (running) client.time(cfg.timeMode).catch(() => {});
+      }
+      lastFp = curFp; cur = s; curFp = D.fingerprint(s);
+    } catch (e) {
+      const was = conn.ok; conn = { ok: false, text: friendly(e), hello: null };
+      if (was) add('sys', `和游戏断开了：${conn.text}`);
+      push(); return schedule(running ? 3000 : 5000);
+    }
+    let r; try { r = await step(); } catch (e) { add('err', e.message); api.log('星露谷出错', e.stack || e.message); }
+    push(); schedule(running ? (r === 'fast' ? 300 : 800) : 2500);
+  }
+
+  async function collectEvents() {
+    try {
+      const ev = await client.events(seenEvent);
+      seenEvent = ev.last || seenEvent;
+      for (const e of ev.events || []) {
+        if (e.kind === 'menu' && /DialogueBox|ShopMenu/.test(e.text)) continue;
+        pendingEvents.push(e.text);
+        if (['warp', 'item', 'level', 'action', 'day'].includes(e.kind)) dayLog.push(e.text);
+      }
+      if (pendingEvents.length > 30) pendingEvents = pendingEvents.slice(-30);
+      if (dayLog.length > 200) dayLog = dayLog.slice(-200);
+    } catch {}
+  }
+
+  async function step() {
+    const s = cur;
+    if (!running) { status = conn.ok ? '' : conn.text; return; }
+    if (busy) return;
+    if (api.quiet && api.quiet() && !(api.quietWhy && /^(fullscreen|plugin:|standalone)/.test(String(api.quietWhy() || '')))) { status = '免打扰中，先停着'; return; }
+
+    // 新的一天：先写昨天的日记（睡觉时 totalDays 变了）
+    if (s.ready && s.time) {
+      const key = s.time.totalDays;
+      if (dayKey == null) dayKey = key;
+      else if (key !== dayKey) { const prev = dayKey; dayKey = key; await endOfDay(prev, s); return; }
+    }
+
+    const a = s.action || {};
+    if (a.busy) { status = `在做：${a.current ? a.current.desc : '…'}${a.queued && a.queued.length ? `（后面还有 ${a.queued.length} 件）` : ''}`; return 'fast'; }
+    if (waitingAct) { waitingAct = false; await collectEvents(); nextAskAt = Date.now() + 200; }
+    if (curFp !== lastFp && s.menu) { status = '画面在变，等它停下'; return 'fast'; }   // 菜单刚弹出来：等它稳定一拍
+    if (Date.now() < retryAt || Date.now() < nextAskAt) return;
+    const now = Date.now(); while (aiTimes.length && now - aiTimes[0] > 60000) aiTimes.shift();
+    if (aiTimes.length >= cfg.perMinute) { status = '想得太快了，歇一下（每分钟次数上限）'; return; }
+    await decide(s);
+  }
+
+  async function ask(p, opts, ph = 'think') {
+    busy = true; calling = p.id; phase = ph; push();
+    try { const r = await p.actAs({ useChat: cfg.model !== 'idle', label: 'stardew', ...effortUseOf(cfg, p), ...opts }); aiTimes.push(Date.now()); return r; }
+    catch (e) { add('err', `${p.name}：${e.message}`); aiTimes.push(Date.now()); return null; }
+    finally { busy = false; calling = null; phase = ''; }
+  }
+
+  function recentText() {
+    const lines = [];
+    const results = ((cur && cur.action && cur.action.recent) || []).filter(r => sentIds.includes(r.id));
+    if (results.length) lines.push('上一串动作的结果：\n' + results.map(r => `- ${r.desc}：${{ done: '完成', failed: '没做成', interrupted: '被打断', cancelled: '取消' }[r.status] || r.status}${r.message ? '（' + r.message + '）' : ''}`).join('\n'));
+    if (pendingEvents.length) lines.push('刚才游戏里发生的：\n' + pendingEvents.slice(-12).map(t => '- ' + t).join('\n'));
+    return lines.join('\n\n');
+  }
+
+  async function decide(s) {
+    const p = pet(); if (!p) { status = '桌面上没有角色'; return; }
+    let map = null;
+    if (s.ready && !s.menu && cfg.mapRadius > 0) { try { map = await client.map(cfg.mapRadius); } catch {} }
+    const mine = notes.lessons;
+    const said = log.filter(e => e.kind === 'say').slice(-5).map(e => `- ${e.text}`).join('\n');
+    const plans = log.filter(e => e.kind === 'plan').slice(-4).map(e => `- ${e.text}`).join('\n');
+    const content = `${D.brief(s, map)}` +
+      (today ? `\n\n你今天的安排：${today}` : '') +
+      (plans ? `\n\n你前几步的打算：\n${plans}` : '') +
+      (recentText() ? `\n\n${recentText()}` : '') +
+      (lastFail ? `\n\n上一次没做成：${lastFail}（换个做法）` : '') +
+      (userNote ? `\n\n用户刚对你说：${userNote}` : '') +
+      (mine.length ? `\n\n你以前玩出来的心得：\n${mine.map(x => '- ' + x).join('\n')}` : '') +
+      (said ? `\n\n你刚说过（say 别重复这些说法）：\n${said}` : '') +
+      '\n\n轮到你了。';
+    status = '在想'; lastAskT = Date.now();
+    const r = await ask(p, { task: TASK, content, schema: DECIDE_SCHEMA, lite: true });
+    if (!running) return;
+    if (!r) { failStreak++; retryAt = Date.now() + Math.min(30000, 3000 * failStreak); status = '刚才没想出来，等一下再问'; if (failStreak >= 5) { stopRun('连着 5 次没想出来，先停下了（看看模型设置）'); } return; }
+    userNote = ''; pendingEvents = [];
+    if (r.today && String(r.today).trim()) today = String(r.today).trim().slice(0, 200);
+    if (r.plan) add('plan', r.plan);
+    if (r.say && String(r.say).trim()) { const t = String(r.say).trim(); add('say', t, { mood: r.mood }); if (cfg.bubble) { try { p.say(t, r.mood, 6000); } catch {} } }
+    const actions = (Array.isArray(r.actions) ? r.actions : []).map(D.clean).filter(Boolean);
+    if (!actions.length) { lastFail = '你没写动作（至少写一个，比如 wait 或 dialogue_next）'; failStreak++; retryAt = Date.now() + 1500; return; }
+    try {
+      const res = await client.act(actions);
+      sentIds = res.ids || [];
+      add('act', (res.queued || []).join(' → '));
+      lastFail = ''; failStreak = 0; waitingAct = true; status = '开始做';
+      dayLog.push(`打算：${r.plan || ''}`);
+    } catch (e) {
+      lastFail = e.message; failStreak++;
+      add('err', `动作没交出去：${e.message}`);
+      retryAt = Date.now() + 1000;
+      if (failStreak >= 6) stopRun('连着好几次动作都不对，先停下了');
+    }
+  }
+
+  // 一天结束：写日记、改心得
+  async function endOfDay(prevDay, s) {
+    const p = pet(); if (!p) return;
+    await collectEvents();
+    const lines = dayLog.slice(-80);
+    dayLog = []; today = '';
+    if (!cfg.learn || !lines.length) return;
+    status = '写日记';
+    const content = `这一天（第 ${prevDay + 1} 天）你做了这些：\n${lines.map(x => '- ' + x).join('\n')}\n\n现在：${D.dayLine(s)}，钱 ${s.player ? s.player.money : '?'}g。\n\n` +
+      `你现在的心得：\n${notes.lessons.length ? notes.lessons.map(x => '- ' + x).join('\n') : '（还没有）'}`;
+    const r = await ask(p, { task: `${TASK}\n\n现在是一天结束的时候：回顾这一天，写一句日记，更新你的心得（以后每次做决定时都会带上）。`, content, schema: DAY_SCHEMA, lite: true }, 'review');
+    if (!r) return;
+    const date = s.time ? `第 ${s.time.year} 年${D.SEASON[s.time.season] || s.time.season}${Math.max(1, s.time.day - 1)}日` : '';
+    if (r.say) { add('say', r.say, { mood: r.mood }); if (cfg.bubble) { try { p.say(r.say, r.mood, 7000); } catch {} } }
+    if (r.diary) {
+      add('learn', `日记：${r.diary}`);
+      const all = days(); all.push({ t: Date.now(), pet: p.name, date, money: s.player ? s.player.money : null, diary: String(r.diary).slice(0, 200) });
+      try { writeAtomic(daysFile, JSON.stringify(all.slice(-200), null, 1)); } catch {}
+      try { if (api.memory) api.memory.log(p, '星露谷日记', `${date}：${r.diary}`, { max: 30 }); } catch {}
+    }
+    if (Array.isArray(r.notes)) {
+      notes = { rev: (notes.rev || 0) + 1, lessons: r.notes.map(x => String(x).trim()).filter(Boolean).slice(0, NOTES_MAX), changes: String(r.changes || '').slice(0, 200), t: Date.now() };
+      try { writeAtomic(notesFile, JSON.stringify(notes, null, 1)); } catch {}
+      if (r.changes && r.changes !== '没改') add('learn', `心得：${r.changes}`);
+    }
+    remember(p);
+  }
+
+  function stopRun(why) {
+    running = false; status = '';
+    if (why) add('sys', why);
+    client.time('run').catch(() => {});
+    client.stop().catch(() => {});
+    push();
+  }
+
+  return {
+    view,
+    open: () => { api.openWindow({ id: 'stardew', page: 'stardew.html', title: '星露谷', width: 960, height: 740, minWidth: 560, minHeight: 480 }); setTimeout(() => { push(); if (!timer) tick(); }, 300); },
+    start: () => {
+      if (!pet()) return { ok: false, text: '桌面上没有角色' };
+      running = true; failStreak = 0; retryAt = 0; lastFail = ''; status = '开始了'; dayKey = null;
+      client.time(cfg.timeMode).catch(() => {});
+      client.events(0).then(ev => { seenEvent = ev.last || 0; }).catch(() => {});
+      add('sys', `${pet().name}开始玩星露谷`);
+      schedule(50); push(); return view();
+    },
+    stop: () => { stopRun('停下了'); return view(); },
+    say: text => { const t = String(text || '').trim().slice(0, 200); if (!t) return view(); userNote = t; add('user', t); nextAskAt = 0; push(); return view(); },
+    setCfg: patch => {
+      const p = patch || {};
+      for (const k of ['pet', 'model', 'bubble', 'learn', 'indicator']) if (k in p) cfg[k] = p[k];
+      if ('url' in p && String(p.url || '').trim()) { cfg.url = String(p.url).trim(); client = D.makeClient(cfg.url); conn = { ok: false, text: '还没连', hello: null }; }
+      if ('effort' in p) cfg.effort = EFFORTS.includes(p.effort) ? p.effort : '';
+      if ('perMinute' in p) cfg.perMinute = Math.max(1, Math.min(30, Number(p.perMinute) || DEFAULTS.perMinute));
+      if ('mapRadius' in p) cfg.mapRadius = Math.max(0, Math.min(20, Number(p.mapRadius) || 0));
+      if ('timeMode' in p && ['run', 'freeze', 'auto'].includes(p.timeMode)) { cfg.timeMode = p.timeMode; if (running) client.time(cfg.timeMode).catch(() => {}); }
+      if ('play' in p) cfg.play = { adapter: String((p.play || {}).adapter || ''), model: String((p.play || {}).model || '') };
+      saveCfg(); push(); return view();
+    },
+    test: async () => { try { const h = await client.health(); conn = { ok: true, text: '连上了', hello: { mod: h.mod, game: h.game, smapi: h.smapi } }; push(); return { ok: true, text: `连上了：星露谷 ${h.game}，SMAPI ${h.smapi}，模组 ${h.mod}${h.ready ? '，在游戏里' : '，在标题画面'}` }; } catch (e) { return { ok: false, text: friendly(e) }; } },
+    editNotes: list => { notes = { rev: (notes.rev || 0) + 1, lessons: (Array.isArray(list) ? list : []).map(x => String(x).trim()).filter(Boolean).slice(0, NOTES_MAX), changes: '你改的', t: Date.now() }; try { writeAtomic(notesFile, JSON.stringify(notes, null, 1)); } catch {} remember(); push(); return view(); },
+    get active() { return running; },
+    // 测试用
+    _decide: () => decide(cur), _tick: tick,
+  };
+};
+module.exports.TASK = TASK;
+module.exports.DECIDE_SCHEMA = DECIDE_SCHEMA;

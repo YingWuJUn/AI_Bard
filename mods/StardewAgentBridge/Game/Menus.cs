@@ -1,0 +1,188 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using Microsoft.Xna.Framework;
+using StardewValley;
+using StardewValley.Menus;
+using StardewValley.Objects;
+using SObject = StardewValley.Object;
+
+namespace StardewAgentBridge.Game
+{
+    /// <summary>Reads the open menu (dialogue, shop, chest, letter, level up, title...) and lists its clickable parts.</summary>
+    internal static class Menus
+    {
+        /// <summary>The menu that receives input: the title screen's sub menu, or the deepest child menu.</summary>
+        public static IClickableMenu Active()
+        {
+            IClickableMenu m = Game1.activeClickableMenu;
+            if (m is TitleMenu && TitleMenu.subMenu != null) m = TitleMenu.subMenu;
+            for (int i = 0; i < 4 && m != null; i++)
+            {
+                IClickableMenu child = null;
+                try { child = m.GetChildMenu(); } catch { }
+                if (child == null) break;
+                m = child;
+            }
+            return m;
+        }
+
+        public static object Describe()
+        {
+            IClickableMenu m = Active();
+            if (m == null) return null;
+            var d = new Dictionary<string, object> { ["type"] = m.GetType().Name };
+            try { Fill(m, d); } catch (Exception e) { d["error"] = e.GetBaseException().Message; }
+            d["buttons"] = Clickables(m).Select((c, i) => new Dictionary<string, object> { ["i"] = i, ["field"] = c.field, ["name"] = c.comp.name, ["label"] = c.comp.label, ["hover"] = Hover(c.comp) }.Where(kv => kv.Value is not null and not "").ToDictionary(kv => kv.Key, kv => kv.Value)).Take(60).ToList();
+            d["age"] = ModEntry.Instance.MenuAgeTicks;
+            return d;
+        }
+
+        private static string Hover(ClickableComponent c) => c is ClickableTextureComponent t ? t.hoverText : null;
+
+        private static void Fill(IClickableMenu m, Dictionary<string, object> d)
+        {
+            switch (m)
+            {
+                case DialogueBox db:
+                {
+                    d["text"] = db.getCurrentString();
+                    d["speaker"] = db.characterDialogue?.speaker?.displayName;
+                    d["question"] = R.Get<bool>(db, "isQuestion");
+                    if (R.Get(db, "responses") is IEnumerable rs)
+                        d["responses"] = rs.Cast<Response>().Select((r, i) => new { index = i, key = r.responseKey, text = r.responseText }).ToList();
+                    d["more"] = (db.characterDialogue?.dialogues?.Count ?? 0) > 1 || (R.Get(db, "dialogues") is IList list && list.Count > 1);
+                    break;
+                }
+                case ShopMenu sm:
+                {
+                    d["shop"] = R.Get<string>(sm, "ShopId");
+                    d["currency"] = sm.currency;
+                    d["stock"] = sm.forSale.Select((s, i) =>
+                    {
+                        object info = sm.itemPriceAndStock.TryGetValue(s, out var v) ? v : null;
+                        int stock = R.Get<int>(info, "Stock");
+                        var e = new Dictionary<string, object> { ["index"] = i, ["name"] = s.DisplayName, ["price"] = R.Get<int>(info, "Price") };
+                        if (stock != int.MaxValue) e["stock"] = stock;
+                        string trade = R.Get<string>(info, "TradeItem");
+                        if (!string.IsNullOrEmpty(trade)) { e["trade"] = ItemRegistry.GetDataOrErrorItem(trade).DisplayName; e["tradeCount"] = R.Get<int>(info, "TradeItemCount"); }
+                        if (s is Item it && it.IsRecipe) e["recipe"] = true;
+                        if (s is SObject o && o.Category == SObject.SeedsCategory) e["seed"] = true;
+                        return e;
+                    }).ToList();
+                    var sellable = new List<object>();
+                    for (int i = 0; i < Game1.player.Items.Count; i++)
+                    {
+                        Item it = Game1.player.Items[i];
+                        if (it != null && CanSell(sm, it)) sellable.Add(new { slot = i, name = it.DisplayName, stack = it.Stack, price = SellPrice(it) });
+                    }
+                    d["sellable"] = sellable;
+                    d["money"] = Game1.player.Money;
+                    break;
+                }
+                case LetterViewerMenu lv:
+                    d["text"] = R.Get(lv, "mailMessage") is IEnumerable<string> pages ? string.Join("\n", pages) : null;
+                    break;
+                case ItemGrabMenu ig:
+                {
+                    d["shippingBin"] = ig.shippingBin;
+                    d["source"] = ig.context?.GetType().Name;
+                    IList<Item> inv = ig.ItemsToGrabMenu?.actualInventory;
+                    if (inv != null) d["items"] = inv.Select((it, i) => it == null ? null : State.ItemInfo(it, i)).Where(x => x != null).ToList();
+                    d["canPut"] = ig.context is Chest;
+                    break;
+                }
+                case LevelUpMenu lu:
+                {
+                    d["skill"] = R.Get<int>(lu, "currentSkill");
+                    d["level"] = R.Get<int>(lu, "currentLevel");
+                    d["chooseProfession"] = lu.isProfessionChooser;
+                    if (lu.isProfessionChooser)
+                    {
+                        d["left"] = R.Get(lu, "leftProfessionDescription") is IEnumerable<string> l ? string.Join(" ", l) : null;
+                        d["right"] = R.Get(lu, "rightProfessionDescription") is IEnumerable<string> r ? string.Join(" ", r) : null;
+                    }
+                    break;
+                }
+                case GameMenu gm:
+                    d["tab"] = gm.currentTab;
+                    break;
+                case CharacterCustomization cc:
+                    d["textFields"] = TextBoxes(cc).Select(t => t.Name).ToList();
+                    break;
+                case ConfirmationDialog:
+                    d["text"] = R.Get<string>(m, "message");
+                    break;
+                case NumberSelectionMenu:
+                    d["text"] = R.Get<string>(m, "message");
+                    d["value"] = R.Get<int>(m, "currentValue");
+                    break;
+                default:
+                    if (m.GetType().Name == "BobberBar") d["fishing"] = true;
+                    break;
+            }
+        }
+
+        public static bool CanSell(ShopMenu sm, Item it)
+        {
+            try { return sm.inventory.highlightMethod(it); } catch { return false; }
+        }
+
+        public static int SellPrice(Item it) => it is SObject o ? o.sellToStorePrice() : it.salePrice() / 2;
+
+        // ── clickable components, found by reflection over the menu's fields ──────────────
+
+        public static List<(string field, ClickableComponent comp)> Clickables(IClickableMenu m)
+        {
+            var list = new List<(string, ClickableComponent)>();
+            var seen = new HashSet<ClickableComponent>();
+            for (Type t = m.GetType(); t != null && t != typeof(object); t = t.BaseType)
+            {
+                foreach (FieldInfo f in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                {
+                    if (f.Name == "allClickableComponents") continue;
+                    object v;
+                    try { v = f.GetValue(m); } catch { continue; }
+                    if (v is ClickableComponent c) { if (Visible(c) && seen.Add(c)) list.Add((f.Name, c)); }
+                    else if (v is IEnumerable e && v is not string && typeof(ClickableComponent).IsAssignableFrom(ElementType(f.FieldType)))
+                    {
+                        int i = 0;
+                        foreach (object o in e) { if (o is ClickableComponent cc && Visible(cc) && seen.Add(cc)) list.Add(($"{f.Name}[{i}]", cc)); i++; }
+                    }
+                }
+            }
+            return list;
+        }
+
+        private static bool Visible(ClickableComponent c) => c.visible && c.bounds.Width > 0 && c.bounds.Height > 0;
+
+        private static Type ElementType(Type t)
+        {
+            if (t.IsArray) return t.GetElementType();
+            if (t.IsGenericType) return t.GetGenericArguments().LastOrDefault() ?? typeof(object);
+            return typeof(object);
+        }
+
+        /// <summary>Find a component by list index, field name, component name or label (case-insensitive).</summary>
+        public static ClickableComponent FindClickable(IClickableMenu m, string target)
+        {
+            var all = Clickables(m);
+            if (int.TryParse(target, out int i) && i >= 0 && i < all.Count) return all[i].comp;
+            string t = target.Trim().ToLowerInvariant();
+            return all.FirstOrDefault(c => c.field.ToLowerInvariant() == t).comp
+                ?? all.FirstOrDefault(c => (c.comp.name ?? "").ToLowerInvariant() == t).comp
+                ?? all.FirstOrDefault(c => (c.comp.label ?? "").ToLowerInvariant() == t).comp
+                ?? all.FirstOrDefault(c => (Hover(c.comp) ?? "").ToLowerInvariant() == t).comp
+                ?? all.FirstOrDefault(c => (c.comp.name ?? "").ToLowerInvariant().Contains(t) || (c.comp.label ?? "").ToLowerInvariant().Contains(t)).comp;
+        }
+
+        public static IEnumerable<(string Name, TextBox Box)> TextBoxes(IClickableMenu m)
+        {
+            for (Type t = m.GetType(); t != null && t != typeof(object); t = t.BaseType)
+                foreach (FieldInfo f in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                    if (typeof(TextBox).IsAssignableFrom(f.FieldType) && f.GetValue(m) is TextBox box) yield return (f.Name, box);
+        }
+    }
+}
