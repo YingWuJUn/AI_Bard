@@ -89,7 +89,8 @@ const { pathToFileURL } = require('url');
     check('反重力连接：自己改过参数就照旧每次启动命令行', /^fallback --model m -p/.test(g2));
   }
   acp.closeAll();
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });   // Windows：ACP 子进程刚关，文件夹会被占用一会儿（EBUSY）
+  // 收尾删临时文件夹：Windows 上 ACP 子进程关得慢，文件夹会被占用（EBUSY），删不掉就留给系统清，不算测试失败
+  try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (e) { if (e.code !== 'EBUSY' && e.code !== 'EPERM') throw e; }
 
   // ---------- 4. 她自己写的工具 ----------
   const makeTools = require('../plugins/spire/tools.js');
