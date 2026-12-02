@@ -89,7 +89,8 @@ const { pathToFileURL } = require('url');
     check('反重力连接：自己改过参数就照旧每次启动命令行', /^fallback --model m -p/.test(g2));
   }
   acp.closeAll();
-  fs.rmSync(tmp, { recursive: true, force: true });
+  // closeAll 发出结束信号就返回；Windows 上子进程退出前文件夹还被占着，删的时候多等几次
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 
   // ---------- 4. 她自己写的工具 ----------
   const makeTools = require('../plugins/spire/tools.js');
