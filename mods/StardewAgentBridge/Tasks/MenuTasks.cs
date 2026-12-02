@@ -60,7 +60,7 @@ namespace StardewAgentBridge.Tasks
             }
             if (m is LetterViewerMenu lv) { lv.receiveLeftClick(0, 0, true); if (Game1.activeClickableMenu == lv && lv.readyToClose()) lv.exitThisMenu(); return "看完信了"; }
             if (m is ShippingMenu sm) { ClickComponent(sm, R.Get(sm, "okButton") as ClickableComponent); return "看完出货单"; }
-            if (m is LevelUpMenu lu && !lu.isProfessionChooser) { ClickComponent(lu, lu.okButton); return "确认升级"; }
+            if (m is LevelUpMenu lu) return LevelUp(lu, null);
             m.receiveLeftClick(Game1.uiViewport.Width / 2, Game1.uiViewport.Height / 2, true);
             return "点了一下";
         }
@@ -96,8 +96,30 @@ namespace StardewAgentBridge.Tasks
             else m.receiveLeftClick(p.X, p.Y, true);
         }
 
+        /// <summary>
+        /// The level-up screen reads the real mouse in update() (its receiveLeftClick does nothing), so clicks are
+        /// done here the way update() does them: OK, or pick the left / right profession.
+        /// </summary>
+        public static string LevelUp(LevelUpMenu lu, string target)
+        {
+            if (!lu.isProfessionChooser) { lu.okButtonClicked(); return "确认升级"; }
+            string t = (target ?? "").ToLowerInvariant();
+            int pick = t.Contains("left") || t == "0" || t.Contains("左") ? 0 : t.Contains("right") || t == "1" || t.Contains("右") ? 1 : -1;
+            if (pick < 0) throw new ActionError("升级要选职业：menu_click leftProfession 或 rightProfession");
+            var list = R.Get<List<int>>(lu, "professionsToChoose");
+            if (list == null || list.Count < 2) throw new ActionError("职业还没准备好，等一下再点");
+            Game1.player.professions.Add(list[pick]);
+            lu.getImmediateProfessionPerk(list[pick]);
+            lu.isActive = false;
+            lu.informationUp = false;
+            lu.isProfessionChooser = false;
+            lu.RemoveLevelFromLevelList();
+            return pick == 0 ? "选了左边的职业" : "选了右边的职业";
+        }
+
         public static string Click(IClickableMenu m, string target, bool right)
         {
+            if (m is LevelUpMenu lu) return LevelUp(lu, target ?? "");
             ClickableComponent c = Menus.FindClickable(m, target) ?? throw new ActionError($"找不到按钮「{target}」，看 menu.buttons 里的 i / field / name");
             string id = $"{c.name} {c.label} {Menus.FieldOf(m, c)}".ToLowerInvariant();
             if ((m is GameMenu && c.name == "exit") || id.Contains("exittotitle") || id.Contains("exittodesktop") || id.Contains("exit game"))
