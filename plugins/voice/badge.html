@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+  html, body { margin: 0; background: transparent; overflow: hidden; font: 12px/1 "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif; user-select: none; }
+  #b { display: none; align-items: center; gap: 6px; margin: 4px auto 0; width: max-content; padding: 5px 10px 5px 8px; border-radius: 999px;
+       background: rgba(40, 30, 24, .82); color: #fff6ea; box-shadow: 0 1px 4px rgba(0,0,0,.25); white-space: nowrap; }
+  #b.on { display: flex; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #7fbf7f; flex: none; }
+  .rec .dot { background: #ff4d4d; }
+  .listen .dot { background: #ffb43c; animation: pulse 0.9s ease-in-out infinite; }
+  .work .dot { background: #6aa8ff; animation: pulse 1.4s ease-in-out infinite; }
+  .speech .dot { box-shadow: 0 0 0 3px rgba(255, 255, 255, .35); }
+  @keyframes pulse { 50% { transform: scale(1.6); opacity: .55; } }
+</style>
+</head>
+<body>
+<div id="b"><span class="dot"></span><span id="t"></span></div>
+<script>
+  // 主进程用 executeJavaScript 调这个：{ mode: 'off' | 'wake' | 'rec' | 'listen' | 'work', text, speech }
+  window.setBadge = s => {
+    const b = document.getElementById('b');
+    b.className = (s.mode && s.mode !== 'off' ? 'on ' + s.mode : '') + (s.speech ? ' speech' : '');
+    document.getElementById('t').textContent = s.text || '';
+  };
+</script>
+</body>
+</html>
