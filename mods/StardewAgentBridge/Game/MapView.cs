@@ -87,7 +87,7 @@ namespace StardewAgentBridge.Game
             Mark(Game1.player.TilePoint.X, Game1.player.TilePoint.Y, '@');
 
             // on the farm / greenhouse, mark ground the hoe cannot dig so she does not plan fields on paths
-            bool farmland = loc.IsFarm || loc.IsGreenhouse;
+            bool farmland = loc.IsOutdoors && loc.IsFarm || loc.IsGreenhouse;   // not the farmhouse or cabins (IsFarm is true there too)
             var rows = new List<string>();
             for (int y = y0; y <= y1; y++)
             {
