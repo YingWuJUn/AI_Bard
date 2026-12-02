@@ -84,6 +84,7 @@ namespace StardewAgentBridge.Tasks
             if (Game1.activeClickableMenu is TitleMenu && TitleMenu.subMenu == m) { TitleMenu.subMenu = null; return "回到标题画面"; }
             m.exitThisMenu();
             if (Game1.activeClickableMenu == m) Game1.exitActiveMenu();
+            if (m is DialogueBox && Game1.activeClickableMenu == null) { Game1.dialogueUp = false; if (!Game1.eventUp) Game1.player.CanMove = true; }
             return "关掉了 " + m.GetType().Name;
         }
 
@@ -98,6 +99,9 @@ namespace StardewAgentBridge.Tasks
         public static string Click(IClickableMenu m, string target, bool right)
         {
             ClickableComponent c = Menus.FindClickable(m, target) ?? throw new ActionError($"找不到按钮「{target}」，看 menu.buttons 里的 i / field / name");
+            string id = $"{c.name} {c.label} {Menus.FieldOf(m, c)}".ToLowerInvariant();
+            if ((m is GameMenu && c.name == "exit") || id.Contains("exittotitle") || id.Contains("exittodesktop") || id.Contains("exit game"))
+                throw new ActionError("不能退出游戏");
             ClickComponent(m, c, right);
             return $"点了 {c.name ?? c.label ?? target}";
         }
@@ -159,10 +163,21 @@ namespace StardewAgentBridge.Tasks
 
         // ── chests / fridge ──────────────────────────────────────────
 
-        public static string ChestTake(IClickableMenu m, int index, int? qty)
+        public static string ChestTake(IClickableMenu m, int? at, string item, int? qty)
         {
             if (m is not ItemGrabMenu ig) throw new ActionError("现在没开箱子");
             IList<Item> inv = ig.ItemsToGrabMenu.actualInventory;
+            int index = at ?? -1;
+            if (at == null)
+            {
+                var filled = Enumerable.Range(0, inv.Count).Where(i => inv[i] != null).ToList();
+                if (item != null)
+                    index = filled.FirstOrDefault(i => string.Equals(inv[i].Name, item, StringComparison.OrdinalIgnoreCase) || string.Equals(inv[i].DisplayName, item, StringComparison.OrdinalIgnoreCase), -1);
+                if (index < 0 && item != null)
+                    index = filled.FirstOrDefault(i => inv[i].Name.Contains(item, StringComparison.OrdinalIgnoreCase) || inv[i].DisplayName.Contains(item, StringComparison.OrdinalIgnoreCase), -1);
+                if (index < 0 && item == null && filled.Count == 1) index = filled[0];
+                if (index < 0) throw new ActionError(item != null ? $"箱子里没有 {item}" : "要 index 或 item（箱子里不止一样东西）");
+            }
             if (index < 0 || index >= inv.Count || inv[index] == null) throw new ActionError("箱子里这一格是空的");
             Item it = inv[index];
             int n = Math.Min(qty ?? it.Stack, it.Stack);
@@ -175,6 +190,8 @@ namespace StardewAgentBridge.Tasks
             else it.Stack -= got;
             if (ig.context is Chest c) c.clearNulls();
             Game1.playSound("dwop");
+            // a fishing treasure / catch that did not fit: close it once it is empty, like the game does
+            if (ig.context is not Chest && inv.All(i => i == null)) { ig.exitThisMenu(); return $"拿了 {it.DisplayName}×{got}，箱子空了已关上"; }
             return $"拿了 {it.DisplayName}×{got}";
         }
 

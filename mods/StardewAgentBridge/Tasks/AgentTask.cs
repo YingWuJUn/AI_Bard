@@ -18,6 +18,7 @@ namespace StardewAgentBridge.Tasks
         public string Status = "queued";
         public long Id;
         public int Ticks;             // ticks since start
+        public readonly List<string> Notes = new();   // info pop-ups closed along the way ("You found a Geode!")
 
         /// <summary>
         /// World tasks stop when a menu, dialogue or cutscene pops up (the client decides what to do with it).
@@ -51,7 +52,7 @@ namespace StardewAgentBridge.Tasks
         private readonly Queue<AgentTask> queue = new();
         private readonly List<object> history = new();
         private long nextId = 1;
-        private int blockedTicks;
+        private int blockedTicks, staleDialogue;
         public AgentTask Current { get; private set; }
         public bool Busy => Current != null || queue.Count > 0;
         public int Pending => queue.Count;
@@ -80,10 +81,13 @@ namespace StardewAgentBridge.Tasks
             }
 
             AgentTask t = Current;
+            // a dialogue box closed from code can leave the "dialogue up" flag behind with nothing on screen
+            if (Game1.dialogueUp && Game1.activeClickableMenu == null && !Game1.eventUp && ++staleDialogue > 30) { Game1.dialogueUp = false; staleDialogue = 0; }
+            else if (!Game1.dialogueUp) staleDialogue = 0;
             if (!t.AllowMenus && Blocked)
             {
                 // a menu, dialogue or event appeared in the middle of the action
-                if (t.MenuMeansDone && (Game1.activeClickableMenu != null || Game1.dialogueUp)) { Finish(t, "done", t.Message == "" ? "打开了：" + MenuName() : t.Message); Current = null; return; }
+                if (t.MenuMeansDone && (Game1.activeClickableMenu != null || Game1.dialogueUp)) { Finish(t, "done", t.Message == "" ? "打开了：" + MenuName() + QuestionText() : t.Message); Current = null; return; }
                 if (t.MenuFailure is string why)
                 {
                     t.Cancel();
@@ -91,6 +95,18 @@ namespace StardewAgentBridge.Tasks
                     Finish(t, "failed", $"{why}：{text}");
                     Current = null;
                     CancelAll("前一个动作没做成");
+                    return;
+                }
+                // a plain info pop-up (no speaker, no choices, e.g. "You found a Geode!"): show it briefly, note it, go on
+                if (Game1.activeClickableMenu is StardewValley.Menus.DialogueBox info && !info.isQuestion && info.characterDialogue == null && !Game1.eventUp)
+                {
+                    if (++blockedTicks < 45) return;
+                    string text = info.getCurrentString();
+                    if (!string.IsNullOrWhiteSpace(text) && !t.Notes.Contains(text)) t.Notes.Add(text);
+                    info.exitThisMenu(false);
+                    Game1.dialogueUp = false;
+                    Game1.player.CanMove = true;
+                    blockedTicks = 0;
                     return;
                 }
                 if (++blockedTicks > 90)   // ~1.5s: give control back to the client
@@ -116,6 +132,14 @@ namespace StardewAgentBridge.Tasks
         /// <summary>A menu, dialogue box or cutscene (not a festival) is in the way.</summary>
         public static bool Blocked => Game1.activeClickableMenu != null || Game1.dialogueUp || (Game1.eventUp && Game1.CurrentEvent != null && !Game1.isFestival());
 
+        /// <summary>For a question box: the question and its numbered answers (for dialogue_answer).</summary>
+        private static string QuestionText()
+        {
+            if (Game1.activeClickableMenu is not StardewValley.Menus.DialogueBox db || !db.isQuestion || db.responses == null) return "";
+            string q = db.getCurrentString();
+            return $"（{(string.IsNullOrWhiteSpace(q) ? "要选一个" : q)}：{string.Join(" / ", db.responses.Select((r, i) => $"{i} {r.responseText}"))}，用 dialogue_answer index 选）";
+        }
+
         private static string MenuName()
         {
             if (Game1.CurrentEvent != null && Game1.eventUp) return "剧情事件";
@@ -127,7 +151,7 @@ namespace StardewAgentBridge.Tasks
         private void Finish(AgentTask t, string status, string message)
         {
             t.Status = status;
-            t.Message = message ?? "";
+            t.Message = (message ?? "") + (t.Notes.Count > 0 ? $"（途中弹出：{string.Join(" / ", t.Notes)}）" : "");
             var rec = new Dictionary<string, object> { ["id"] = t.Id, ["action"] = t.Name, ["desc"] = t.Desc, ["status"] = status, ["message"] = t.Message, ["time"] = Game1.timeOfDay };
             history.Add(rec);
             if (history.Count > 30) history.RemoveAt(0);

@@ -26,7 +26,7 @@ namespace StardewAgentBridge.Tasks
             this.allowBlockedGoal = allowBlockedGoal;
             path = Walk.FindPath(P.currentLocation, P.TilePoint, goals, allowBlockedGoal);
             i = 0; ticks = 0;
-            if (path == null) { Error = "走不过去（没找到路）"; return false; }
+            if (path == null) { Error = "走不过去（没找到路：可能被杂草、石头、树围住了，先 clear 开一条路）"; return false; }
             // Not standing exactly on the tile: line up on it first so the first step does not cut a corner.
             // Skip that when the farmer is only off-centre along the first step's axis (re-planning mid-walk), or
             // every re-plan would step back to the tile centre (chasing a walking NPC never closes the gap).
@@ -62,21 +62,32 @@ namespace StardewAgentBridge.Tasks
     {
         private readonly Point dest;
         private readonly Walker walker = new();
-        private bool planned;
+        private readonly ClearWay clearing = new();
+        private List<Point> goals;
+        private bool planned, clearMode;
 
         public MoveTask(Point dest) { this.dest = dest; Desc = $"走到 ({dest.X},{dest.Y})"; }
 
         public override Step Tick()
         {
+            if (clearMode)
+            {
+                Step c = clearing.Tick(goals);
+                if (c == Step.Running) return c;
+                clearMode = false;
+                if (c == Step.Failed) return Fail(clearing.Error ?? walker.Error);
+                planned = false;
+                return Step.Running;
+            }
             if (!Idle) return Step.Running;
             if (!planned)
             {
                 planned = true;
                 var loc = P.currentLocation;
                 if (!Walk.OnMap(loc, dest.X, dest.Y)) return Fail("这个位置不在地图上");
-                var goals = Walk.Passable(loc, dest.X, dest.Y) ? new List<Point> { dest } : Walk.StandTilesFor(loc, dest);
+                goals = Walk.Passable(loc, dest.X, dest.Y) ? new List<Point> { dest } : Walk.StandTilesFor(loc, dest);
                 if (goals.Count == 0) return Fail("那里和周围都站不了人");
-                if (!walker.Plan(goals)) return Fail(walker.Error);
+                if (!walker.Plan(goals)) { clearMode = true; return Step.Running; }   // boxed in by weeds / stones: clear a way
             }
             Step s = walker.Tick();
             if (s == Step.Failed) return Fail(walker.Error);
@@ -84,7 +95,7 @@ namespace StardewAgentBridge.Tasks
             return Step.Running;
         }
 
-        public override void Cancel() => StopWalking();
+        public override void Cancel() { clearing.Cancel(); StopWalking(); }
     }
 
     /// <summary>go_to: walk to another location through warps and doors, then optionally to a tile there.</summary>
@@ -99,6 +110,7 @@ namespace StardewAgentBridge.Tasks
         private Walk.Exit exit;
         private string nextLoc;
         private int phaseTicks, reroutes;
+        private readonly List<(string, string)> blocked = new();   // exits that could not be reached: route around them
         private bool finalPlanned;
 
         public GoToTask(string target, Point? dest)
@@ -119,8 +131,8 @@ namespace StardewAgentBridge.Tasks
             {
                 GameLocation goal = Walk.Find(target);
                 if (goal == null) return Fail($"没有叫 {target} 的地方");
-                route = Walk.Route(loc.NameOrUniqueName, goal.NameOrUniqueName);
-                if (route == null) return Fail($"找不到从 {loc.NameOrUniqueName} 去 {goal.NameOrUniqueName} 的路");
+                route = Walk.Route(loc.NameOrUniqueName, goal.NameOrUniqueName, blocked);
+                if (route == null) return Fail(blocked.Count > 0 ? $"去 {goal.NameOrUniqueName} 的路都走不通（{string.Join("、", blocked.Select(b => b.Item1 + "→" + b.Item2))} 的出口走不到，可能被杂物挡住）" : $"找不到从 {loc.NameOrUniqueName} 去 {goal.NameOrUniqueName} 的路");
                 // the farmhouse's display name is the farm's name, so also show the internal name when they differ
                 Desc = dest is Point d ? $"去 {PlaceName(goal)} 的 ({d.X},{d.Y})" : $"去 {PlaceName(goal)}";
             }
@@ -146,8 +158,13 @@ namespace StardewAgentBridge.Tasks
                             : Walk.Dirs.Select(d => new Point(e.Tile.X + d.X, e.Tile.Y + d.Y)).Where(p => Walk.Passable(loc, p.X, p.Y));
                         foreach (Point s in stands) exitAt.TryAdd(s, e);
                     }
-                    if (exitAt.Count == 0) return Fail($"在 {loc.DisplayName} 找不到去 {nextLoc} 的出口");
-                    if (!walker.Plan(exitAt.Keys)) return Fail($"走不到去 {nextLoc} 的出口：{walker.Error}");
+                    if (exitAt.Count == 0 || !walker.Plan(exitAt.Keys))
+                    {
+                        // this exit is out of reach (debris on a new farm, a locked gate): try another way round
+                        blocked.Add((loc.NameOrUniqueName, nextLoc));
+                        if (blocked.Count <= 4) { route = null; return Step.Running; }
+                        return Fail(exitAt.Count == 0 ? $"在 {loc.DisplayName} 找不到去 {nextLoc} 的出口" : $"走不到去 {nextLoc} 的出口：{walker.Error}");
+                    }
                     phase = 1; phaseTicks = 0;
                     return Step.Running;
                 }
@@ -193,89 +210,6 @@ namespace StardewAgentBridge.Tasks
         public override string MenuFailure => phase == 2 && exit?.Kind == Walk.ExitKind.Door ? $"进不去 {nextLoc}" : null;
 
         // going through a door shows a fade / warp: menus are not expected, but the farmer is not "free" for a moment
-        public override void Cancel() => StopWalking();
-    }
-
-    /// <summary>
-    /// use_tool / interact on one or more tiles: for each tile walk next to it, face it, select the item,
-    /// press the button and wait for the animation.
-    /// </summary>
-    internal class TileWorkTask : AgentTask
-    {
-        private readonly List<Point> tiles;
-        private readonly string item;
-        private readonly int? slot;
-        private readonly bool action;   // true = action button, false = use-tool button
-        private int idx, phase, wait;
-        private readonly Walker walker = new();
-        private readonly List<string> skipped = new();
-        private int done;
-
-        public TileWorkTask(string name, List<Point> tiles, string item, int? slot, bool action)
-        {
-            Name = name; this.tiles = tiles; this.item = item; this.slot = slot; this.action = action;
-            string what = item ?? (slot is int s ? $"第 {s} 格" : action ? "" : "手上的工具");
-            Desc = (action ? "对" : "用" + what + "对") + (tiles.Count == 1 ? $" ({tiles[0].X},{tiles[0].Y})" : $" {tiles.Count} 格") + (action ? (item != null ? $"用 {item}" : "按动作键") : "");
-        }
-
-        public override bool MenuMeansDone => action && tiles.Count == 1;
-
-        public override Step Tick()
-        {
-            if (idx >= tiles.Count)
-                return done == 0 && skipped.Count > 0 ? Fail("一格都没做成：" + string.Join("；", skipped.Take(3)))
-                    : Ok($"做了 {done} 格" + (skipped.Count > 0 ? $"，跳过 {skipped.Count} 格（{string.Join("；", skipped.Take(3))}）" : ""));
-            Point t = tiles[idx];
-            GameLocation loc = P.currentLocation;
-            switch (phase)
-            {
-                case 0:   // select + plan
-                {
-                    if (!Idle) return Step.Running;
-                    if (item != null || slot != null)
-                    {
-                        int s = FindSlot(item, slot);
-                        if (s < 0) return Fail($"背包里没有 {item ?? "第 " + slot + " 格"}");
-                        Select(s);
-                    }
-                    if (!action && P.CurrentTool == null && P.CurrentItem is not StardewValley.Object) return Fail("手上没有工具");
-                    if (!action && P.CurrentTool is WateringCan can && can.WaterLeft <= 0 && !loc.isWaterTile(t.X, t.Y)) return Fail("水壶空了，先去水边装水（对水面用水壶）");
-                    if (!action && P.CurrentTool != null && P.Stamina < 2f) return Fail("体力快没了，别再干重活");
-                    int dist = Math.Abs(P.TilePoint.X - t.X) + Math.Abs(P.TilePoint.Y - t.Y);
-                    if (dist == 1) { phase = 2; return Step.Running; }
-                    var stands = Walk.StandTilesFor(loc, t);
-                    if (stands.Count == 0 || !walker.Plan(stands)) { skipped.Add($"({t.X},{t.Y}) 旁边站不了"); idx++; return Step.Running; }
-                    phase = 1;
-                    return Step.Running;
-                }
-                case 1:
-                {
-                    Step s = walker.Tick();
-                    if (s == Step.Failed) { skipped.Add($"({t.X},{t.Y}) {walker.Error}"); idx++; phase = 0; return Step.Running; }
-                    if (s == Step.Done) phase = 2;
-                    return Step.Running;
-                }
-                case 2:
-                {
-                    if (!Idle) return Step.Running;
-                    bool ok = action ? PressAction(t) : PressUseTool(t);
-                    // seeds, fertilizer and furniture: if the action button did nothing, place the held item like a left click
-                    if (!ok && action && P.ActiveObject != null)
-                        ok = Utility.tryToPlaceItem(loc, P.ActiveObject, t.X * 64 + 32, t.Y * 64 + 32);
-                    if (!ok && action) skipped.Add($"({t.X},{t.Y}) 没反应");
-                    else done++;
-                    phase = 3; wait = 0;
-                    return Step.Running;
-                }
-                default:   // wait for the swing / pick-up animation
-                {
-                    if (++wait < 8 || !Idle) return Step.Running;
-                    idx++; phase = 0;
-                    return Step.Running;
-                }
-            }
-        }
-
         public override void Cancel() => StopWalking();
     }
 
@@ -447,9 +381,21 @@ namespace StardewAgentBridge.Tasks
 
         public SleepTask() { Name = "sleep"; Desc = "回家睡觉"; }
 
+        // stepping onto the bed asks "Go to sleep for the night?" by itself
+        private static bool BedQuestion => Game1.activeClickableMenu is StardewValley.Menus.DialogueBox && P.currentLocation?.lastQuestionKey == "Sleep";
+
         public override Step Tick()
         {
             if (slept) return Ok("睡下了");
+            if (BedQuestion)
+            {
+                if (ModEntry.Instance.MenuAgeTicks < 20) return Step.Running;
+                Game1.activeClickableMenu.exitThisMenu(false);
+                Game1.dialogueUp = false;
+                P.currentLocation.answerDialogueAction("Sleep_Yes", null);
+                slept = true;
+                return Step.Running;
+            }
             StardewValley.Locations.FarmHouse home = Utility.getHomeOfFarmer(P);
             if (go == null)
             {
@@ -466,7 +412,7 @@ namespace StardewAgentBridge.Tasks
             return Step.Running;
         }
 
-        public override bool AllowMenus => slept;
+        public override bool AllowMenus => slept || BedQuestion;
         public override string MenuFailure => slept ? null : go?.MenuFailure;
         public override void Cancel() => go?.Cancel();
     }
@@ -489,39 +435,113 @@ namespace StardewAgentBridge.Tasks
     }
 
     /// <summary>
-    /// fish (experimental): face a water tile, cast, hook when something bites, and keep the bar on the fish in the
-    /// minigame. The cast and the minigame use the game's own fishing rod; the bar is steered by this mod.
+    /// fish: pick a spot on the shore facing open water, cast with enough power to land in it, hook when something
+    /// bites, keep the bar on the fish in the minigame, then put the catch away. The rod, the bite and the minigame
+    /// are the game's own; this mod only aims the cast, presses "hook" and steers the bar.
     /// </summary>
     internal class FishTask : AgentTask
     {
         private readonly Point water;
+        private readonly int casts;
         private readonly Walker walker = new();
-        private int phase, wait, hooks;
+        private Point aim;           // the water tile to face from the stand tile
+        private int phase, wait, cast, caught, lost, frozen;
+        private float power;
+        private readonly List<string> got = new();
+        private string lastCatch, noPath;
+        private readonly ClearWay clearing = new();
+        private List<Point> shore;
 
-        public FishTask(Point water) { Name = "fish"; this.water = water; Desc = $"在 ({water.X},{water.Y}) 钓鱼"; }
+        public FishTask(Point water, int casts)
+        {
+            Name = "fish"; this.water = water; this.casts = Math.Clamp(casts, 1, 20);
+            Desc = $"在 ({water.X},{water.Y}) 钓鱼" + (this.casts > 1 ? $"（甩 {this.casts} 竿）" : "");
+        }
 
         public override bool AllowMenus => phase >= 3;
+
+        /// <summary>
+        /// Casting from <paramref name="stand"/> facing <paramref name="d"/>: distances (in tiles) where the bobber can
+        /// land in fishable water, with all water in between (the cast lands 2 to maxDist tiles out).
+        /// </summary>
+        private static List<int> Landings(GameLocation loc, Point stand, Point d, int maxDist)
+        {
+            var list = new List<int>();
+            for (int k = 1; k <= maxDist; k++)
+            {
+                var p = new Point(stand.X + d.X * k, stand.Y + d.Y * k);
+                if (!loc.isWaterTile(p.X, p.Y)) break;
+                if (k >= 2 && loc.isTileFishable(p.X, p.Y)) list.Add(k);
+            }
+            return list;
+        }
+
+        private FishingRod Rod => P.CurrentTool as FishingRod;
 
         public override Step Tick()
         {
             GameLocation loc = P.currentLocation;
-            FishingRod rod = P.CurrentTool as FishingRod;
+            FishingRod rod = Rod;
+            // a catch that was left in a closed "did not fit" menu can leave the farmer frozen with the rod out
+            if ((phase <= 2) && rod != null && !Idle && Game1.activeClickableMenu == null && !Game1.isWarping
+                && !rod.isFishing && !rod.isCasting && !rod.isTimingCast && !rod.castedButBobberStillInAir && !rod.pullingOutOfWater && !rod.fishCaught && !rod.showingTreasure && !P.isEating)
+            {
+                if (++frozen > 60) { Reel(rod); frozen = 0; }
+            }
+            else frozen = 0;
             switch (phase)
             {
-                case 0:
+                case -1:
+                {
+                    Step c = clearing.Tick(shore);
+                    if (c == Step.Running) return c;
+                    if (c == Step.Failed) return Fail(clearing.Error != null ? noPath + "；" + clearing.Error : noPath);
+                    phase = 0;
+                    return Step.Running;
+                }
+                case 0:   // choose where to stand: a shore tile next to the given water with the longest stretch of water ahead
                 {
                     if (!Idle) return Step.Running;
                     int s = FindSlot("rod");
-                    if (s < 0) return Fail("没有鱼竿");
+                    if (s < 0) return Fail("没有鱼竿（海边威利的店里买）");
                     Select(s);
                     if (!loc.isWaterTile(water.X, water.Y)) return Fail("那里不是水");
-                    if (Math.Abs(P.TilePoint.X - water.X) + Math.Abs(P.TilePoint.Y - water.Y) > 1)
+                    int maxDist = 4;
+                    try { maxDist = 4 + Convert.ToInt32(R.Call(P.CurrentTool, "getAddedDistance", P) ?? 0); } catch { }
+                    // shore tiles from which a cast lands in fishable water near the given tile (within 4 tiles of it)
+                    var options = new Dictionary<Point, (Point stand, Point first, List<int> land)>();
+                    for (int wx = water.X - 4; wx <= water.X + 4; wx++)
                     {
-                        var stands = Walk.StandTilesFor(loc, water);
-                        if (stands.Count == 0 || !walker.Plan(stands)) return Fail("走不到水边");
-                        phase = 1;
+                        for (int wy = water.Y - 4; wy <= water.Y + 4; wy++)
+                        {
+                            foreach (Point d in Walk.Dirs)
+                            {
+                                var stand = new Point(wx - d.X, wy - d.Y);
+                                var first = new Point(wx, wy);
+                                if (options.ContainsKey(stand) && options[stand].land.Count >= maxDist - 1) continue;
+                                if (!loc.isWaterTile(wx, wy) || loc.isWaterTile(stand.X, stand.Y) || !Walk.Passable(loc, stand.X, stand.Y)) continue;
+                                var land = Landings(loc, stand, d, maxDist);
+                                if (land.Count > 0 && (!options.TryGetValue(stand, out var old) || old.land.Count < land.Count)) options[stand] = (stand, first, land);
+                            }
+                        }
                     }
-                    else phase = 2;
+                    var best = options.Values.OrderByDescending(o => Math.Min(o.land.Count, 2)).ThenBy(o => Math.Abs(o.stand.X - P.TilePoint.X) + Math.Abs(o.stand.Y - P.TilePoint.Y)).Take(40).ToList();
+                    if (best.Count == 0) return Fail("这里甩竿落不进能钓的水（要站在岸边，前面 2~4 格是开阔的水），换个地方");
+                    var pick = best.FirstOrDefault(o => walker.Plan(new List<Point> { o.stand }));
+                    if (pick.land == null)
+                    {
+                        // the shore is behind weeds / stones: clear a way to the nearest good stand, then choose again
+                        shore = best.Take(10).Select(o => o.stand).ToList();
+                        noPath = $"走不到能甩竿的岸边（{string.Join("、", best.Take(3).Select(o => $"({o.stand.X},{o.stand.Y})"))}：{walker.Error}）";
+                        walker.Error = null;
+                        phase = -1;
+                        return Step.Running;
+                    }
+                    aim = pick.first;
+                    // the bobber lands castingPower × maxDist tiles out (at least 2): aim at the middle fishable distance
+                    int want = pick.land[pick.land.Count / 2];
+                    power = Math.Clamp((want * 64f + 16f) / (maxDist * 64f), 0.05f, 1f);
+                    phase = P.TilePoint == pick.stand ? 2 : 1;
                     return Step.Running;
                 }
                 case 1:
@@ -531,51 +551,105 @@ namespace StardewAgentBridge.Tasks
                     if (s == Step.Done) phase = 2;
                     return Step.Running;
                 }
-                case 2:   // cast
+                case 2:   // cast: start "timing", set the power; the game releases the cast on the next frame (button not held)
                 {
                     if (!Idle) return Step.Running;
-                    if (P.Stamina < 4f) return Fail("体力不够了");
-                    PressUseTool(water);
+                    if (P.Stamina < 8f) return Done($"体力不够了（{(int)P.Stamina}）");
+                    if (Game1.timeOfDay >= 2530) return Done("太晚了");
+                    PressUseTool(aim);
+                    if (rod != null) { R.Set(rod, "castingPower", power); }
+                    cast++;
                     phase = 3; wait = 0;
                     return Step.Running;
                 }
-                case 3:   // waiting for a bite
+                case 3:   // waiting for a bite, then hook it
                 {
                     wait++;
-                    if (Game1.activeClickableMenu != null && Game1.activeClickableMenu.GetType().Name == "BobberBar") { phase = 4; return Step.Running; }
-                    if (rod != null && R.Get<bool>(rod, "isNibbling") && hooks++ < 3)
+                    if (Game1.activeClickableMenu?.GetType().Name == "BobberBar") { phase = 4; wait = 0; return Step.Running; }
+                    if (rod == null) return Fail("鱼竿不在手上了");
+                    if (wait < 20 && rod.isTimingCast) { R.Set(rod, "castingPower", power); return Step.Running; }
+                    // junk and some catches come straight out of the water without the minigame
+                    if (rod.fishCaught || rod.pullingOutOfWater) { phase = 5; wait = 0; return Step.Running; }
+                    if (wait > 60 * 45) { Reel(rod); return Next("等了 45 秒没咬钩"); }
+                    if (rod.isNibbling && !rod.hit && !rod.isReeling && rod.isFishing && (wait % 10 == 0))
                     {
-                        if (!PressUseTool(water)) R.Call(rod, "DoFunction", loc, water.X * 64, water.Y * 64, 1, P);
+                        // what releasing the button does while a fish nibbles
+                        rod.DoFunction(loc, (int)P.lastClick.X, (int)P.lastClick.Y, 1, P);
                         return Step.Running;
                     }
-                    if (wait > 60 * 60) return Fail("等了一分钟没咬钩");
-                    if (wait > 120 && rod != null && !R.Get<bool>(rod, "isFishing") && !R.Get<bool>(rod, "castedButBobberStillInAir") && Idle) return Fail("没甩出去");
+                    if (wait > 90 && !rod.isFishing && !rod.castedButBobberStillInAir && !rod.isTimingCast && !rod.isCasting && !rod.pullingOutOfWater && Idle)
+                        return cast >= 2 && caught == 0 && lost == 0 ? Fail("甩了竿但没落进能钓的水里，换个地方") : Next("这竿没甩好");
                     return Step.Running;
                 }
                 case 4:   // minigame: keep the bar on the fish
                 {
                     var bar = Game1.activeClickableMenu;
-                    if (bar == null || bar.GetType().Name != "BobberBar") { phase = 5; wait = 0; return Step.Running; }
+                    if (bar == null || bar.GetType().Name != "BobberBar")
+                    {
+                        phase = 5; wait = 0;
+                        return Step.Running;
+                    }
                     float fish = R.Get<float>(bar, "bobberPosition");
                     int height = R.Get<int>(bar, "bobberBarHeight");
-                    float pos = Math.Clamp(fish + 16 - height / 2f, 0, 568 - height);
+                    float pos = Math.Clamp(fish + 30 - height / 2f, 0, 568 - height);
                     R.Set(bar, "bobberBarPos", pos);
                     R.Set(bar, "bobberBarSpeed", 0f);
                     return Step.Running;
                 }
-                default:  // caught: dismiss the "holding the fish" pose / treasure
+                default:  // pulled out: hold up the catch, then put it away (treasure chests stay open for chest_take)
                 {
                     wait++;
-                    if (rod != null && R.Get<bool>(rod, "fishCaught") && wait % 20 == 0) PressUseTool(water);
-                    if (Game1.activeClickableMenu == null && Idle && wait > 30) return Ok(R.Get<bool>(rod, "fishCaught") ? "钓到了" : "钓完了");
-                    if (Game1.activeClickableMenu != null && Game1.activeClickableMenu.GetType().Name != "BobberBar" && wait > 30) return Ok("钓完了，有东西要看（" + Game1.activeClickableMenu.GetType().Name + "）");
-                    if (wait > 600) return Ok("钓完了");
-                    return Step.Running;
+                    if (rod == null) return Next("钓完了");
+                    if (rod.fishCaught)
+                    {
+                        if (lastCatch == null) { try { lastCatch = ItemRegistry.GetDataOrErrorItem(rod.whichFish?.QualifiedItemId ?? "").DisplayName; } catch { lastCatch = null; } }
+                        if (wait > 50) { rod.doneHoldingFish(P); }
+                        return Step.Running;
+                    }
+                    if (rod.showingTreasure || rod.treasureCaught) return wait > 600 ? Done("有宝箱") : Step.Running;
+                    if (Game1.activeClickableMenu is StardewValley.Menus.ItemGrabMenu) { Count(); return Ok(Summary() + (P.Items.Any(i => i == null) ? "；钓到了宝箱，箱子开着（chest_take 拿东西，或 menu_close）" : "；背包满了，钓上来的东西在打开的箱子里（先 trash 或 sell 腾格子再 chest_take，不要的 menu_close）")); }
+                    if (Game1.activeClickableMenu != null && wait > 30) { Count(); return Ok(Summary() + $"；有东西要看（{Game1.activeClickableMenu.GetType().Name}）"); }
+                    if (!Idle || wait < 30) return wait > 900 ? Done("等太久了") : Step.Running;
+                    Count();
+                    return cast < casts ? Again() : Ok(Summary());
                 }
             }
         }
 
-        public override void Cancel() => StopWalking();
+        private void Count()
+        {
+            if (lastCatch != null) { caught++; got.Add(lastCatch); lastCatch = null; }
+            else lost++;
+        }
+
+        private Step Again() { phase = 2; wait = 0; return Step.Running; }
+
+        private Step Next(string why)
+        {
+            if (cast < casts) { phase = 2; wait = 0; return Step.Running; }
+            return caught > 0 ? Ok(Summary() + "；" + why) : Fail(why);
+        }
+
+        private Step Done(string why) => caught > 0 ? Ok(Summary() + "；" + why) : Fail(why);
+
+        private string Summary() => caught > 0
+            ? $"甩了 {cast} 竿，钓上来 {caught} 样：{string.Join("、", got)}" + (lost > 0 ? $"，跑了 {lost} 条" : "")
+            : $"甩了 {cast} 竿，没钓到" + (lost > 0 ? $"（跑了 {lost} 条）" : "");
+
+        private static void Reel(FishingRod rod)
+        {
+            try { rod.resetState(); } catch { }
+            P.UsingTool = false;
+            P.CanMove = true;
+            try { P.completelyStopAnimatingOrDoingAction(); } catch { }
+        }
+
+        public override void Cancel()
+        {
+            clearing.Cancel();
+            StopWalking();
+            if (Rod is FishingRod rod && (rod.isFishing || rod.isTimingCast) && Game1.activeClickableMenu == null) Reel(rod);
+        }
     }
 
     /// <summary>Runs a function once on the game thread (instant actions: select, eat, buy, craft, menu clicks...).</summary>
