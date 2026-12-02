@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using Microsoft.Xna.Framework;
 using StardewValley;
+using StardewValley.Characters;
 using StardewValley.Monsters;
 using StardewValley.TerrainFeatures;
 using SObject = StardewValley.Object;
@@ -41,7 +42,7 @@ namespace StardewAgentBridge.Game
             ["R"] = "大块资源（大树桩、大石头、陨石）",
             ["N"] = "村民",
             ["M"] = "怪物",
-            ["A"] = "动物",
+            ["A"] = "动物（也包括你的宠物、马）",
             ["D"] = "门 / 出口",
         };
 
@@ -83,7 +84,7 @@ namespace StardewAgentBridge.Game
             }
             try { foreach (var e in Walk.ExitsOf(loc)) Mark(e.Tile.X, e.Tile.Y, 'D'); } catch { }
             try { foreach (var a in loc.animals.Values) Mark(a.TilePoint.X, a.TilePoint.Y, 'A'); } catch { }
-            foreach (NPC n in loc.characters) Mark(n.TilePoint.X, n.TilePoint.Y, n is Monster ? 'M' : 'N');
+            foreach (NPC n in loc.characters) Mark(n.TilePoint.X, n.TilePoint.Y, n is Monster ? 'M' : n is Pet or Horse ? 'A' : 'N');
             Mark(Game1.player.TilePoint.X, Game1.player.TilePoint.Y, '@');
 
             // on the farm / greenhouse, mark ground the hoe cannot dig so she does not plan fields on paths

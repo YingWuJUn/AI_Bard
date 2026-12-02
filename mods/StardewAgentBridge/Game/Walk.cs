@@ -4,6 +4,7 @@ using System.Linq;
 using Microsoft.Xna.Framework;
 using StardewValley;
 using StardewValley.Buildings;
+using StardewValley.Characters;
 
 namespace StardewAgentBridge.Game
 {
@@ -21,8 +22,13 @@ namespace StardewAgentBridge.Game
         {
             if (!OnMap(loc, x, y)) return false;
             var rect = new Rectangle(x * 64 + 1, y * 64 + 1, 62, 62);
-            try { return !loc.isCollidingPosition(rect, Game1.viewport, true, 0, false, Game1.player); }
+            // the farmer's pet only blocks until she pushes into it (Pet.behaviorOnFarmerPushing makes it walk away),
+            // so plan through it instead of giving up when it lies in a doorway
+            var pets = loc.characters.OfType<Pet>().Where(p => !p.farmerPassesThrough).ToList();
+            foreach (var p in pets) p.farmerPassesThrough = true;
+            try { return !loc.isCollidingPosition(rect, Game1.viewport, true, 0, false, Game1.player, pathfinding: false, skipCollisionEffects: true); }
             catch { return false; }
+            finally { foreach (var p in pets) p.farmerPassesThrough = false; }
         }
 
         public static int DirTo(Point from, Point to)

@@ -87,10 +87,12 @@ function nearbyText(loc) {
 }
 
 function peopleText(loc) {
-  const ppl = (loc.npcs || []).filter(n => !n.monster);
+  const ppl = (loc.npcs || []).filter(n => !n.monster && !n.pet && !n.horse);
+  const own = (loc.npcs || []).filter(n => n.pet || n.horse);
   const mons = (loc.npcs || []).filter(n => n.monster);
   const out = [];
   if (ppl.length) out.push('人：' + ppl.map(n => `${n.display || n.name}(${xy(n)}${n.hearts != null ? `，${n.hearts} 心${n.talkedToday ? '，今天聊过' : ''}${n.giftsToday ? '，今天送过' : ''}` : ''}${n.birthday ? '，今天生日！' : ''})`).join('、'));
+  if (own.length) out.push('你的' + own.map(n => `${n.horse ? '马' : '宠物'} ${n.display || n.name}(${xy(n)}${n.pet ? '，挡路时走过去顶一下它就会让开' : ''})`).join('、'));
   if (mons.length) out.push('怪物（attack 去打）：' + mons.map(n => `${n.display || n.name}(${xy(n)}，血 ${n.hp}/${n.maxHp})`).join('、'));
   const an = loc.animals || [];
   if (an.length) out.push('动物：' + an.map(a => `${a.name}(${a.type}，${xy(a)}${a.petToday ? '' : '，今天没摸'}${a.produce ? `，有${a.produce}` : ''})`).join('、'));
