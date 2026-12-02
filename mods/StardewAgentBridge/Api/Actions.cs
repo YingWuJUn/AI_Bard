@@ -122,7 +122,7 @@ namespace StardewAgentBridge.Api
                 "sell" => new MenuTask("sell", "卖东西", m => MenuActions.Sell(m, ItemArg(a), a.Int("slot"), a.Int("qty"))),
                 "chest_take" or "take" => new MenuTask("chest_take", "从箱子拿", m => MenuActions.ChestTake(m, a.Int("index"), ItemArg(a), a.Int("qty"))),
                 "chest_put" or "put" => new MenuTask("chest_put", "放进箱子", m => MenuActions.ChestPut(m, ItemArg(a), a.Int("slot"), a.Int("qty"))),
-                "donate" or "bundle_put" => new MenuTask("donate", "放进收集包", m => MenuActions.Donate(m, ItemArg(a), a.Int("slot"), a.Int("index"))),
+                "donate" or "bundle_put" => new MenuTask("donate", "捐东西", m => MenuActions.Donate(m, ItemArg(a), a.Int("slot"), a.Int("index"))),
                 "open_menu" => Instant("open_menu", "打开菜单", () => OpenMenu(a.Str("tab") ?? "inventory")),
                 "skip_event" or "skip" => new MenuTask("skip_event", "跳过剧情", _ => MenuActions.Skip(), needsMenu: false),
                 "load_save" => new InstantTask("load_save", "读档", () => MenuActions.LoadSave(Need(a.Str("save") ?? a.Str("name"), "save")), allowMenus: true),

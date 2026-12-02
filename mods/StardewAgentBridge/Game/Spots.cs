@@ -89,7 +89,7 @@ namespace StardewAgentBridge.Game
                 string[] rooms = { "Pantry", "CraftsRoom", "FishTank", "BoilerRoom", "Vault", "Bulletin" };
                 for (int i = 0; i < rooms.Length; i++)
                 {
-                    try { if (cc.isJunimoNoteAtArea(i)) list.Add(new Spot { Name = "bundle", Location = loc.NameOrUniqueName, Tile = (Point)R.Call(cc, "getNotePosition", i), Action = "bundle " + rooms[i] }); } catch { }
+                    try { if (cc.shouldNoteAppearInArea(i) || cc.isJunimoNoteAtArea(i)) list.Add(new Spot { Name = "bundle", Location = loc.NameOrUniqueName, Tile = (Point)R.Call(cc, "getNotePosition", i), Action = "bundle " + rooms[i] }); } catch { }
                 }
             }
             if (loc is Farm farm)
