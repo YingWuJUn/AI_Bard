@@ -164,7 +164,8 @@ namespace StardewAgentBridge.Tasks
         /// <summary>Community Center: put an item from the backpack into a bundle that still needs it.</summary>
         public static string Donate(IClickableMenu m, string item, int? slot, int? bundle)
         {
-            if (m is not JunimoNoteMenu jm) throw new ActionError("现在没开社区中心的收集包（先 visit bundle 打开金色卷轴）");
+            if (m is MuseumMenu mm) return DonateToMuseum(mm, item, slot);
+            if (m is not JunimoNoteMenu jm) throw new ActionError("现在没开社区中心的收集包或博物馆的捐赠界面（先 visit bundle / visit museum）");
             if (jm.whichArea == 4) throw new ActionError("金库的收集包是交钱的，点开以后 menu_click purchaseButton");
             int s = FindSlot(item, slot);
             if (s < 0) throw new ActionError($"背包里没有 {item ?? "第 " + slot + " 格"}");
@@ -188,6 +189,26 @@ namespace StardewAgentBridge.Tasks
             if (used <= 0) throw new ActionError($"没放进去 {it.DisplayName}");
             int left = b.ingredients.Count(g => !g.completed);
             return $"往「{b.label}」放了 {it.DisplayName}×{used}" + (b.complete || left == 0 ? "，这个收集包完成了" : "");
+        }
+
+        /// <summary>Museum: the menu wants the item dragged onto an empty pedestal; put it on the first free one.</summary>
+        private static string DonateToMuseum(MuseumMenu mm, string item, int? slot)
+        {
+            var museum = mm.Museum;
+            int s = FindSlot(item, slot);
+            if (s < 0) throw new ActionError($"背包里没有 {item ?? "第 " + slot + " 格"}");
+            Item it = P.Items[s];
+            if (!museum.isItemSuitableForDonation(it)) throw new ActionError($"博物馆不收 {it.DisplayName}（不是文物 / 矿物，或者已经捐过了）");
+            Vector2 spot = museum.getFreeDonationSpot();
+            if (spot == Vector2.Zero && !museum.isTileSuitableForMuseumPiece(0, 0)) throw new ActionError("博物馆没有空位了");
+            int rewards = museum.getRewardsForPlayer(P).Count;
+            museum.museumPieces.Add(spot, it.ItemId);
+            Game1.playSound("newArtifact");
+            P.completeQuest("24");
+            P.Items[s] = it.ConsumeStack(1);
+            Game1.stats.checkForArchaeologyAchievements();
+            bool reward = museum.getRewardsForPlayer(P).Count > rewards;
+            return $"把 {it.DisplayName} 捐给了博物馆（第 {museum.museumPieces.Length} 件）" + (reward ? "，有新奖励可以领（关掉后再找冈特选领奖励）" : "");
         }
 
         public static string Text(IClickableMenu m, string field, string text)

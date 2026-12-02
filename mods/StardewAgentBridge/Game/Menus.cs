@@ -137,6 +137,11 @@ namespace StardewAgentBridge.Game
                     d["cracking"] = gm.geodeAnimationTimer > 0;
                     d["geodes"] = Game1.player.Items.Where(x => x != null && Utility.IsGeode(x)).Select(x => $"{x.DisplayName}×{x.Stack}").ToList();
                     break;
+                case MuseumMenu mm:
+                    d["donatable"] = Game1.player.Items.Where(x => x != null && mm.Museum.isItemSuitableForDonation(x)).Select(x => x.DisplayName).Distinct().ToList();
+                    d["donated"] = mm.Museum.museumPieces.Length;
+                    d["hint"] = "donate item 捐一件（每样只收一次）；捐完 menu_close";
+                    break;
                 case JunimoNoteMenu jm:
                 {
                     string[] rooms = { "茶水间", "工艺室", "鱼缸", "锅炉房", "金库", "布告栏", "废弃乔家" };

@@ -117,12 +117,13 @@ namespace StardewAgentBridge.Game
                 "MineElevator" => "elevator",
                 "Mine" or "NextMineLevel" => "ladder",
                 "Mailbox" => "mailbox",
+                "Gunther" => "museum",
                 "MinecartTransport" => "minecart",
                 "Dialogue" or "Message" or "MessageOnce" or "Warp" or "LockedDoorWarp" or "Door" or "WarpCommunityCenter" or "WarpWomensLocker" or "WarpMensLocker" => null,
                 _ => null,
             };
             if (name == null) return null;
-            bool below = p[0] is "Carpenter" or "AnimalShop" or "Blacksmith" or "Saloon" or "Buy" or "Shop" || (p[0] == "OpenShop" && (p.Length < 3 || p[2] == "down"));
+            bool below = p[0] is "Carpenter" or "AnimalShop" or "Blacksmith" or "Saloon" or "Buy" or "Shop" or "Gunther" || (p[0] == "OpenShop" && (p.Length < 3 || p[2] == "down"));
             return new Spot { Name = name, Location = loc.NameOrUniqueName, Tile = new Point(x, y), Action = action, StandBelow = below };
         }
 
