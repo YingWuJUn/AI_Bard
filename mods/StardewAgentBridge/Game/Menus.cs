@@ -137,6 +137,28 @@ namespace StardewAgentBridge.Game
                     d["cracking"] = gm.geodeAnimationTimer > 0;
                     d["geodes"] = Game1.player.Items.Where(x => x != null && Utility.IsGeode(x)).Select(x => $"{x.DisplayName}×{x.Stack}").ToList();
                     break;
+                case JunimoNoteMenu jm:
+                {
+                    string[] rooms = { "茶水间", "工艺室", "鱼缸", "锅炉房", "金库", "布告栏", "废弃乔家" };
+                    d["room"] = jm.whichArea >= 0 && jm.whichArea < rooms.Length ? rooms[jm.whichArea] : jm.whichArea.ToString();
+                    d["bundles"] = jm.bundles.Select(b => new Dictionary<string, object>
+                    {
+                        ["index"] = b.bundleIndex,
+                        ["name"] = b.label,
+                        ["done"] = b.complete,
+                        ["slots"] = b.numberOfIngredientSlots,
+                        ["needs"] = b.ingredients.Select(g => new Dictionary<string, object>
+                        {
+                            ["item"] = IngredientName(g),
+                            ["qty"] = g.stack,
+                            ["quality"] = g.quality,
+                            ["given"] = g.completed,
+                        }).ToList(),
+                    }).ToList();
+                    if (jm.specificBundlePage && jm.currentPageBundle != null) d["open"] = jm.currentPageBundle.label;
+                    d["hint"] = jm.whichArea == 4 ? "金库交钱：点开收集包后 menu_click purchaseButton" : "donate item 把背包里的东西放进需要它的收集包；每个包放满 slots 样就完成";
+                    break;
+                }
                 case MineElevatorMenu em:
                     d["levels"] = em.elevators.Select(e => e.name).ToList();
                     break;
@@ -219,6 +241,11 @@ namespace StardewAgentBridge.Game
             for (Type t = m.GetType(); t != null && t != typeof(object); t = t.BaseType)
                 foreach (FieldInfo f in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
                     if (typeof(TextBox).IsAssignableFrom(f.FieldType) && f.GetValue(m) is TextBox box) yield return (f.Name, box);
+        }
+        private static string IngredientName(BundleIngredientDescription g)
+        {
+            if (g.category is int c) return c switch { -4 => "任意鱼", -5 => "任意蛋", -6 => "任意奶", -75 => "任意蔬菜", -79 => "任意水果", _ => "某类东西 " + c };
+            try { return ItemRegistry.GetDataOrErrorItem(JunimoNoteMenu.GetRepresentativeItemId(g)).DisplayName; } catch { return g.id; }
         }
     }
 }

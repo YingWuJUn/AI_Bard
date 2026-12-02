@@ -16,7 +16,7 @@ namespace StardewAgentBridge.Game
     {
         internal class Spot
         {
-            public string Name;       // calendar, help_wanted, mailbox, shop:SeedShop, elevator, ladder, shaft, exit_up
+            public string Name;       // calendar, help_wanted, mailbox, shop:SeedShop, elevator, ladder, shaft, exit_up, bundle
             public string Location;
             public Point Tile;
             public string Action;     // raw tile action (or "tile 173" for mine ladders)
@@ -36,6 +36,7 @@ namespace StardewAgentBridge.Game
             ["joja"] = "JojaMart", ["jojamart"] = "JojaMart", ["乔家"] = "JojaMart",
             ["museum"] = "ArchaeologyHouse", ["gunther"] = "ArchaeologyHouse", ["博物馆"] = "ArchaeologyHouse",
             ["dwarf"] = "Mine", ["krobus"] = "Sewer",
+            ["communitycenter"] = "CommunityCenter", ["社区中心"] = "CommunityCenter",
         };
 
         private static readonly Dictionary<string, string> SpotWords = new(StringComparer.OrdinalIgnoreCase)
@@ -45,10 +46,11 @@ namespace StardewAgentBridge.Game
             ["mailbox"] = "mailbox", ["mail"] = "mailbox", ["信箱"] = "mailbox",
             ["elevator"] = "elevator", ["电梯"] = "elevator",
             ["ladder"] = "ladder", ["梯子"] = "ladder",
+            ["bundle"] = "bundle", ["bundles"] = "bundle", ["scroll"] = "bundle", ["golden_scroll"] = "bundle", ["收集包"] = "bundle", ["金色卷轴"] = "bundle", ["卷轴"] = "bundle",
         };
 
         // Where to look for a spot that is not in the current location.
-        private static readonly string[] Places = { "Town", "Farm", "SeedShop", "AnimalShop", "ScienceHouse", "Blacksmith", "FishShop", "Saloon", "Hospital", "JojaMart", "ArchaeologyHouse", "Mine", "Beach", "Forest", "Mountain" };
+        private static readonly string[] Places = { "Town", "Farm", "SeedShop", "AnimalShop", "ScienceHouse", "Blacksmith", "FishShop", "Saloon", "Hospital", "JojaMart", "ArchaeologyHouse", "Mine", "Beach", "Forest", "Mountain", "CommunityCenter" };
 
         private static readonly Dictionary<string, (int day, List<Spot> spots)> cache = new();
 
@@ -79,6 +81,15 @@ namespace StardewAgentBridge.Game
                     if (string.IsNullOrEmpty(action)) continue;
                     Spot s = FromAction(action, loc, x, y);
                     if (s != null && !list.Any(o => o.Name == s.Name && Math.Abs(o.Tile.X - x) + Math.Abs(o.Tile.Y - y) <= 2)) list.Add(s);
+                }
+            }
+            if (loc is CommunityCenter cc)
+            {
+                // the golden scrolls (bundle notes) appear in each room as it opens; reading one starts the bundles
+                string[] rooms = { "Pantry", "CraftsRoom", "FishTank", "BoilerRoom", "Vault", "Bulletin" };
+                for (int i = 0; i < rooms.Length; i++)
+                {
+                    try { if (cc.isJunimoNoteAtArea(i)) list.Add(new Spot { Name = "bundle", Location = loc.NameOrUniqueName, Tile = (Point)R.Call(cc, "getNotePosition", i), Action = "bundle " + rooms[i] }); } catch { }
                 }
             }
             if (loc is Farm farm)

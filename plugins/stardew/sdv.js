@@ -34,7 +34,7 @@ const WEEK = { Mon: '周一', Tue: '周二', Wed: '周三', Thu: '周四', Fri: 
 const SKILL = { farming: '耕种', mining: '采矿', foraging: '采集', fishing: '钓鱼', combat: '战斗' };
 const xy = o => (Array.isArray(o) ? `${o[0]},${o[1]}` : `${o.x},${o.y}`);
 const tiles = (list, max = 40) => list.slice(0, max).map(xy).join(' ') + (list.length > max ? ` …共 ${list.length} 格` : '');
-const SPOT = {'calendar': '日历', 'help_wanted': '任务板', 'mailbox': '信箱', 'elevator': '电梯', 'ladder': '梯子', 'shaft': '竖井', 'exit_up': '上楼出口', 'minecart': '矿车'};
+const SPOT = {'calendar': '日历', 'help_wanted': '任务板', 'mailbox': '信箱', 'elevator': '电梯', 'ladder': '梯子', 'shaft': '竖井', 'exit_up': '上楼出口', 'minecart': '矿车', 'bundle': '社区中心的金色卷轴（收集包）'};
 const group = (list, key) => { const m = new Map(); for (const x of list) { const k = key(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
 
 function clock(t) { return t && t.text ? t.text : ''; }
@@ -111,6 +111,7 @@ function menuText(m) {
   if (m.board === 'help_wanted') lines.push(m.quest ? `任务板：${m.quest.title}——${m.quest.text}${m.quest.accepted ? '（已经接了）' : '（menu_click acceptQuestButton 接任务）'}` : '任务板：今天没有任务');
   if (m.board === 'calendar') lines.push(`日历（今天 ${m.today} 日）：` + ((m.days || []).map(d => `${d.day} 日 ${d.events.join('、')}`).join('；') || '这个月没什么事'));
   if (m.acceptQuest) lines.push('信里有任务（menu_click acceptQuestButton 接下）');
+  if (m.bundles) lines.push(`社区中心${m.room || ''}的收集包${m.open ? `（正打开「${m.open}」）` : ''}：` + m.bundles.map(b => `[${b.index}] ${b.name}${b.done ? '（完成）' : `（要放 ${b.slots} 样）：` + b.needs.map(n => `${n.item}×${n.qty}${n.quality ? `（品质≥${['', '银星', '金星', '', '铱星'][n.quality] || n.quality}）` : ''}${n.given ? '✓' : ''}`).join('、')}`).join('；') + `。${m.hint || ''}`);
   if (m.geodes) lines.push(`砸晶球（${m.cracking ? '正在砸' : '空着'}）：背包里 ${m.geodes.join('、') || '没有晶球'}。menu_click geodeSpot 砸一颗（target 也可以写晶球名），每颗 25g，砸完等 3 秒再砸下一颗`);
   if (m.levels) lines.push('电梯能去：' + m.levels.join('、') + ' 层（elevator qty=层数）');
   if (m.buttons && m.buttons.length && !m.responses) lines.push('按钮：' + m.buttons.slice(0, 30).map(b => `[${b.i}] ${b.field}${b.name && b.name !== b.field ? ` ${b.name}` : ''}${b.label ? ` 「${b.label}」` : ''}${b.hover ? ` (${b.hover})` : ''}`).join('  '));
@@ -157,7 +158,7 @@ function fingerprint(s) {
 
 // ---- 动作 ----
 const ACTIONS = ['move_to', 'go_to', 'face', 'use_tool', 'interact', 'talk', 'gift', 'animal', 'select', 'eat', 'ship', 'sleep', 'wait', 'fish', 'swing', 'craft', 'cook', 'equip', 'swap', 'trash',
-  'dialogue_next', 'dialogue_answer', 'menu_click', 'menu_text', 'menu_close', 'buy', 'sell', 'chest_take', 'chest_put', 'open_menu', 'skip_event', 'load_save', 'new_game',
+  'dialogue_next', 'dialogue_answer', 'menu_click', 'menu_text', 'menu_close', 'buy', 'sell', 'chest_take', 'chest_put', 'donate', 'open_menu', 'skip_event', 'load_save', 'new_game',
   'harvest', 'water', 'refill', 'clear', 'forage', 'pickup', 'mail', 'visit', 'attack', 'ladder', 'elevator'];
 
 // 模型按固定格式写（每个字段都要写，用不上的写 -1 或空），这里去掉用不上的，变成模组要的样子

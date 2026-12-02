@@ -41,7 +41,7 @@ SMAPI 控制台命令 `agent_status` 显示接口地址、时钟模式和正在�
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/health` | 模组 / 游戏 / SMAPI 版本，是否在游戏里，动作列表和参数说明 |
-| GET | `/api/state?r=20` | 完整状态：时间天气、玩家（位置、体力、钱、技能、任务、好感）、背包、这张地图（出口、耕地和作物、物件、家具、树石、NPC、怪物、动物、建筑、地上掉的东西 `ground`、能 `visit` 的地方 `spots`、矿井层数 / 怪 / 剩余石头 `mine`）、打开的界面（对话、商店、箱子、升级、日历、任务板、电梯、砸晶球……和可点的按钮）、剧情、正在做的动作和最近的结果 |
+| GET | `/api/state?r=20` | 完整状态：时间天气、玩家（位置、体力、钱、技能、任务、好感）、背包、这张地图（出口、耕地和作物、物件、家具、树石、NPC、怪物、动物、建筑、地上掉的东西 `ground`、能 `visit` 的地方 `spots`（含社区中心的金色卷轴 `bundle`）、矿井层数 / 怪 / 剩余石头 `mine`）、打开的界面（对话、商店、箱子、升级、日历、任务板、电梯、砸晶球、社区中心收集包……和可点的按钮）、剧情、正在做的动作和最近的结果 |
 | GET | `/api/map?r=12`（可加 `&x=&y=`） | 身边的文字地图，一格一个字，带图例 |
 | GET | `/api/events?since=N` | 之后发生的事：换地图、打开界面、屏幕提示、得到东西、升级、动作完成 / 失败 |
 | POST | `/api/act` | `{ "actions": [ {...}, ... ], "replace": true }` 或单个动作对象；按顺序排队做，`replace` 为 true（默认）时先取消还没做完的 |
@@ -63,7 +63,7 @@ SMAPI 控制台命令 `agent_status` 显示接口地址、时钟模式和正在�
 - 人和动物：`talk {npc}`、`gift {npc,item}`、`animal {name,item?}`
 - 背包：`select`、`eat`、`equip`、`swap {from,to}`、`trash`、`craft {recipe,qty}`、`cook {recipe,qty}`
 - 一天：`ship {items:[{item,qty}]}`、`wait {minutes}`、`sleep`
-- 界面：`dialogue_next`、`dialogue_answer {index}`、`menu_click {target}`（升级选职业、砸晶球 `geodeSpot` 也用它）、`menu_text {text,field?}`、`menu_close`、`buy {item|index,qty}`、`sell {item|slot,qty}`、`chest_take {index | item, qty?}`、`chest_put {item|slot,qty?}`、`open_menu {tab}`、`skip_event`
+- 界面：`dialogue_next`、`dialogue_answer {index}`、`menu_click {target}`（升级选职业、砸晶球 `geodeSpot` 也用它）、`menu_text {text,field?}`、`menu_close`、`buy {item|index,qty}`、`sell {item|slot,qty}`、`chest_take {index | item, qty?}`、`chest_put {item|slot,qty?}`、`donate {item|slot,index?}`（社区中心收集包）、`open_menu {tab}`、`skip_event`
 - 标题画面：`load_save {save}`、`new_game {name,farm,favorite,farmType?,gender?}`
 
 一串动作里有一个没做成（或者被对话框、商店、剧情打断），后面的就取消，结果写在 `state.action.recent` 和事件里，由桌宠决定接下来怎么办。

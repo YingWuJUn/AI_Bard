@@ -161,6 +161,35 @@ namespace StardewAgentBridge.Tasks
             return $"砸开一颗 {name}，花了 {money - P.Money}g，约 3 秒后东西进背包";
         }
 
+        /// <summary>Community Center: put an item from the backpack into a bundle that still needs it.</summary>
+        public static string Donate(IClickableMenu m, string item, int? slot, int? bundle)
+        {
+            if (m is not JunimoNoteMenu jm) throw new ActionError("现在没开社区中心的收集包（先 visit bundle 打开金色卷轴）");
+            if (jm.whichArea == 4) throw new ActionError("金库的收集包是交钱的，点开以后 menu_click purchaseButton");
+            int s = FindSlot(item, slot);
+            if (s < 0) throw new ActionError($"背包里没有 {item ?? "第 " + slot + " 格"}");
+            Item it = P.Items[s];
+            Bundle b = jm.bundles.FirstOrDefault(x => !x.complete && x.depositsAllowed && (bundle == null || x.bundleIndex == bundle) && x.ingredients.Any(g => !g.completed && x.IsValidItemForThisIngredientDescription(it, g)));
+            if (b == null)
+            {
+                var close = jm.bundles.Where(x => !x.complete && (bundle == null || x.bundleIndex == bundle)).SelectMany(x => x.ingredients.Where(g => !g.completed && x.IsValidItemForThisIngredientDescription(it, g) == false && JunimoNoteMenu.GetRepresentativeItemId(g) == it.QualifiedItemId)).ToList();
+                throw new ActionError(close.Count > 0 ? $"{it.DisplayName} 数量或品质不够：要 {close[0].stack} 个、品质≥{close[0].quality}" : $"这里的收集包不收 {it.DisplayName}");
+            }
+            if (jm.specificBundlePage && jm.currentPageBundle != b) jm.takeDownBundleSpecificPage();
+            if (!jm.specificBundlePage) R.Call(jm, "setUpBundleSpecificPage", b);
+            var slots = jm.ingredientSlots;
+            var target = slots.FirstOrDefault(x => x.item == null && b.canAcceptThisItem(it, x));
+            if (target == null) throw new ActionError($"{it.DisplayName} 数量或品质不够这个收集包要的");
+            int before = it.Stack;
+            Item rest = b.tryToDepositThisItem(it, target, @"LooseSprites\JunimoNote", jm);
+            P.Items[s] = rest;
+            R.Call(jm, "checkIfBundleIsComplete");
+            int used = before - (rest?.Stack ?? 0);
+            if (used <= 0) throw new ActionError($"没放进去 {it.DisplayName}");
+            int left = b.ingredients.Count(g => !g.completed);
+            return $"往「{b.label}」放了 {it.DisplayName}×{used}" + (b.complete || left == 0 ? "，这个收集包完成了" : "");
+        }
+
         public static string Text(IClickableMenu m, string field, string text)
         {
             var boxes = Menus.TextBoxes(m).ToList();

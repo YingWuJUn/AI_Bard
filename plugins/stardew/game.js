@@ -94,13 +94,13 @@ const TASK = `你在玩电子游戏《星露谷物语》（Stardew Valley），�
 - 矿洞（Mine）：ladder 走到梯子下一层（没梯子就 clear 敲石头，敲开的石头会出梯子）；elevator qty=层数 坐电梯（5 的倍数，去过的才行，0 是入口）；attack [npc][,qty]：拿剑打最近的怪（或名字里带 npc 的），血太低会停下来。swing target：原地挥一下武器。
 - wait qty：原地等几分钟（游戏时间）。sleep：回家上床睡觉，结束这一天并存档。
 - 菜单和对话：dialogue_next（翻到下一句 / 看完信 / 确认出货单和升级）、dialogue_answer index（选对话选项）、menu_click target（点菜单按钮）、menu_text text、menu_close、
-  buy item 或 index,qty（商店开着时买）、sell item,qty（卖给这家店）、chest_take item 或 index,qty、chest_put item,qty（箱子 / 冰箱 / 钓鱼宝箱开着时）、open_menu target、skip_event（跳过剧情）。
+  buy item 或 index,qty（商店开着时买）、sell item,qty（卖给这家店）、chest_take item 或 index,qty、chest_put item,qty（箱子 / 冰箱 / 钓鱼宝箱开着时）、donate item[,index]（社区中心收集包开着时把东西放进去）、open_menu target、skip_event（跳过剧情）。
 - 标题画面：load_save item（存档名）读档；new_game item=名字 target=农场名 text=最喜欢的东西 开新档。
 
 玩法提示：每天早上 6 点起床，凌晨 2 点前一定要上床（不然会晕倒、丢钱）。体力用光会晕倒，低了就吃东西或早点睡。
 作物每天要浇水（下雨天不用），熟了收，收的东西放出货箱或卖给商店换钱，钱买种子、升级工具和房子。
 皮埃尔的杂货店（SeedShop）9:00~17:00 开门、周三休息；铁匠铺（Blacksmith）升级工具、砸晶球；海边（Beach）的威利卖鱼竿；矿洞（Mine）在山上（Mountain）。
-别的去处：玛妮的牧场（AnimalShop）卖动物和饲料；罗宾的木匠铺（ScienceHouse，在山上）盖建筑、卖木材；博物馆（ArchaeologyHouse）收捐文物和矿物；社区中心（CommunityCenter，镇子北边）；酒馆（Saloon）晚上人多。
+别的去处：玛妮的牧场（AnimalShop）卖动物和饲料；罗宾的木匠铺（ScienceHouse，在山上）盖建筑、卖木材；博物馆（ArchaeologyHouse）收捐文物和矿物；社区中心（CommunityCenter，镇子北边，visit bundle 去读里面的金色卷轴）；酒馆（Saloon）晚上人多。
 干活途中弹出的「找到了 xxx」提示，模组会自己关掉，写在动作结果里。
 和村民聊天、送他们喜欢的东西能涨好感。晚上商店关门就别跑过去了。
 一次写一小段动作（通常 1~5 个），做完会再问你；对话框、商店、剧情弹出来时先处理它们。
