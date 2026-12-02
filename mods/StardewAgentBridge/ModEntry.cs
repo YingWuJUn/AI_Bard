@@ -161,6 +161,31 @@ namespace StardewAgentBridge
                     return (200, new { ok = true, timeMode });
                 }
 
+                case ("GET", "/api/options"):
+                    return (200, await MainThread.Run(() => GameOptions()));
+
+                case ("POST", "/api/options"):
+                {
+                    var args = new Args(JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body).RootElement.Clone());
+                    return await MainThread.Run<(int, object)>(() =>
+                    {
+                        string lang = args.Str("language");
+                        if (lang != null)
+                        {
+                            if (!Enum.TryParse(lang.Replace("-", "").Replace("_", "").ToLowerInvariant() is "zhcn" or "chinese" or "中文" ? "zh" : lang, true, out LocalizedContentManager.LanguageCode code) || code == LocalizedContentManager.LanguageCode.mod)
+                                return (400, new { ok = false, error = "language: en / zh / ja / ko / de / fr / es / pt / ru / it / tr / hu" });
+                            if (LocalizedContentManager.CurrentLanguageCode != code) LocalizedContentManager.CurrentLanguageCode = code;   // the game saves it to startup_preferences
+                        }
+                        if (Game1.options != null)
+                        {
+                            if (args.Bool("mute", false)) foreach (int w in new[] { Options.musicVolume, Options.soundVolume, Options.ambientVolume, Options.footstepVolume }) Game1.options.changeSliderOption(w, 0);
+                            foreach (var (key, which) in new[] { ("music", Options.musicVolume), ("sound", Options.soundVolume), ("ambient", Options.ambientVolume), ("footsteps", Options.footstepVolume) })
+                                if (args.Int(key) is int v) Game1.options.changeSliderOption(which, Math.Clamp(v, 0, 100));
+                        }
+                        return (200, GameOptions());
+                    });
+                }
+
                 case ("POST", "/api/stop"):
                     await MainThread.Run(() => { runner.CancelAll("被叫停"); Control.StopWalking(); return null; });
                     return (200, new { ok = true });
@@ -171,6 +196,21 @@ namespace StardewAgentBridge
                 default:
                     return (404, new { ok = false, error = $"no route {method} {path}" });
             }
+        }
+
+        /// <summary>Language and volumes (0-100). Volumes live in Game1.options and are written with the save.</summary>
+        private static object GameOptions()
+        {
+            var o = Game1.options;
+            return new
+            {
+                ok = true,
+                language = LocalizedContentManager.CurrentLanguageCode.ToString(),
+                music = o == null ? (int?)null : (int)Math.Round(o.musicVolumeLevel * 100),
+                sound = o == null ? (int?)null : (int)Math.Round(o.soundVolumeLevel * 100),
+                ambient = o == null ? (int?)null : (int)Math.Round(o.ambientVolumeLevel * 100),
+                footsteps = o == null ? (int?)null : (int)Math.Round(o.footstepVolumeLevel * 100),
+            };
         }
 
         private async Task<(int, object)> Act(string body)

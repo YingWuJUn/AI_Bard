@@ -17,6 +17,7 @@ namespace StardewAgentBridge.Api
     ///   GET  /api/events?since=N   recent game events (warps, menus, HUD messages, action results)
     ///   POST /api/act              {action,...} or {actions:[...], replace?:bool}
     ///   POST /api/time             {mode:"run"|"freeze"|"auto"}
+    ///   GET|POST /api/options      {language?:"zh"|"en"|..., mute?:true, music?/sound?/ambient?/footsteps?: 0-100}
     ///   POST /api/stop             cancel running and queued actions
     /// Requests carrying an Origin header are refused, so web pages in a browser cannot drive the game.
     /// </summary>

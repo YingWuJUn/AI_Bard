@@ -47,6 +47,7 @@ SMAPI 控制台命令 `agent_status` 显示接口地址、时钟模式和正在�
 | POST | `/api/act` | `{ "actions": [ {...}, ... ], "replace": true }` 或单个动作对象；按顺序排队做，`replace` 为 true（默认）时先取消还没做完的 |
 | POST | `/api/time` | `{ "mode": "run" \| "freeze" \| "auto" }`（停钟时保留这 10 分钟里已经走掉的部分，所以 `auto` 下时间整体还是照常速度走） |
 | POST | `/api/stop` | 取消正在做和排队的动作 |
+| GET / POST | `/api/options` | 游戏语言和音量：`{ "language": "zh", "mute": true }`，或分别给 `music` / `sound` / `ambient` / `footsteps`（0–100）。语言由游戏自己记进 startup_preferences；音量跟着存档存，下一次存档后才算存下 |
 
 动作（参数见 `/api/health` 的 `actions`）：
 
