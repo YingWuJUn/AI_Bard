@@ -21,18 +21,19 @@ const TIER = /-(low|medium|high|xhigh)$/;
 
 const STEP = {
   type: 'object', additionalProperties: false,
-  required: ['action', 'x', 'y', 'tiles', 'location', 'item', 'npc', 'qty', 'index', 'target', 'text'],
+  required: ['action', 'x', 'y', 'tiles', 'area', 'location', 'item', 'npc', 'qty', 'index', 'target', 'text'],
   properties: {
     action: { type: 'string', enum: D.ACTIONS, description: '动作名' },
     x: { type: 'integer', description: '格子 x；用不上写 -1' },
     y: { type: 'integer', description: '格子 y；用不上写 -1' },
     tiles: { type: 'array', items: { type: 'array', items: { type: 'integer' } }, description: '一次对很多格做同一件事时写 [[x,y],...]（比如浇一片地）；用不上写 []' },
+    area: { type: 'array', items: { type: 'integer' }, description: '一块长方形 [x0,y0,x1,y1]（water / use_tool / interact / harvest / clear 对整片地做）；用不上写 []' },
     location: { type: 'string', description: 'go_to 的地名（用状态里的英文名，比如 Town、SeedShop、Beach、Farm、FarmHouse、Mountain、Forest）；用不上写空' },
     item: { type: 'string', description: '要拿在手上 / 买 / 卖 / 送 / 吃 / 放的东西（背包里的名字，工具可以写 hoe、watering can、axe、pickaxe、scythe、rod），craft/cook 写配方名，load_save 写存档名，new_game 写名字；用不上写空' },
-    npc: { type: 'string', description: 'talk / gift 的人名，animal 的动物名；用不上写空' },
-    qty: { type: 'integer', description: '数量（买、卖、出货、做东西）；wait 写分钟数；用不上写 -1' },
+    npc: { type: 'string', description: 'talk / gift 的人名，animal 的动物名，attack 的怪物名（不写就打最近的）；用不上写空' },
+    qty: { type: 'integer', description: '数量（买、卖、出货、做东西、fish 甩几竿、attack 打几只）；wait 写分钟数；clear / forage / pickup 写半径格数；elevator 写层数；用不上写 -1' },
     index: { type: 'integer', description: 'dialogue_answer 的选项编号、buy 的商品编号、chest_take 的格子编号、背包格子编号（select / gift / ship 等也可以用 index 当背包格子）；用不上写 -1' },
-    target: { type: 'string', description: 'menu_click 要点的按钮（menu 按钮列表里的编号或名字）；face / swing 写方向 up/right/down/left；open_menu 写 inventory/skills/social/map/crafting/journal；new_game 写农场名；用不上写空' },
+    target: { type: 'string', description: 'visit 要去的地方（calendar、help_wanted、mailbox、店主名 pierre/marnie/robin/clint/willy/gus/harvey，矿里 ladder/elevator）；clear 写 trees 表示连树一起砍；menu_click 要点的按钮（menu 按钮列表里的编号或名字）；face / swing 写方向 up/right/down/left；open_menu 写 inventory/skills/social/map/crafting/journal；new_game 写农场名；用不上写空' },
     text: { type: 'string', description: 'menu_text 要填的字；new_game 写最喜欢的东西；用不上写空' },
   },
 };
@@ -78,21 +79,28 @@ const TASK = `你在玩电子游戏《星露谷物语》（Stardew Valley），�
 
 能用的动作（每个字段都要写，用不上的写 -1、空字符串或 []）：
 - move_to x,y：在这张地图里走到某一格。go_to location[,x,y]：去别的地方（自动穿过门和出口），可以顺便走到那里某一格。
-- use_tool item,tiles 或 x,y：拿着工具对这些格子用（锄地、浇水、砍树、敲石头、割草、挖东西）。浇一片地就把要浇的格子都写进 tiles。水壶空了对水面（~）用一次就装满。
+- use_tool item,tiles 或 area 或 x,y：拿着工具对这些格子用（锄地、砍树、敲石头、挖东西）。一片地写 area [x0,y0,x1,y1]。
+- water [tiles 或 area]：浇水，不写格子就把这里（不在农场就回农场）没浇的作物都浇了，水壶空了自己去装。refill：去最近的水边装满水壶。
+- harvest [tiles 或 area]：收熟了的作物（小麦这类自动用镰刀）、收机器里做好的东西、捡野生作物；不写格子就收这张地图上所有能收的。
+- clear tiles 或 area 或 qty=半径, target=trees?：清杂草、石头、树枝、枯作物（自动换镰刀 / 斧头 / 镐子，敲完捡掉落）；target 写 trees 连树一起砍。走路被围住时模组也会自己清一条路。
+- forage [qty=半径]：捡这张地图上的野生作物、贝壳。pickup [qty=半径]：捡地上掉的东西。mail：去信箱看信。
+- visit target：去用某个地方（自动走过去按键）：calendar 日历、help_wanted 任务板、mailbox 信箱、店主名开商店（pierre 杂货、marnie 牧场、robin 木匠、clint 铁匠、willy 鱼店、gus 酒馆、harvey 诊所），矿里 ladder / elevator。
 - interact x,y 或 tiles, item：按动作键：收菜、捡东西、开箱子 / 冰箱、进门、和柜台说话（开商店）、看信箱、播种（item 写种子，对耕过的空地）、放肥料、把东西放进机器、放置物品。
 - talk npc：走过去聊天。gift npc,item：送礼（每人每周两次、每天一次）。animal npc[,item]：摸动物，或者 item 写挤奶桶 / 剪刀。
 - select item：换手上的东西。eat item：吃东西回体力。equip item：戴戒指 / 穿鞋 / 戴帽子。swap index→qty：交换背包两格（index 是第一格，qty 是第二格）。trash item,qty：扔掉。
 - ship item,qty：走到出货箱把东西放进去（第二天早上按价结算）。
 - craft item,qty：用背包里的材料做东西。cook item,qty：在有厨房的家里做菜。
-- fish x,y：对着这格水钓鱼（钓鱼小游戏由模组控制）。swing target：挥武器（矿洞里打怪）。
+- fish x,y[,qty]：在这片水边钓鱼，qty 是甩几竿（自己找岸边、甩竿、咬钩、钓鱼小游戏都由模组做）。背包满了钓上来的东西会留在开着的箱子里。
+- 矿洞（Mine）：ladder 走到梯子下一层（没梯子就 clear 敲石头，敲开的石头会出梯子）；elevator qty=层数 坐电梯（5 的倍数，去过的才行，0 是入口）；attack [npc][,qty]：拿剑打最近的怪（或名字里带 npc 的），血太低会停下来。swing target：原地挥一下武器。
 - wait qty：原地等几分钟（游戏时间）。sleep：回家上床睡觉，结束这一天并存档。
 - 菜单和对话：dialogue_next（翻到下一句 / 看完信 / 确认出货单和升级）、dialogue_answer index（选对话选项）、menu_click target（点菜单按钮）、menu_text text、menu_close、
-  buy item 或 index,qty（商店开着时买）、sell item,qty（卖给这家店）、chest_take index,qty、chest_put item,qty（箱子 / 冰箱开着时）、open_menu target、skip_event（跳过剧情）。
+  buy item 或 index,qty（商店开着时买）、sell item,qty（卖给这家店）、chest_take item 或 index,qty、chest_put item,qty（箱子 / 冰箱 / 钓鱼宝箱开着时）、open_menu target、skip_event（跳过剧情）。
 - 标题画面：load_save item（存档名）读档；new_game item=名字 target=农场名 text=最喜欢的东西 开新档。
 
 玩法提示：每天早上 6 点起床，凌晨 2 点前一定要上床（不然会晕倒、丢钱）。体力用光会晕倒，低了就吃东西或早点睡。
 作物每天要浇水（下雨天不用），熟了收，收的东西放出货箱或卖给商店换钱，钱买种子、升级工具和房子。
-皮埃尔的杂货店（SeedShop）9:00~17:00 开门、周三休息；铁匠铺（Blacksmith）升级工具；海边（Beach）的威利卖鱼竿。
+皮埃尔的杂货店（SeedShop）9:00~17:00 开门、周三休息；铁匠铺（Blacksmith）升级工具、砸晶球；海边（Beach）的威利卖鱼竿；矿洞（Mine）在山上（Mountain）。
+干活途中弹出的「找到了 xxx」提示，模组会自己关掉，写在动作结果里。
 和村民聊天、送他们喜欢的东西能涨好感。晚上商店关门就别跑过去了。
 一次写一小段动作（通常 1~5 个），做完会再问你；对话框、商店、剧情弹出来时先处理它们。
 

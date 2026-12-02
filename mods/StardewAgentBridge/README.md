@@ -41,24 +41,33 @@ SMAPI 控制台命令 `agent_status` 显示接口地址、时钟模式和正在�
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/health` | 模组 / 游戏 / SMAPI 版本，是否在游戏里，动作列表和参数说明 |
-| GET | `/api/state?r=20` | 完整状态：时间天气、玩家（位置、体力、钱、技能、任务、好感）、背包、这张地图（出口、耕地和作物、物件、家具、树石、NPC、动物、建筑）、打开的界面（对话、商店、箱子、升级……和可点的按钮）、剧情、正在做的动作和最近的结果 |
+| GET | `/api/state?r=20` | 完整状态：时间天气、玩家（位置、体力、钱、技能、任务、好感）、背包、这张地图（出口、耕地和作物、物件、家具、树石、NPC、怪物、动物、建筑、地上掉的东西 `ground`、能 `visit` 的地方 `spots`、矿井层数 / 怪 / 剩余石头 `mine`）、打开的界面（对话、商店、箱子、升级、日历、任务板、电梯……和可点的按钮）、剧情、正在做的动作和最近的结果 |
 | GET | `/api/map?r=12`（可加 `&x=&y=`） | 身边的文字地图，一格一个字，带图例 |
 | GET | `/api/events?since=N` | 之后发生的事：换地图、打开界面、屏幕提示、得到东西、升级、动作完成 / 失败 |
 | POST | `/api/act` | `{ "actions": [ {...}, ... ], "replace": true }` 或单个动作对象；按顺序排队做，`replace` 为 true（默认）时先取消还没做完的 |
-| POST | `/api/time` | `{ "mode": "run" \| "freeze" \| "auto" }` |
+| POST | `/api/time` | `{ "mode": "run" \| "freeze" \| "auto" }`（停钟时保留这 10 分钟里已经走掉的部分，所以 `auto` 下时间整体还是照常速度走） |
 | POST | `/api/stop` | 取消正在做和排队的动作 |
 
 动作（参数见 `/api/health` 的 `actions`）：
 
 - 走路：`move_to {x,y}`、`go_to {location[,x,y]}`（自动穿过门和地图出口）、`face {dir}`
-- 干活：`use_tool {item?, x,y | tiles}`、`interact {x,y | tiles, item?}`（收菜、捡东西、开箱子、进门、播种、放进机器、放置）、`fish {x,y}`、`swing {dir?}`
+- 干活：`use_tool {item?, x,y | tiles | area}`、`interact {x,y | tiles | area, item?}`（收菜、捡东西、开箱子、进门、播种、放进机器、放置）、`swing {dir?}`
+  - `harvest {tiles? | area?}`：收熟了的作物（要镰刀的自动换镰刀）、机器里做好的东西、野生作物；不写格子就收整张地图
+  - `water {tiles? | area?}`：浇水，不写格子就浇整张地图没浇的作物（在屋里会先回农场）；水壶空了自己去装。`refill`：去最近的水边装满水壶
+  - `clear {tiles | area | radius, trees?}`：清杂草、石头、树枝、枯作物、能砍的树桩（自动换工具、敲到碎，最后捡掉落）；`trees: true` 连树一起砍
+  - `forage {radius?}`：捡野生作物、贝壳；`pickup {radius?}`：捡地上掉的东西（背包满了会停下说明）
+  - `fish {x,y,qty?}`：在这片水边钓鱼：自己找能甩竿的岸边（被杂草石头挡住会先清路）、甩竿、咬钩、钓鱼小游戏都由模组做；`qty` 是甩几竿。背包满了，鱼留在打开的箱子里（`chest_take {item}` 拿）
+- 地方：`mail`（去信箱看信）、`visit {spot}`：走过去用某个地方——`calendar` 日历、`help_wanted` 任务板、`mailbox`、店主名 `pierre`/`marnie`/`robin`/`clint`/`willy`/`gus`/`harvey`（开店，或者弹出店主的选项框；没开门时结果里带营业时间）、矿里 `ladder`/`elevator`
+- 矿洞：`ladder`（走到最近的梯子或竖井往下一层；没有就提示先 `clear` 敲石头）、`elevator {level}`（5 的倍数、去过的层，0 是入口）、`attack {npc?, qty?}`（拿剑打最近的怪，血低于四分之一时停下）
 - 人和动物：`talk {npc}`、`gift {npc,item}`、`animal {name,item?}`
 - 背包：`select`、`eat`、`equip`、`swap {from,to}`、`trash`、`craft {recipe,qty}`、`cook {recipe,qty}`
 - 一天：`ship {items:[{item,qty}]}`、`wait {minutes}`、`sleep`
-- 界面：`dialogue_next`、`dialogue_answer {index}`、`menu_click {target}`、`menu_text {text,field?}`、`menu_close`、`buy {item|index,qty}`、`sell {item|slot,qty}`、`chest_take {index,qty?}`、`chest_put {item|slot,qty?}`、`open_menu {tab}`、`skip_event`
+- 界面：`dialogue_next`、`dialogue_answer {index}`、`menu_click {target}`、`menu_text {text,field?}`、`menu_close`、`buy {item|index,qty}`、`sell {item|slot,qty}`、`chest_take {index | item, qty?}`、`chest_put {item|slot,qty?}`、`open_menu {tab}`、`skip_event`
 - 标题画面：`load_save {save}`、`new_game {name,farm,favorite,farmType?,gender?}`
 
 一串动作里有一个没做成（或者被对话框、商店、剧情打断），后面的就取消，结果写在 `state.action.recent` 和事件里，由桌宠决定接下来怎么办。
+干活途中弹出的纯提示框（没有说话的人、没有选项，比如「找到了晶球」）模组会显示一下就关掉，原文附在这个动作的结果后面。
+`area` 是长方形 `[x0,y0,x1,y1]`（也可以写 `{x,y,w,h}`）。走路找不到路时，如果挡路的只是杂草、石头、树枝，`move_to` / `visit` / `fish` 会先清出一条路再走。
 进门时弹出提示（锁着、不在营业时间、周三不开）算 `go_to` 没做成，原因里带着游戏的那句话。
 
 POST 都要带请求体（没有参数就写 `{}`）：Windows 的 HTTP 服务不收没有长度的 POST，`curl -X POST` 不带 `-d` 会得到 411。

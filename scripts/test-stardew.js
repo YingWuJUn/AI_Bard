@@ -7,7 +7,7 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ---- 动作清理：模型每个字段都写（用不上写 -1 / 空），这里换成模组要的参数 ----
-const blank = { x: -1, y: -1, tiles: [], location: '', item: '', npc: '', qty: -1, index: -1, target: '', text: '' };
+const blank = { x: -1, y: -1, tiles: [], area: [], location: '', item: '', npc: '', qty: -1, index: -1, target: '', text: '' };
 const C = o => D.clean({ ...blank, ...o });
 check('清理：去掉 -1 和空字段', JSON.stringify(C({ action: 'move_to', x: 3, y: 4 })) === '{"action":"move_to","x":3,"y":4}');
 check('清理：不认识的动作丢掉', C({ action: 'delete_save' }) === null);
@@ -18,6 +18,13 @@ check('清理：出货写成 items', JSON.stringify(C({ action: 'ship', item: '�
 check('清理：只写背包格子的 select', C({ action: 'select', index: 3 }).slot === 3);
 check('清理：开新档的名字、农场、喜欢的东西', (o => o.name === '小克' && o.farm === '吟游' && o.favorite === '故事')(C({ action: 'new_game', item: '小克', target: '吟游', text: '故事' })));
 check('清理：动物名', C({ action: 'animal', npc: '小白' }).name === '小白');
+check('清理：area 写成长方形，空的去掉', JSON.stringify(C({ action: 'water', area: [60, 15, 62, 16] }).area) === '[60,15,62,16]' && C({ action: 'water' }).area === undefined);
+check('清理：clear 的半径和砍树', (o => o.radius === 6 && o.trees === true && o.qty === undefined)(C({ action: 'clear', qty: 6, target: 'trees' })));
+check('清理：forage / pickup 的半径', C({ action: 'pickup', qty: 8 }).radius === 8 && C({ action: 'forage', qty: 20 }).radius === 20);
+check('清理：visit 的地方（target 或 npc）', C({ action: 'visit', target: 'calendar' }).spot === 'calendar' && C({ action: 'visit', npc: 'marnie' }).spot === 'marnie');
+check('清理：elevator 的层数（0 是入口）', C({ action: 'elevator', qty: 5 }).level === 5 && C({ action: 'elevator', qty: 0 }).level === 0);
+check('清理：attack 的怪和只数、fish 的竿数', (o => o.npc === 'Slime' && o.qty === 3)(C({ action: 'attack', npc: 'Slime', qty: 3 })) && C({ action: 'fish', x: 72, y: 30, qty: 4 }).qty === 4);
+check('清理：chest_take 按名字拿', (o => o.item === '太阳鱼' && o.index === undefined)(C({ action: 'chest_take', item: '太阳鱼', index: 0 })));
 
 (async () => {
   // ---- 给模型看的文字 ----
@@ -29,6 +36,13 @@ check('清理：动物名', C({ action: 'animal', npc: '小白' }).name === '小
   check('局面：要浇水的格子列出坐标', /防风草 3 株；能收 1：62,15；要浇水 2：60,15 61,15/.test(b));
   check('局面：背包带格子编号和水壶水量', /\[2\] 水壶（水 40\/40）/.test(b) && /\[3\] 防风草种子（×15，种子）/.test(b));
   check('局面：出口和地图', /出口：BusStop\(80,15\)、FarmHouse\(64,14\)/.test(b) && /地图（54,5 到 74,25/.test(b));
+  check('局面：能 visit 的地方、地上掉的东西、信', /能 visit 的地方：mailbox（信箱）\(68,16\)/.test(b) && /地上掉的东西（pickup 去捡）：木头×2\(70,21\)/.test(b) && /信箱里有 1 封信/.test(b));
+  const mine = D.brief({ ...s, location: { ...s.location, name: 'UndergroundMine5', display: '矿井', mine: { level: 5, lowestReached: 5, monsters: 2, stonesLeft: 30, mustKillAll: false }, npcs: [{ name: 'Green Slime', display: '绿史莱姆', monster: true, x: 10, y: 12, hp: 24, maxHp: 24 }] } });
+  check('局面：矿井层数和怪物', /矿井第 5 层（最深到过 5 层），怪 2 只，石头还剩 30/.test(mine) && /怪物（attack 去打）：绿史莱姆\(10,12，血 24\/24\)/.test(mine));
+  const cal = D.menuText({ type: 'Billboard', board: 'calendar', today: 5, days: [{ day: 13, events: ['蛋节'] }, { day: 24, events: ['花舞节'] }] });
+  const board = D.menuText({ type: 'Billboard', board: 'help_wanted', quest: { title: '找东西', text: '给威利一条鳀鱼', accepted: false } });
+  const lift = D.menuText({ type: 'MineElevatorMenu', levels: ['0', '5', '10'] });
+  check('局面：日历、任务板、电梯', /13 日 蛋节；24 日 花舞节/.test(cal) && /找东西——给威利一条鳀鱼（menu_click acceptQuestButton 接任务）/.test(board) && /电梯能去：0、5、10 层/.test(lift));
   const menu = D.menuText({ type: 'DialogueBox', speaker: '皮埃尔', text: '要买点什么？', responses: [{ index: 0, text: '买东西' }, { index: 1, text: '离开' }] });
   check('局面：对话框带说话的人和选项编号', /皮埃尔：要买点什么？/.test(menu) && /\[0\] 买东西  \[1\] 离开/.test(menu));
   const shop = D.menuText({ type: 'ShopMenu', money: 500, stock: [{ index: 0, name: '防风草种子', price: 20 }, { index: 1, name: '花椰菜种子', price: 80, stock: 5 }], sellable: [{ slot: 4, name: '防风草', stack: 3, price: 35 }] });

@@ -34,6 +34,7 @@ const WEEK = { Mon: '周一', Tue: '周二', Wed: '周三', Thu: '周四', Fri: 
 const SKILL = { farming: '耕种', mining: '采矿', foraging: '采集', fishing: '钓鱼', combat: '战斗' };
 const xy = o => (Array.isArray(o) ? `${o[0]},${o[1]}` : `${o.x},${o.y}`);
 const tiles = (list, max = 40) => list.slice(0, max).map(xy).join(' ') + (list.length > max ? ` …共 ${list.length} 格` : '');
+const SPOT = {'calendar': '日历', 'help_wanted': '任务板', 'mailbox': '信箱', 'elevator': '电梯', 'ladder': '梯子', 'shaft': '竖井', 'exit_up': '上楼出口', 'minecart': '矿车'};
 const group = (list, key) => { const m = new Map(); for (const x of list) { const k = key(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
 
 function clock(t) { return t && t.text ? t.text : ''; }
@@ -90,7 +91,7 @@ function peopleText(loc) {
   const mons = (loc.npcs || []).filter(n => n.monster);
   const out = [];
   if (ppl.length) out.push('人：' + ppl.map(n => `${n.display || n.name}(${xy(n)}${n.hearts != null ? `，${n.hearts} 心${n.talkedToday ? '，今天聊过' : ''}${n.giftsToday ? '，今天送过' : ''}` : ''}${n.birthday ? '，今天生日！' : ''})`).join('、'));
-  if (mons.length) out.push('怪物：' + mons.map(n => `${n.display || n.name}(${xy(n)}，血 ${n.hp}/${n.maxHp})`).join('、'));
+  if (mons.length) out.push('怪物（attack 去打）：' + mons.map(n => `${n.display || n.name}(${xy(n)}，血 ${n.hp}/${n.maxHp})`).join('、'));
   const an = loc.animals || [];
   if (an.length) out.push('动物：' + an.map(a => `${a.name}(${a.type}，${xy(a)}${a.petToday ? '' : '，今天没摸'}${a.produce ? `，有${a.produce}` : ''})`).join('、'));
   return out.join('\n');
@@ -107,6 +108,9 @@ function menuText(m) {
   if (m.chooseProfession) lines.push(`升级选职业：左边「${m.left}」，右边「${m.right}」（menu_click 点 leftProfession 或 rightProfession）`);
   if (m.textFields) lines.push('输入框：' + m.textFields.join('、'));
   if (m.fishing) lines.push('钓鱼小游戏（模组在控制鱼竿，等它结束）');
+  if (m.board === 'help_wanted') lines.push(m.quest ? `任务板：${m.quest.title}——${m.quest.text}${m.quest.accepted ? '（已经接了）' : '（menu_click acceptQuestButton 接任务）'}` : '任务板：今天没有任务');
+  if (m.board === 'calendar') lines.push(`日历（今天 ${m.today} 日）：` + ((m.days || []).map(d => `${d.day} 日 ${d.events.join('、')}`).join('；') || '这个月没什么事'));
+  if (m.levels) lines.push('电梯能去：' + m.levels.join('、') + ' 层（elevator qty=层数）');
   if (m.buttons && m.buttons.length && !m.responses) lines.push('按钮：' + m.buttons.slice(0, 30).map(b => `[${b.i}] ${b.field}${b.name && b.name !== b.field ? ` ${b.name}` : ''}${b.label ? ` 「${b.label}」` : ''}${b.hover ? ` (${b.hover})` : ''}`).join('  '));
   return lines.join('\n');
 }
@@ -121,7 +125,7 @@ function brief(s, map) {
   const p = s.player || {}, loc = s.location || {}, a = s.action || {};
   const out = [];
   out.push(`${dayLine(s)}。${s.frozen ? '（钟停着，你想的时候时间不走）' : ''}`);
-  out.push(`你在 ${loc.display}（${loc.name}）(${xy(p.tile)})，面朝${['上', '右', '下', '左'][p.facing] || ''}。体力 ${p.stamina}/${p.maxStamina}，血 ${p.health}/${p.maxHealth}，钱 ${p.money}g。手上：${p.active || '空'}。`);
+  out.push(`你在 ${loc.display}（${loc.name}）(${xy(p.tile)})，面朝${['上', '右', '下', '左'][p.facing] || ''}。体力 ${p.stamina}/${p.maxStamina}${p.exhausted ? '（累垮了，干活慢，早点睡）' : ''}，血 ${p.health}/${p.maxHealth}，钱 ${p.money}g。手上：${p.active || '空'}。`);
   if (p.skills) out.push('技能：' + Object.entries(p.skills).map(([k, v]) => `${SKILL[k] || k} ${v}`).join('，') + (p.mail ? `；信箱里有 ${p.mail} 封信` : ''));
   out.push(`背包：${inventoryText(s.inventory)}`);
   if (p.quests && p.quests.length) out.push('任务：' + p.quests.map(q => `${q.title}${q.objective ? '（' + q.objective + '）' : ''}${q.daysLeft > 0 ? `剩 ${q.daysLeft} 天` : ''}`).join('；'));
@@ -129,6 +133,9 @@ function brief(s, map) {
   const soil = soilText(loc.soil); if (soil) out.push('耕地：\n' + soil);
   const near = nearbyText(loc); if (near) out.push(`附近（${loc.radius} 格内）：\n` + near);
   const ppl = peopleText(loc); if (ppl) out.push(ppl);
+  if (loc.spots && loc.spots.length) out.push('能 visit 的地方：' + loc.spots.map(sp => `${SPOT[sp.name] ? `${sp.name}（${SPOT[sp.name]}）` : sp.name}(${(sp.tiles || []).slice(0, 2).map(xy).join(' ')})`).join('、'));
+  if (loc.mine) out.push(loc.mine.level ? `矿井第 ${loc.mine.level} 层（最深到过 ${loc.mine.lowestReached} 层），怪 ${loc.mine.monsters} 只，石头还剩 ${loc.mine.stonesLeft}${loc.mine.mustKillAll ? '，要把怪打完才出梯子' : ''}` : `矿洞入口（最深到过 ${loc.mine.lowestReached} 层）`);
+  if (loc.ground && loc.ground.length) out.push('地上掉的东西（pickup 去捡）：' + loc.ground.map(g => `${g.name}${g.count > 1 ? '×' + g.count : ''}(${(g.tiles || []).slice(0, 3).map(xy).join(' ')})`).join('、'));
   if (loc.buildings && loc.buildings.length) out.push('建筑：' + loc.buildings.map(b => `${b.type}(${b.x},${b.y}${b.door ? `，门 ${xy(b.door)}` : ''})`).join('、'));
   if (s.event) out.push(`在看剧情${s.event.festival ? '（节日）' : ''}${s.event.skippable ? '，能跳过（skip_event）' : ''}`);
   const menu = menuText(s.menu); if (menu) out.push(menu);
@@ -148,7 +155,8 @@ function fingerprint(s) {
 
 // ---- 动作 ----
 const ACTIONS = ['move_to', 'go_to', 'face', 'use_tool', 'interact', 'talk', 'gift', 'animal', 'select', 'eat', 'ship', 'sleep', 'wait', 'fish', 'swing', 'craft', 'cook', 'equip', 'swap', 'trash',
-  'dialogue_next', 'dialogue_answer', 'menu_click', 'menu_text', 'menu_close', 'buy', 'sell', 'chest_take', 'chest_put', 'open_menu', 'skip_event', 'load_save', 'new_game'];
+  'dialogue_next', 'dialogue_answer', 'menu_click', 'menu_text', 'menu_close', 'buy', 'sell', 'chest_take', 'chest_put', 'open_menu', 'skip_event', 'load_save', 'new_game',
+  'harvest', 'water', 'refill', 'clear', 'forage', 'pickup', 'mail', 'visit', 'attack', 'ladder', 'elevator'];
 
 // 模型按固定格式写（每个字段都要写，用不上的写 -1 或空），这里去掉用不上的，变成模组要的样子
 function clean(step) {
@@ -162,6 +170,8 @@ function clean(step) {
     const t = step.tiles.filter(p => Array.isArray(p) && p.length >= 2 && p.every(n => Number.isFinite(Number(n)))).map(p => [Math.round(p[0]), Math.round(p[1])]);
     if (t.length) out.tiles = t.slice(0, 200);
   }
+  // area [x0,y0,x1,y1]: a rectangle of tiles (water / hoe / clear / harvest a whole field)
+  if (Array.isArray(step.area) && step.area.length === 4 && step.area.every(n => Number.isFinite(Number(n)) && Number(n) >= 0)) out.area = step.area.map(n => Math.round(Number(n)));
   // 模型用的是一套通用字段（item / index / qty / target / text），这里换成模组每个动作自己的参数名
   const a = out.action;
   if (['select', 'eat', 'equip', 'trash', 'gift', 'ship', 'sell', 'chest_put'].includes(a) && !out.item && out.index != null) out.slot = out.index;
@@ -174,6 +184,11 @@ function clean(step) {
   if (a === 'new_game') { if (out.item) out.name = out.item; if (out.target) out.farm = out.target; if (out.text) out.favorite = out.text; }
   if (a === 'ship' && (out.item || out.slot != null)) out.items = [{ ...(out.item ? { item: out.item } : { slot: out.slot }), ...(out.qty ? { qty: out.qty } : {}) }];
   if (a === 'menu_click' && out.target == null && out.index != null) out.target = String(out.index);
+  if (['clear', 'forage', 'pickup'].includes(a) && out.qty != null) { out.radius = out.qty; delete out.qty; }
+  if (a === 'clear' && /tree|树/i.test(out.target || out.text || '')) out.trees = true;
+  if (a === 'visit') { out.spot = out.target || out.npc || out.location || out.item; }
+  if (a === 'elevator') { const q = Number(step.qty), i = Number(step.index); const lv = step.qty != null && step.qty !== '' && q >= 0 ? q : step.index != null && step.index !== '' && i >= 0 ? i : null; if (lv != null) out.level = Math.round(lv); delete out.qty; }
+  if (a === 'chest_take' && out.item) delete out.index;
   return out;
 }
 

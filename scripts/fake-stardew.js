@@ -1,13 +1,14 @@
 // 假的 Stardew Agent Bridge 模组接口（测试星露谷插件用，不要真游戏）。
-// 一块小农场：两格要浇水的防风草、一格能收的；动作做 300 毫秒，做完改状态、记一条结果。
+// 一块小农场：两格要浇水的防风草、一格能收的、信箱里一封信、地上两块木头；动作做 300 毫秒，做完改状态、记一条结果。
 const http = require('http');
 
 const ACTIONS = ['move_to', 'go_to', 'face', 'use_tool', 'interact', 'talk', 'gift', 'animal', 'select', 'eat', 'ship', 'sleep', 'wait', 'fish', 'swing', 'craft', 'cook', 'equip', 'swap', 'trash',
-  'dialogue_next', 'dialogue_answer', 'menu_click', 'menu_text', 'menu_close', 'buy', 'sell', 'chest_take', 'chest_put', 'open_menu', 'skip_event', 'load_save', 'new_game'];
+  'dialogue_next', 'dialogue_answer', 'menu_click', 'menu_text', 'menu_close', 'buy', 'sell', 'chest_take', 'chest_put', 'open_menu', 'skip_event', 'load_save', 'new_game',
+  'harvest', 'water', 'refill', 'clear', 'forage', 'pickup', 'mail', 'visit', 'attack', 'ladder', 'elevator'];
 
 function start({ title = false } = {}) {
   const w = {
-    ready: !title, totalDays: 0, time: 600, money: 500, tile: [64, 15], timeMode: 'run', events: [], acts: [], recent: [], busy: null, queue: [], nextId: 1, nextEv: 1, menu: null,
+    ready: !title, totalDays: 0, time: 600, money: 500, tile: [64, 15], mail: 1, ground: [{ name: '木头', count: 2, tiles: [[70, 21]] }], timeMode: 'run', events: [], acts: [], recent: [], busy: null, queue: [], nextId: 1, nextEv: 1, menu: null,
     soil: [{ x: 60, y: 15, crop: '防风草', phase: 2, phases: 4, ready: false, needsWater: true, watered: false, daysLeft: 2 }, { x: 61, y: 15, crop: '防风草', phase: 2, phases: 4, ready: false, needsWater: true, watered: false, daysLeft: 2 }, { x: 62, y: 15, crop: '防风草', phase: 4, phases: 4, ready: true, needsWater: false, watered: true }],
     saves: title ? [{ save: 'Xiaoke_123456', farmer: 'Xiaoke', modified: '2026-12-01 20:00' }] : [],
   };
@@ -17,9 +18,9 @@ function start({ title = false } = {}) {
     return {
       ok: true, ready: true, screen: w.menu ? 'menu' : 'world', timeMode: w.timeMode, frozen: w.timeMode === 'freeze' || (w.timeMode === 'auto' && !w.busy), action: view(), events: w.nextEv - 1,
       time: { time: w.time, text: `${Math.floor(w.time / 100)}:${String(w.time % 100).padStart(2, '0')}`, day: 1 + w.totalDays, season: 'spring', year: 1, weekday: ['Mon', 'Tue', 'Wed'][w.totalDays % 3], totalDays: w.totalDays, weather: 'sunny' },
-      player: { name: '小克', farm: '吟游', location: 'Farm', tile: w.tile, facing: 2, stamina: 270, maxStamina: 270, health: 100, maxHealth: 100, money: w.money, activeSlot: 0, active: '斧头', canMove: true, skills: { farming: 0, mining: 0, foraging: 0, fishing: 0, combat: 0 }, mail: 0, quests: [] },
+      player: { name: '小克', farm: '吟游', location: 'Farm', tile: w.tile, facing: 2, stamina: 270, maxStamina: 270, health: 100, maxHealth: 100, money: w.money, activeSlot: 0, active: '斧头', canMove: true, skills: { farming: 0, mining: 0, foraging: 0, fishing: 0, combat: 0 }, mail: w.mail, exhausted: false, quests: [] },
       inventory: [{ slot: 0, name: '斧头', tool: 'Axe', level: 0 }, { slot: 1, name: '锄头', tool: 'Hoe', level: 0 }, { slot: 2, name: '水壶', tool: 'WateringCan', level: 0, water: 40, waterMax: 40 }, { slot: 3, name: '防风草种子', stack: 15, seed: true, category: '种子' }],
-      location: { name: 'Farm', display: '农场', outdoors: true, farm: true, size: [80, 65], radius: 20, exits: [{ to: 'BusStop', kind: 'warp', tile: [80, 15] }, { to: 'FarmHouse', kind: 'door', tile: [64, 14] }], soil: w.soil, objects: [{ x: 70, y: 20, name: '树枝', id: '(O)294' }], features: [{ x: 58, y: 10, type: 'Tree', stage: 5 }], npcs: [], animals: [], buildings: [{ type: 'Shipping Bin', x: 71, y: 14, w: 2, h: 1 }], debris: 0 },
+      location: { name: 'Farm', display: '农场', outdoors: true, farm: true, size: [80, 65], radius: 20, exits: [{ to: 'BusStop', kind: 'warp', tile: [80, 15] }, { to: 'FarmHouse', kind: 'door', tile: [64, 14] }], soil: w.soil, objects: [{ x: 70, y: 20, name: '树枝', id: '(O)294' }], features: [{ x: 58, y: 10, type: 'Tree', stage: 5 }], npcs: [], animals: [], buildings: [{ type: 'Shipping Bin', x: 71, y: 14, w: 2, h: 1 }], debris: w.ground.length, ground: w.ground, spots: [{ name: 'mailbox', tiles: [[68, 16]] }] },
       menu: w.menu, event: null, hud: [],
     };
   };
@@ -34,6 +35,10 @@ function start({ title = false } = {}) {
       let n = 0; for (const [x, y] of a.tiles || [[a.x, a.y]]) { const d = w.soil.find(s => s.x === x && s.y === y); if (d) { d.watered = true; d.needsWater = false; n++; } }
       return ['done', `做了 ${n} 格`];
     }
+    if (a.action === 'water') { const dry = w.soil.filter(s => s.needsWater); for (const d of dry) { d.watered = true; d.needsWater = false; } return dry.length ? ['done', `做了 ${dry.length} 格`] : ['failed', '没有要浇水的']; }
+    if (a.action === 'harvest') { const ready = w.soil.filter(s => s.ready); if (!ready.length) return ['failed', '没有能收的']; w.soil = w.soil.filter(s => !s.ready).concat(ready.map(d => ({ x: d.x, y: d.y, watered: false }))); ev('item', `得到 防风草×${ready.length}`); return ['done', `做了 ${ready.length} 格`]; }
+    if (a.action === 'pickup') { const n = w.ground.length; w.ground = []; return ['done', n ? `捡完了（走了 ${n} 处）` : '地上没有能捡的东西']; }
+    if (a.action === 'mail') { if (!w.mail) return ['failed', '信箱是空的']; w.mail = 0; w.menu = { type: 'LetterViewerMenu', text: '欢迎来到鹈鹕镇' }; return ['done', '打开了：LetterViewerMenu']; }
     if (a.action === 'interact') { const d = w.soil.find(s => s.x === a.x && s.y === a.y && s.ready); if (d) { w.soil = w.soil.filter(s => s !== d).concat([{ x: d.x, y: d.y, watered: false }]); ev('item', '得到 防风草×1'); return ['done', '做了 1 格']; } return ['failed', '一格都没做成']; }
     if (a.action === 'sleep') { w.totalDays++; w.time = 600; for (const s of w.soil) { s.watered = false; if (s.crop) s.needsWater = true; } ev('day', `新的一天：spring ${w.totalDays + 1} 日`); return ['done', '睡下了']; }
     if (a.action === 'load_save') { w.ready = true; ev('save', '读档完成'); return ['done', '读档：' + a.save]; }
