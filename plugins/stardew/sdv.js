@@ -140,7 +140,7 @@ function brief(s, map) {
   if (loc.mine) out.push(loc.mine.level ? `矿井第 ${loc.mine.level} 层（最深到过 ${loc.mine.lowestReached} 层），怪 ${loc.mine.monsters} 只，石头还剩 ${loc.mine.stonesLeft}${loc.mine.mustKillAll ? '，要把怪打完才出梯子' : ''}` : `矿洞入口（最深到过 ${loc.mine.lowestReached} 层）`);
   if (loc.ground && loc.ground.length) out.push('地上掉的东西（pickup 去捡）：' + loc.ground.map(g => `${g.name}${g.count > 1 ? '×' + g.count : ''}(${(g.tiles || []).slice(0, 3).map(xy).join(' ')})`).join('、'));
   if (loc.buildings && loc.buildings.length) out.push('建筑：' + loc.buildings.map(b => `${b.type}(${b.x},${b.y}${b.door ? `，门 ${xy(b.door)}` : ''})`).join('、'));
-  if (s.event) out.push(`在看剧情${s.event.festival ? '（节日）' : ''}${s.event.skippable ? '，能跳过（skip_event）' : ''}`);
+  if (s.event) out.push(s.event.festival ? '在过节：村民都在这张节日地图上，talk 找人聊天或参加活动（找镇长刘易斯开始比赛），有的人摆摊卖东西（talk 他打开）；想走就「去」别的地方，会问要不要离开节日' : `在看剧情${s.event.skippable ? '，能跳过（skip_event）' : ''}`);
   const menu = menuText(s.menu); if (menu) out.push(menu);
   if (s.hud && s.hud.length) out.push('屏幕提示：' + s.hud.join('；'));
   if (a.busy && a.current) out.push(`正在做：${a.current.desc}`);

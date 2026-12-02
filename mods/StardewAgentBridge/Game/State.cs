@@ -105,6 +105,15 @@ namespace StardewAgentBridge.Game
             return R.Get<string>(quest, "currentObjective") ?? "";
         }
 
+        /// <summary>Characters in a location; at a festival the villagers are the event's actors, not the map's.</summary>
+        public static IEnumerable<NPC> People(GameLocation loc)
+        {
+            IEnumerable<NPC> list = loc.characters;
+            if (Game1.CurrentEvent is Event ev && ev.isFestival && loc == Game1.currentLocation)
+                list = list.Concat(ev.actors.Where(a => a != null && !a.IsInvisible));
+            return list;
+        }
+
         public static Dictionary<string, object> ItemInfo(Item it, int slot)
         {
             if (it == null) return null;
@@ -231,7 +240,7 @@ namespace StardewAgentBridge.Game
             d["features"] = features;
 
             var people = new List<object>();
-            foreach (NPC n in loc.characters)
+            foreach (NPC n in People(loc))
             {
                 if (!Near(n.Tile, c, n is Monster ? 60 : radius * 2)) continue;
                 var e = new Dictionary<string, object> { ["name"] = n.Name, ["display"] = n.displayName, ["x"] = n.TilePoint.X, ["y"] = n.TilePoint.Y };

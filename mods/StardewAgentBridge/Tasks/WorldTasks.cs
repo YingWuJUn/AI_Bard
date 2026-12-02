@@ -127,6 +127,14 @@ namespace StardewAgentBridge.Tasks
         {
             GameLocation loc = P.currentLocation;
             phaseTicks++;
+            if (route == null && Game1.CurrentEvent is Event fest && fest.isFestival && Game1.activeClickableMenu == null)
+            {
+                // a festival map has no ordinary exits: walking off it asks whether to leave the festival
+                fest.TryStartEndFestivalDialogue(P);
+                return Game1.activeClickableMenu != null
+                    ? Ok("在节日里，弹出了「要离开节日吗」：menu_click okButton 离开（时间跳到节日结束，回家），cancelButton 留下")
+                    : Fail("节日里现在离开不了");
+            }
             if (route == null)
             {
                 GameLocation goal = Walk.Find(target);
@@ -232,7 +240,7 @@ namespace StardewAgentBridge.Tasks
         public override bool MenuMeansDone => phase >= 2;
 
         public static NPC FindNpc(GameLocation loc, string who)
-            => loc.characters.FirstOrDefault(c => string.Equals(c.Name, who, StringComparison.OrdinalIgnoreCase) || string.Equals(c.displayName, who, StringComparison.OrdinalIgnoreCase));
+            => State.People(loc).FirstOrDefault(c => string.Equals(c.Name, who, StringComparison.OrdinalIgnoreCase) || string.Equals(c.displayName, who, StringComparison.OrdinalIgnoreCase));
 
         public override Step Tick()
         {
