@@ -108,6 +108,7 @@ namespace StardewAgentBridge.Game
                 "Billboard" => p.Length > 1 && p[1] == "3" ? "help_wanted" : "calendar",
                 "OpenShop" when p.Length > 1 => "shop:" + p[1],
                 "Buy" when p.Length > 1 => "shop:" + p[1],
+                "Shop" when p.Length > 1 => "shop:" + p[1],   // festival stalls
                 "Carpenter" => "shop:Carpenter",
                 "AnimalShop" => "shop:AnimalShop",
                 "Blacksmith" => "shop:Blacksmith",
@@ -121,7 +122,7 @@ namespace StardewAgentBridge.Game
                 _ => null,
             };
             if (name == null) return null;
-            bool below = p[0] is "Carpenter" or "AnimalShop" or "Blacksmith" or "Saloon" or "Buy" || (p[0] == "OpenShop" && (p.Length < 3 || p[2] == "down"));
+            bool below = p[0] is "Carpenter" or "AnimalShop" or "Blacksmith" or "Saloon" or "Buy" or "Shop" || (p[0] == "OpenShop" && (p.Length < 3 || p[2] == "down"));
             return new Spot { Name = name, Location = loc.NameOrUniqueName, Tile = new Point(x, y), Action = action, StandBelow = below };
         }
 
@@ -155,7 +156,9 @@ namespace StardewAgentBridge.Game
             {
                 var spots = Of(loc);
                 return spots.FirstOrDefault(s => s.Name.Equals(q, StringComparison.OrdinalIgnoreCase))
-                    ?? spots.FirstOrDefault(s => s.Name.Equals("shop:" + q, StringComparison.OrdinalIgnoreCase));
+                    ?? spots.FirstOrDefault(s => s.Name.Equals("shop:" + q, StringComparison.OrdinalIgnoreCase))
+                    // festival stalls are named like shop:Festival_EggFestival_Pierre
+                    ?? (q.Length >= 3 ? spots.FirstOrDefault(s => s.Name.StartsWith("shop:Festival", StringComparison.OrdinalIgnoreCase) && s.Name.Contains(q, StringComparison.OrdinalIgnoreCase)) : null);
             }
 
             Spot found = Match(here);
