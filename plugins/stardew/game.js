@@ -359,7 +359,9 @@ module.exports = function makeGame(api) {
       `你现在的心得：\n${notes.lessons.length ? notes.lessons.map(x => '- ' + x).join('\n') : '（还没有）'}`;
     const r = await ask(p, { task: `${TASK}\n\n现在是一天结束的时候：回顾这一天，写一篇日记，更新你的心得（以后每次做决定时都会带上），再写下今天最感兴趣、想弄明白的一件事。`, content, schema: DAY_SCHEMA, lite: true }, 'review');
     if (!r) return;
-    const date = s.time ? `第 ${s.time.year} 年${D.SEASON[s.time.season] || s.time.season}${Math.max(1, s.time.day - 1)}日` : '';
+    // 写的是刚过完的那天（prevDay = 那天的 totalDays，从 0 数，一季 28 天、一年 112 天）；换季、换年那晚也对
+    const SEASONS = ['spring', 'summer', 'fall', 'winter'];
+    const date = Number.isFinite(prevDay) ? `第 ${Math.floor(prevDay / 112) + 1} 年${D.SEASON[SEASONS[Math.floor(prevDay % 112 / 28)]]}${prevDay % 28 + 1}日` : '';
     if (r.say) { add('say', r.say, { mood: r.mood }); if (cfg.bubble) { try { p.say(r.say, r.mood, 7000); } catch {} } }
     if (r.diary) {
       add('learn', `日记：${r.diary}`);
