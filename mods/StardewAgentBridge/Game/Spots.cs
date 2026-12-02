@@ -44,6 +44,7 @@ namespace StardewAgentBridge.Game
             ["calendar"] = "calendar", ["日历"] = "calendar", ["billboard"] = "calendar",
             ["help_wanted"] = "help_wanted", ["helpwanted"] = "help_wanted", ["quests"] = "help_wanted", ["quest"] = "help_wanted", ["board"] = "help_wanted", ["任务板"] = "help_wanted", ["委托"] = "help_wanted",
             ["mailbox"] = "mailbox", ["mail"] = "mailbox", ["信箱"] = "mailbox",
+            ["backpack"] = "backpack", ["背包"] = "backpack", ["大背包"] = "backpack", ["豪华背包"] = "backpack",
             ["elevator"] = "elevator", ["电梯"] = "elevator",
             ["ladder"] = "ladder", ["梯子"] = "ladder",
             ["bundle"] = "bundle", ["bundles"] = "bundle", ["scroll"] = "bundle", ["golden_scroll"] = "bundle", ["收集包"] = "bundle", ["金色卷轴"] = "bundle", ["卷轴"] = "bundle",
@@ -118,6 +119,7 @@ namespace StardewAgentBridge.Game
                 "Mine" or "NextMineLevel" => "ladder",
                 "Mailbox" => "mailbox",
                 "Gunther" => "museum",
+                "BuyBackpack" => Game1.player.MaxItems < 36 ? "backpack" : null,   // Pierre's counter: bigger backpack (yes/no question)
                 "MinecartTransport" => "minecart",
                 "Dialogue" or "Message" or "MessageOnce" or "Warp" or "LockedDoorWarp" or "Door" or "WarpCommunityCenter" or "WarpWomensLocker" or "WarpMensLocker" => null,
                 _ => null,

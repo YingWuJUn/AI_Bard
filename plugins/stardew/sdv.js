@@ -34,7 +34,7 @@ const WEEK = { Mon: '周一', Tue: '周二', Wed: '周三', Thu: '周四', Fri: 
 const SKILL = { farming: '耕种', mining: '采矿', foraging: '采集', fishing: '钓鱼', combat: '战斗' };
 const xy = o => (Array.isArray(o) ? `${o[0]},${o[1]}` : `${o.x},${o.y}`);
 const tiles = (list, max = 40) => list.slice(0, max).map(xy).join(' ') + (list.length > max ? ` …共 ${list.length} 格` : '');
-const SPOT = {'calendar': '日历', 'help_wanted': '任务板', 'mailbox': '信箱', 'elevator': '电梯', 'ladder': '梯子', 'shaft': '竖井', 'exit_up': '上楼出口', 'minecart': '矿车', 'bundle': '社区中心的金色卷轴（收集包）', 'museum': '博物馆柜台（捐东西、领奖励）'};
+const SPOT = {'calendar': '日历', 'help_wanted': '任务板', 'mailbox': '信箱', 'elevator': '电梯', 'ladder': '梯子', 'shaft': '竖井', 'exit_up': '上楼出口', 'minecart': '矿车', 'bundle': '社区中心的金色卷轴（收集包）', 'museum': '博物馆柜台（捐东西、领奖励）', 'backpack': '皮埃尔柜台上的背包（买更大的背包）'};
 const group = (list, key) => { const m = new Map(); for (const x of list) { const k = key(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
 
 function clock(t) { return t && t.text ? t.text : ''; }
