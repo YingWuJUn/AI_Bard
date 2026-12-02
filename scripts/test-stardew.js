@@ -54,14 +54,18 @@ check('清理：chest_take 按名字拿', (o => o.item === '太阳鱼' && o.inde
   {
     const srv2 = await fake.start();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'stardew-'));
-    const prompts = [], said = [];
+    const prompts = [], said = [], asked = [];
     let n = 0;
     const pet = {
       id: 'main', name: '小克', isMain: true, alive: true, avatar: () => null, say: t => said.push(t), activity: () => {},
-      models: { isSet: () => true, cfg: () => ({ adapter: 'x', model: 'm' }) },
+      models: {
+        isSet: () => true, cfg: () => ({ adapter: 'x', model: 'm' }),
+        chatConnections: () => [{ id: 'cc1', name: 'Claude Code', type: 'cli-claude', models: [] }, { id: 'agy1', name: '反重力', type: 'cli-agy', models: [] }],
+        llm: async (role, o) => { asked.push(o); await sleep(50); return { answer: '祝尼魔是住在社区中心的森林小精灵，完成收集包它们会帮你修好镇子。' }; },
+      },
       actAs: async ({ content, schema }) => {
         prompts.push(content);
-        if (schema.required.includes('diary')) return { say: '今天浇完水了，明天收防风草！', mood: '开心', diary: '第一天：浇了两格防风草，收了一株。', notes: ['防风草浇完水第二天就熟'], changes: '加了一条' };
+        if (schema.required.includes('diary')) return { say: '今天浇完水了，明天收防风草！', mood: '开心', diary: '第一天：浇了两格防风草，收了一株。', journal: '第一天。早上浇了两格防风草，中午收了一株，晚上早早睡了。', curious: '祝尼魔到底是什么？', notes: ['防风草浇完水第二天就熟'], changes: '加了一条' };
         n++;
         if (n === 1) return { say: '先把地浇了～', mood: '开心', plan: '浇水再收菜', today: '浇水、收菜、睡觉', actions: [{ ...blank, action: 'use_tool', item: '水壶', tiles: [[60, 15], [61, 15]] }, { ...blank, action: 'interact', x: 62, y: 15 }, { ...blank, action: 'dance' }] };
         if (n === 2) return { say: '', mood: '普通', plan: '乱写一个', today: '浇水、收菜、睡觉', actions: [] };
@@ -78,7 +82,7 @@ check('清理：chest_take 按名字拿', (o => o.item === '太阳鱼' && o.inde
     game.setCfg({ url: srv2.url, perMinute: 60 });
     game.start();
     const t0 = Date.now();
-    while (Date.now() - t0 < 20000 && !(api.mem && api.mem.length)) await sleep(100);
+    while (Date.now() - t0 < 20000 && !prompts.some(x => /Neon 回信说/.test(x))) await sleep(100);
     game.stop();
     await sleep(200);
     const acts = srv2.world.acts;
@@ -87,7 +91,10 @@ check('清理：chest_take 按名字拿', (o => o.item === '太阳鱼' && o.inde
     check('做完再问：下一次带上一串动作的结果和发生的事', prompts[1] && /上一串动作的结果：/.test(prompts[1]) && /use_tool 2 格：完成/.test(prompts[1]) && /得到 防风草×1/.test(prompts[1]));
     check('没写动作：告诉她再写一次', prompts[2] && /你没写动作/.test(prompts[2]));
     check('今天的安排带着', prompts[1] && /你今天的安排：浇水、收菜、睡觉/.test(prompts[1]));
-    check('睡觉以后写日记、改心得', api.mem && /第一天：浇了两格防风草/.test(api.mem[0]) && game.view().notes.lessons[0] === '防风草浇完水第二天就熟' && game.view().days.length === 1);
+    check('睡觉以后写一篇日记、改心得', api.mem && /早上浇了两格防风草，中午收了一株/.test(api.mem[0]) && game.view().notes.lessons[0] === '防风草浇完水第二天就熟' && game.view().days.length === 1 && game.view().days[0].journal.includes('早早睡了'));
+    check('好奇的事：默认去问反重力的 gemini-4-neon', asked.length === 1 && asked[0].use.adapter === 'agy1' && asked[0].use.model === 'gemini-4-neon-medium' && /祝尼魔到底是什么/.test(asked[0].messages[0].content));
+    check('回信记进日记和她的记忆', (d => d.curious === '祝尼魔到底是什么？' && d.from === 'Neon' && /森林小精灵/.test(d.answer))(game.view().days[0]) && api.mem.some(x => /Neon 回信：祝尼魔/.test(x)));
+    check('第二天想的时候带着回信', prompts.some(x => /睡前好奇的「祝尼魔到底是什么？」，Neon 回信说：祝尼魔是住在社区中心/.test(x)));
     check('她说的话冒气泡', said.includes('先把地浇了～'));
     check('停下：模组钟恢复照常走', srv2.world.timeMode === 'run');
     srv2.close();

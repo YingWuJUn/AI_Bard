@@ -59,7 +59,11 @@
     $('notes').innerHTML = `<div style="display:grid;gap:6px"><div>${N.lessons.length ? `${N.lessons.length} 条 · 第 ${N.rev} 版` : '还没有：每天结束她会自己写'}</div>${N.changes ? `<div class="sub">上次：${esc(N.changes)}</div>` : ''}<div class="row"><button class="secondary" type="button" id="notesBtn">看心得</button></div></div>`;
     $('notesBtn').onclick = openNotes;
     $('daysCnt').textContent = S.days.length ? `${S.days.length} 天` : '';
-    $('days').innerHTML = S.days.length ? S.days.map(d => `<div class="sub"><b>${esc(d.date)}</b> ${esc(d.diary)}</div>`).join('') : '<div class="sub">还没过完一天</div>';
+    const openT = new Set([...$('days').querySelectorAll('details[open]')].map(x => x.dataset.t));   // 刷新时别把她正在看的那篇收起来
+    const L = S.letter, pend = L && L.pending ? `<div class="sub">在问 ${esc(L.from)}：${esc(L.q)}…</div>` : '';
+    $('days').innerHTML = pend + (S.days.length ? S.days.map(d => d.journal || d.curious
+      ? `<details class="sub" data-t="${esc(d.t)}"${openT.has(String(d.t)) ? ' open' : ''}><summary><b>${esc(d.date)}</b> ${esc(d.diary)}</summary>${d.journal ? `<div style="white-space:pre-wrap;margin:4px 0">${esc(d.journal)}</div>` : ''}${d.curious ? `<div>好奇：${esc(d.curious)}</div>` : ''}${d.answer ? `<div>${esc(d.from || '')} 回信：${esc(d.answer)}</div>` : ''}</details>`
+      : `<div class="sub"><b>${esc(d.date)}</b> ${esc(d.diary)}</div>`).join('') : '<div class="sub">还没过完一天</div>');
     $('status').textContent = S.status || (S.running ? '' : '没在玩');
     $('ind').innerHTML = S.running ? `<i class="dot ${esc(S.phase || 'idle')}"></i><b>${esc(S.phase === 'think' ? '思考中' : S.phase === 'review' ? '写日记' : '在玩')}</b>` : '';
   }
@@ -88,6 +92,7 @@
     o.perMinute = Number(o.perMinute); o.mapRadius = Number(o.mapRadius);
     o.bubble = $('bubble').checked; o.indicator = $('indicator').checked; o.learn = $('learn').checked;
     o.play = { adapter: $('playConn').value, model: $('playModel').value.trim() };
+    o.consult = { adapter: $('consultConn').value, model: $('consultModel').value.trim() };
     return o;
   };
   $('optBtn').onclick = () => {
@@ -98,6 +103,11 @@
     pc.value = pl.adapter || ''; $('playModel').value = pl.model || '';
     const fillPlay = () => { const x = (S.playConns || []).find(y => y.id === pc.value); $('playModels').innerHTML = ((x && x.models) || []).map(m => `<option value="${esc(m)}">`).join(''); };
     pc.onchange = fillPlay; fillPlay();
+    const cc = $('consultConn'), cl = c.consult || {};
+    cc.innerHTML = `<option value="">自动（反重力 Neon）</option><option value="off">不问</option>${(S.playConns || []).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}`;
+    cc.value = cl.adapter || ''; $('consultModel').value = cl.model || '';
+    const fillConsult = () => { const x = (S.playConns || []).find(y => y.id === cc.value); $('consultModels').innerHTML = ((x && x.models) || []).map(m => `<option value="${esc(m)}">`).join(''); };
+    cc.onchange = fillConsult; fillConsult();
     $('bubble').checked = !!c.bubble; $('indicator').checked = c.indicator !== false; $('learn').checked = c.learn !== false; $('testOut').textContent = '';
     $('optSheet').hidden = false;
   };

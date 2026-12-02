@@ -7,13 +7,15 @@
 // 循环：每秒读一次状态（本机接口，不花钱）。她手上没有在做的动作时问一次模型，模型回一串动作，交给模组按顺序做完；
 // 做完（或者被对话框、商店、剧情打断）再问。钟默认「自动停」：她在想的时候游戏时间不走，动作在做时照常走。
 //
-// 每天结束（睡觉 / 晕倒）她看一遍这一天做了什么，写一句日记、改「心得」（她自己的经验，以后每次想的时候都带上）。
+// 每天结束（睡觉 / 晕倒）她看一遍这一天做了什么，写一篇日记、改「心得」（她自己的经验，以后每次想的时候都带上），
+// 再写下一件今天最感兴趣的事（用户 2026-12-03：「每天结束后写一篇日记，并确认一个感兴趣的事，去问 neon，把消息传回给她」）。
+// 这个问题在后台交给「请教」的连接（默认反重力的 gemini-4-neon），回信在第二天带给她：想的时候能看到，晚上写日记时也能接着聊。
 const fs = require('fs');
 const path = require('path');
 const { writeAtomic } = require('../../src/core/safe');
 const D = require('./sdv');
 
-const DEFAULTS = { url: D.DEFAULT_URL, pet: 'main', model: 'chat', play: { adapter: '', model: '' }, effort: '', perMinute: 8, delay: 600, timeMode: 'auto', mapRadius: 10, bubble: true, learn: true, indicator: true };
+const DEFAULTS = { url: D.DEFAULT_URL, pet: 'main', model: 'chat', play: { adapter: '', model: '' }, consult: { adapter: '', model: '' }, effort: '', perMinute: 8, delay: 600, timeMode: 'auto', mapRadius: 10, bubble: true, learn: true, indicator: true };
 const LOG_MAX = 300;
 const NOTES_MAX = 24;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -48,11 +50,13 @@ const DECIDE_SCHEMA = {
   },
 };
 const DAY_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['say', 'mood', 'diary', 'notes', 'changes'],
+  type: 'object', additionalProperties: false, required: ['say', 'mood', 'diary', 'journal', 'curious', 'notes', 'changes'],
   properties: {
     say: { type: 'string', description: '这一天结束时想说的话（1~50 字）' },
     mood: { type: 'string' },
-    diary: { type: 'string', description: '记进你日记的一句话：今天做了什么、有什么收获（60 字内）' },
+    diary: { type: 'string', description: '一句话概括这一天：做了什么、有什么收获（60 字内，列在日记目录里）' },
+    journal: { type: 'string', description: '今天的日记（用你自己的口吻写一篇，150~400 字）：做了什么、遇到了谁、有什么开心或懊恼的、明天想做什么。只写真的发生过的事' },
+    curious: { type: 'string', description: '今天最让你感兴趣、想弄明白的一件事，写成一个问题（60 字内，比如「祝尼魔到底是什么」「鳗鱼为什么只在雨夜出现」）。会替你去请教别人，明天把回信带给你' },
     notes: { type: 'array', maxItems: NOTES_MAX, items: { type: 'string' }, description: '更新后的完整心得（每条一句，具体可用，比如「周三皮埃尔的店不开门」「防风草 4 天熟，春天前几天种最划算」）。保留还有用的，合并重复的，删掉被证明不对的；没有新东西就照抄' },
     changes: { type: 'string', description: '心得这次改了什么（40 字内），没改写「没改」' },
   },
@@ -72,6 +76,10 @@ function effortUseOf(cfg, p) {
   return { use: { adapter: c.adapter, model: c.model, effort } };
 }
 
+const CONSULT_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['answer'],
+  properties: { answer: { type: 'string', description: '给她的回信（中文，80~300 字）' } },
+};
 const TASK = `你在玩电子游戏《星露谷物语》（Stardew Valley），这个存档由你自己操作，用户在旁边看你玩。
 每次给你游戏现在的状态（文字版，游戏原文可能是英文或中文），你决定接下来做什么，按 JSON 回。
 游戏里有一个模组替你走路和按键：你写「去哪、对哪几格做什么」，它会自己找路走过去、转向、按键，一整段做完再来问你。
@@ -113,17 +121,18 @@ module.exports = function makeGame(api) {
   const dir = api.syncDir('stardew');           // 心得、日记（跟着同步）
   const cfgFile = path.join(api.dataDir, 'config.json');
   for (const d of [dir, api.dataDir]) fs.mkdirSync(d, { recursive: true });
-  const notesFile = path.join(dir, 'notes.json'), daysFile = path.join(dir, 'days.json');
+  const notesFile = path.join(dir, 'notes.json'), daysFile = path.join(dir, 'days.json'), letterFile = path.join(dir, 'letter.json');
   const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
   let notes = { rev: 0, lessons: [], changes: '', t: 0, ...readJson(notesFile, {}) };
+  let letter = readJson(letterFile, null);   // 最近一封回信 { t, date, q, a, from, pending, error }；第二天带给她
   let cfg = { ...DEFAULTS };
-  try { const old = JSON.parse(fs.readFileSync(cfgFile, 'utf8')); cfg = { ...DEFAULTS, ...old, play: { ...DEFAULTS.play, ...(old.play || {}) } }; } catch {}
+  try { const old = JSON.parse(fs.readFileSync(cfgFile, 'utf8')); cfg = { ...DEFAULTS, ...old, play: { ...DEFAULTS.play, ...(old.play || {}) }, consult: { ...DEFAULTS.consult, ...(old.consult || {}) } }; } catch {}
   const saveCfg = () => { try { writeAtomic(cfgFile, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
   let client = D.makeClient(cfg.url);
 
   let running = false, timer = null, busy = false, calling = null, cur = null, curFp = '', lastFp = '', phase = '';
   let conn = { ok: false, text: '还没连', hello: null }, status = '', lastFail = '', userNote = '', failStreak = 0, retryAt = 0, nextAskAt = 0;
-  let today = '', dayKey = null, dayLog = [], seenEvent = 0, sentIds = [], pendingEvents = [], lastAskT = 0, waitingAct = false;
+  let today = '', dayKey = null, dayLog = [], seenEvent = 0, sentIds = [], pendingEvents = [], lastAskT = 0, dayTurnT = 0, waitingAct = false;
   const log = [], aiTimes = [], usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0, cost: 0, unknown: false };
   const win = () => api.window('stardew');
   const pets = () => api.pets.list().filter(p => p.alive);
@@ -135,7 +144,7 @@ module.exports = function makeGame(api) {
   };
 
   api.on('usage', u => {
-    if (!(calling && u.pet === calling)) return;
+    if (!(u.role === 'stardew-consult' || (calling && u.pet === calling))) return;
     usage.input += u.input || 0; usage.output += u.output || 0; usage.cacheRead += u.cacheRead || 0; usage.cacheWrite += u.cacheWrite || 0; usage.calls++;
     const c = api.costOf(u.model, u.input || 0, u.output || 0, undefined, { read: u.cacheRead, write: u.cacheWrite });
     if (c == null) usage.unknown = true; else usage.cost += c;
@@ -202,7 +211,7 @@ module.exports = function makeGame(api) {
   function view() {
     const p = pet();
     return {
-      cfg, running, busy, status, phase, conn: { ...conn, url: client.url }, usage, userNote, today, notes,
+      cfg, running, busy, status, phase, conn: { ...conn, url: client.url }, usage, userNote, today, notes, letter,
       calling: calling && (pets().find(x => x.id === calling) || {}).name,
       pet: p ? { id: p.id, name: p.name, avatar: p.avatar() } : null,
       pets: pets().map(x => ({ id: x.id, name: x.name, avatar: x.avatar() })),
@@ -260,7 +269,7 @@ module.exports = function makeGame(api) {
     if (s.ready && s.time) {
       const key = s.time.totalDays;
       if (dayKey == null) dayKey = key;
-      else if (key !== dayKey) { const prev = dayKey; dayKey = key; await endOfDay(prev, s); return; }
+      else if (key !== dayKey) { const prev = dayKey; dayKey = key; dayTurnT = Date.now(); await endOfDay(prev, s); return; }
     }
 
     const a = s.action || {};
@@ -268,7 +277,7 @@ module.exports = function makeGame(api) {
     if (waitingAct) { waitingAct = false; await collectEvents(); nextAskAt = Date.now() + 200; }
     // 刚上床：天黑、结算、存档要一会儿，等日子翻过去再问她（不然她以为没睡成，又去上床）
     const last = (a.recent || [])[a.recent ? a.recent.length - 1 : 0];
-    if (last && last.action === 'sleep' && last.status === 'done' && s.time && s.time.totalDays === dayKey && Date.now() - lastAskT < 90000) { status = '睡下了，等天亮'; return 'fast'; }
+    if (last && last.action === 'sleep' && last.status === 'done' && s.time && s.time.totalDays === dayKey && lastAskT > dayTurnT && Date.now() - lastAskT < 90000) { status = '睡下了，等天亮'; return 'fast'; }
     if (curFp !== lastFp && s.menu) { status = '画面在变，等它停下'; return 'fast'; }   // 菜单刚弹出来：等它稳定一拍
     if (Date.now() < retryAt || Date.now() < nextAskAt) return;
     const now = Date.now(); while (aiTimes.length && now - aiTimes[0] > 60000) aiTimes.shift();
@@ -304,6 +313,7 @@ module.exports = function makeGame(api) {
       (recentText() ? `\n\n${recentText()}` : '') +
       (lastFail ? `\n\n上一次没做成：${lastFail}（换个做法）` : '') +
       (userNote ? `\n\n用户刚对你说：${userNote}` : '') +
+      letterText() +
       (mine.length ? `\n\n你以前玩出来的心得：\n${mine.map(x => '- ' + x).join('\n')}` : '') +
       (said ? `\n\n你刚说过（say 别重复这些说法）：\n${said}` : '') +
       '\n\n轮到你了。';
@@ -339,17 +349,22 @@ module.exports = function makeGame(api) {
     dayLog = []; today = '';
     if (!cfg.learn || !lines.length) return;
     status = '写日记';
-    const content = `这一天（第 ${prevDay + 1} 天）你做了这些：\n${lines.map(x => '- ' + x).join('\n')}\n\n现在：${D.dayLine(s)}，钱 ${s.player ? s.player.money : '?'}g。\n\n` +
+    const content = `这一天（第 ${prevDay + 1} 天）你做了这些：\n${lines.map(x => '- ' + x).join('\n')}\n\n现在：${D.dayLine(s)}，钱 ${s.player ? s.player.money : '?'}g。` +
+      letterText() + '\n\n' +
       `你现在的心得：\n${notes.lessons.length ? notes.lessons.map(x => '- ' + x).join('\n') : '（还没有）'}`;
-    const r = await ask(p, { task: `${TASK}\n\n现在是一天结束的时候：回顾这一天，写一句日记，更新你的心得（以后每次做决定时都会带上）。`, content, schema: DAY_SCHEMA, lite: true }, 'review');
+    const r = await ask(p, { task: `${TASK}\n\n现在是一天结束的时候：回顾这一天，写一篇日记，更新你的心得（以后每次做决定时都会带上），再写下今天最感兴趣、想弄明白的一件事。`, content, schema: DAY_SCHEMA, lite: true }, 'review');
     if (!r) return;
     const date = s.time ? `第 ${s.time.year} 年${D.SEASON[s.time.season] || s.time.season}${Math.max(1, s.time.day - 1)}日` : '';
     if (r.say) { add('say', r.say, { mood: r.mood }); if (cfg.bubble) { try { p.say(r.say, r.mood, 7000); } catch {} } }
     if (r.diary) {
       add('learn', `日记：${r.diary}`);
-      const all = days(); all.push({ t: Date.now(), pet: p.name, date, money: s.player ? s.player.money : null, diary: String(r.diary).slice(0, 200) });
+      const journal = String(r.journal || '').trim().slice(0, 1200), curious = String(r.curious || '').trim().slice(0, 120);
+      const entry = { t: Date.now(), pet: p.name, date, money: s.player ? s.player.money : null, diary: String(r.diary).slice(0, 200), ...(journal ? { journal } : {}), ...(curious ? { curious } : {}) };
+      const all = days(); all.push(entry);
       try { writeAtomic(daysFile, JSON.stringify(all.slice(-200), null, 1)); } catch {}
-      try { if (api.memory) api.memory.log(p, '星露谷日记', `${date}：${r.diary}`, { max: 30 }); } catch {}
+      try { if (api.memory) api.memory.log(p, '星露谷日记', `${date}：${journal || r.diary}`, { max: 30 }); } catch {}
+      if (letter && !letter.pending && !letter.used) { letter = { ...letter, used: true }; saveLetter(); }
+      if (curious) consult(p, curious, date, entry.t, `${D.dayLine(s)}。今天：${String(r.diary).slice(0, 200)}`);
     }
     if (Array.isArray(r.notes)) {
       notes = { rev: (notes.rev || 0) + 1, lessons: r.notes.map(x => String(x).trim()).filter(Boolean).slice(0, NOTES_MAX), changes: String(r.changes || '').slice(0, 200), t: Date.now() };
@@ -357,6 +372,53 @@ module.exports = function makeGame(api) {
       if (r.changes && r.changes !== '没改') add('learn', `心得：${r.changes}`);
     }
     remember(p);
+  }
+
+  // ---- 请教：她睡前好奇的事交给另一个模型（默认反重力 gemini-4-neon），后台写回信，第二天带给她 ----
+  function consultUse(p) {
+    const list = p && p.models && p.models.chatConnections ? p.models.chatConnections() : [];
+    const want = cfg.consult || {};
+    if (want.adapter === 'off') return null;
+    const c = list.find(x => x.id === want.adapter) || list.find(x => x.type === 'cli-agy');
+    if (!c) return null;
+    const model = want.model || (c.type === 'cli-agy' ? 'gemini-4-neon-medium' : '');
+    return { conn: c, use: { adapter: c.id, model }, from: fromName(c, model) };
+  }
+  function fromName(c, model) {
+    const m = /gemini-\d+(?:\.\d+)?-([a-z]+)/i.exec(model || '');
+    return m ? m[1][0].toUpperCase() + m[1].slice(1) : (c.name || '朋友');
+  }
+  function saveLetter() { try { writeAtomic(letterFile, JSON.stringify(letter, null, 1)); } catch {} }
+  async function consult(p, q, date, dayT, context) {
+    const u = consultUse(p);
+    if (!u) { add('learn', `好奇的事：${q}（没有能请教的连接：在「星露谷」设置里选一个）`); return; }
+    letter = { t: Date.now(), date, q, a: '', from: u.from, pending: true };
+    saveLetter(); add('learn', `好奇的事：${q}（去问 ${u.from}）`); push();
+    try {
+      const r = await p.models.llm('chat', {
+        use: u.use, label: 'stardew-consult', schema: CONSULT_SCHEMA, maxTokens: 1200,
+        system: `${p.name}在玩电子游戏《星露谷物语》（Stardew Valley）。她每天睡前会写下一件今天最感兴趣、想弄明白的事。你是她见多识广的朋友，给她写一封简短的回信。` +
+          '用中文，口吻亲切自然；先直接回答，再补一两个有意思的细节或能用上的建议。和游戏有关的按 1.6 版本说，物品、人物用游戏简体中文版的名字。拿不准的就说拿不准，别编。',
+        messages: [{ role: 'user', content: `她的问题：${q}${context ? `\n\n她现在的情况：${context}` : ''}` }],
+      });
+      letter = { ...letter, a: String((r && r.answer) || '').trim().slice(0, 800), pending: false };
+      add('learn', `${u.from} 回信：${letter.a}`);
+    } catch (e) {
+      letter = { ...letter, pending: false, error: String(e.message || e).slice(0, 200) };
+      add('err', `问 ${u.from} 没问成：${letter.error}`);
+    }
+    saveLetter();
+    try {
+      const all = days(), d = all.find(x => x.t === dayT);
+      if (d) { d.answer = letter.a || ''; d.from = u.from; writeAtomic(daysFile, JSON.stringify(all, null, 1)); }
+    } catch {}
+    try { if (letter.a && api.memory) api.memory.log(p, '星露谷日记', `${date} 好奇「${q}」，${u.from} 回信：${letter.a}`, { max: 30 }); } catch {}
+    push();
+  }
+  // 回信带到她拿到它之后的那一整天，晚上写日记时也带上让她接着说；写完日记就算看过了（used），不再带
+  function letterText() {
+    if (!letter || letter.pending || !letter.a || letter.used) return '';
+    return `\n\n你${letter.date ? `（${letter.date}）` : ''}睡前好奇的「${letter.q}」，${letter.from} 回信说：${letter.a}`;
   }
 
   function stopRun(why) {
@@ -389,6 +451,7 @@ module.exports = function makeGame(api) {
       if ('mapRadius' in p) cfg.mapRadius = Math.max(0, Math.min(20, Number(p.mapRadius) || 0));
       if ('timeMode' in p && ['run', 'freeze', 'auto'].includes(p.timeMode)) { cfg.timeMode = p.timeMode; if (running) client.time(cfg.timeMode).catch(() => {}); }
       if ('play' in p) cfg.play = { adapter: String((p.play || {}).adapter || ''), model: String((p.play || {}).model || '') };
+      if ('consult' in p) cfg.consult = { adapter: String((p.consult || {}).adapter || '').slice(0, 80), model: String((p.consult || {}).model || '').trim().slice(0, 80) };
       saveCfg(); push(); return view();
     },
     test: async () => { try { const h = await client.health(); conn = { ok: true, text: '连上了', hello: { mod: h.mod, game: h.game, smapi: h.smapi } }; push(); return { ok: true, text: `连上了：星露谷 ${h.game}，SMAPI ${h.smapi}，模组 ${h.mod}${h.ready ? '，在游戏里' : '，在标题画面'}` }; } catch (e) { return { ok: false, text: friendly(e) }; } },
