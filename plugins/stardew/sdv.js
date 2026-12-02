@@ -110,6 +110,7 @@ function menuText(m) {
   if (m.fishing) lines.push('钓鱼小游戏（模组在控制鱼竿，等它结束）');
   if (m.board === 'help_wanted') lines.push(m.quest ? `任务板：${m.quest.title}——${m.quest.text}${m.quest.accepted ? '（已经接了）' : '（menu_click acceptQuestButton 接任务）'}` : '任务板：今天没有任务');
   if (m.board === 'calendar') lines.push(`日历（今天 ${m.today} 日）：` + ((m.days || []).map(d => `${d.day} 日 ${d.events.join('、')}`).join('；') || '这个月没什么事'));
+  if (m.acceptQuest) lines.push('信里有任务（menu_click acceptQuestButton 接下）');
   if (m.geodes) lines.push(`砸晶球（${m.cracking ? '正在砸' : '空着'}）：背包里 ${m.geodes.join('、') || '没有晶球'}。menu_click geodeSpot 砸一颗（target 也可以写晶球名），每颗 25g，砸完等 3 秒再砸下一颗`);
   if (m.levels) lines.push('电梯能去：' + m.levels.join('、') + ' 层（elevator qty=层数）');
   if (m.buttons && m.buttons.length && !m.responses) lines.push('按钮：' + m.buttons.slice(0, 30).map(b => `[${b.i}] ${b.field}${b.name && b.name !== b.field ? ` ${b.name}` : ''}${b.label ? ` 「${b.label}」` : ''}${b.hover ? ` (${b.hover})` : ''}`).join('  '));

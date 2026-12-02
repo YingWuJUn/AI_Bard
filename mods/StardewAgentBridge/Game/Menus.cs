@@ -88,6 +88,7 @@ namespace StardewAgentBridge.Game
                 }
                 case LetterViewerMenu lv:
                     d["text"] = R.Get(lv, "mailMessage") is IEnumerable<string> pages ? string.Join("\n", pages) : null;
+                    if (lv.questID != null || lv.specialOrderId != null) d["acceptQuest"] = true;
                     break;
                 case ItemGrabMenu ig:
                 {

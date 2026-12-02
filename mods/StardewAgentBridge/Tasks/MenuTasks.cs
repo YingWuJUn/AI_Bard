@@ -120,6 +120,14 @@ namespace StardewAgentBridge.Tasks
         public static string Click(IClickableMenu m, string target, bool right)
         {
             if (m is LevelUpMenu lu) return LevelUp(lu, target ?? "");
+            if (m is LetterViewerMenu lv && (target ?? "").ToLowerInvariant().Contains("accept"))
+            {
+                // the accept button only works on the letter's last page
+                if (lv.questID == null && lv.specialOrderId == null) throw new ActionError("这封信没有任务可接（或已经接了）");
+                lv.page = Math.Max(0, lv.mailMessage.Count - 1); lv.OnPageChange();
+                lv.AcceptQuest();
+                return "接下了信里的任务";
+            }
             if (m is GeodeMenu gm && (Menus.FindClickable(m, target) is not ClickableComponent gc || gc == gm.geodeSpot)) return CrackGeode(gm, target);
             ClickableComponent c = Menus.FindClickable(m, target) ?? throw new ActionError($"找不到按钮「{target}」，看 menu.buttons 里的 i / field / name");
             string id = $"{c.name} {c.label} {Menus.FieldOf(m, c)}".ToLowerInvariant();
@@ -169,8 +177,8 @@ namespace StardewAgentBridge.Tasks
         {
             if (m is not ShopMenu sm) throw new ActionError("现在没开商店");
             ISalable s = index is int i && i >= 0 && i < sm.forSale.Count ? sm.forSale[i]
-                : sm.forSale.FirstOrDefault(x => string.Equals(x.DisplayName, item, StringComparison.OrdinalIgnoreCase))
-                  ?? sm.forSale.FirstOrDefault(x => item != null && (x.DisplayName ?? "").Contains(item, StringComparison.OrdinalIgnoreCase));
+                : sm.forSale.FirstOrDefault(x => string.Equals(x.DisplayName, item, StringComparison.OrdinalIgnoreCase) || string.Equals(x.Name, item, StringComparison.OrdinalIgnoreCase) || (x is Item xi && string.Equals(xi.QualifiedItemId, item, StringComparison.OrdinalIgnoreCase)))
+                  ?? sm.forSale.FirstOrDefault(x => item != null && ((x.DisplayName ?? "").Contains(item, StringComparison.OrdinalIgnoreCase) || (x.Name ?? "").Contains(item, StringComparison.OrdinalIgnoreCase)));
             if (s == null) throw new ActionError($"店里没有 {item ?? "第 " + index + " 个"}");
             object info = sm.itemPriceAndStock.TryGetValue(s, out var v) ? v : null;
             int price = R.Get<int>(info, "Price"), stock = R.Get<int>(info, "Stock");
