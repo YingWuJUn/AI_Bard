@@ -149,7 +149,7 @@ module.exports = function activate(api) {
     const it = parseIntent(text);
     try {
       if (it.kind === 'note') { store().note(it.content); reply('记下啦：' + it.content, '开怀大笑'); return; }
-      if (it.kind === 'mute') { cfg.muted = true; save(); sync(); reply('好，我先不听了。要我再听的时候在右键菜单里开麦就行。'); api.refreshSettings(); return; }
+      if (it.kind === 'mute') { cfg.muted = true; save(); sync(); reply('好，我先不听了。要我再听的时候，在托盘菜单或设置里开麦就行。'); api.refreshSettings(); return; }
       if (it.kind === 'record-on') { cfg.record = true; cfg.muted = false; save(); sync(); reply('开始记录了，说的话我都记在本机。'); api.refreshSettings(); return; }
       if (it.kind === 'record-off') { cfg.record = false; save(); sync(); reply('记录停了。'); api.refreshSettings(); return; }
       if (it.kind === 'summary') { const r = await summarizeDay(localDay(), { spoken: true }); reply(r.say || r.error || '今天还没有记录。'); return; }
@@ -304,8 +304,9 @@ module.exports = function activate(api) {
     const acc = String(cfg.hotkey || '').trim(); if (!acc) return;
     try { if (gs.register(acc, listenNow)) hotkeyOn = acc; else hotkeyError = '这个组合键已经被别的程序占用了，换一个'; } catch { hotkeyError = '这个组合键写法不对'; }
   }
-  api.addMenuItem({ label: '对她说一句（语音）', place: 'quick', mainOnly: true, order: 40, click: () => listenNow() });
-  api.addMenuItem({ get label() { return cfg.muted ? '语音：开麦' : '语音：关麦'; }, place: 'quick', mainOnly: true, order: 41,
+  // 只放进完整菜单（托盘 / 菜单栏图标）：右键菜单保持只有常用的几项
+  api.addMenuItem({ label: '对她说一句（语音）', mainOnly: true, order: 40, click: () => listenNow() });
+  api.addMenuItem({ get label() { return cfg.muted ? '语音：开麦' : '语音：关麦'; }, mainOnly: true, order: 41,
     click: () => { if (!cfg.wake && !cfg.record) { api.say('先在设置的「语音助手」里打开唤醒或实时记录～', null, 6000); return; } cfg.muted = !cfg.muted; save(); sync(); api.say(cfg.muted ? '麦克风关了。' : '麦克风开了。', null, 3000); api.refreshSettings(); } });
 
   // ---------- 设置页 ----------

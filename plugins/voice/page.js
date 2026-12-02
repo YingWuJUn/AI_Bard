@@ -31,7 +31,7 @@
           h('div', { style: 'height:6px' }),
           check(c.record, '实时记录我说的话', '把你说的每句话在本机转成文字，按天存进记录文件夹（只存文字，不存录音）。\n每隔一段时间，让「摘要用的模型」把新内容整理成要点、待办、点子，写进摘要文件夹。只有做摘要这一步会把文字发给那个模型。\n记录是你的私人内容：默认放在本机的插件数据文件夹，不跟着同步。', v => set({ record: v })),
           on ? h('div', { style: 'height:6px' }) : null,
-          on ? check(c.muted, '暂时关麦', '两个开关的设置都留着，只是先不听，麦克风会真正松开。右键她的菜单里也能开关麦。', v => set({ muted: v })) : null,
+          on ? check(c.muted, '暂时关麦', '两个开关的设置都留着，只是先不听，麦克风会真正松开。托盘图标的菜单里也能开关麦。', v => set({ muted: v })) : null,
           h('div', { class: 'help', style: 'margin-top:8px' }, status, info('麦克风开着的时候，她头上会有一个小牌子：红点是在记录，绿点是在等你喊她，橙点闪是在听你说，蓝点是在办事。')),
           S.lastError ? h('div', { class: 'help', style: 'color:var(--err)' }, S.lastError) : null,
           problems.length && (on || c.sttDir) ? h('div', { class: 'help', style: 'color:var(--err)' }, problems.join('；'), info('在下面「语音模型和麦克风」里填模型文件夹。怎么准备模型见插件文件夹里的 README.md。')) : null,
