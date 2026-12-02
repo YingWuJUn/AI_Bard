@@ -265,6 +265,9 @@ module.exports = function makeGame(api) {
     const a = s.action || {};
     if (a.busy) { status = `在做：${a.current ? a.current.desc : '…'}${a.queued && a.queued.length ? `（后面还有 ${a.queued.length} 件）` : ''}`; return 'fast'; }
     if (waitingAct) { waitingAct = false; await collectEvents(); nextAskAt = Date.now() + 200; }
+    // 刚上床：天黑、结算、存档要一会儿，等日子翻过去再问她（不然她以为没睡成，又去上床）
+    const last = (a.recent || [])[a.recent ? a.recent.length - 1 : 0];
+    if (last && last.action === 'sleep' && last.status === 'done' && s.time && s.time.totalDays === dayKey && Date.now() - lastAskT < 90000) { status = '睡下了，等天亮'; return 'fast'; }
     if (curFp !== lastFp && s.menu) { status = '画面在变，等它停下'; return 'fast'; }   // 菜单刚弹出来：等它稳定一拍
     if (Date.now() < retryAt || Date.now() < nextAskAt) return;
     const now = Date.now(); while (aiTimes.length && now - aiTimes[0] > 60000) aiTimes.shift();
