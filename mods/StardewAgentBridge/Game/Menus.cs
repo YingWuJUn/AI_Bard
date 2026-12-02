@@ -131,6 +131,11 @@ namespace StardewAgentBridge.Game
                     }
                     break;
                 }
+                case GeodeMenu gm:
+                    d["hint"] = "menu_click geodeSpot 砸一颗（可写晶球名），每颗 25g，背包要留一个空格；砸完一颗等 3 秒再砸下一颗";
+                    d["cracking"] = gm.geodeAnimationTimer > 0;
+                    d["geodes"] = Game1.player.Items.Where(x => x != null && Utility.IsGeode(x)).Select(x => $"{x.DisplayName}×{x.Stack}").ToList();
+                    break;
                 case MineElevatorMenu em:
                     d["levels"] = em.elevators.Select(e => e.name).ToList();
                     break;

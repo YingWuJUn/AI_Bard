@@ -120,12 +120,37 @@ namespace StardewAgentBridge.Tasks
         public static string Click(IClickableMenu m, string target, bool right)
         {
             if (m is LevelUpMenu lu) return LevelUp(lu, target ?? "");
+            if (m is GeodeMenu gm && (Menus.FindClickable(m, target) is not ClickableComponent gc || gc == gm.geodeSpot)) return CrackGeode(gm, target);
             ClickableComponent c = Menus.FindClickable(m, target) ?? throw new ActionError($"找不到按钮「{target}」，看 menu.buttons 里的 i / field / name");
             string id = $"{c.name} {c.label} {Menus.FieldOf(m, c)}".ToLowerInvariant();
             if ((m is GameMenu && c.name == "exit") || id.Contains("exittotitle") || id.Contains("exittodesktop") || id.Contains("exit game"))
                 throw new ActionError("不能退出游戏");
             ClickComponent(m, c, right);
             return $"点了 {c.name ?? c.label ?? target}";
+        }
+
+        /// <summary>Clint's geode menu only reacts to a geode held on the mouse: take one from the backpack and drop it on the anvil.</summary>
+        public static string CrackGeode(GeodeMenu gm, string item)
+        {
+            if (gm.geodeAnimationTimer > 0) throw new ActionError("上一颗还在砸，等两三秒再点");
+            if (P.Money < 25) throw new ActionError($"砸一颗要 25g，现在只有 {P.Money}g");
+            int s = -1;
+            string want = item ?? "";
+            if (!new[] { "geodespot", "geode", "晶球", "spot" }.Contains(want.Trim().ToLowerInvariant())) { s = FindSlot(want); if (s >= 0 && !Utility.IsGeode(P.Items[s])) s = -1; }
+            if (s < 0) s = P.Items.ToList().FindIndex(x => x != null && Utility.IsGeode(x));
+            if (s < 0) throw new ActionError("背包里没有能砸的晶球");
+            if (gm.heldItem != null) { if (!P.addItemToInventoryBool(gm.heldItem)) throw new ActionError("手上拿着东西放不回背包"); gm.heldItem = null; }
+            Item geode = P.Items[s];
+            gm.heldItem = geode;
+            P.Items[s] = null;
+            string name = geode.DisplayName;
+            int money = P.Money;
+            Rectangle b = gm.geodeSpot.bounds;
+            gm.receiveLeftClick(b.Center.X, b.Center.Y, true);
+            bool cracked = gm.geodeAnimationTimer > 0;
+            if (gm.heldItem != null) { Item rest = gm.heldItem; gm.heldItem = null; if (P.Items[s] == null) P.Items[s] = rest; else if (!P.addItemToInventoryBool(rest)) Game1.createItemDebris(rest, P.getStandingPosition(), P.FacingDirection); }
+            if (!cracked) throw new ActionError("没砸成（背包要留一个空格）");
+            return $"砸开一颗 {name}，花了 {money - P.Money}g，约 3 秒后东西进背包";
         }
 
         public static string Text(IClickableMenu m, string field, string text)
