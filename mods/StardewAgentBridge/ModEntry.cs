@@ -174,7 +174,14 @@ namespace StardewAgentBridge
                         {
                             if (!Enum.TryParse(lang.Replace("-", "").Replace("_", "").ToLowerInvariant() is "zhcn" or "chinese" or "中文" ? "zh" : lang, true, out LocalizedContentManager.LanguageCode code) || code == LocalizedContentManager.LanguageCode.mod)
                                 return (400, new { ok = false, error = "language: en / zh / ja / ko / de / fr / es / pt / ru / it / tr / hu" });
-                            if (LocalizedContentManager.CurrentLanguageCode != code) LocalizedContentManager.CurrentLanguageCode = code;   // the game saves it to startup_preferences
+                            if (LocalizedContentManager.CurrentLanguageCode != code)
+                            {
+                                LocalizedContentManager.CurrentLanguageCode = code;
+                                // only the title screen saves the language; do the same so it sticks after a restart
+                                var prefs = new StartupPreferences();
+                                prefs.loadPreferences(async: false, applyLanguage: false);
+                                prefs.savePreferences(async: false, update_language_from_ingame_language: true);
+                            }
                         }
                         if (Game1.options != null)
                         {
