@@ -132,7 +132,13 @@ module.exports = function makeGame(api) {
 
   let running = false, timer = null, busy = false, calling = null, cur = null, curFp = '', lastFp = '', phase = '';
   let conn = { ok: false, text: '还没连', hello: null }, status = '', lastFail = '', userNote = '', failStreak = 0, retryAt = 0, nextAskAt = 0;
-  let today = '', dayKey = null, dayLog = [], seenEvent = 0, sentIds = [], pendingEvents = [], lastAskT = 0, dayTurnT = 0, waitingAct = false;
+  // 这一天做过的事记在本地：停下再开始、重启 app 之后，睡前的日记也能接着写（停在晚上、早上再开始时不会丢一天）
+  const todayFile = path.join(api.dataDir, 'today.json');
+  const savedDay = readJson(todayFile, null);
+  const keepDay = !!(savedDay && Array.isArray(savedDay.log) && savedDay.log.length && Date.now() - (savedDay.t || 0) < 6 * 3600e3);
+  let todayTimer = null;
+  const saveToday = () => { if (!todayTimer) todayTimer = setTimeout(() => { todayTimer = null; try { writeAtomic(todayFile, JSON.stringify({ t: Date.now(), dayKey, log: dayLog })); } catch {} }, 2000); };
+  let today = '', dayKey = keepDay ? savedDay.dayKey : null, dayLog = keepDay ? savedDay.log : [], seenEvent = 0, sentIds = [], pendingEvents = [], lastAskT = 0, dayTurnT = 0, waitingAct = false;
   const log = [], aiTimes = [], usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0, cost: 0, unknown: false };
   // 请教那一路单独记：它在后台跑，可能和她自己想事情同时发生，按连接区分
   const consultUsage = { input: 0, output: 0, calls: 0, ms: 0, estimated: false };
@@ -261,6 +267,7 @@ module.exports = function makeGame(api) {
       }
       if (pendingEvents.length > 30) pendingEvents = pendingEvents.slice(-30);
       if (dayLog.length > 200) dayLog = dayLog.slice(-200);
+      saveToday();
     } catch {}
   }
 
@@ -273,7 +280,7 @@ module.exports = function makeGame(api) {
     // 新的一天：先写昨天的日记（睡觉时 totalDays 变了）
     if (s.ready && s.time) {
       const key = s.time.totalDays;
-      if (dayKey == null) dayKey = key;
+      if (dayKey == null) { dayKey = key; saveToday(); }
       else if (key !== dayKey) { const prev = dayKey; dayKey = key; dayTurnT = Date.now(); await endOfDay(prev, s); return; }
     }
 
@@ -337,7 +344,7 @@ module.exports = function makeGame(api) {
       sentIds = res.ids || [];
       add('act', (res.queued || []).join(' → '));
       lastFail = ''; failStreak = 0; waitingAct = true; status = '开始做';
-      dayLog.push(`打算：${r.plan || ''}`);
+      dayLog.push(`打算：${r.plan || ''}`); saveToday();
     } catch (e) {
       lastFail = e.message; failStreak++;
       add('err', `动作没交出去：${e.message}`);
@@ -351,7 +358,7 @@ module.exports = function makeGame(api) {
     const p = pet(); if (!p) return;
     await collectEvents();
     const lines = dayLog.slice(-80);
-    dayLog = []; today = '';
+    dayLog = []; today = ''; saveToday();
     if (!cfg.learn || !lines.length) return;
     status = '写日记';
     const content = `这一天（第 ${prevDay + 1} 天）你做了这些：\n${lines.map(x => '- ' + x).join('\n')}\n\n现在：${D.dayLine(s)}，钱 ${s.player ? s.player.money : '?'}g。` +
@@ -444,7 +451,8 @@ module.exports = function makeGame(api) {
     open: () => { api.openWindow({ id: 'stardew', page: 'stardew.html', title: '星露谷', width: 960, height: 740, minWidth: 560, minHeight: 480 }); setTimeout(() => { push(); if (!timer) tick(); }, 300); },
     start: () => {
       if (!pet()) return { ok: false, text: '桌面上没有角色' };
-      running = true; failStreak = 0; retryAt = 0; lastFail = ''; status = '开始了'; dayKey = null;
+      running = true; failStreak = 0; retryAt = 0; lastFail = ''; status = '开始了';
+      if (!dayLog.length) dayKey = null;   // 停之前那天还没写日记：留着 dayKey，天亮后照常先写那天的日记
       client.time(cfg.timeMode).catch(() => {});
       client.events(0).then(ev => { seenEvent = ev.last || 0; }).catch(() => {});
       add('sys', `${pet().name}开始玩星露谷`);
