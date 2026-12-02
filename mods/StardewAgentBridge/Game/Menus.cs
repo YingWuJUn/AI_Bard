@@ -53,7 +53,8 @@ namespace StardewAgentBridge.Game
                     d["question"] = R.Get<bool>(db, "isQuestion");
                     if (R.Get(db, "responses") is IEnumerable rs)
                         d["responses"] = rs.Cast<Response>().Select((r, i) => new { index = i, key = r.responseKey, text = r.responseText }).ToList();
-                    d["more"] = (db.characterDialogue?.dialogues?.Count ?? 0) > 1 || (R.Get(db, "dialogues") is IList list && list.Count > 1);
+                    // more pages after this one (dialogue_next shows the next page instead of closing the box)
+                    d["more"] = db.characterDialogue != null ? !db.characterDialogue.isOnFinalDialogue() : db.dialogues.Count > 1;
                     break;
                 }
                 case ShopMenu sm:

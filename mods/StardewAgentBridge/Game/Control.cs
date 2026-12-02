@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Input;
 using StardewValley;
 using StardewValley.Tools;
 using SObject = StardewValley.Object;
@@ -103,22 +104,63 @@ namespace StardewAgentBridge.Game
             finally { Game1.wasMouseVisibleThisFrame = mouse; }
         }
 
-        /// <summary>Press the "action / check" button on the faced tile (talk, gift, harvest, open, plant, drop into machine...).</summary>
+        /// <summary>
+        /// Do what the "action / check" button does on <paramref name="target"/> (talk, gift, harvest, open, plant,
+        /// drop into machine...). Returns true when something reacted.
+        /// Game1.pressActionButton is not used: it checks Farmer.GetGrabTile(), which is the farmer's own tile when
+        /// the farmer stands exactly on a tile centre facing right, down or left, and its return value does not say
+        /// whether anything happened. tryToCheckAt is the check it runs, on the tile we choose.
+        /// </summary>
         public static bool PressAction(Point target)
         {
             Face(target);
             P.lastClick = new Vector2(target.X * 64 + 32, target.Y * 64 + 32);
-            bool mouse = Game1.wasMouseVisibleThisFrame;
-            Game1.wasMouseVisibleThisFrame = false;
-            try
+            // Furniture (TV, ...), player chests, fish ponds and some machines only react when
+            // Game1.didPlayerJustRightClick() sees the action button go down this frame; otherwise furniture gets
+            // "clicked" instead (which takes things off tables). Show the game a pressed action button for this one
+            // check, then put the real input and the "previous frame" states back.
+            InputState real = Game1.input;
+            KeyboardState oldKb = Game1.oldKBState;
+            MouseState oldMouse = Game1.oldMouseState;
+            GamePadState oldPad = Game1.oldPadState;
+            Game1.input = new ActionPressInput(real);
+            try { return Game1.tryToCheckAt(new Vector2(target.X, target.Y), P); }
+            finally
             {
-                return Game1.pressActionButton(Game1.input.GetKeyboardState(), Game1.input.GetMouseState(), Game1.input.GetGamePadState());
+                Game1.input = real;
+                Game1.oldKBState = oldKb;
+                Game1.oldMouseState = oldMouse;
+                Game1.oldPadState = oldPad;
             }
-            catch
+        }
+
+        /// <summary>The real input plus the action button held down (keyboard binding, or the right mouse button if none).</summary>
+        private sealed class ActionPressInput : InputState
+        {
+            private readonly InputState real;
+            public ActionPressInput(InputState real) { this.real = real; }
+
+            private static Keys ActionKey => Game1.options?.actionButton?.FirstOrDefault(b => b.key != Keys.None).key ?? Keys.None;
+
+            public override KeyboardState GetKeyboardState()
             {
-                return Game1.tryToCheckAt(new Vector2(target.X, target.Y), P);
+                var keys = real.GetKeyboardState().GetPressedKeys().ToList();
+                if (ActionKey != Keys.None && !keys.Contains(ActionKey)) keys.Add(ActionKey);
+                return new KeyboardState(keys.ToArray());
             }
-            finally { Game1.wasMouseVisibleThisFrame = mouse; }
+
+            public override MouseState GetMouseState()
+            {
+                MouseState m = real.GetMouseState();
+                if (ActionKey != Keys.None) return m;
+                return new MouseState(m.X, m.Y, m.ScrollWheelValue, m.LeftButton, m.MiddleButton, ButtonState.Pressed, m.XButton1, m.XButton2);
+            }
+
+            public override GamePadState GetGamePadState() => real.GetGamePadState();
+            public override void UpdateStates() => real.UpdateStates();
+            public override void Update() => real.Update();
+            public override void IgnoreKeys(Keys[] keys) => real.IgnoreKeys(keys);
+            public override void SetMousePosition(int x, int y) => real.SetMousePosition(x, y);
         }
 
         /// <summary>Is the farmer free to start the next step (no tool swing, no menu, no event)?</summary>

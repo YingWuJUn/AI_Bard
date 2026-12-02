@@ -27,8 +27,15 @@ namespace StardewAgentBridge.Tasks
             path = Walk.FindPath(P.currentLocation, P.TilePoint, goals, allowBlockedGoal);
             i = 0; ticks = 0;
             if (path == null) { Error = "走不过去（没找到路）"; return false; }
-            // not standing exactly on the tile: line up on it first so the first step does not cut a corner
-            if (P.Position != new Vector2(P.TilePoint.X * 64, P.TilePoint.Y * 64)) path.Insert(0, P.TilePoint);
+            // Not standing exactly on the tile: line up on it first so the first step does not cut a corner.
+            // Skip that when the farmer is only off-centre along the first step's axis (re-planning mid-walk), or
+            // every re-plan would step back to the tile centre (chasing a walking NPC never closes the gap).
+            Vector2 off = P.Position - new Vector2(P.TilePoint.X * 64, P.TilePoint.Y * 64);
+            if (off != Vector2.Zero)
+            {
+                bool alongAxis = path.Count > 0 && ((path[0].X != P.TilePoint.X && off.Y == 0) || (path[0].Y != P.TilePoint.Y && off.X == 0));
+                if (!alongAxis) path.Insert(0, P.TilePoint);
+            }
             budget = path.Count * 30 + 180;
             return true;
         }
@@ -102,6 +109,8 @@ namespace StardewAgentBridge.Tasks
 
         private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
+        private static string PlaceName(GameLocation l) => l.DisplayName == l.NameOrUniqueName ? l.DisplayName : $"{l.DisplayName}（{l.NameOrUniqueName}）";
+
         public override Step Tick()
         {
             GameLocation loc = P.currentLocation;
@@ -112,7 +121,8 @@ namespace StardewAgentBridge.Tasks
                 if (goal == null) return Fail($"没有叫 {target} 的地方");
                 route = Walk.Route(loc.NameOrUniqueName, goal.NameOrUniqueName);
                 if (route == null) return Fail($"找不到从 {loc.NameOrUniqueName} 去 {goal.NameOrUniqueName} 的路");
-                Desc = dest is Point d ? $"去 {goal.DisplayName} 的 ({d.X},{d.Y})" : $"去 {goal.DisplayName}";
+                // the farmhouse's display name is the farm's name, so also show the internal name when they differ
+                Desc = dest is Point d ? $"去 {PlaceName(goal)} 的 ({d.X},{d.Y})" : $"去 {PlaceName(goal)}";
             }
 
             switch (phase)
@@ -164,7 +174,7 @@ namespace StardewAgentBridge.Tasks
                 }
                 default:
                 {
-                    if (dest is not Point d) return Ok($"到了 {loc.DisplayName}");
+                    if (dest is not Point d) return Ok($"到了 {PlaceName(loc)}");
                     if (!Idle) return Step.Running;
                     if (!finalPlanned)
                     {
@@ -174,10 +184,13 @@ namespace StardewAgentBridge.Tasks
                     }
                     Step s = walker.Tick();
                     if (s == Step.Failed) return Fail(walker.Error);
-                    return s == Step.Done ? Ok($"到了 {loc.DisplayName} ({P.TilePoint.X},{P.TilePoint.Y})") : Step.Running;
+                    return s == Step.Done ? Ok($"到了 {PlaceName(loc)} ({P.TilePoint.X},{P.TilePoint.Y})") : Step.Running;
                 }
             }
         }
+
+        // a message box right after pressing a door: locked, or opening hours ("It's locked... (Open 9:00am - 9:00pm)")
+        public override string MenuFailure => phase == 2 && exit?.Kind == Walk.ExitKind.Door ? $"进不去 {nextLoc}" : null;
 
         // going through a door shows a fade / warp: menus are not expected, but the farmer is not "free" for a moment
         public override void Cancel() => StopWalking();
@@ -273,8 +286,8 @@ namespace StardewAgentBridge.Tasks
         private readonly int? slot;
         private readonly Walker walker = new();
         private NPC npc;
-        private Point planned;
-        private int phase, replans;
+        private Point planned = new(-1, -1);
+        private int phase, planFails, pressMisses, lastPlan = -100, bestDist = int.MaxValue, bestTick;
 
         public NpcTask(string name, string who, string item, int? slot)
         {
@@ -309,20 +322,37 @@ namespace StardewAgentBridge.Tasks
             }
             if (phase == 1)
             {
+                // the NPC walked through a door while we were following
+                if (npc.currentLocation != loc)
+                    return Fail($"{npc.displayName} 走到 {npc.currentLocation?.DisplayName}（{npc.currentLocation?.NameOrUniqueName}）去了");
                 Point at = npc.TilePoint;
-                if (Math.Abs(P.TilePoint.X - at.X) + Math.Abs(P.TilePoint.Y - at.Y) == 1)
+                int dx = Math.Abs(P.TilePoint.X - at.X), dy = Math.Abs(P.TilePoint.Y - at.Y);
+                // give up only when the gap has not shrunk for 10 s (a far NPC can take a while to reach)
+                if (dx + dy < bestDist) { bestDist = dx + dy; bestTick = Ticks; }
+                else if (Ticks - bestTick > 600) return Fail($"一直没追上 {npc.displayName}（还差 {dx + dy} 格）");
+                // next to the NPC (diagonal counts: the game checks within one tile): talk / give
+                if (dx <= 1 && dy <= 1 && dx + dy > 0)
                 {
                     StopWalking();
                     if (!Idle) return Step.Running;
-                    PressAction(at);
-                    phase = 2;
-                    return Step.Running;
+                    if (PressAction(at)) { phase = 2; return Step.Running; }
+                    // a walking NPC can be just past the tile: keep following and try again
+                    if (++pressMisses > 20) return Fail($"{npc.displayName} 就在旁边，但按了没反应（今天可能已经聊过）");
                 }
-                if (walker.Error == null && (Ticks == 1 || planned != at || Ticks % 30 == 0))
+                // re-plan when the NPC has moved (at most every 10 ticks) and every 30 ticks anyway
+                int since = Ticks - lastPlan;
+                if (since >= 30 || (planned != at && since >= 10))
                 {
-                    if (++replans > 40) return Fail($"一直没追上 {npc.displayName}");
+                    lastPlan = Ticks;
                     var stands = Walk.StandTilesFor(loc, at);
-                    if (stands.Count == 0 || !walker.Plan(stands)) { walker.Error = null; return Ticks > 600 ? Fail($"走不到 {npc.displayName} 旁边") : Step.Running; }
+                    if (stands.Count == 0 || !walker.Plan(stands))
+                    {
+                        // no path (e.g. a room behind a door that stays locked): give a walking NPC a few chances, then say so
+                        walker.Error = null;
+                        if (++planFails >= 4) return Fail($"走不到 {npc.displayName} 旁边：{npc.displayName} 在 ({at.X},{at.Y})，从这里没有路（可能在进不去的房间里）");
+                        return Step.Running;
+                    }
+                    planFails = 0;
                     planned = at;
                 }
                 if (walker.Tick() == Step.Failed) walker.Error = null;
@@ -405,6 +435,7 @@ namespace StardewAgentBridge.Tasks
             }
         }
 
+        public override string MenuFailure => phase == 0 ? go?.MenuFailure : null;
         public override void Cancel() { go?.Cancel(); StopWalking(); }
     }
 
@@ -436,6 +467,7 @@ namespace StardewAgentBridge.Tasks
         }
 
         public override bool AllowMenus => slept;
+        public override string MenuFailure => slept ? null : go?.MenuFailure;
         public override void Cancel() => go?.Cancel();
     }
 

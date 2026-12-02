@@ -39,7 +39,7 @@ namespace StardewAgentBridge
             helper.Events.GameLoop.UpdateTicked += OnUpdateTicked;
             helper.Events.GameLoop.SaveLoaded += (_, _) => { Walk.Invalidate(); EventLog.Add("save", $"读档完成：{Game1.player.Name} 的 {Game1.player.farmName.Value} 农场"); ApplyFocusOption(); };
             helper.Events.GameLoop.DayStarted += (_, _) => { Walk.Invalidate(); EventLog.Add("day", $"新的一天：{Game1.currentSeason} {Game1.dayOfMonth} 日（第 {Game1.year} 年）"); };
-            helper.Events.GameLoop.DayEnding += (_, _) => { runner.CancelAll("一天结束了"); EventLog.Add("day_end", "这一天结束了"); };
+            helper.Events.GameLoop.DayEnding += (_, _) => { runner.CancelAll("一天结束了", dayEnding: true); EventLog.Add("day_end", "这一天结束了"); };
             helper.Events.GameLoop.ReturnedToTitle += (_, _) => { runner.CancelAll("回到标题画面"); EventLog.Add("title", "回到标题画面"); };
             helper.Events.Player.Warped += (_, e) => { if (e.IsLocalPlayer) EventLog.Add("warp", $"进入 {e.NewLocation.DisplayName}（{e.NewLocation.NameOrUniqueName}）", new Dictionary<string, object> { ["location"] = e.NewLocation.NameOrUniqueName }); };
             helper.Events.Player.LevelChanged += (_, e) => { if (e.IsLocalPlayer) EventLog.Add("level", $"{e.Skill} 升到 {e.NewLevel} 级"); };

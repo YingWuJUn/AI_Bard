@@ -185,9 +185,24 @@ namespace StardewAgentBridge.Game
                 if (o.IsSpawnedObject) e["forage"] = true;
                 if (o.heldObject.Value != null) { e["holding"] = o.heldObject.Value.DisplayName; e["ready"] = o.readyForHarvest.Value; if (!o.readyForHarvest.Value) e["minutesLeft"] = o.MinutesUntilReady; }
                 if (o is StardewValley.Objects.Chest ch && o.bigCraftable.Value) e["chest"] = ch.Items.Count(i => i != null);
+                if (o is StardewValley.Objects.Chest gift && gift.giftbox.Value) { e["name"] = "Gift Box"; e["giftbox"] = true; e["contents"] = gift.Items.Where(i => i != null).Select(i => $"{i.DisplayName}×{i.Stack}").ToList(); }
                 objs.Add(e);
             }
             d["objects"] = objs;
+
+            // furniture (beds, TVs, tables...): interact with any of its tiles
+            var furniture = new List<object>();
+            foreach (StardewValley.Objects.Furniture f in loc.furniture)
+            {
+                if (!Near(f.TileLocation, c, radius)) continue;
+                Rectangle box = f.GetBoundingBox();
+                var e = new Dictionary<string, object> { ["x"] = box.X / 64, ["y"] = box.Y / 64, ["w"] = Math.Max(1, box.Width / 64), ["h"] = Math.Max(1, box.Height / 64), ["name"] = f.DisplayName, ["id"] = f.QualifiedItemId };
+                if (f is StardewValley.Objects.BedFurniture) e["bed"] = true;
+                if (f is StardewValley.Objects.TV) e["tv"] = true;
+                if (f.heldObject.Value != null) e["holding"] = f.heldObject.Value.DisplayName;
+                furniture.Add(e);
+            }
+            d["furniture"] = furniture;
 
             var features = new List<object>();
             foreach (var pair in loc.terrainFeatures.Pairs)
@@ -237,8 +252,8 @@ namespace StardewAgentBridge.Game
             {
                 ["type"] = b.buildingType.Value,
                 ["x"] = b.tileX.Value, ["y"] = b.tileY.Value, ["w"] = b.tilesWide.Value, ["h"] = b.tilesHigh.Value,
-                ["inside"] = (R.Get(b, "indoors") as GameLocation)?.NameOrUniqueName,
-                ["door"] = R.Get(b, "humanDoor") is Point hd ? new[] { b.tileX.Value + hd.X, b.tileY.Value + hd.Y } : null,
+                ["inside"] = b.GetIndoorsName(),
+                ["door"] = b.humanDoor.X >= 0 && b.GetIndoorsName() != null ? new[] { b.tileX.Value + b.humanDoor.X, b.tileY.Value + b.humanDoor.Y } : null,
             }).ToList();
 
             d["debris"] = loc.debris.Count;

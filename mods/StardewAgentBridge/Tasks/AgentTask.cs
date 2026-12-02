@@ -28,6 +28,15 @@ namespace StardewAgentBridge.Tasks
         /// <summary>Some tasks open a menu on purpose (talk, open shop); for them a new menu means success.</summary>
         public virtual bool MenuMeansDone => false;
 
+        /// <summary>
+        /// Non-null when a menu opening right now means the task failed (a locked door answers with a message box):
+        /// the task fails with this reason plus the message, instead of being reported as "interrupted".
+        /// </summary>
+        public virtual string MenuFailure => null;
+
+        /// <summary>The task keeps running when the day ends (new game: creating the save ends "day 0").</summary>
+        public virtual bool KeepOnDayEnd => false;
+
         public abstract Step Tick();
 
         public virtual void Cancel() { }
@@ -54,9 +63,9 @@ namespace StardewAgentBridge.Tasks
             return t.Id;
         }
 
-        public void CancelAll(string why)
+        public void CancelAll(string why, bool dayEnding = false)
         {
-            if (Current != null) { Current.Cancel(); Finish(Current, "cancelled", why); Current = null; }
+            if (Current != null && !(dayEnding && Current.KeepOnDayEnd)) { Current.Cancel(); Finish(Current, "cancelled", why); Current = null; }
             while (queue.Count > 0) Finish(queue.Dequeue(), "cancelled", why);
         }
 
@@ -75,6 +84,15 @@ namespace StardewAgentBridge.Tasks
             {
                 // a menu, dialogue or event appeared in the middle of the action
                 if (t.MenuMeansDone && (Game1.activeClickableMenu != null || Game1.dialogueUp)) { Finish(t, "done", t.Message == "" ? "打开了：" + MenuName() : t.Message); Current = null; return; }
+                if (t.MenuFailure is string why)
+                {
+                    t.Cancel();
+                    string text = Game1.activeClickableMenu is StardewValley.Menus.DialogueBox db ? db.getCurrentString() : MenuName();
+                    Finish(t, "failed", $"{why}：{text}");
+                    Current = null;
+                    CancelAll("前一个动作没做成");
+                    return;
+                }
                 if (++blockedTicks > 90)   // ~1.5s: give control back to the client
                 {
                     t.Cancel();

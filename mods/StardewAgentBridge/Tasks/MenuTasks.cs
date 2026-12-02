@@ -227,6 +227,7 @@ namespace StardewAgentBridge.Tasks
         private readonly string name, farm, favorite, gender;
         private readonly int farmType;
         private int phase, wait;
+        private bool skippedIntro;
 
         public NewGameTask(string name, string farm, string favorite, int farmType, string gender)
         {
@@ -236,6 +237,9 @@ namespace StardewAgentBridge.Tasks
 
         public override bool AllowMenus => true;
 
+        // creating the save ends "day 0", which must not cancel this task
+        public override bool KeepOnDayEnd => true;
+
         public override Step Tick()
         {
             wait++;
@@ -244,15 +248,22 @@ namespace StardewAgentBridge.Tasks
                 if (StardewModdingAPI.Context.IsWorldReady) return Fail("已经在游戏里了");
                 if (Game1.activeClickableMenu is not TitleMenu tm) return wait > 300 ? Fail("不在标题画面") : Step.Running;
                 if (TitleMenu.subMenu is CharacterCustomization) { phase = 2; wait = 0; return Step.Running; }
-                if (wait < 30) return Step.Running;
-                if (!R.TryCall(tm, "performButtonAction", out _, "New")) return Fail("点不了「新游戏」");
+                // The title screen ignores "New" until its intro (logo, camera pan) has finished: skip the intro once,
+                // then wait for the buttons to be in place.
+                if (!R.Get<bool>(tm, "titleInPosition"))
+                {
+                    if (!skippedIntro) { tm.skipToTitleButtons(); skippedIntro = true; }
+                    return wait > 1200 ? Fail("标题画面一直没准备好") : Step.Running;
+                }
+                if (wait < 30 || tm.isTransitioningButtons || TitleMenu.subMenu != null) return wait > 1200 ? Fail("标题画面一直没准备好") : Step.Running;
+                tm.performButtonAction("New");
                 phase = 1; wait = 0;
                 return Step.Running;
             }
             if (phase == 1)
             {
                 if (TitleMenu.subMenu is CharacterCustomization) { phase = 2; wait = 0; }
-                else if (wait > 600) return Fail("等了 10 秒没出现建角色画面");
+                else if (wait > 1800) return Fail("等了 30 秒没出现建角色画面");
                 return Step.Running;
             }
             if (phase == 2)

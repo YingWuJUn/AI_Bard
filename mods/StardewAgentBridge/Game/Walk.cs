@@ -109,7 +109,8 @@ namespace StardewAgentBridge.Game
                 yield return loc;
                 foreach (Building b in loc.buildings)
                 {
-                    if (R.Get(b, "indoors") is GameLocation inside) yield return inside;
+                    // instanced interiors (barns, coops, sheds, cabins); non-instanced ones such as the farmhouse are in Game1.locations already
+                    if (b.indoors.Value is GameLocation inside) yield return inside;
                 }
             }
         }
@@ -158,11 +159,11 @@ namespace StardewAgentBridge.Game
 
             foreach (Building b in loc.buildings)
             {
-                if (R.Get(b, "indoors") is not GameLocation inside) continue;
-                object door = R.Get(b, "humanDoor");
-                if (door is not Point d) continue;
-                int bx = R.Get<int>(b, "tileX"), by = R.Get<int>(b, "tileY");
-                list.Add(new Exit { Kind = ExitKind.Door, Tile = new Point(bx + d.X, by + d.Y), Target = inside.NameOrUniqueName });
+                // GetIndoors covers both instanced interiors and non-instanced ones such as the farmhouse
+                if (b.GetIndoors() is not GameLocation inside) continue;
+                Point d = b.humanDoor.Value;
+                if (d.X < 0 || d.Y < 0) continue;
+                list.Add(new Exit { Kind = ExitKind.Door, Tile = new Point(b.tileX.Value + d.X, b.tileY.Value + d.Y), Target = inside.NameOrUniqueName });
             }
             return list;
         }

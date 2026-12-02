@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Linq;
 using System.Reflection;
 
@@ -168,11 +167,27 @@ namespace StardewAgentBridge
             try { return Convert.ChangeType(value, Nullable.GetUnderlyingType(type) ?? type); } catch { return value; }
         }
 
-        private static bool IsNet(Type t) => t.Namespace == "Netcode" && t.GetProperty("Value") != null && !typeof(IEnumerable).IsAssignableFrom(t);
+        /// <summary>
+        /// The Value property of a single-value net field (NetInt, NetString, NetPoint, NetRef...), found on its
+        /// NetFieldBase&lt;T, TSelf&gt; ancestor; null for anything else, including net collections. (NetField also
+        /// implements IEnumerable&lt;T&gt;, so "is not enumerable" cannot be used to tell fields from collections.)
+        /// </summary>
+        private static PropertyInfo NetValue(Type t)
+        {
+            if (t.Namespace != "Netcode") return null;
+            for (Type b = t; b != null; b = b.BaseType)
+            {
+                if (b.IsGenericType && b.GetGenericTypeDefinition().Name == "NetFieldBase`2")
+                    return b.GetProperty("Value", BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly);
+            }
+            return null;
+        }
+
+        private static bool IsNet(Type t) => NetValue(t) != null;
 
         private static bool SetNet(object net, object value)
         {
-            PropertyInfo p = net.GetType().GetProperty("Value");
+            PropertyInfo p = NetValue(net.GetType());
             if (p == null || !p.CanWrite) return false;
             p.SetValue(net, ConvertTo(value, p.PropertyType));
             return true;
@@ -185,7 +200,7 @@ namespace StardewAgentBridge
             Type t = v.GetType();
             if (IsNet(t))
             {
-                try { return t.GetProperty("Value").GetValue(v); } catch { return v; }
+                try { return NetValue(t).GetValue(v); } catch { return v; }
             }
             return v;
         }
