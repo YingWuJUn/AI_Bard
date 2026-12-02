@@ -37,7 +37,7 @@ namespace StardewAgentBridge.Game
         /// except tiles in <paramref name="allowBlockedGoal"/> such as off-map warp tiles). Returns the tiles to walk
         /// through after <paramref name="start"/>, or null when no path exists.
         /// </summary>
-        public static List<Point> FindPath(GameLocation loc, Point start, ICollection<Point> goals, bool allowBlockedGoal = false, int limit = 20000)
+        public static List<Point> FindPath(GameLocation loc, Point start, ICollection<Point> goals, bool allowBlockedGoal = false, int limit = 20000, Func<Point, bool> alsoOpen = null)
         {
             if (goals.Count == 0) return null;
             if (goals.Contains(start)) return new List<Point>();
@@ -46,7 +46,7 @@ namespace StardewAgentBridge.Game
             bool Open(Point p)
             {
                 if (goalSet.Contains(p) && allowBlockedGoal) return true;
-                if (!cache.TryGetValue(p, out bool ok)) cache[p] = ok = Passable(loc, p.X, p.Y);
+                if (!cache.TryGetValue(p, out bool ok)) cache[p] = ok = Passable(loc, p.X, p.Y) || (alsoOpen != null && OnMap(loc, p.X, p.Y) && alsoOpen(p));
                 return ok;
             }
             int H(Point p) => goalSet.Min(g => Math.Abs(g.X - p.X) + Math.Abs(g.Y - p.Y));
@@ -208,7 +208,7 @@ namespace StardewAgentBridge.Game
         }
 
         /// <summary>Location names from <paramref name="from"/> to <paramref name="to"/> (both included), or null.</summary>
-        public static List<string> Route(string from, string to)
+        public static List<string> Route(string from, string to, ICollection<(string, string)> avoid = null)
         {
             var g = Graph();
             if (string.Equals(from, to, StringComparison.OrdinalIgnoreCase)) return new List<string> { from };
@@ -222,6 +222,7 @@ namespace StardewAgentBridge.Game
                 foreach (Exit e in exits)
                 {
                     if (e.Target == null || prev.ContainsKey(e.Target)) continue;
+                    if (avoid != null && avoid.Any(a => string.Equals(a.Item1, cur, StringComparison.OrdinalIgnoreCase) && string.Equals(a.Item2, e.Target, StringComparison.OrdinalIgnoreCase))) continue;
                     prev[e.Target] = cur;
                     if (string.Equals(e.Target, to, StringComparison.OrdinalIgnoreCase))
                     {

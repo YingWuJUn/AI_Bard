@@ -92,7 +92,8 @@ namespace StardewAgentBridge.Game
 
         /// <summary>
         /// Press the "use tool" button on the faced tile. The mouse is marked invisible for this call so the game
-        /// targets the faced tile, not the tile under the real cursor.
+        /// targets the faced tile, not the tile under the real cursor, and the game sees the use-tool button go down
+        /// this frame (weapons and the scythe only swing on a fresh press).
         /// </summary>
         public static bool PressUseTool(Point target)
         {
@@ -100,8 +101,29 @@ namespace StardewAgentBridge.Game
             P.lastClick = new Vector2(target.X * 64 + 32, target.Y * 64 + 32);
             bool mouse = Game1.wasMouseVisibleThisFrame;
             Game1.wasMouseVisibleThisFrame = false;
-            try { return Game1.pressUseToolButton(); }
+            try { return WithButton(false, Game1.pressUseToolButton); }
             finally { Game1.wasMouseVisibleThisFrame = mouse; }
+        }
+
+        /// <summary>Run <paramref name="fn"/> while the game sees the action (or use-tool) button pressed this frame, then put the real input back.</summary>
+        public static bool WithButton(bool action, Func<bool> fn)
+        {
+            InputState real = Game1.input;
+            KeyboardState oldKb = Game1.oldKBState;
+            MouseState oldMouse = Game1.oldMouseState;
+            GamePadState oldPad = Game1.oldPadState;
+            Game1.input = new ButtonPressInput(real, action);
+            // "just pressed" = down now and up in the previous frame
+            Game1.oldKBState = new KeyboardState(oldKb.GetPressedKeys().Where(k => k != ButtonPressInput.Key(action)).ToArray());
+            Game1.oldMouseState = new MouseState(oldMouse.X, oldMouse.Y, oldMouse.ScrollWheelValue, action ? oldMouse.LeftButton : ButtonState.Released, oldMouse.MiddleButton, action ? ButtonState.Released : oldMouse.RightButton, oldMouse.XButton1, oldMouse.XButton2);
+            try { return fn(); }
+            finally
+            {
+                Game1.input = real;
+                Game1.oldKBState = oldKb;
+                Game1.oldMouseState = oldMouse;
+                Game1.oldPadState = oldPad;
+            }
         }
 
         /// <summary>
@@ -117,43 +139,34 @@ namespace StardewAgentBridge.Game
             P.lastClick = new Vector2(target.X * 64 + 32, target.Y * 64 + 32);
             // Furniture (TV, ...), player chests, fish ponds and some machines only react when
             // Game1.didPlayerJustRightClick() sees the action button go down this frame; otherwise furniture gets
-            // "clicked" instead (which takes things off tables). Show the game a pressed action button for this one
-            // check, then put the real input and the "previous frame" states back.
-            InputState real = Game1.input;
-            KeyboardState oldKb = Game1.oldKBState;
-            MouseState oldMouse = Game1.oldMouseState;
-            GamePadState oldPad = Game1.oldPadState;
-            Game1.input = new ActionPressInput(real);
-            try { return Game1.tryToCheckAt(new Vector2(target.X, target.Y), P); }
-            finally
-            {
-                Game1.input = real;
-                Game1.oldKBState = oldKb;
-                Game1.oldMouseState = oldMouse;
-                Game1.oldPadState = oldPad;
-            }
+            // "clicked" instead (which takes things off tables).
+            return WithButton(true, () => Game1.tryToCheckAt(new Vector2(target.X, target.Y), P));
         }
 
-        /// <summary>The real input plus the action button held down (keyboard binding, or the right mouse button if none).</summary>
-        private sealed class ActionPressInput : InputState
+        /// <summary>The real input plus one button held down: the action or use-tool key binding, or the right / left mouse button if unbound.</summary>
+        private sealed class ButtonPressInput : InputState
         {
             private readonly InputState real;
-            public ActionPressInput(InputState real) { this.real = real; }
+            private readonly bool action;
+            public ButtonPressInput(InputState real, bool action) { this.real = real; this.action = action; }
 
-            private static Keys ActionKey => Game1.options?.actionButton?.FirstOrDefault(b => b.key != Keys.None).key ?? Keys.None;
+            public static Keys Key(bool action) => (action ? Game1.options?.actionButton : Game1.options?.useToolButton)?.FirstOrDefault(b => b.key != Keys.None).key ?? Keys.None;
 
             public override KeyboardState GetKeyboardState()
             {
                 var keys = real.GetKeyboardState().GetPressedKeys().ToList();
-                if (ActionKey != Keys.None && !keys.Contains(ActionKey)) keys.Add(ActionKey);
+                Keys k = Key(action);
+                if (k != Keys.None && !keys.Contains(k)) keys.Add(k);
                 return new KeyboardState(keys.ToArray());
             }
 
             public override MouseState GetMouseState()
             {
                 MouseState m = real.GetMouseState();
-                if (ActionKey != Keys.None) return m;
-                return new MouseState(m.X, m.Y, m.ScrollWheelValue, m.LeftButton, m.MiddleButton, ButtonState.Pressed, m.XButton1, m.XButton2);
+                if (Key(action) != Keys.None) return m;
+                return action
+                    ? new MouseState(m.X, m.Y, m.ScrollWheelValue, m.LeftButton, m.MiddleButton, ButtonState.Pressed, m.XButton1, m.XButton2)
+                    : new MouseState(m.X, m.Y, m.ScrollWheelValue, ButtonState.Pressed, m.MiddleButton, m.RightButton, m.XButton1, m.XButton2);
             }
 
             public override GamePadState GetGamePadState() => real.GetGamePadState();

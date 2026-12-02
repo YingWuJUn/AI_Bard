@@ -60,6 +60,25 @@ namespace StardewAgentBridge
             return list;
         }
 
+        /// <summary>A rectangle of tiles from "area": [x0,y0,x1,y1] (corners included) or {x,y,w,h}.</summary>
+        public Microsoft.Xna.Framework.Rectangle? Area()
+        {
+            if (!Has("area")) return null;
+            JsonElement a = el.GetProperty("area");
+            if (a.ValueKind == JsonValueKind.Array && a.GetArrayLength() >= 4)
+            {
+                int x0 = a[0].GetInt32(), y0 = a[1].GetInt32(), x1 = a[2].GetInt32(), y1 = a[3].GetInt32();
+                if (x0 < 0 || y0 < 0 || x1 < 0 || y1 < 0) return null;   // [-1,-1,-1,-1] = not used
+                return new Microsoft.Xna.Framework.Rectangle(Math.Min(x0, x1), Math.Min(y0, y1), Math.Abs(x1 - x0) + 1, Math.Abs(y1 - y0) + 1);
+            }
+            if (a.ValueKind == JsonValueKind.Object && a.TryGetProperty("x", out JsonElement x) && a.TryGetProperty("y", out JsonElement y))
+            {
+                int w = a.TryGetProperty("w", out JsonElement ww) ? ww.GetInt32() : 1, h = a.TryGetProperty("h", out JsonElement hh) ? hh.GetInt32() : 1;
+                return new Microsoft.Xna.Framework.Rectangle(x.GetInt32(), y.GetInt32(), Math.Max(1, w), Math.Max(1, h));
+            }
+            return null;
+        }
+
         public override string ToString() => el.ToString();
     }
 
