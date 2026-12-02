@@ -79,6 +79,8 @@ namespace StardewAgentBridge.Game
                 ["canMove"] = Control.Idle,
                 ["skills"] = new Dictionary<string, int> { ["farming"] = P.FarmingLevel, ["mining"] = P.MiningLevel, ["foraging"] = P.ForagingLevel, ["fishing"] = P.FishingLevel, ["combat"] = P.CombatLevel },
                 ["mail"] = P.mailbox.Count,
+                ["exhausted"] = P.exhausted.Value,
+                ["eating"] = P.isEating,
                 ["houseUpgrade"] = P.HouseUpgradeLevel,
                 ["maxItems"] = P.MaxItems,
             };
@@ -231,7 +233,7 @@ namespace StardewAgentBridge.Game
             var people = new List<object>();
             foreach (NPC n in loc.characters)
             {
-                if (!Near(n.Tile, c, radius * 2)) continue;
+                if (!Near(n.Tile, c, n is Monster ? 60 : radius * 2)) continue;
                 var e = new Dictionary<string, object> { ["name"] = n.Name, ["display"] = n.displayName, ["x"] = n.TilePoint.X, ["y"] = n.TilePoint.Y };
                 if (n is Monster m) { e["monster"] = true; e["hp"] = m.Health; e["maxHp"] = m.MaxHealth; }
                 else if (n is Horse) e["horse"] = true;
@@ -256,7 +258,27 @@ namespace StardewAgentBridge.Game
                 ["door"] = b.humanDoor.X >= 0 && b.GetIndoorsName() != null ? new[] { b.tileX.Value + b.humanDoor.X, b.tileY.Value + b.humanDoor.Y } : null,
             }).ToList();
 
-            d["debris"] = loc.debris.Count;
+            // items lying on the ground (dropped wood, stone...): walk over them or use pickup
+            try
+            {
+                d["ground"] = Tasks.CollectDebrisTask.Items(loc).Where(i => Near(new Vector2(i.tile.X, i.tile.Y), c, radius))
+                    .GroupBy(i => i.name).Select(g => new Dictionary<string, object> { ["name"] = g.Key, ["count"] = g.Count(), ["tiles"] = g.Select(i => new[] { i.tile.X, i.tile.Y }).Distinct().Take(8).ToList() }).ToList();
+            }
+            catch { }
+            // named spots to use with "visit" (shop counters, calendar, help-wanted board, mailbox, mine ladders, elevator)
+            d["spots"] = Spots.Describe(loc);
+            if (loc is StardewValley.Locations.MineShaft ms)
+            {
+                d["mine"] = new Dictionary<string, object>
+                {
+                    ["level"] = ms.mineLevel,
+                    ["lowestReached"] = StardewValley.Locations.MineShaft.lowestLevelReached,
+                    ["monsters"] = loc.characters.Count(n => n is Monster),
+                    ["stonesLeft"] = ms.stonesLeftOnThisLevel,
+                    ["mustKillAll"] = ms.mustKillAllMonstersToAdvance(),
+                };
+            }
+            else if (loc.Name == "Mine") d["mine"] = new Dictionary<string, object> { ["level"] = 0, ["lowestReached"] = StardewValley.Locations.MineShaft.lowestLevelReached };
             return d;
         }
 

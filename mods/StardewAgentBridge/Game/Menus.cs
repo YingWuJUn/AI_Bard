@@ -35,7 +35,10 @@ namespace StardewAgentBridge.Game
             if (m == null) return null;
             var d = new Dictionary<string, object> { ["type"] = m.GetType().Name };
             try { Fill(m, d); } catch (Exception e) { d["error"] = e.GetBaseException().Message; }
-            d["buttons"] = Clickables(m).Select((c, i) => new Dictionary<string, object> { ["i"] = i, ["field"] = c.field, ["name"] = c.comp.name, ["label"] = c.comp.label, ["hover"] = Hover(c.comp) }.Where(kv => kv.Value is not null and not "").ToDictionary(kv => kv.Key, kv => kv.Value)).Take(60).ToList();
+            var clickables = Clickables(m);
+            // the calendar's 28 day buttons only show hover text: list just the useful one
+            if (m is Billboard) clickables = clickables.Where(c => c.field == "acceptQuestButton").ToList();
+            d["buttons"] = clickables.Select((c, i) => new Dictionary<string, object> { ["i"] = i, ["field"] = c.field, ["name"] = c.comp.name, ["label"] = c.comp.label, ["hover"] = Hover(c.comp) }.Where(kv => kv.Value is not null and not "").ToDictionary(kv => kv.Key, kv => kv.Value)).Take(60).ToList();
             d["age"] = ModEntry.Instance.MenuAgeTicks;
             return d;
         }
@@ -107,6 +110,30 @@ namespace StardewAgentBridge.Game
                     }
                     break;
                 }
+                case Billboard bb:
+                {
+                    if (R.Get<bool>(bb, "dailyQuestBoard"))
+                    {
+                        d["board"] = "help_wanted";
+                        var q = Game1.questOfTheDay;
+                        d["quest"] = q == null ? null : new Dictionary<string, object> { ["title"] = q.GetName(), ["text"] = q.GetDescription(), ["accepted"] = q.accepted.Value };
+                        d["hint"] = q != null && !q.accepted.Value ? "menu_click acceptQuestButton 接这个任务" : "今天没有任务或已经接了";
+                    }
+                    else
+                    {
+                        d["board"] = "calendar";
+                        d["season"] = Game1.currentSeason;
+                        d["today"] = Game1.dayOfMonth;
+                        d["days"] = bb.calendarDayData.Where(kv => kv.Value?.Events != null && kv.Value.Events.Length > 0)
+                            .OrderBy(kv => kv.Key)
+                            .Select(kv => new Dictionary<string, object> { ["day"] = kv.Key, ["events"] = kv.Value.Events.Select(e => e.DisplayName).Where(x => !string.IsNullOrEmpty(x)).ToList() })
+                            .ToList();
+                    }
+                    break;
+                }
+                case MineElevatorMenu em:
+                    d["levels"] = em.elevators.Select(e => e.name).ToList();
+                    break;
                 case GameMenu gm:
                     d["tab"] = gm.currentTab;
                     break;
@@ -165,6 +192,8 @@ namespace StardewAgentBridge.Game
             if (t.IsGenericType) return t.GetGenericArguments().LastOrDefault() ?? typeof(object);
             return typeof(object);
         }
+
+        public static string FieldOf(IClickableMenu m, ClickableComponent c) => Clickables(m).FirstOrDefault(x => x.comp == c).field ?? "";
 
         /// <summary>Find a component by list index, field name, component name or label (case-insensitive).</summary>
         public static ClickableComponent FindClickable(IClickableMenu m, string target)

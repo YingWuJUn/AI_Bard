@@ -26,6 +26,7 @@ namespace StardewAgentBridge
         private string timeMode = "run";
         internal int MenuAgeTicks;
         internal bool ClockFrozen;
+        private int heldInterval = -1;   // gameTimeInterval when the clock was stopped (kept, so time runs at normal pace overall)
         private int lastHudCount;
 
         public override void Entry(IModHelper helper)
@@ -37,8 +38,8 @@ namespace StardewAgentBridge
             helper.Events.GameLoop.GameLaunched += (_, _) => StartServer();
             helper.Events.GameLoop.UpdateTicking += OnUpdateTicking;
             helper.Events.GameLoop.UpdateTicked += OnUpdateTicked;
-            helper.Events.GameLoop.SaveLoaded += (_, _) => { Walk.Invalidate(); EventLog.Add("save", $"读档完成：{Game1.player.Name} 的 {Game1.player.farmName.Value} 农场"); ApplyFocusOption(); };
-            helper.Events.GameLoop.DayStarted += (_, _) => { Walk.Invalidate(); EventLog.Add("day", $"新的一天：{Game1.currentSeason} {Game1.dayOfMonth} 日（第 {Game1.year} 年）"); };
+            helper.Events.GameLoop.SaveLoaded += (_, _) => { Walk.Invalidate(); Spots.Invalidate(); heldInterval = -1; EventLog.Add("save", $"读档完成：{Game1.player.Name} 的 {Game1.player.farmName.Value} 农场"); ApplyFocusOption(); };
+            helper.Events.GameLoop.DayStarted += (_, _) => { Walk.Invalidate(); Spots.Invalidate(); heldInterval = -1; EventLog.Add("day", $"新的一天：{Game1.currentSeason} {Game1.dayOfMonth} 日（第 {Game1.year} 年）"); };
             helper.Events.GameLoop.DayEnding += (_, _) => { runner.CancelAll("一天结束了", dayEnding: true); EventLog.Add("day_end", "这一天结束了"); };
             helper.Events.GameLoop.ReturnedToTitle += (_, _) => { runner.CancelAll("回到标题画面"); EventLog.Add("title", "回到标题画面"); };
             helper.Events.Player.Warped += (_, e) => { if (e.IsLocalPlayer) EventLog.Add("warp", $"进入 {e.NewLocation.DisplayName}（{e.NewLocation.NameOrUniqueName}）", new Dictionary<string, object> { ["location"] = e.NewLocation.NameOrUniqueName }); };
@@ -89,7 +90,12 @@ namespace StardewAgentBridge
             // while the world keeps running (animations, NPCs already walking).
             bool freeze = Context.IsWorldReady && (timeMode == "freeze" || (timeMode == "auto" && !runner.Busy));
             ClockFrozen = freeze;
-            if (freeze) Game1.gameTimeInterval = 0;
+            if (!freeze) { heldInterval = -1; return; }
+            // Stop the clock by holding the 10-minute timer where it was. Resetting it to 0 would throw away the part of
+            // the 10 minutes that had already passed every time an action ends, so time would run slower than normal.
+            int limit = Math.Max(1000, Game1.realMilliSecondsPerGameTenMinutes - 200);
+            if (heldInterval < 0) heldInterval = Math.Clamp(Game1.gameTimeInterval, 0, limit);
+            Game1.gameTimeInterval = heldInterval;
         }
 
         private void OnUpdateTicked(object sender, UpdateTickedEventArgs e)
