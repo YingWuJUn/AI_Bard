@@ -20,6 +20,7 @@ namespace StardewAgentBridge.Game
         {
             ["@"] = "你",
             ["."] = "能走",
+            [":"] = "能走，但锄不了（路面、硬地；只在农场、温室里标）",
             ["#"] = "走不了（墙、建筑、家具、悬崖）",
             ["~"] = "水",
             ["="] = "耕过的地（干）",
@@ -85,6 +86,8 @@ namespace StardewAgentBridge.Game
             foreach (NPC n in loc.characters) Mark(n.TilePoint.X, n.TilePoint.Y, n is Monster ? 'M' : 'N');
             Mark(Game1.player.TilePoint.X, Game1.player.TilePoint.Y, '@');
 
+            // on the farm / greenhouse, mark ground the hoe cannot dig so she does not plan fields on paths
+            bool farmland = loc.IsFarm || loc.IsGreenhouse;
             var rows = new List<string>();
             for (int y = y0; y <= y1; y++)
             {
@@ -93,7 +96,8 @@ namespace StardewAgentBridge.Game
                 {
                     if (marks.TryGetValue(new Point(x, y), out char ch)) sb.Append(ch);
                     else if (loc.isWaterTile(x, y)) sb.Append('~');
-                    else sb.Append(Walk.Passable(loc, x, y) ? '.' : '#');
+                    else if (!Walk.Passable(loc, x, y)) sb.Append('#');
+                    else sb.Append(farmland && loc.doesTileHaveProperty(x, y, "Diggable", "Back") == null ? ':' : '.');
                 }
                 rows.Add(sb.ToString());
             }
