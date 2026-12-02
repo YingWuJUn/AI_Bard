@@ -134,6 +134,9 @@ module.exports = function makeGame(api) {
   let conn = { ok: false, text: '还没连', hello: null }, status = '', lastFail = '', userNote = '', failStreak = 0, retryAt = 0, nextAskAt = 0;
   let today = '', dayKey = null, dayLog = [], seenEvent = 0, sentIds = [], pendingEvents = [], lastAskT = 0, dayTurnT = 0, waitingAct = false;
   const log = [], aiTimes = [], usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0, cost: 0, unknown: false };
+  // 请教那一路单独记：它在后台跑，可能和她自己想事情同时发生，按连接区分
+  const consultUsage = { input: 0, output: 0, calls: 0, ms: 0, estimated: false };
+  let consulting = null;   // { pet, provider } 正在请教时
   const win = () => api.window('stardew');
   const pets = () => api.pets.list().filter(p => p.alive);
   const pet = () => pets().find(p => p.id === cfg.pet) || pets().find(p => p.isMain) || pets()[0] || null;
@@ -144,7 +147,9 @@ module.exports = function makeGame(api) {
   };
 
   api.on('usage', u => {
-    if (!(u.role === 'stardew-consult' || (calling && u.pet === calling))) return;
+    const isConsult = !!(consulting && u.pet === consulting.pet && u.provider === consulting.provider);
+    if (isConsult) { consultUsage.input += u.input || 0; consultUsage.output += u.output || 0; consultUsage.calls++; if (u.estimated) consultUsage.estimated = true; }
+    if (!(isConsult || (calling && u.pet === calling))) return;
     usage.input += u.input || 0; usage.output += u.output || 0; usage.cacheRead += u.cacheRead || 0; usage.cacheWrite += u.cacheWrite || 0; usage.calls++;
     const c = api.costOf(u.model, u.input || 0, u.output || 0, undefined, { read: u.cacheRead, write: u.cacheWrite });
     if (c == null) usage.unknown = true; else usage.cost += c;
@@ -211,7 +216,7 @@ module.exports = function makeGame(api) {
   function view() {
     const p = pet();
     return {
-      cfg, running, busy, status, phase, conn: { ...conn, url: client.url }, usage, userNote, today, notes, letter,
+      cfg, running, busy, status, phase, conn: { ...conn, url: client.url }, usage, consultUsage, userNote, today, notes, letter,
       calling: calling && (pets().find(x => x.id === calling) || {}).name,
       pet: p ? { id: p.id, name: p.name, avatar: p.avatar() } : null,
       pets: pets().map(x => ({ id: x.id, name: x.name, avatar: x.avatar() })),
@@ -393,6 +398,7 @@ module.exports = function makeGame(api) {
     const u = consultUse(p);
     if (!u) { add('learn', `好奇的事：${q}（没有能请教的连接：在「星露谷」设置里选一个）`); return; }
     letter = { t: Date.now(), date, q, a: '', from: u.from, pending: true };
+    const t0 = Date.now(); consulting = { pet: p.id, provider: u.use.adapter };
     saveLetter(); add('learn', `好奇的事：${q}（去问 ${u.from}）`); push();
     try {
       const r = await p.models.llm('chat', {
@@ -407,6 +413,8 @@ module.exports = function makeGame(api) {
       letter = { ...letter, pending: false, error: String(e.message || e).slice(0, 200) };
       add('err', `问 ${u.from} 没问成：${letter.error}`);
     }
+    const ms = Date.now() - t0; consultUsage.ms += ms; letter.ms = ms;
+    setTimeout(() => { if (consulting && consulting.provider === u.use.adapter) consulting = null; }, 2000);   // 用量事件可能晚一拍到
     saveLetter();
     try {
       const all = days(), d = all.find(x => x.t === dayT);
