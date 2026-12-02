@@ -347,7 +347,7 @@ namespace StardewAgentBridge.Tasks
         public ShipTask(List<(string, int?, int?)> items)
         {
             Name = "ship"; this.items = items;
-            Desc = "出货：" + string.Join("、", items.Select(i => (i.item ?? "第 " + i.slot + " 格") + (i.qty is int q ? $"×{q}" : "")));
+            Desc = "出货：" + string.Join("、", this.items.Select(i => (i.item ?? "第 " + i.slot + " 格") + (i.qty is int q ? $"×{q}" : "")));
         }
 
         private static Building Bin(Farm farm) => farm.buildings.FirstOrDefault(b => b.buildingType.Value == "Shipping Bin");

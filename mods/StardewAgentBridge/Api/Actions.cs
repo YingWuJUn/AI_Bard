@@ -6,6 +6,7 @@ using Microsoft.Xna.Framework;
 using StardewAgentBridge.Game;
 using StardewAgentBridge.Tasks;
 using StardewValley;
+using StardewValley.Inventories;
 using StardewValley.Locations;
 using StardewValley.Menus;
 using StardewValley.Objects;
@@ -191,7 +192,7 @@ namespace StardewAgentBridge.Api
                 else if (P.craftingRecipes.ContainsKey(key)) P.craftingRecipes[key] += 1;
                 made++;
             }
-            if (made == 0) throw new ActionError($"材料不够：{r.getDescription()}");
+            if (made == 0) throw new ActionError($"材料不够：{r.description}");
             Game1.playSound(cooking ? "smallSelect" : "coin");
             return $"做了 {r.DisplayName}×{made}";
         }

@@ -222,7 +222,7 @@ namespace StardewAgentBridge.Game
                 else if (n is Horse) e["horse"] = true;
                 else if (n is Pet) e["pet"] = true;
                 else if (P.friendshipData.TryGetValue(n.Name, out Friendship f)) { e["hearts"] = f.Points / 250; e["talkedToday"] = f.TalkedToToday; e["giftsToday"] = f.GiftsToday; }
-                if (n.isVillager() && n.Birthday_Season == Game1.currentSeason && n.Birthday_Day == Game1.dayOfMonth) e["birthday"] = true;
+                if (n.IsVillager && n.Birthday_Season == Game1.currentSeason && n.Birthday_Day == Game1.dayOfMonth) e["birthday"] = true;
                 people.Add(e);
             }
             d["npcs"] = people;
