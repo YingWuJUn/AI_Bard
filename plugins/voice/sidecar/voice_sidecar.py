@@ -66,7 +66,7 @@ HALLUCINATIONS = re.compile(
     r"(字幕|订阅|点赞|关注|谢谢观看|感谢观看|请不吝|by\s*\w+|Amara|明镜|栏目|中文字幕|社群提供)", re.I
 )
 # Keep this free of phrases the user is likely to say: whisper tends to drop speech that repeats the prompt.
-INITIAL_PROMPT = "以下是普通话的句子，使用简体中文。人名：小克、影舞君。"
+INITIAL_PROMPT = "以下是普通话的句子，使用简体中文。人名：小克。"
 
 
 def strip_wake(text):
