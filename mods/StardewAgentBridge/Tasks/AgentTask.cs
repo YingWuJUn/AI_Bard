@@ -52,7 +52,7 @@ namespace StardewAgentBridge.Tasks
         private readonly Queue<AgentTask> queue = new();
         private readonly List<object> history = new();
         private long nextId = 1;
-        private int blockedTicks, staleDialogue;
+        private int blockedTicks, staleDialogue, warpWait;
         public AgentTask Current { get; private set; }
         public bool Busy => Current != null || queue.Count > 0;
         public int Pending => queue.Count;
@@ -119,6 +119,11 @@ namespace StardewAgentBridge.Tasks
                 return;
             }
             blockedTicks = 0;
+
+            // the previous action may have started a warp (leaving the mine, a door): wait until the new map is in place,
+            // or the next action plans its route from the old map ("no way from UndergroundMine6 to FarmHouse")
+            if (t.Ticks == 0 && (Game1.isWarping || Game1.locationRequest != null || Game1.globalFade) && ++warpWait < 600) return;
+            warpWait = 0;
 
             Step r;
             try { t.Ticks++; r = t.Tick(); }
