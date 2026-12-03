@@ -325,7 +325,7 @@ async def main() -> None:
         if not line:
             break
         try:
-            m = json.loads(line.decode("utf-8"))
+            m = json.loads(line.decode("utf-8-sig"))
         except ValueError:
             continue
         mid, cmd = m.get("id"), str(m.get("cmd", ""))
@@ -349,4 +349,6 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    # The caller decodes UTF-8; -I ignores PYTHONIOENCODING, so set it here as well.
+    sys.stdout.reconfigure(encoding="utf-8")
     asyncio.run(main())

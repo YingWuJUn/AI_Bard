@@ -21,6 +21,8 @@ def log(m):
             f.write(json.dumps(m, ensure_ascii=False) + "\n")
 
 
+sys.stdout.reconfigure(encoding="utf-8")
+sys.stdin.reconfigure(encoding="utf-8")
 out({"ev": "ready", "ok": True, "version": "fake"})
 logged = False
 for line in sys.stdin:

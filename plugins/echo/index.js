@@ -21,6 +21,7 @@ const DEFAULTS = {
   announce: false,   // 用「播报」（带提示音）代替「直接说」
 };
 const SCRIPT = process.env.XIAOKE_ECHO_SIDECAR || path.join(__dirname, 'sidecar', 'echo_sidecar.py');   // 测试时换成假的
+// -I 会忽略 PYTHONIOENCODING，所以用 -X utf8 让 Windows 上的管道也走 UTF-8
 const LOG_SECTION = '最近让 Echo 办的事';
 
 module.exports = function activate(api) {
@@ -62,7 +63,7 @@ module.exports = function activate(api) {
     if (child) return ready;
     errTail = ''; stopping = false;
     let me;
-    try { me = proc.track(spawn(python(), ['-I', SCRIPT, '--data-dir', libDir], { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' } })); }
+    try { me = proc.track(spawn(python(), ['-I', '-X', 'utf8', SCRIPT, '--data-dir', libDir], { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' } })); }
     catch (e) { lastError = '语音进程起不来：' + e.message; return Promise.resolve(false); }
     child = me;
     ready = new Promise(resolve => {
