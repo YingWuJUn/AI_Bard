@@ -29,7 +29,7 @@ check('提示词列出例程、把用户的话当资料', /「おやすみ」/.t
   process.env.XIAOKE_ECHO_TEST = '1';
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'echo-data-')), log = path.join(data, 'calls.jsonl');
   process.env.FAKE_ECHO_LOG = log;
-  fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ python: py }));
+  fs.writeFileSync(path.join(data, 'config.json'), '\uFEFF' + JSON.stringify({ python: py }));   // 带 BOM 也要认（PowerShell 写的文件）
   const calls = () => { try { return fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse); } catch { return []; } };
   const said = [], handlers = {}, ev = {}, notes = [], logs = [];
   let llmAnswer = null; const llmCalls = [];

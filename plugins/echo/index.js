@@ -28,7 +28,7 @@ module.exports = function activate(api) {
   fs.mkdirSync(api.dataDir, { recursive: true });
   const cfgFile = path.join(api.dataDir, 'config.json'), loginFile = path.join(api.dataDir, 'login.bin'), libDir = path.join(api.dataDir, 'alexa');
   let cfg = { ...DEFAULTS };
-  try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')) }; } catch {}
+  try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(cfgFile, 'utf8').replace(/^\uFEFF/, '')) }; } catch {}   // 手写的文件可能带 BOM（PowerShell 的 UTF8）
   const save = () => { try { writeAtomic(cfgFile, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('Echo 设置没存上', e.message); } };
 
   // ---------- 登录数据：系统加密后存盘 ----------
@@ -86,7 +86,7 @@ module.exports = function activate(api) {
     return ready;
   }
   function onMessage(m, resolveReady) {
-    if (m.ev === 'ready') { if (m.ok) { libVersion = m.version || ''; resolveReady(true); } else { lastError = intent.explain('import'); api.log('Echo', m.error); resolveReady(false); } return; }
+    if (m.ev === 'ready') { if (m.ok) { libVersion = m.version || ''; resolveReady(true); } else { lastError = intent.explain('import') + `（现在用的是：${python()}）`; api.log('Echo', m.error); resolveReady(false); } return; }
     if (m.ev === 'login-data') { if (m.data && typeof m.data === 'object') writeLogin(m.data); return; }
     if (m.ev === 'log') { api.log('Echo', m.msg); return; }
     if (m.id != null && waits.has(m.id)) { const w = waits.get(m.id); waits.delete(m.id); w(m); }
