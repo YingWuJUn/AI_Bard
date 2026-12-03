@@ -44,6 +44,13 @@ check('提示词列出例程、把用户的话当资料', /「おやすみ」/.t
   const t = require('../plugins/echo/index.js')(api)._test;
   fire('ready');
   check('没登录时不起 Python 进程', !t.child);
+  // 缺库：报出用的是哪个 Python；装好后不用重启就能起来
+  const nolib = path.join(data, 'nolib'); process.env.FAKE_ECHO_NOLIB = nolib; fs.writeFileSync(nolib, '');
+  let ck = await handlers.check();
+  check('缺 aioamazondevices 时说清楚用的哪个 Python', !ck.ok && ck.text.includes('aioamazondevices') && ck.text.includes(py), ck);
+  fs.unlinkSync(nolib);
+  ck = await handlers.check();
+  check('装好库后再检查就能起来', ck.ok, ck);
   fire('chat', { text: '让 Echo 放点歌', pet: 'main' }); await sleep(200);
   check('没登录时聊天里提到 Echo 也不调模型', llmCalls.length === 0);
 

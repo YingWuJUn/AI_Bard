@@ -60,6 +60,7 @@ module.exports = function activate(api) {
   const python = () => cfg.python || (process.platform === 'win32' ? 'python' : 'python3');
 
   function start() {
+    if (child && stopping) { const c = child; return new Promise(r => c.once('close', r)).then(() => start()); }   // 旧进程还在退出：等它退完再起新的
     if (child) return ready;
     errTail = ''; stopping = false;
     let me;
@@ -86,7 +87,7 @@ module.exports = function activate(api) {
     return ready;
   }
   function onMessage(m, resolveReady) {
-    if (m.ev === 'ready') { if (m.ok) { libVersion = m.version || ''; resolveReady(true); } else { lastError = intent.explain('import') + `（现在用的是：${python()}）`; api.log('Echo', m.error); resolveReady(false); } return; }
+    if (m.ev === 'ready') { if (m.ok) { libVersion = m.version || ''; resolveReady(true); } else { lastError = intent.explain('import') + `（现在用的是：${python()}）`; api.log('Echo', m.error); resolveReady(false); const msg = lastError; stop(); lastError = msg; }   // 退掉，装好库后下一次会重新起 return; }
     if (m.ev === 'login-data') { if (m.data && typeof m.data === 'object') writeLogin(m.data); return; }
     if (m.ev === 'log') { api.log('Echo', m.msg); return; }
     if (m.id != null && waits.has(m.id)) { const w = waits.get(m.id); waits.delete(m.id); w(m); }

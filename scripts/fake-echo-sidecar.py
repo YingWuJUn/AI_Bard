@@ -23,6 +23,12 @@ def log(m):
 
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stdin.reconfigure(encoding="utf-8")
+if os.path.exists(os.environ.get("FAKE_ECHO_NOLIB", "-")):
+    out({"ev": "ready", "ok": False, "error": "ModuleNotFoundError: No module named 'aioamazondevices'"})
+    for line in sys.stdin:
+        if json.loads(line).get("cmd") == "quit":
+            break
+    sys.exit(0)
 out({"ev": "ready", "ok": True, "version": "fake"})
 logged = False
 for line in sys.stdin:
