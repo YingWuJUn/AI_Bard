@@ -72,7 +72,7 @@ check('清理：chest_take 按名字拿', (o => o.item === '太阳鱼' && o.inde
         if (schema.required.includes('journal')) return { say: '今天浇完水了，明天收防风草！', mood: '开心', journal: '第一天。早上浇了两格防风草，中午收了一株，晚上早早睡了。', curious: '祝尼魔到底是什么？', share: '我种的第一株防风草收获啦！', notes: ['防风草浇完水第二天就熟'], changes: '加了一条' };
         n++;
         if (n === 1) return { say: '先把地浇了～', mood: '开心', plan: '浇水再收菜', today: '浇水、收菜、睡觉', share: '', actions: [{ ...blank, action: 'use_tool', item: '水壶', tiles: [[60, 15], [61, 15]] }, { ...blank, action: 'interact', x: 62, y: 15 }, { ...blank, action: 'dance' }] };
-        if (n === 2) return { say: '', mood: '普通', plan: '乱写一个', today: '浇水、收菜、睡觉', actions: [] };
+        if (n === 2) return { say: 'Okay so the plan for today: water the parsnips first, then note update about the pond and the shipping bin.', mood: '普通', plan: '乱写一个', today: '浇水、收菜、睡觉', actions: [] };
         if (n === 3) return { say: '', mood: '普通', plan: '睡觉', today: '浇水、收菜、睡觉', actions: [{ ...blank, action: 'sleep' }] };
         return { say: '', mood: '普通', plan: '等一下', today: '新的一天', actions: [{ ...blank, action: 'wait', qty: 30 }] };
       },
@@ -115,6 +115,7 @@ check('清理：chest_take 按名字拿', (o => o.item === '太阳鱼' && o.inde
       && logs.some(x => x.pet === 'p2' && x.sec === '家人的分享' && /小克（星露谷，.*）：我种的第一株防风草收获啦/.test(x.line)) && peerNotes.some(e => e.partner === '小克' && /第一株防风草/.test(e.content)) && !logs.some(x => x.pet === 'p3'));
     check('第二天想的时候带着回信', prompts.some(x => /睡前好奇的「祝尼魔到底是什么？」，Neon 回信说：祝尼魔是住在社区中心/.test(x)));
     check('她说的话冒气泡', said.includes('先把地浇了～'));
+    check('漏出来的思路不当成她说的话：不冒气泡、不带进下一次', !said.some(x => /parsnips/.test(x)) && !prompts.some(x => /parsnips/.test(x)));
     check('停下：模组钟恢复照常走', srv2.world.timeMode === 'run');
     srv2.close();
   }

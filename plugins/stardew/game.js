@@ -376,6 +376,16 @@ module.exports = function makeGame(api) {
     await decide(s);
   }
 
+  // a "say" that is really leaked reasoning (long, mostly English notes to itself) must not be shown or fed back:
+  // put into the next prompts it gets every later request refused ("reasoning_extraction") and she stops playing
+  function speech(t) {
+    t = String(t || '').trim();
+    if (!t) return '';
+    const latin = (t.match(/[A-Za-z]/g) || []).length;
+    if (t.length > 160 || latin > 40 || (latin > 12 && latin > t.length * 0.4)) { add('err', '这次回答的格式乱了（像是把思路写进了要说的话里），这句没当成她说的话'); return ''; }
+    return t;
+  }
+
   async function ask(p, opts, ph = 'think') {
     busy = true; calling = p.id; phase = ph; push();
     try { const r = await p.actAs({ useChat: cfg.model !== 'idle', label: 'stardew', ...effortUseOf(cfg, p), ...opts }); aiTimes.push(Date.now()); return r; }
@@ -396,7 +406,7 @@ module.exports = function makeGame(api) {
     let map = null;
     if (s.ready && !s.menu && cfg.mapRadius > 0) { try { map = await client.map(cfg.mapRadius); } catch {} }
     const mine = notes.lessons;
-    const said = log.filter(e => e.kind === 'say').slice(-5).map(e => `- ${e.text}`).join('\n');
+    const said = log.filter(e => e.kind === 'say' && e.text.length <= 160 && (e.text.match(/[A-Za-z]/g) || []).length <= 40).slice(-5).map(e => `- ${e.text}`).join('\n');
     const plans = log.filter(e => e.kind === 'plan').slice(-4).map(e => `- ${e.text}`).join('\n');
     const content = `${D.brief(s, map)}` +
       (today ? `\n\n你今天的安排：${today}` : '') +
@@ -415,7 +425,8 @@ module.exports = function makeGame(api) {
     userNote = ''; pendingEvents = [];
     if (r.today && String(r.today).trim()) today = String(r.today).trim().slice(0, 200);
     if (r.plan) add('plan', r.plan);
-    if (r.say && String(r.say).trim()) { const t = String(r.say).trim(); add('say', t, { mood: r.mood }); if (cfg.bubble) { try { p.say(t, r.mood, 6000); } catch {} } }
+    const t = speech(r.say);
+    if (t) { add('say', t, { mood: r.mood }); if (cfg.bubble) { try { p.say(t, r.mood, 6000); } catch {} } }
     if (r.share && String(r.share).trim()) shareOut(p, r.share, D.dayLine(s));
     const actions = (Array.isArray(r.actions) ? r.actions : []).map(D.clean).filter(Boolean);
     if (!actions.length) { lastFail = '你没写动作（至少写一个，比如 wait 或 dialogue_next）'; failStreak++; retryAt = Date.now() + 1500; return; }
@@ -449,7 +460,8 @@ module.exports = function makeGame(api) {
     // 写的是刚过完的那天（prevDay = 那天的 totalDays，从 0 数，一季 28 天、一年 112 天）；换季、换年那晚也对
     const SEASONS = ['spring', 'summer', 'fall', 'winter'];
     const date = Number.isFinite(prevDay) ? `第 ${Math.floor(prevDay / 112) + 1} 年${D.SEASON[SEASONS[Math.floor(prevDay % 112 / 28)]]}${prevDay % 28 + 1}日` : '';
-    if (r.say) { add('say', r.say, { mood: r.mood }); if (cfg.bubble) { try { p.say(r.say, r.mood, 7000); } catch {} } }
+    const said = speech(r.say);
+    if (said) { add('say', said, { mood: r.mood }); if (cfg.bubble) { try { p.say(said, r.mood, 7000); } catch {} } }
     // 日记只交给她的日记本（只追加，不读）；窗口、记录、记忆、请教里都不放日记的内容
     const journal = String(r.journal || '').trim().slice(0, 1200), curious = String(r.curious || '').trim().slice(0, 120);
     const wrote = writeDiary(p.id, date, journal);
