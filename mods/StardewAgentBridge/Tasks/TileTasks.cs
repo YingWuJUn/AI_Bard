@@ -351,7 +351,9 @@ namespace StardewAgentBridge.Tasks
                         return Step.Running;
                     }
                     if (gone) done++;
-                    else if (plan.Action && loc.objects.TryGetValue(new Vector2(t.X, t.Y), out SObject held) && (held.IsSpawnedObject || held.readyForHarvest.Value) && !P.Items.Any(i => i == null) && !P.couldInventoryAcceptThisItem(held.heldObject.Value ?? held))
+                    else if (plan.Action && !P.Items.Any(i => i == null) && (
+                        (loc.objects.TryGetValue(new Vector2(t.X, t.Y), out SObject held) && (held.IsSpawnedObject || held.readyForHarvest.Value) && !P.couldInventoryAcceptThisItem(held.heldObject.Value ?? held))
+                        || (loc.terrainFeatures.TryGetValue(new Vector2(t.X, t.Y), out TerrainFeature tf) && tf is HoeDirt hd && hd.crop != null && hd.readyForHarvest())))
                         skipped.Add($"({t.X},{t.Y}) 捡不起来：背包满了（先 trash / 吃 / 放箱子腾一格）");
                     else skipped.Add(plan.Gone != null && hits > 1 ? $"({t.X},{t.Y}) 用了 {hits} 下还在" : $"({t.X},{t.Y}) 没反应");
                     idx++; phase = 0;
