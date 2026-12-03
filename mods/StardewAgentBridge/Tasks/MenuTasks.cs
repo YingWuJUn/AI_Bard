@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using Microsoft.Xna.Framework;
 using StardewAgentBridge.Game;
 using StardewValley;
@@ -245,13 +246,38 @@ namespace StardewAgentBridge.Tasks
             }
             if (!cm.CanBuildCurrentBlueprint()) throw new ActionError($"现在建不了 {bp.DisplayName}（{cm.Builder} 可能正在忙别的工程）");
             GameLocation where = cm.TargetLocation ?? Game1.getFarm();
+            // isBuildable reads the "Buildable" tile property from Game1.currentLocation (the game moves you to the farm
+            // view for placement); she is standing in Robin's house, so point the current location at the farm while checking
+            return AtLocation(where, () => Place(cm, bp, where, x, y));
+        }
+
+        private static T AtLocation<T>(GameLocation loc, Func<T> fn)
+        {
+            const BindingFlags F = BindingFlags.Public | BindingFlags.NonPublic;
+            object game = typeof(Game1).GetField("game1", F | BindingFlags.Static)?.GetValue(null);
+            FieldInfo fld = typeof(Game1).GetField("instanceGameLocation", F | BindingFlags.Instance);
+            if (game == null || fld == null) return fn();
+            object old = fld.GetValue(game);
+            fld.SetValue(game, loc);
+            try { return fn(); }
+            finally { fld.SetValue(game, old); }
+        }
+
+        private static string Place(CarpenterMenu cm, CarpenterMenu.BlueprintEntry bp, GameLocation where, int? x, int? y)
+        {
             Building built = null;
             Vector2 at = Vector2.Zero;
             if (x is int bx && y is int by)
             {
                 at = new Vector2(bx, by);
                 if (!where.buildStructure(bp.Id, at, P, out built, bp.MagicalConstruction, false))
-                    throw new ActionError($"({bx},{by}) 放不下 {bp.DisplayName}（{bp.TilesWide}×{bp.TilesHigh}，从这格往右往下都要是空地：没有作物、树、石头、建筑），换个位置或不写 x,y 让模组自己找");
+                {
+                    var blocked = new List<string>();
+                    for (int yy = 0; yy < bp.TilesHigh; yy++)
+                        for (int xx = 0; xx < bp.TilesWide; xx++)
+                            if (!where.isBuildable(new Vector2(bx + xx, by + yy), false)) blocked.Add($"({bx + xx},{by + yy})");
+                    throw new ActionError($"({bx},{by}) 放不下 {bp.DisplayName}（{bp.TilesWide}×{bp.TilesHigh}，从这格往右往下都要是空地：没有作物、耕过的土、树、石头、建筑）" + (blocked.Count > 0 ? $"，挡着的格子：{string.Join(" ", blocked.Take(10))}{(blocked.Count > 10 ? $" 等 {blocked.Count} 格" : "")}" : "") + "；换个位置或不写 x,y 让模组自己找");
+                }
             }
             else
             {
@@ -279,8 +305,8 @@ namespace StardewAgentBridge.Tasks
             if (built.isUnderConstruction(false)) Game1.netWorldState.Value.MarkUnderConstruction(cm.Builder, built);
             int money = P.Money;
             cm.ConsumeResources();
-            try { cm.robinConstructionMessage(); } catch { cm.exitThisMenu(); }
             int days = built.daysOfConstructionLeft.Value;
+            Game1.delayedActions.Add(new DelayedAction(1, () => { try { cm.robinConstructionMessage(); } catch { cm.exitThisMenu(); } }));
             return $"下单建 {bp.DisplayName}：放在农场 ({(int)at.X},{(int)at.Y})，{bp.TilesWide}×{bp.TilesHigh}，花了 {money - P.Money}g 和材料" + (days > 0 ? $"，{days} 天后建好" : "，已经建好");
         }
 
