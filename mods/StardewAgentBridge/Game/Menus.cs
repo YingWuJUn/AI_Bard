@@ -94,8 +94,7 @@ namespace StardewAgentBridge.Game
                 {
                     d["shippingBin"] = ig.shippingBin;
                     d["source"] = ig.context?.GetType().Name;
-                    IList<Item> inv = ig.ItemsToGrabMenu?.actualInventory;
-                    if (inv != null) d["items"] = inv.Select((it, i) => it == null ? null : State.ItemInfo(it, i)).Where(x => x != null).ToList();
+                    if (ig.ItemsToGrabMenu?.actualInventory != null) d["items"] = ChestView.Listed(ig).Select(x => State.ItemInfo(x.item, x.index)).ToList();
                     d["canPut"] = ig.context is Chest;
                     break;
                 }

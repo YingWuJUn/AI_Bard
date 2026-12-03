@@ -359,8 +359,15 @@ namespace StardewAgentBridge.Tasks
         {
             if (m is not ItemGrabMenu ig) throw new ActionError("现在没开箱子");
             IList<Item> inv = ig.ItemsToGrabMenu.actualInventory;
-            int index = at ?? -1;
-            if (at == null)
+            int index = -1;
+            if (at != null)
+            {
+                // the game packs the list after every take, so the index means the slot as listed when the box opened
+                Item want = ChestView.At(ig, at.Value);
+                if (want == null) throw new ActionError(ChestView.WasTaken(ig, at.Value) ? $"第 {at} 格的东西已经拿走了" : "箱子里这一格是空的");
+                index = inv.IndexOf(want);
+            }
+            else
             {
                 var filled = Enumerable.Range(0, inv.Count).Where(i => inv[i] != null).ToList();
                 if (item != null)
@@ -371,6 +378,7 @@ namespace StardewAgentBridge.Tasks
                 if (index < 0) throw new ActionError(item != null ? $"箱子里没有 {item}" : "要 index 或 item（箱子里不止一样东西）");
             }
             if (index < 0 || index >= inv.Count || inv[index] == null) throw new ActionError("箱子里这一格是空的");
+            ChestView.Sync(ig);
             Item it = inv[index];
             int n = Math.Min(qty ?? it.Stack, it.Stack);
             Item part = n < it.Stack ? it.getOne() : it;
