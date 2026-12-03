@@ -21,7 +21,20 @@ namespace StardewAgentBridge.Game
             public Point Tile;
             public string Action;     // raw tile action (or "tile 173" for mine ladders)
             public bool StandBelow;   // counters only answer from the customer side (below the counter)
+            public string Room;       // community-center bundle notes: which room (茶水间, 工艺室, 鱼缸...)
         }
+
+        // Community-center rooms in area order (CommunityCenter area numbers 0..5) and the words that name them.
+        internal static readonly string[] CcRooms = { "茶水间", "工艺室", "鱼缸", "锅炉房", "金库", "布告栏" };
+        private static readonly string[][] CcRoomWords =
+        {
+            new[] { "茶水间", "pantry", "储藏室", "食品" },
+            new[] { "工艺室", "craftsroom", "crafts", "craft", "工艺" },
+            new[] { "鱼缸", "fishtank", "fish_tank", "tank", "鱼缸房" },
+            new[] { "锅炉房", "boilerroom", "boiler", "锅炉" },
+            new[] { "金库", "vault" },
+            new[] { "布告栏", "bulletin", "bulletinboard", "公告栏", "布告板" },
+        };
 
         // Shopkeepers and common words → the location their counter is in.
         private static readonly Dictionary<string, string> Aliases = new(StringComparer.OrdinalIgnoreCase)
@@ -65,6 +78,8 @@ namespace StardewAgentBridge.Game
             if (cache.TryGetValue(loc.NameOrUniqueName, out var hit) && hit.day == day) list = hit.spots;
             else { list = Scan(loc); cache[loc.NameOrUniqueName] = (day, list); }
             if (loc is MineShaft) return list.Concat(MineTiles(loc)).ToList();
+            // bundle notes appear in new rooms while playing (finishing a bundle opens the next rooms), so read them live
+            if (loc is CommunityCenter cc) return list.Concat(BundleNotes(cc)).ToList();
             return list;
         }
 
@@ -82,15 +97,6 @@ namespace StardewAgentBridge.Game
                     if (string.IsNullOrEmpty(action)) continue;
                     Spot s = FromAction(action, loc, x, y);
                     if (s != null && !list.Any(o => o.Name == s.Name && Math.Abs(o.Tile.X - x) + Math.Abs(o.Tile.Y - y) <= 2)) list.Add(s);
-                }
-            }
-            if (loc is CommunityCenter cc)
-            {
-                // the golden scrolls (bundle notes) appear in each room as it opens; reading one starts the bundles
-                string[] rooms = { "Pantry", "CraftsRoom", "FishTank", "BoilerRoom", "Vault", "Bulletin" };
-                for (int i = 0; i < rooms.Length; i++)
-                {
-                    try { if (cc.shouldNoteAppearInArea(i) || cc.isJunimoNoteAtArea(i)) list.Add(new Spot { Name = "bundle", Location = loc.NameOrUniqueName, Tile = (Point)R.Call(cc, "getNotePosition", i), Action = "bundle " + rooms[i] }); } catch { }
                 }
             }
             if (loc is Farm farm)
@@ -129,6 +135,38 @@ namespace StardewAgentBridge.Game
             return new Spot { Name = name, Location = loc.NameOrUniqueName, Tile = new Point(x, y), Action = action, StandBelow = below };
         }
 
+        /// <summary>The golden scrolls (bundle notes): one per room that is open and not finished yet.</summary>
+        private static IEnumerable<Spot> BundleNotes(CommunityCenter cc)
+        {
+            string[] areas = { "Pantry", "CraftsRoom", "FishTank", "BoilerRoom", "Vault", "Bulletin" };
+            for (int i = 0; i < areas.Length; i++)
+            {
+                Spot s = null;
+                try
+                {
+                    bool done = false;
+                    try { done = cc.areasComplete[i]; } catch { }
+                    if (!done && (cc.isJunimoNoteAtArea(i) || cc.shouldNoteAppearInArea(i)))
+                        s = new Spot { Name = "bundle", Location = cc.NameOrUniqueName, Tile = (Point)R.Call(cc, "getNotePosition", i), Action = "bundle " + areas[i], Room = CcRooms[i] };
+                }
+                catch { }
+                if (s != null) yield return s;
+            }
+        }
+
+        /// <summary>"鱼缸", "bundle 鱼缸", "收集包 fishtank" → area number; -1 when the query names no room.</summary>
+        internal static int CcRoomOf(string query)
+        {
+            string q = query.Trim().ToLowerInvariant();
+            foreach (string w in new[] { "bundle", "bundles", "收集包", "金色卷轴", "卷轴", "golden_scroll", "scroll" })
+                if (q.StartsWith(w) && q.Length > w.Length) { q = q[w.Length..].Trim(' ', ':', '：', '_', '-', '的'); break; }
+            q = q.Replace(" ", "");
+            if (q.EndsWith("的收集包")) q = q[..^4]; else if (q.EndsWith("收集包")) q = q[..^3];
+            for (int i = 0; i < CcRoomWords.Length; i++)
+                if (CcRoomWords[i].Any(w => q == w.Replace("_", "") || q == w)) return i;
+            return -1;
+        }
+
         /// <summary>Ladders (173), shafts (174), the way up (115) and the elevator (112) on a mine level.</summary>
         private static IEnumerable<Spot> MineTiles(GameLocation loc)
         {
@@ -153,6 +191,13 @@ namespace StardewAgentBridge.Game
         {
             if (string.IsNullOrWhiteSpace(query)) return null;
             string q = query.Trim();
+            int room = CcRoomOf(q);
+            if (room >= 0)
+            {
+                // a community-center room: its scroll, or nothing when that room has not opened yet
+                GameLocation cc = here is CommunityCenter ? here : Walk.Find("CommunityCenter");
+                return cc == null ? null : Of(cc).FirstOrDefault(s => s.Name == "bundle" && s.Room == CcRooms[room]);
+            }
             if (SpotWords.TryGetValue(q, out string word)) q = word;
 
             Spot Match(GameLocation loc)
@@ -207,10 +252,15 @@ namespace StardewAgentBridge.Game
         {
             try
             {
-                return Of(loc).GroupBy(s => s.Name).Select(g => new Dictionary<string, object>
+                return Of(loc).GroupBy(s => s.Name).Select(g =>
                 {
-                    ["name"] = g.Key,
-                    ["tiles"] = g.Select(s => new[] { s.Tile.X, s.Tile.Y }).Take(6).ToList(),
+                    var d = new Dictionary<string, object>
+                    {
+                        ["name"] = g.Key,
+                        ["tiles"] = g.Select(s => new[] { s.Tile.X, s.Tile.Y }).Take(6).ToList(),
+                    };
+                    if (g.Any(s => s.Room != null)) d["rooms"] = g.Where(s => s.Room != null).Select(s => s.Room).ToList();
+                    return d;
                 }).ToList();
             }
             catch { return null; }

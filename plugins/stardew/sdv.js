@@ -140,7 +140,7 @@ function brief(s, map) {
   const soil = soilText(loc.soil); if (soil) out.push('耕地：\n' + soil);
   const near = nearbyText(loc); if (near) out.push(`附近（${loc.radius} 格内）：\n` + near);
   const ppl = peopleText(loc); if (ppl) out.push(ppl);
-  if (loc.spots && loc.spots.length) out.push('能 visit 的地方：' + loc.spots.map(sp => `${SPOT[sp.name] ? `${sp.name}（${SPOT[sp.name]}）` : sp.name}(${(sp.tiles || []).slice(0, 2).map(xy).join(' ')})`).join('、'));
+  if (loc.spots && loc.spots.length) out.push('能 visit 的地方：' + loc.spots.map(sp => sp.rooms ? `bundle（社区中心的金色卷轴；开着的房间：${sp.rooms.join('、')}，visit 房间名 去那间房的卷轴）` : `${SPOT[sp.name] ? `${sp.name}（${SPOT[sp.name]}）` : sp.name}(${(sp.tiles || []).slice(0, 2).map(xy).join(' ')})`).join('、'));
   if (loc.mine) out.push(loc.mine.level ? `矿井第 ${loc.mine.level} 层（最深到过 ${loc.mine.lowestReached} 层），怪 ${loc.mine.monsters} 只，石头还剩 ${loc.mine.stonesLeft}${loc.mine.mustKillAll ? '，要把怪打完才出梯子' : ''}` : `矿洞入口（最深到过 ${loc.mine.lowestReached} 层）`);
   if (loc.ground && loc.ground.length) out.push('地上掉的东西（pickup 去捡）：' + loc.ground.map(g => `${g.name}${g.count > 1 ? '×' + g.count : ''}(${(g.tiles || []).slice(0, 3).map(xy).join(' ')})`).join('、'));
   if (loc.buildings && loc.buildings.length) out.push('建筑：' + loc.buildings.map(b => `${b.type}(${b.x},${b.y}${b.door ? `，门 ${xy(b.door)}` : ''})`).join('、'));

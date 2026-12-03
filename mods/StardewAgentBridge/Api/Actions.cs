@@ -60,7 +60,7 @@ namespace StardewAgentBridge.Api
             ["forage"] = "radius?：捡这张地图上的野生作物、贝壳等，再把地上掉的东西（木头、石头…）走过去捡起来",
             ["pickup"] = "radius?：把附近地上掉的东西走过去捡起来",
             ["mail"] = "去农场信箱看信（state.player.mail 是信的数量）",
-            ["visit"] = "spot：去用某个地方——calendar（日历）、help_wanted（任务板）、mailbox、店主名字 pierre/marnie/robin/clint/willy/gus/harvey（走到柜台开店），矿里 ladder/elevator。会自己走过去",
+            ["visit"] = "spot：去用某个地方——calendar（日历）、help_wanted（任务板）、mailbox、店主名字 pierre/marnie/robin/clint/willy/gus/harvey（走到柜台开店），矿里 ladder/elevator，社区中心 bundle（最近的金色卷轴）或房间名 茶水间/工艺室/鱼缸/锅炉房/金库/布告栏（那间房的卷轴）。会自己走过去",
             ["attack"] = "npc?, qty?：拿武器打最近的怪（或名字里带 npc 的怪），qty 是要打几只",
             ["ladder"] = "在矿井里走到最近的梯子（没有就找竖井）往下一层",
             ["elevator"] = "level：在矿洞里坐电梯去某一层（5 的倍数，去过的才行；0 是入口）",

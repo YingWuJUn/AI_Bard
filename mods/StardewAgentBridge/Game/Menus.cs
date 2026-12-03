@@ -181,7 +181,7 @@ namespace StardewAgentBridge.Game
                         }).ToList(),
                     }).ToList();
                     if (jm.specificBundlePage && jm.currentPageBundle != null) d["open"] = jm.currentPageBundle.label;
-                    d["hint"] = jm.whichArea == 4 ? "金库交钱：点开收集包后 menu_click purchaseButton" : "donate item 把背包里的东西放进需要它的收集包；每个包放满 slots 样就完成";
+                    d["hint"] = jm.whichArea == 4 ? "金库交钱：点开收集包后 menu_click purchaseButton" : "donate item 把背包里的东西放进需要它的收集包；每个包放满 slots 样就完成。这里只有这间房的包，别的房间的包：menu_close 后 visit 房间名（茶水间/工艺室/鱼缸/锅炉房/金库/布告栏）";
                     break;
                 }
                 case MineElevatorMenu em:

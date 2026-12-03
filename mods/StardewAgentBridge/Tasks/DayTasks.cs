@@ -31,7 +31,9 @@ namespace StardewAgentBridge.Tasks
 
         public SpotTask(string name, string query) { Name = name; this.query = query; Desc = $"去用 {query}"; }
 
-        protected virtual string NotFound => $"找不到「{query}」（能用的：calendar、help_wanted、mailbox、各家店主名字 pierre/marnie/robin/clint/willy/gus/harvey，矿里 ladder/elevator）";
+        protected virtual string NotFound => Spots.CcRoomOf(query) >= 0
+            ? $"社区中心的「{Spots.CcRooms[Spots.CcRoomOf(query)]}」还没开或者已经完成了（开着的房间看社区中心里 bundle 的 rooms；交满收集包会开新房间）"
+            : $"找不到「{query}」（能用的：calendar、help_wanted、mailbox、各家店主名字 pierre/marnie/robin/clint/willy/gus/harvey，矿里 ladder/elevator）";
 
         public override bool MenuMeansDone => phase >= 3;
         public override string MenuFailure => phase == 0 ? go?.MenuFailure : null;
@@ -126,6 +128,7 @@ namespace StardewAgentBridge.Tasks
             "elevator" => "电梯",
             "ladder" => "梯子",
             "shaft" => "竖井",
+            "bundle" when s.Room != null => $"{s.Room}的金色卷轴",
             _ => s.Name.StartsWith("shop:") ? $"{s.Name[5..]} 的柜台（{s.Location}）" : s.Name,
         } + $"({s.Tile.X},{s.Tile.Y})";
 
