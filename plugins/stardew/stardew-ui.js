@@ -1,4 +1,4 @@
-// 星露谷窗口：左边是记录（她说的话、打算、做了什么），右边是农场现在的样子、今天的安排、心得、日记；设置收在二级界面里。
+// 星露谷窗口：左边是记录（她说的话、打算、做了什么），右边是农场现在的样子、今天的安排、心得、每天（不含日记）、分享；设置收在二级界面里。
 (() => {
   const $ = id => document.getElementById(id);
   const call = (m, a) => window.pet.plugin.call('stardew', m, a);
@@ -33,6 +33,7 @@
         if (e.kind === 'act') return `<div class="e act">▸ ${esc(e.text)}</div>`;
         if (e.kind === 'err') return `<div class="e err">✕ ${esc(e.text)}</div>`;
         if (e.kind === 'learn') return `<div class="e learn">✎ ${esc(e.text)}</div>`;
+        if (e.kind === 'share') return `<div class="e learn">✉ ${esc(e.text)}</div>`;
         if (e.kind === 'user') return `<div class="e user">${esc(e.text)}</div>`;
         return `<div class="e sys">${esc(e.text)}</div>`;
       }).join('') + (S.busy ? `<div class="e typing">${esc(S.calling || '她')}在想…</div>` : '');
@@ -61,9 +62,13 @@
     $('daysCnt').textContent = S.days.length ? `${S.days.length} 天` : '';
     const openT = new Set([...$('days').querySelectorAll('details[open]')].map(x => x.dataset.t));   // 刷新时别把她正在看的那篇收起来
     const L = S.letter, pend = L && L.pending ? `<div class="sub">在问 ${esc(L.from)}：${esc(L.q)}…</div>` : '';
-    $('days').innerHTML = pend + (S.days.length ? S.days.map(d => d.journal || d.curious
-      ? `<details class="sub" data-t="${esc(d.t)}"${openT.has(String(d.t)) ? ' open' : ''}><summary><b>${esc(d.date)}</b> ${esc(d.diary)}</summary>${d.journal ? `<div style="white-space:pre-wrap;margin:4px 0">${esc(d.journal)}</div>` : ''}${d.curious ? `<div>好奇：${esc(d.curious)}</div>` : ''}${d.answer ? `<div>${esc(d.from || '')} 回信：${esc(d.answer)}</div>` : ''}</details>`
-      : `<div class="sub"><b>${esc(d.date)}</b> ${esc(d.diary)}</div>`).join('') : '<div class="sub">还没过完一天</div>');
+    // 日记只有她自己写，这里不显示；只列日期、钱、好奇的事和回信
+    $('days').innerHTML = pend + (S.days.length ? S.days.map(d => d.curious
+      ? `<details class="sub" data-t="${esc(d.t)}"${openT.has(String(d.t)) ? ' open' : ''}><summary><b>${esc(d.date)}</b> ${d.money != null ? `💰 ${esc(d.money)}` : ''}${d.wrote ? ' · 写了日记' : ''}</summary><div>好奇：${esc(d.curious)}</div>${d.answer ? `<div>${esc(d.from || '')} 回信：${esc(d.answer)}</div>` : ''}</details>`
+      : `<div class="sub"><b>${esc(d.date)}</b> ${d.money != null ? `💰 ${esc(d.money)}` : ''}${d.wrote ? ' · 写了日记' : ''}</div>`).join('') : '<div class="sub">还没过完一天</div>');
+    const SH = S.shares || [];
+    $('sharesCnt').textContent = SH.length ? `${SH.length} 条` : '';
+    $('shares').innerHTML = SH.length ? SH.map(x => `<div class="sub"><div>${esc(x.text)}</div><div style="opacity:.75">${esc(x.where || '')}${x.to && x.to.length ? ' · ' + x.to.map(r => `${esc(r.name)}${r.at ? ' ✓' : '（等她出来）'}`).join('、') : ' · 大家庭里还没有别人'}</div></div>`).join('') : '<div class="sub">她还没分享过</div>';
     $('status').textContent = S.status || (S.running ? '' : '没在玩');
     $('ind').innerHTML = S.running ? `<i class="dot ${esc(S.phase || 'idle')}"></i><b>${esc(S.phase === 'think' ? '思考中' : S.phase === 'review' ? '写日记' : '在玩')}</b>` : '';
   }

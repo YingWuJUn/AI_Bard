@@ -65,18 +65,25 @@ check('清理：chest_take 按名字拿', (o => o.item === '太阳鱼' && o.inde
       },
       actAs: async ({ content, schema }) => {
         prompts.push(content);
-        if (schema.required.includes('diary')) return { say: '今天浇完水了，明天收防风草！', mood: '开心', diary: '第一天：浇了两格防风草，收了一株。', journal: '第一天。早上浇了两格防风草，中午收了一株，晚上早早睡了。', curious: '祝尼魔到底是什么？', notes: ['防风草浇完水第二天就熟'], changes: '加了一条' };
+        if (schema.required.includes('journal')) return { say: '今天浇完水了，明天收防风草！', mood: '开心', journal: '第一天。早上浇了两格防风草，中午收了一株，晚上早早睡了。', curious: '祝尼魔到底是什么？', share: '我种的第一株防风草收获啦！', notes: ['防风草浇完水第二天就熟'], changes: '加了一条' };
         n++;
-        if (n === 1) return { say: '先把地浇了～', mood: '开心', plan: '浇水再收菜', today: '浇水、收菜、睡觉', actions: [{ ...blank, action: 'use_tool', item: '水壶', tiles: [[60, 15], [61, 15]] }, { ...blank, action: 'interact', x: 62, y: 15 }, { ...blank, action: 'dance' }] };
+        if (n === 1) return { say: '先把地浇了～', mood: '开心', plan: '浇水再收菜', today: '浇水、收菜、睡觉', share: '', actions: [{ ...blank, action: 'use_tool', item: '水壶', tiles: [[60, 15], [61, 15]] }, { ...blank, action: 'interact', x: 62, y: 15 }, { ...blank, action: 'dance' }] };
         if (n === 2) return { say: '', mood: '普通', plan: '乱写一个', today: '浇水、收菜、睡觉', actions: [] };
         if (n === 3) return { say: '', mood: '普通', plan: '睡觉', today: '浇水、收菜、睡觉', actions: [{ ...blank, action: 'sleep' }] };
         return { say: '', mood: '普通', plan: '等一下', today: '新的一天', actions: [{ ...blank, action: 'wait', qty: 30 }] };
       },
     };
+    const peerNotes = [], notes = [], logs = [];
+    const sanae = { id: 'p2', name: '早苗', isMain: false, alive: true, avatar: () => null, notePeer: e => peerNotes.push(e) };
+    const memDir = path.join(tmp, 'mem', '_stardew');
+    fs.mkdirSync(memDir, { recursive: true });
+    // 旧版的 days.json：日记在里面，开始时要原样挪进她的日记本
+    fs.writeFileSync(path.join(memDir, 'days.json'), JSON.stringify([{ t: 1, pet: '小克', date: '第 1 年夏季10日', money: 100, diary: '旧的一句话', journal: '旧日记正文：钓到了鲶鱼。', curious: '鲶鱼为什么下雨才有？', answer: '因为雨天它们会游到浅水。', from: 'Neon' }]));
     const api = {
       dataDir: path.join(tmp, 'data'), syncDir: x => path.join(tmp, 'mem', '_' + x), window: () => null, openWindow: () => null,
-      pets: { list: () => [pet] }, on: () => {}, log: () => {}, costOf: () => 0, quiet: () => false,
-      memory: { note: () => {}, log: (p, sec, line) => { (api.mem = api.mem || []).push(line); } },
+      pets: { list: () => [pet, sanae], get: id => [pet, sanae].find(x => x.id === id) || null, profiles: () => [{ id: 'p2', name: '早苗', running: true }, { id: 'p3', name: '大肥鱼', running: false }] },
+      on: () => {}, log: () => {}, costOf: () => 0, quiet: () => false,
+      memory: { note: (p, n) => notes.push({ pet: p.id, n }), log: (p, sec, line) => { logs.push({ pet: p.id, sec, line }); (api.mem = api.mem || []).push(line); } },
     };
     const game = require('../plugins/stardew/game')(api);
     game.setCfg({ url: srv2.url, perMinute: 60 });
@@ -91,9 +98,17 @@ check('清理：chest_take 按名字拿', (o => o.item === '太阳鱼' && o.inde
     check('做完再问：下一次带上一串动作的结果和发生的事', prompts[1] && /上一串动作的结果：/.test(prompts[1]) && /use_tool 2 格：完成/.test(prompts[1]) && /得到 防风草×1/.test(prompts[1]));
     check('没写动作：告诉她再写一次', prompts[2] && /你没写动作/.test(prompts[2]));
     check('今天的安排带着', prompts[1] && /你今天的安排：浇水、收菜、睡觉/.test(prompts[1]));
-    check('睡觉以后写一篇日记、改心得', api.mem && /早上浇了两格防风草，中午收了一株/.test(api.mem[0]) && game.view().notes.lessons[0] === '防风草浇完水第二天就熟' && game.view().days.length === 1 && game.view().days[0].journal.includes('早早睡了'));
+    const v = game.view(), book = fs.readFileSync(path.join(tmp, 'data', 'diary', 'main.md'), 'utf8'), daysRaw = fs.readFileSync(path.join(memDir, 'days.json'), 'utf8');
+    const leaks = x => /早早睡了|旧日记正文|旧的一句话/.test(x);
+    check('日记只进她的日记本：旧的挪进去，新的追加在后面', /旧日记正文：钓到了鲶鱼/.test(book) && /早上浇了两格防风草/.test(book) && book.indexOf('旧日记正文') < book.indexOf('早上浇了两格'));
+    check('日记不进窗口、days.json、记忆和提示词', !leaks(JSON.stringify(v)) && !leaks(daysRaw) && !leaks(JSON.stringify(logs)) && !leaks(JSON.stringify(notes)) && !prompts.some(leaks) && !leaks(JSON.stringify(asked)));
+    check('每天只留日期、钱、好奇的事和回信', v.days.length === 2 && v.days[0].wrote === true && v.days[0].money != null && v.notes.lessons[0] === '防风草浇完水第二天就熟');
+    check('旧版记忆里的「星露谷日记」删掉，回信挪到「请教回信」', notes.some(x => x.n.sections && x.n.sections.some(s => s.title === '星露谷日记' && !s.items.length) && x.n.sections.some(s => s.title === '请教回信' && /鲶鱼/.test(s.items[0]))));
     check('好奇的事：默认去问反重力的 gemini-4-neon', asked.length === 1 && asked[0].use.adapter === 'agy1' && asked[0].use.model === 'gemini-4-neon-medium' && /祝尼魔到底是什么/.test(asked[0].messages[0].content));
-    check('回信记进日记和她的记忆', (d => d.curious === '祝尼魔到底是什么？' && d.from === 'Neon' && /森林小精灵/.test(d.answer))(game.view().days[0]) && api.mem.some(x => /Neon 回信：祝尼魔/.test(x)));
+    check('回信记在当天和她的「请教回信」', (d => d.curious === '祝尼魔到底是什么？' && d.from === 'Neon' && /森林小精灵/.test(d.answer))(v.days[0]) && logs.some(x => x.sec === '请教回信' && /Neon 回信：祝尼魔/.test(x.line)));
+    const sh = v.shares[0];
+    check('分享：发给大家庭里的其他人，在桌面上的马上送到', sh && sh.text === '我种的第一株防风草收获啦！' && sh.to.map(r => r.name).join() === '早苗,大肥鱼' && sh.to[0].at > 0 && !sh.to[1].at
+      && logs.some(x => x.pet === 'p2' && x.sec === '家人的分享' && /小克（星露谷，.*）：我种的第一株防风草收获啦/.test(x.line)) && peerNotes.some(e => e.partner === '小克' && /第一株防风草/.test(e.content)) && !logs.some(x => x.pet === 'p3'));
     check('第二天想的时候带着回信', prompts.some(x => /睡前好奇的「祝尼魔到底是什么？」，Neon 回信说：祝尼魔是住在社区中心/.test(x)));
     check('她说的话冒气泡', said.includes('先把地浇了～'));
     check('停下：模组钟恢复照常走', srv2.world.timeMode === 'run');

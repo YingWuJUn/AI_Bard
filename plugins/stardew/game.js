@@ -39,24 +39,27 @@ const STEP = {
     text: { type: 'string', description: 'menu_text 要填的字；new_game 写最喜欢的东西；用不上写空' },
   },
 };
+// 分享：她自己觉得适合分享的事，发给 AI 大家庭里的其他桌宠（进她们的记忆）
+const SHARE_DESC = '想分享给 AI 大家庭（其他桌宠）的事：你自己觉得值得让大家知道的发现、见闻、开心的瞬间或小故事（120 字内，用你自己的口吻）。会原样发给她们；不想分享就留空，大多数时候留空';
 const DECIDE_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['say', 'mood', 'plan', 'today', 'actions'],
+  type: 'object', additionalProperties: false, required: ['say', 'mood', 'plan', 'today', 'share', 'actions'],
   properties: {
     say: { type: 'string', description: '想对看你玩的人说的一句话（用你自己的口吻，1~40 字）；不用每次都说，没什么好说的留空' },
     mood: { type: 'string' },
     plan: { type: 'string', description: '接下来这几步的打算和理由（60 字内）' },
     today: { type: 'string', description: '今天的安排（几件事，按顺序，80 字内）；和之前一样就照抄' },
+    share: { type: 'string', description: SHARE_DESC },
     actions: { type: 'array', maxItems: 8, items: STEP, description: '按顺序要做的动作，模组会一件件做完；一次写一小段（比如去哪、做什么），做完或被打断会再问你' },
   },
 };
 const DAY_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['say', 'mood', 'diary', 'journal', 'curious', 'notes', 'changes'],
+  type: 'object', additionalProperties: false, required: ['say', 'mood', 'journal', 'curious', 'share', 'notes', 'changes'],
   properties: {
     say: { type: 'string', description: '这一天结束时想说的话（1~50 字）' },
     mood: { type: 'string' },
-    diary: { type: 'string', description: '一句话概括这一天：做了什么、有什么收获（60 字内，列在日记目录里）' },
-    journal: { type: 'string', description: '今天的日记（用你自己的口吻写一篇，150~400 字）：做了什么、遇到了谁、有什么开心或懊恼的、明天想做什么。只写真的发生过的事' },
+    journal: { type: 'string', description: '今天的日记（用你自己的口吻写一篇，150~400 字）：做了什么、遇到了谁、有什么开心或懊恼的、明天想做什么。只写真的发生过的事。日记只有你自己写，写下就收进你的日记本，程序不会读、也不会再拿给你看；想让大家知道的事写进 share' },
     curious: { type: 'string', description: '今天最让你感兴趣、想弄明白的一件事，写成一个问题（60 字内，比如「祝尼魔到底是什么」「鳗鱼为什么只在雨夜出现」）。会替你去请教别人，明天把回信带给你' },
+    share: { type: 'string', description: SHARE_DESC },
     notes: { type: 'array', maxItems: NOTES_MAX, items: { type: 'string' }, description: '更新后的完整心得（每条一句，具体可用，比如「周三皮埃尔的店不开门」「防风草 4 天熟，春天前几天种最划算」）。保留还有用的，合并重复的，删掉被证明不对的；没有新东西就照抄' },
     changes: { type: 'string', description: '心得这次改了什么（40 字内），没改写「没改」' },
   },
@@ -125,6 +128,8 @@ module.exports = function makeGame(api) {
   const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
   let notes = { rev: 0, lessons: [], changes: '', t: 0, ...readJson(notesFile, {}) };
   let letter = readJson(letterFile, null);   // 最近一封回信 { t, date, q, a, from, pending, error }；第二天带给她
+  const sharesFile = path.join(dir, 'shares.json');
+  let shares = readJson(sharesFile, []); if (!Array.isArray(shares)) shares = [];   // [{ t, from, fromId, where, text, to: [{ id, name, at }] }]
   let cfg = { ...DEFAULTS };
   try { const old = JSON.parse(fs.readFileSync(cfgFile, 'utf8')); cfg = { ...DEFAULTS, ...old, play: { ...DEFAULTS.play, ...(old.play || {}) }, consult: { ...DEFAULTS.consult, ...(old.consult || {}) } }; } catch {}
   const saveCfg = () => { try { writeAtomic(cfgFile, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('设置没存上', e.message); } };
@@ -161,8 +166,17 @@ module.exports = function makeGame(api) {
     if (c == null) usage.unknown = true; else usage.cost += c;
   });
 
-  // ---- 记忆：心得和日记也写进她自己的记忆（设置「角色与记忆」→「插件记忆」能看，聊天时她读得到）----
-  const days = () => readJson(daysFile, []);
+  // ---- 日记：只有她自己写。这里只往她的日记本末尾追加，从不读它：不进窗口、记忆、提示词，也不跟着同步 ----
+  const diaryDir = path.join(api.dataDir, 'diary');
+  const diaryFile = id => path.join(diaryDir, String(id || 'main').replace(/[^\w-]/g, '_') + '.md');
+  function writeDiary(id, date, text) {
+    const t = String(text || '').trim(); if (!t) return false;
+    try { fs.mkdirSync(diaryDir, { recursive: true }); fs.appendFileSync(diaryFile(id), `## ${date || new Date().toISOString().slice(0, 10)}\n\n${t}\n\n`, { mode: 0o600 }); return true; }
+    catch (e) { api.log('日记没写上', e.message); return false; }
+  }
+
+  // ---- 记忆：心得、每天的概况和回信写进她自己的记忆（设置「角色与记忆」→「插件记忆」能看，聊天时她读得到）；日记不进 ----
+  const days = () => readJson(daysFile, []).map(({ diary, journal, ...x }) => x);   // 旧版留下的日记字段一律不往外拿
   function remember(p = pet()) {
     if (!p || !api.memory) return;
     try {
@@ -172,11 +186,74 @@ module.exports = function makeGame(api) {
       api.memory.note(p, {
         keywords: ['星露谷', 'Stardew', '农场', '种地'],
         brief: `《星露谷物语》玩了 ${d.length} 天${last ? `，最近一天是${last.date}，钱 ${last.money}g` : ''}；心得 ${notes.lessons.length} 条`,
-        sections: [{ title: '心得', items: notes.lessons }, { title: '最近几天', items: d.slice(-15).reverse().map(x => `${x.date}：${x.diary}`) }],
+        sections: [{ title: '心得', items: notes.lessons }, { title: '最近几天', items: d.slice(-15).reverse().map(x => `${x.date}：钱 ${x.money}g${x.curious ? `，好奇「${x.curious}」` : ''}`) }],
       });
     } catch (e) { api.log('插件记忆没写上', e.message); }
   }
-  setTimeout(() => remember(), 8000);
+  // 旧版把日记存在 days.json 和她的插件记忆里：原样挪进她的日记本，再从这两处删掉（只挪一次，不显示、不转述）
+  const movedFile = path.join(api.dataDir, 'diary-moved.json');
+  let moved = readJson(movedFile, {});
+  function moveOldDays() {
+    if (moved.days) return;
+    try {
+      const all = readJson(daysFile, []), live = api.pets.list();
+      const idOf = name => { const q = live.find(x => x.name === name); return q ? q.id : 'main'; };
+      let n = 0;
+      for (const d of all) {
+        const text = [d.diary, d.journal].filter(Boolean).join('\n\n');
+        if (text && writeDiary(idOf(d.pet), d.date, text)) { n++; d.wrote = true; }
+        delete d.diary; delete d.journal;
+      }
+      if (n) writeAtomic(daysFile, JSON.stringify(all, null, 1));
+      moved = { ...moved, days: Date.now(), n }; writeAtomic(movedFile, JSON.stringify(moved));
+    } catch (e) { api.log('旧日记没挪成', e.message); }
+  }
+  function cleanOldMemory() {
+    if (moved.mem || !api.memory) return;
+    const live = api.pets.list().filter(x => x.alive); if (!live.length) return;
+    const all = days();
+    for (const q of live) {
+      // 回信不是日记：放进「请教回信」
+      const qa = all.filter(x => x.answer && (!x.pet || x.pet === q.name)).slice(-30).reverse().map(x => `${x.date} 好奇「${x.curious}」，${x.from} 回信：${x.answer}`);
+      try { api.memory.note(q, { sections: [{ title: '星露谷日记', items: [] }, ...(qa.length ? [{ title: '请教回信', items: qa }] : [])] }); } catch {}
+    }
+    moved = { ...moved, mem: Date.now() }; try { writeAtomic(movedFile, JSON.stringify(moved)); } catch {}
+  }
+  moveOldDays();
+  setTimeout(() => { cleanOldMemory(); remember(); deliver(); }, 8000);
+
+  // ---- 分享：她觉得适合分享的事，发给 AI 大家庭里的其他桌宠（不在桌面上的等她出来再送）----
+  const saveShares = () => { try { writeAtomic(sharesFile, JSON.stringify(shares.slice(-200), null, 1)); } catch {} };
+  function family(fromId) {
+    const out = [], main = api.pets.get ? api.pets.get('main') : null;
+    if (fromId !== 'main') out.push({ id: 'main', name: main ? main.name : '主角色' });
+    const profs = api.pets.profiles ? api.pets.profiles() : api.pets.list().filter(x => !x.isMain).map(x => ({ id: x.id, name: x.name }));
+    for (const x of profs) if (x.id !== fromId && x.id !== 'main') out.push({ id: x.id, name: x.name });
+    return out;
+  }
+  function shareOut(p, text, where) {
+    const t = String(text || '').trim().slice(0, 300); if (!t) return;
+    const to = family(p.id).map(x => ({ ...x, at: 0 }));
+    shares.push({ t: Date.now(), from: p.name, fromId: p.id, where: where || '', text: t, to });
+    saveShares();
+    add('share', `分享给大家：${t}`);
+    try { if (api.memory) api.memory.log(p, '我分享过的', `${where ? where + '：' : ''}${t}`, { max: 30 }); } catch {}
+    deliver();
+  }
+  function deliver() {
+    let changed = false;
+    for (const sh of shares) for (const r of sh.to || []) {
+      if (r.at) continue;
+      const q = api.pets.get ? api.pets.get(r.id) : api.pets.list().find(x => x.id === r.id);
+      if (!q || !q.alive) continue;
+      try {
+        if (api.memory) api.memory.log(q, '家人的分享', `${sh.from}${sh.where ? `（星露谷，${sh.where}）` : ''}：${sh.text}`, { max: 40 });
+        if (q.notePeer) q.notePeer({ partner: sh.from, content: `【${sh.from}在星露谷分享】${sh.text}` });
+        r.at = Date.now(); changed = true;
+      } catch (e) { api.log('分享没送到', r.name, e.message); }
+    }
+    if (changed) { saveShares(); push(); }
+  }
 
   function friendly(e) {
     const m = String(e && (e.cause && e.cause.code || e.message) || e);
@@ -223,6 +300,7 @@ module.exports = function makeGame(api) {
     const p = pet();
     return {
       cfg, running, busy, status, phase, conn: { ...conn, url: client.url }, usage, consultUsage, userNote, today, notes, letter,
+      shares: shares.slice(-30).reverse(),
       calling: calling && (pets().find(x => x.id === calling) || {}).name,
       pet: p ? { id: p.id, name: p.name, avatar: p.avatar() } : null,
       pets: pets().map(x => ({ id: x.id, name: x.name, avatar: x.avatar() })),
@@ -237,6 +315,7 @@ module.exports = function makeGame(api) {
   // ---- 主循环 ----
   async function tick() {
     timer = null;
+    deliver();
     if (!running && !windowOpen()) return;
     try {
       const s = await client.state(20);
@@ -337,6 +416,7 @@ module.exports = function makeGame(api) {
     if (r.today && String(r.today).trim()) today = String(r.today).trim().slice(0, 200);
     if (r.plan) add('plan', r.plan);
     if (r.say && String(r.say).trim()) { const t = String(r.say).trim(); add('say', t, { mood: r.mood }); if (cfg.bubble) { try { p.say(t, r.mood, 6000); } catch {} } }
+    if (r.share && String(r.share).trim()) shareOut(p, r.share, D.dayLine(s));
     const actions = (Array.isArray(r.actions) ? r.actions : []).map(D.clean).filter(Boolean);
     if (!actions.length) { lastFail = '你没写动作（至少写一个，比如 wait 或 dialogue_next）'; failStreak++; retryAt = Date.now() + 1500; return; }
     try {
@@ -364,22 +444,23 @@ module.exports = function makeGame(api) {
     const content = `这一天（第 ${prevDay + 1} 天）你做了这些：\n${lines.map(x => '- ' + x).join('\n')}\n\n现在：${D.dayLine(s)}，钱 ${s.player ? s.player.money : '?'}g。` +
       letterText() + '\n\n' +
       `你现在的心得：\n${notes.lessons.length ? notes.lessons.map(x => '- ' + x).join('\n') : '（还没有）'}`;
-    const r = await ask(p, { task: `${TASK}\n\n现在是一天结束的时候：回顾这一天，写一篇日记，更新你的心得（以后每次做决定时都会带上），再写下今天最感兴趣、想弄明白的一件事。`, content, schema: DAY_SCHEMA, lite: true }, 'review');
+    const r = await ask(p, { task: `${TASK}\n\n现在是一天结束的时候：回顾这一天，写一篇只给你自己的日记，更新你的心得（以后每次做决定时都会带上），写下今天最感兴趣、想弄明白的一件事；有想让 AI 大家庭知道的事就写进 share。`, content, schema: DAY_SCHEMA, lite: true }, 'review');
     if (!r) return;
     // 写的是刚过完的那天（prevDay = 那天的 totalDays，从 0 数，一季 28 天、一年 112 天）；换季、换年那晚也对
     const SEASONS = ['spring', 'summer', 'fall', 'winter'];
     const date = Number.isFinite(prevDay) ? `第 ${Math.floor(prevDay / 112) + 1} 年${D.SEASON[SEASONS[Math.floor(prevDay % 112 / 28)]]}${prevDay % 28 + 1}日` : '';
     if (r.say) { add('say', r.say, { mood: r.mood }); if (cfg.bubble) { try { p.say(r.say, r.mood, 7000); } catch {} } }
-    if (r.diary) {
-      add('learn', `日记：${r.diary}`);
-      const journal = String(r.journal || '').trim().slice(0, 1200), curious = String(r.curious || '').trim().slice(0, 120);
-      const entry = { t: Date.now(), pet: p.name, date, money: s.player ? s.player.money : null, diary: String(r.diary).slice(0, 200), ...(journal ? { journal } : {}), ...(curious ? { curious } : {}) };
-      const all = days(); all.push(entry);
-      try { writeAtomic(daysFile, JSON.stringify(all.slice(-200), null, 1)); } catch {}
-      try { if (api.memory) api.memory.log(p, '星露谷日记', `${date}：${journal || r.diary}`, { max: 30 }); } catch {}
-      if (letter && !letter.pending && !letter.used) { letter = { ...letter, used: true }; saveLetter(); }
-      if (curious) consult(p, curious, date, entry.t, `${D.dayLine(s)}。今天：${String(r.diary).slice(0, 200)}`);
-    }
+    // 日记只交给她的日记本（只追加，不读）；窗口、记录、记忆、请教里都不放日记的内容
+    const journal = String(r.journal || '').trim().slice(0, 1200), curious = String(r.curious || '').trim().slice(0, 120);
+    const wrote = writeDiary(p.id, date, journal);
+    add('learn', wrote ? '写好了今天的日记（只有她自己写，谁都不读）' : '今天没写日记');
+    const money = s.player ? s.player.money : null;
+    const entry = { t: Date.now(), pet: p.name, petId: p.id, date, money, wrote, ...(curious ? { curious } : {}) };
+    const all = days(); all.push(entry);
+    try { writeAtomic(daysFile, JSON.stringify(all.slice(-200), null, 1)); } catch {}
+    if (letter && !letter.pending && !letter.used) { letter = { ...letter, used: true }; saveLetter(); }
+    if (r.share && String(r.share).trim()) shareOut(p, r.share, date);
+    if (curious) consult(p, curious, date, entry.t, `${D.dayLine(s)}，钱 ${money == null ? '?' : money}g`);
     if (Array.isArray(r.notes)) {
       notes = { rev: (notes.rev || 0) + 1, lessons: r.notes.map(x => String(x).trim()).filter(Boolean).slice(0, NOTES_MAX), changes: String(r.changes || '').slice(0, 200), t: Date.now() };
       try { writeAtomic(notesFile, JSON.stringify(notes, null, 1)); } catch {}
@@ -429,7 +510,7 @@ module.exports = function makeGame(api) {
       const all = days(), d = all.find(x => x.t === dayT);
       if (d) { d.answer = letter.a || ''; d.from = u.from; writeAtomic(daysFile, JSON.stringify(all, null, 1)); }
     } catch {}
-    try { if (letter.a && api.memory) api.memory.log(p, '星露谷日记', `${date} 好奇「${q}」，${u.from} 回信：${letter.a}`, { max: 30 }); } catch {}
+    try { if (letter.a && api.memory) api.memory.log(p, '请教回信', `${date} 好奇「${q}」，${u.from} 回信：${letter.a}`, { max: 30 }); } catch {}
     push();
   }
   // 回信带到她拿到它之后的那一整天，晚上写日记时也带上让她接着说；写完日记就算看过了（used），不再带
@@ -448,9 +529,10 @@ module.exports = function makeGame(api) {
 
   return {
     view,
-    open: () => { api.openWindow({ id: 'stardew', page: 'stardew.html', title: '星露谷', width: 960, height: 740, minWidth: 560, minHeight: 480 }); setTimeout(() => { push(); if (!timer) tick(); }, 300); },
+    open: () => { deliver(); api.openWindow({ id: 'stardew', page: 'stardew.html', title: '星露谷', width: 960, height: 740, minWidth: 560, minHeight: 480 }); setTimeout(() => { push(); if (!timer) tick(); }, 300); },
     start: () => {
       if (!pet()) return { ok: false, text: '桌面上没有角色' };
+      cleanOldMemory();
       running = true; failStreak = 0; retryAt = 0; lastFail = ''; status = '开始了';
       if (!dayLog.length) dayKey = null;   // 停之前那天还没写日记：留着 dayKey，天亮后照常先写那天的日记
       client.time(cfg.timeMode).catch(() => {});

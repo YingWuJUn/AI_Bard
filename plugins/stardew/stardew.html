@@ -142,7 +142,8 @@
     <div class="card" id="gameCard"><h2>农场</h2><div id="game"></div></div>
     <div class="card"><h2>今天的安排</h2><div id="today" class="sub"></div></div>
     <details class="card" data-k="notes"><summary>心得 <span class="cnt" id="notesCnt"></span></summary><div id="notes"></div></details>
-    <details class="card" data-k="days"><summary>日记 <span class="cnt" id="daysCnt"></span></summary><div id="days" style="display:grid;gap:4px"></div></details>
+    <details class="card" data-k="days"><summary>每天 <span class="cnt" id="daysCnt"></span> <span class="i" tabindex="0" data-tip="日记只有她自己写，写完收进她的日记本，窗口、记忆和别的程序都不读。这里只列每天的钱、好奇的事和回信。">!</span></summary><div id="days" style="display:grid;gap:4px"></div></details>
+    <details class="card" data-k="shares"><summary>分享 <span class="cnt" id="sharesCnt"></span> <span class="i" tabindex="0" data-tip="她自己觉得适合分享的事，会发给 AI 大家庭里的其他桌宠，记进她们的记忆。不在桌面上的，等她出来再送（✓ 是送到了）。">!</span></summary><div id="shares" style="display:grid;gap:6px"></div></details>
   </aside>
 </main>
 <footer>
@@ -169,7 +170,7 @@
     <span class="lab">地图范围 <span class="i" tabindex="0" data-tip="每次给她看身边多大一块文字地图（格），0 不给。大一点她更好找路，但更费。">!</span></span><span><input class="num" type="number" min="0" max="20" id="mapRadius" aria-label="地图范围"> 格</span>
   </div></details>
   <details class="grp"><summary>请教 <small>她睡前好奇的事问谁</small></summary><div class="grid">
-    <span class="lab">问谁 <span class="i" tabindex="0" data-tip="每天写完日记，她会写下一件最感兴趣的事，这里选的模型在后台写回信，第二天带给她。不选就找反重力（gemini-4-neon-medium）；选「不问」就只记下问题。">!</span></span><div class="row"><select id="consultConn" aria-label="请教用哪个连接" style="flex:1"></select><input id="consultModel" list="consultModels" placeholder="模型" aria-label="请教用的模型" style="width:12em"><datalist id="consultModels"></datalist></div>
+    <span class="lab">问谁 <span class="i" tabindex="0" data-tip="每天结束时，她会写下一件最感兴趣的事，这里选的模型在后台写回信，第二天带给她。不选就找反重力（gemini-4-neon-medium）；选「不问」就只记下问题。">!</span></span><div class="row"><select id="consultConn" aria-label="请教用哪个连接" style="flex:1"></select><input id="consultModel" list="consultModels" placeholder="模型" aria-label="请教用的模型" style="width:12em"><datalist id="consultModels"></datalist></div>
   </div></details>
   <details class="grp"><summary>显示和学习</summary><div class="grid">
     <span></span><label class="chk"><input type="checkbox" id="bubble"> 她说的话也在桌面上冒气泡</label>
