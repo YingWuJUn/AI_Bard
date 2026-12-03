@@ -55,6 +55,13 @@ namespace StardewAgentBridge.Tasks
                     if (loc.objects.TryGetValue(v, out SObject o) && o.Name != "Artifact Spot" && o.Name != "Seed Spot") return TilePlan.SkipBecause($"({t.X},{t.Y}) 上面有 {o.DisplayName}");
                     if (loc.doesTileHaveProperty(t.X, t.Y, "Diggable", "Back") == null && !loc.objects.ContainsKey(v)) return TilePlan.SkipBecause($"({t.X},{t.Y}) 这里锄不了");
                 }
+                // stones, barrels and crates take a few hits: keep hitting until they are gone, like clear does
+                if ((tool is Pickaxe || tool is Axe || tool is MeleeWeapon) && loc.objects.TryGetValue(v, out SObject ob)
+                    && (ob is StardewValley.Objects.BreakableContainer || ob.IsBreakableStone() || ob.Name == "Stone" || ob.IsTwig()))
+                {
+                    plan.MaxHits = ob is StardewValley.Objects.BreakableContainer ? 6 : 8;
+                    plan.Gone = () => !loc.objects.ContainsKey(v);
+                }
                 return plan;
             };
 
@@ -309,7 +316,8 @@ namespace StardewAgentBridge.Tasks
                         stands = new List<Point> { stand };
                         if (P.TilePoint == stand) { phase = 2; return Step.Running; }
                     }
-                    if (stands.Count == 0 || !walker.Plan(stands)) { skipped.Add($"({t.X},{t.Y}) 旁边站不了"); idx++; return Step.Running; }
+                    if (stands.Count == 0) { skipped.Add($"({t.X},{t.Y}) 旁边站不了"); idx++; return Step.Running; }
+                    if (!walker.Plan(stands)) { skipped.Add($"({t.X},{t.Y}) 走不过去（路被挡住了，先把挡路的东西敲掉）"); idx++; return Step.Running; }
                     phase = 1;
                     return Step.Running;
                 }
