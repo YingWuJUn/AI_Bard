@@ -4,6 +4,7 @@ using System.Linq;
 using Microsoft.Xna.Framework;
 using StardewAgentBridge.Game;
 using StardewValley;
+using StardewValley.Buildings;
 using StardewValley.TerrainFeatures;
 using StardewValley.Tools;
 using static StardewAgentBridge.Game.Control;
@@ -300,6 +301,14 @@ namespace StardewAgentBridge.Tasks
                     int dist = Math.Abs(P.TilePoint.X - t.X) + Math.Abs(P.TilePoint.Y - t.Y);
                     if (dist == 1) { phase = 2; return Step.Running; }
                     var stands = Walk.StandTilesFor(loc, t);
+                    // a tile in the middle of a building (fish pond, coop...): the game reacts to any of its tiles,
+                    // so act on the edge tile nearest to her from a free tile just outside
+                    if (stands.Count == 0 && plan.Action && BuildingEdge(loc, t) is (Point edge, Point stand))
+                    {
+                        t = tiles[idx] = edge;
+                        stands = new List<Point> { stand };
+                        if (P.TilePoint == stand) { phase = 2; return Step.Running; }
+                    }
                     if (stands.Count == 0 || !walker.Plan(stands)) { skipped.Add($"({t.X},{t.Y}) 旁边站不了"); idx++; return Step.Running; }
                     phase = 1;
                     return Step.Running;
@@ -339,6 +348,29 @@ namespace StardewAgentBridge.Tasks
                     return Step.Running;
                 }
             }
+        }
+
+        /// <summary>For a tile inside a building: its footprint tile and the free outside tile next to it that are closest to the player.</summary>
+        internal static (Point edge, Point stand)? BuildingEdge(GameLocation loc, Point t)
+        {
+            Building b = loc.getBuildingAt(new Vector2(t.X, t.Y));
+            if (b == null) return null;
+            int x0 = b.tileX.Value, y0 = b.tileY.Value, w = b.tilesWide.Value, h = b.tilesHigh.Value;
+            bool inside(Point p) => p.X >= x0 && p.X < x0 + w && p.Y >= y0 && p.Y < y0 + h;
+            Point me = Game1.player.TilePoint;
+            (Point, Point)? best = null; int bestD = int.MaxValue;
+            for (int y = y0; y < y0 + h; y++)
+                for (int x = x0; x < x0 + w; x++)
+                {
+                    var e = new Point(x, y);
+                    foreach (Point st in Walk.StandTilesFor(loc, e))
+                    {
+                        if (inside(st)) continue;
+                        int d = Math.Abs(st.X - me.X) + Math.Abs(st.Y - me.Y);
+                        if (d < bestD) { bestD = d; best = (e, st); }
+                    }
+                }
+            return best;
         }
 
         private Step Finish()
