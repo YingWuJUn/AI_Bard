@@ -217,6 +217,11 @@ namespace StardewAgentBridge.Tasks
         private readonly List<string> skipped = new();
         private int done, nothing;
         public bool AutoRefill = true;
+        /// <summary>When a tile can't be reached, clear weeds / stones / twigs in the way first (off for ClearWay's own work).</summary>
+        public bool ClearPaths = true;
+        private ClearWay clearWay;
+        private List<Point> clearGoals;
+        private int clearedFor = -1;
         /// <summary>When nothing here needs doing but this location has some (water / harvest from inside the house): go there first.</summary>
         public string Fallback;
         private GoToTask goFallback;
@@ -281,6 +286,14 @@ namespace StardewAgentBridge.Tasks
             }
             if (idx >= tiles.Count) return Finish();
             Point t = tiles[idx];
+            if (clearWay != null)
+            {
+                Step c = clearWay.Tick(clearGoals);
+                if (c == Step.Running) return c;
+                if (c == Step.Failed) { skipped.Add($"({t.X},{t.Y}) 走不过去" + (clearWay.Error != null ? "（" + clearWay.Error + "）" : Blockers(loc, clearGoals))); idx++; }
+                clearWay = null; phase = 0;
+                return Step.Running;
+            }
             switch (phase)
             {
                 case 0:   // plan this tile, select, check, walk
@@ -317,7 +330,12 @@ namespace StardewAgentBridge.Tasks
                         if (P.TilePoint == stand) { phase = 2; return Step.Running; }
                     }
                     if (stands.Count == 0) { skipped.Add($"({t.X},{t.Y}) 旁边站不了"); idx++; return Step.Running; }
-                    if (!walker.Plan(stands)) { skipped.Add($"({t.X},{t.Y}) 走不过去（路被挡住了，先把挡路的东西敲掉）"); idx++; return Step.Running; }
+                    if (!walker.Plan(stands))
+                    {
+                        // boxed in by weeds / stones / twigs: clear a way once per tile, then try again
+                        if (ClearPaths && clearedFor != idx) { clearedFor = idx; clearGoals = stands; clearWay = new ClearWay(); return Step.Running; }
+                        skipped.Add($"({t.X},{t.Y}) 走不过去" + Blockers(loc, stands)); idx++; return Step.Running;
+                    }
                     phase = 1;
                     return Step.Running;
                 }
@@ -394,7 +412,37 @@ namespace StardewAgentBridge.Tasks
             return Ok($"做了 {done} 格{skip}{none}");
         }
 
-        public override void Cancel() { refill?.Cancel(); StopWalking(); }
+        public override void Cancel() { refill?.Cancel(); clearWay?.Cancel(); StopWalking(); }
+
+        /// <summary>What stands in the way to these tiles (trees, saplings, stumps, boulders, debris), for the failure message.</summary>
+        internal static string Blockers(GameLocation loc, ICollection<Point> goals)
+        {
+            var path = Walk.FindPath(loc, Game1.player.TilePoint, goals, false, 20000, p => Planners.HasDebris(loc, p, true));
+            if (path == null) return "（四周被墙、建筑、水或放着的东西围住了，走不进去）";
+            var names = new List<string>();
+            foreach (Point p in path)
+            {
+                if (Walk.Passable(loc, p.X, p.Y)) continue;
+                names.Add($"({p.X},{p.Y}) {BlockerName(loc, p)}");
+                if (names.Count >= 4) break;
+            }
+            if (names.Count == 0) return "（路被挡住了）";
+            return "：挡路的是 " + string.Join("、", names) + "，要先 clear 掉（树要写 trees:true）";
+        }
+
+        private static string BlockerName(GameLocation loc, Point p)
+        {
+            var v = new Vector2(p.X, p.Y);
+            if (loc.terrainFeatures.TryGetValue(v, out TerrainFeature tf))
+            {
+                if (tf is Tree tr) return tr.stump.Value ? "树桩" : tr.growthStage.Value >= 5 ? "树" : "树苗";
+                if (tf is FruitTree) return "果树";
+            }
+            foreach (var rc in loc.resourceClumps)
+                if (rc.occupiesTile(p.X, p.Y)) return rc.parentSheetIndex.Value == 600 || rc.parentSheetIndex.Value == 602 ? "大树桩" : "大石头";
+            if (loc.objects.TryGetValue(v, out SObject o)) return o.DisplayName;
+            return "杂物";
+        }
     }
 
     /// <summary>refill: walk to the nearest water (river, pond, well, trough) in this location and fill the watering can.</summary>
@@ -498,7 +546,7 @@ namespace StardewAgentBridge.Tasks
                 var path = Walk.FindPath(loc, P.TilePoint, goals, false, 20000, p => Planners.HasDebris(loc, p, false));
                 var block = path?.Where(p => !Walk.Passable(loc, p.X, p.Y)).ToList();
                 if (block == null || block.Count == 0) { Error = null; return Step.Failed; }
-                work = new TileWorkTask("clear", block, null, (l, t) => Planners.Clear(l, t, false), null);
+                work = new TileWorkTask("clear", block, null, (l, t) => Planners.Clear(l, t, false), null) { ClearPaths = false };
             }
             work.Ticks++;
             Step s = work.Tick();
