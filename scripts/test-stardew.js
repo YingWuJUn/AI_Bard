@@ -59,7 +59,7 @@ check('清理：chest_take 按名字拿', (o => o.item === '太阳鱼' && o.inde
     const srv2 = await fake.start();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'stardew-'));
     const prompts = [], said = [], asked = [];
-    let n = 0;
+    let n = 0, dayTries = 0;
     const pet = {
       id: 'main', name: '小克', isMain: true, alive: true, avatar: () => null, say: t => said.push(t), activity: () => {},
       models: {
@@ -69,6 +69,8 @@ check('清理：chest_take 按名字拿', (o => o.item === '太阳鱼' && o.inde
       },
       actAs: async ({ content, schema }) => {
         prompts.push(content);
+        // the first day-end answer is not JSON (brain.actAs then hands back only say/mood): the plugin must ask again
+        if (schema.required.includes('journal') && !dayTries++) return { say: 'Let me think about the journal for today and the note update first.', mood: '普通' };
         if (schema.required.includes('journal')) return { say: '今天浇完水了，明天收防风草！', mood: '开心', journal: '第一天。早上浇了两格防风草，中午收了一株，晚上早早睡了。', curious: '祝尼魔到底是什么？', share: '我种的第一株防风草收获啦！', notes: ['防风草浇完水第二天就熟'], changes: '加了一条' };
         n++;
         if (n === 1) return { say: '先把地浇了～', mood: '开心', plan: '浇水再收菜', today: '浇水、收菜、睡觉', share: '', actions: [{ ...blank, action: 'use_tool', item: '水壶', tiles: [[60, 15], [61, 15]] }, { ...blank, action: 'interact', x: 62, y: 15 }, { ...blank, action: 'dance' }] };
@@ -116,6 +118,7 @@ check('清理：chest_take 按名字拿', (o => o.item === '太阳鱼' && o.inde
     check('第二天想的时候带着回信', prompts.some(x => /睡前好奇的「祝尼魔到底是什么？」，Neon 回信说：祝尼魔是住在社区中心/.test(x)));
     check('她说的话冒气泡', said.includes('先把地浇了～'));
     check('漏出来的思路不当成她说的话：不冒气泡、不带进下一次', !said.some(x => /parsnips/.test(x)) && !prompts.some(x => /parsnips/.test(x)));
+    check('一天结束的回答没按格式：再问一次，日记照样写上', dayTries === 2 && prompts.some(x => /上一次没按格式回答/.test(x)) && !said.some(x => /journal for today/.test(x)));
     check('停下：模组钟恢复照常走', srv2.world.timeMode === 'run');
     srv2.close();
   }

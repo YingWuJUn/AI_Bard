@@ -455,7 +455,13 @@ module.exports = function makeGame(api) {
     const content = `这一天（第 ${prevDay + 1} 天）你做了这些：\n${lines.map(x => '- ' + x).join('\n')}\n\n现在：${D.dayLine(s)}，钱 ${s.player ? s.player.money : '?'}g。` +
       letterText() + '\n\n' +
       `你现在的心得：\n${notes.lessons.length ? notes.lessons.map(x => '- ' + x).join('\n') : '（还没有）'}`;
-    const r = await ask(p, { task: `${TASK}\n\n现在是一天结束的时候：回顾这一天，写一篇只给你自己的日记，更新你的心得（以后每次做决定时都会带上），写下今天最感兴趣、想弄明白的一件事；有想让 AI 大家庭知道的事就写进 share。`, content, schema: DAY_SCHEMA, lite: true }, 'review');
+    const dayTask = `${TASK}\n\n现在是一天结束的时候：回顾这一天，写一篇只给你自己的日记，更新你的心得（以后每次做决定时都会带上），写下今天最感兴趣、想弄明白的一件事；有想让 AI 大家庭知道的事就写进 share。`;
+    let r = await ask(p, { task: dayTask, content, schema: DAY_SCHEMA, lite: true }, 'review');
+    // the answer was not JSON (brain.actAs then hands back only say/mood): ask once more before giving up on tonight's entry
+    if (r && !('journal' in r) && !Array.isArray(r.notes)) {
+      add('err', '一天结束的回答没按格式写，再问一次');
+      r = (await ask(p, { task: dayTask, content: content + '\n\n（上一次没按格式回答：这次只输出要求的 JSON，别写思路。）', schema: DAY_SCHEMA, lite: true }, 'review')) || r;
+    }
     if (!r) return;
     // 写的是刚过完的那天（prevDay = 那天的 totalDays，从 0 数，一季 28 天、一年 112 天）；换季、换年那晚也对
     const SEASONS = ['spring', 'summer', 'fall', 'winter'];
