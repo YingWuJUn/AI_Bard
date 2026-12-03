@@ -23,6 +23,8 @@ namespace StardewAgentBridge.Tasks
         private GoToTask go;
         private readonly Walker walker = new();
         private readonly ClearWay clearing = new();
+        private List<Point> clearGoals = new();
+        private bool clearedAround;
         private bool clearMode;
         protected int phase, wait;
         private string startLoc;
@@ -64,7 +66,7 @@ namespace StardewAgentBridge.Tasks
                     var stands = Spots.StandTiles(loc, spot);
                     if (clearMode)
                     {
-                        Step c = clearing.Tick(stands);
+                        Step c = clearing.Tick(stands.Count > 0 ? stands : clearGoals);
                         if (c == Step.Running) return c;
                         clearMode = false;
                         if (c == Step.Failed) return Fail($"走不到 {Label(spot)} 前面" + (clearing.Error != null ? "：" + clearing.Error : ""));
@@ -72,7 +74,14 @@ namespace StardewAgentBridge.Tasks
                     }
                     if (!Idle) return Step.Running;
                     if (stands.Contains(P.TilePoint)) { phase = 3; return Step.Running; }
-                    if (stands.Count == 0) return Fail($"{Label(spot)} 前面站不了人");
+                    if (stands.Count == 0)
+                    {
+                        // e.g. a mine ladder walled in by stones: break the stones next to it, then stand there
+                        clearGoals = Walk.Dirs.Select(d => new Point(spot.Tile.X + d.X, spot.Tile.Y + d.Y)).Where(p => Planners.HasDebris(loc, p, false)).ToList();
+                        if (clearGoals.Count == 0 || clearedAround) return Fail($"{Label(spot)} 前面站不了人");
+                        clearedAround = true; clearMode = true;
+                        return Step.Running;
+                    }
                     if (!walker.Plan(stands)) { clearMode = true; return Step.Running; }
                     phase = 2;
                     return Step.Running;
