@@ -67,6 +67,7 @@ module.exports = function activate(api) {
     try { me = proc.track(spawn(python(), ['-I', '-X', 'utf8', SCRIPT, '--data-dir', libDir], { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' } })); }
     catch (e) { lastError = '语音进程起不来：' + e.message; return Promise.resolve(false); }
     child = me;
+    me.stdin.on('error', () => {});   // 进程已经退了还往管道里写（EPIPE）：不能让它变成主进程的未捕获异常
     ready = new Promise(resolve => {
       let buf = '';
       me.stdout.on('data', d => {
@@ -98,13 +99,14 @@ module.exports = function activate(api) {
     return new Promise(resolve => {
       const t = setTimeout(() => { if (waits.delete(id)) resolve({ ok: false, code: 'timeout', error: '亚马逊太久没回应' }); }, timeout);
       waits.set(id, m => { clearTimeout(t); resolve(m); });
-      child.stdin.write(JSON.stringify({ id, cmd, ...args }) + '\n');
+      if (child.stdin.writable) child.stdin.write(JSON.stringify({ id, cmd, ...args }) + '\n');
+      else { waits.delete(id); clearTimeout(t); resolve({ ok: false, code: 'gone', error: 'Echo 进程退出了' }); }
     });
   }
   function stop() {
     if (!child) return;
     stopping = true; const c = child;
-    try { c.stdin.write(JSON.stringify({ cmd: 'quit' }) + '\n'); } catch {}
+    try { if (c.stdin.writable) c.stdin.write(JSON.stringify({ cmd: 'quit' }) + '\n'); } catch {}
     setTimeout(() => { if (child === c) proc.killTree(c); }, 1500);
   }
   const failText = r => r.code === 'start' ? (lastError || 'Echo 进程没起来') : intent.explain(r.code, r.error);

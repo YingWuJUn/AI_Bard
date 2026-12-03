@@ -100,6 +100,12 @@ check('提示词列出例程、把用户的话当资料', /「おやすみ」/.t
   (ev.ready2 || []).forEach(f => f()); await sleep(1200);
   check('重启后用存下的登录恢复', t2.loggedIn && calls().some(c => c.cmd === 'restore' && c.data && c.data.token === 't1'));
 
+  // 进程已经退了、管道断了时写入会在管道上冒 EPIPE 错误（Windows 上退出时撞到过）：必须有人接住，不能变成主进程的未捕获异常
+  let threw = null;
+  try { t2.child.stdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })); } catch (e) { threw = e; }
+  check('管道 EPIPE 不让主进程崩', !threw, threw && threw.message);
+  t2.stop();
+  await sleep(1600);
   r = await t2.logout();
   check('退出登录：删掉登录数据', r.ok && !fs.existsSync(path.join(data, 'login.bin')) && !t2.loggedIn);
   t2.stop(); await sleep(1600);

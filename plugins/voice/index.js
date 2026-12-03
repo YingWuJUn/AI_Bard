@@ -91,6 +91,7 @@ module.exports = function activate(api) {
       child = proc.track(spawn(p.python, args, { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' } }));
     } catch (e) { child = null; lastError = '语音进程起不来：' + e.message; badge(); return; }
     const me = child;
+    me.stdin.on('error', () => {});   // 进程退了还在写（EPIPE）不当成主进程的未捕获异常
     let buf = '';
     me.stdout.on('data', d => { buf += d.toString('utf8'); let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line) { try { onEvent(JSON.parse(line)); } catch {} } } });
     me.stderr.on('data', d => { errTail = (errTail + d.toString('utf8')).slice(-2000); });
