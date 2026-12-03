@@ -88,8 +88,11 @@ const { pathToFileURL } = require('url');
     const g2 = await agy.chat({ system: '', messages: [{ role: 'user', content: 'x' }], model: 'm', options: { command: fakeAgy, args: '--model {model} -p {prompt}' } });
     check('反重力连接：自己改过参数就照旧每次启动命令行', /^fallback --model m -p/.test(g2));
   }
+  // closeAll 发出结束信号就返回；Windows 上常驻进程（工作目录在 tmp 里）退出前文件夹还被占着：等它们真的退出再删
+  const kids = [...acp._pool.values()].map(s => s.child).filter(c => c && c.exitCode === null && c.signalCode === null);
   acp.closeAll();
-  fs.rmSync(tmp, { recursive: true, force: true });
+  await Promise.all(kids.map(c => new Promise(r => { if (c.exitCode !== null || c.signalCode !== null) return r(); c.once('exit', r); setTimeout(r, 10000); })));
+  for (let i = 0; i < 20; i++) { try { fs.rmSync(tmp, { recursive: true, force: true }); break; } catch (e) { if (e.code !== 'EBUSY' && e.code !== 'EPERM') throw e; await new Promise(r => setTimeout(r, 500)); } }
 
   // ---------- 4. 她自己写的工具 ----------
   const makeTools = require('../plugins/spire/tools.js');

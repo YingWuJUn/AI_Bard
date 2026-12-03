@@ -63,9 +63,12 @@ module.exports = function activate(api) {
   const settle = n => { if (pending && (n == null || n === pending.seq)) { const { r } = pending; pending = null; r(); } };
 
   api.on('reply', d => { if (cfg.what === 'chat' && d && d.say) speak(d.say.join('，'), d.pet); });
-  api.on('said', d => { if (cfg.what === 'all' && d && !d.system) speak(d.text, d.pet); });
-  // 别的插件（直播）要她用电脑的扬声器读一句：api.emit('tts:speak', { text, pet })
-  api.on('tts:speak', d => { if (d && d.text) speak(d.text, d.pet || 'main', { force: true }); });
+  // 别的插件刚用 tts:speak 读过的话，紧接着冒出同一句气泡时不再读一遍（语音助手先发朗读、再冒气泡）
+  let forced = { text: '', at: 0 };
+  const justForced = t => forced.text && Date.now() - forced.at < 10000 && clean(t).startsWith(clean(forced.text).slice(0, 40));
+  api.on('said', d => { if (cfg.what === 'all' && d && !d.system && !justForced(d.text)) speak(d.text, d.pet); });
+  // 别的插件（直播、语音助手）要她用电脑的扬声器读一句：api.emit('tts:speak', { text, pet })
+  api.on('tts:speak', d => { if (d && d.text) { forced = { text: String(d.text), at: Date.now() }; speak(d.text, d.pet || 'main', { force: true }); } });
   api.on('quiet', ({ on }) => { if (on) { queue.length = 0; if (player && player.isOpen) player.send('stop', null); } });
 
   // 窗口那边调过来的
