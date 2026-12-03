@@ -85,6 +85,14 @@ check('提示词列出例程、把用户的话当资料', /「おやすみ」/.t
   fire('echo:do', { kind: 'volume', level: 30 }); await sleep(400);
   check('别的插件 echo:do 调音量', calls().some(c => c.cmd === 'act' && c.kind === 'volume' && c.level === 30));
 
+  llmAnswer = { act: 'command', text: '10分後にタイマーをセットして', say: '让 Echo 定了十分钟' };
+  const asked = { text: '让 Echo 定个十分钟的计时', reply: false };
+  const got = new Promise(r => { asked.done = r; });
+  fire('echo:ask', asked);
+  check('echo:ask 同步接下（accepted）', asked.accepted === true);
+  const res = await got;
+  check('echo:ask 办完回调带要说的话', res.ok && res.say === '让 Echo 定了十分钟' && calls().some(c => c.cmd === 'act' && c.kind === 'command'), res);
+
   // 重启：用存下的登录数据恢复
   t.stop(); await sleep(1800);
   check('进程停了', !t.child);

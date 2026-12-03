@@ -162,7 +162,7 @@ module.exports = function activate(api) {
   // 一句中文请求 → 问模型要不要办、怎么办 → 办
   let asking = false;
   async function ask(text, { reply = true } = {}) {
-    if (asking) return { ok: false, skip: 'busy' };
+    if (asking) return { ok: false, skip: 'busy', say: '上一件 Echo 的事还在办，等一下再说。' };
     asking = true;
     try {
       let name = '她'; try { name = api.character().name || name; } catch {}
@@ -171,12 +171,13 @@ module.exports = function activate(api) {
       const a = intent.normalize(r, { routines });
       if (a.skip) { if (reply && a.say && a.skip !== 'none') api.say(a.say, null, 6000); return { ok: false, skip: a.skip, say: a.say }; }
       const res = await act(a);
-      if (res.ok) { remember(a); if (reply) api.say(a.say || `好，让 Echo ${describe(a)}了。`, null, 6000); return { ok: true, action: a }; }
+      const done = a.say || `好，让 Echo ${describe(a)}了。`;
+      if (res.ok) { remember(a); if (reply) api.say(done, null, 6000); return { ok: true, action: a, say: done }; }
       if (reply) api.say(res.text, null, 8000);
-      return { ok: false, text: res.text, action: a };
+      return { ok: false, text: res.text, say: res.text, action: a };
     } catch (e) {
       api.log('Echo', e.message);
-      return { ok: false, text: e.message };
+      return { ok: false, text: e.message, say: 'Echo 那边出错了：' + String(e.message).slice(0, 80) };
     } finally { asking = false; }
   }
 
@@ -187,7 +188,13 @@ module.exports = function activate(api) {
     if (!loggedIn && !storedLogin()) return;
     ask(d.text);
   });
-  api.on('echo:ask', d => { if (d && d.text) ask(String(d.text), { reply: d.reply !== false }); });
+  // d.done(结果) 办完回调；d.accepted 同步设成 true，发事件的插件据此知道有人接了（语音助手用）
+  api.on('echo:ask', d => {
+    if (!d || !d.text) return;
+    if (!loggedIn && !storedLogin()) return;
+    d.accepted = true;
+    ask(String(d.text), { reply: d.reply !== false }).then(r => { if (typeof d.done === 'function') d.done(r); });
+  });
   api.on('echo:do', d => {
     if (!d || typeof d !== 'object') return;
     const a = intent.normalize({ act: d.kind, text: d.text, level: d.level, op: d.op, say: '' }, { routines });
