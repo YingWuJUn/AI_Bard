@@ -47,6 +47,8 @@ check('清理：chest_take 按名字拿', (o => o.item === '太阳鱼' && o.inde
   check('局面：对话框带说话的人和选项编号', /皮埃尔：要买点什么？/.test(menu) && /\[0\] 买东西  \[1\] 离开/.test(menu));
   const shop = D.menuText({ type: 'ShopMenu', money: 500, stock: [{ index: 0, name: '防风草种子', price: 20 }, { index: 1, name: '花椰菜种子', price: 80, stock: 5 }], sellable: [{ slot: 4, name: '防风草', stack: 3, price: 35 }] });
   check('局面：商店的货和能卖的', /\[0\] 防风草种子 20g；\[1\] 花椰菜种子 80g（剩 5）/.test(shop) && /\[背包4\] 防风草×3 每个35g/.test(shop));
+  { const cm = D.menuText({ type: 'CarpenterMenu', carpenter: 'Robin', money: 9000, blueprints: [{ index: 0, name: '鸡舍', size: '6×3', cost: 4000, materials: ['木材×300（有 50）'], days: 3 }, { index: 7, name: '鱼塘', size: '5×5', cost: 5000, materials: ['石头×200（有 400）', '海草×5（有 5）', '绿藻×5（有 5）'], days: 2 }], hint: 'buy item=建筑名' });
+    check('局面：罗宾的建造图纸带价钱和材料', /Robin的建造图纸（你有 9000g）/.test(cm) && /\[7\] 鱼塘 5×5 5000g \+ 石头×200（有 400）、海草×5（有 5）、绿藻×5（有 5），2 天/.test(cm) && /buy item=建筑名/.test(cm)); }
   check('指纹：时间变了不算画面变了', D.fingerprint({ ...s, time: { ...s.time, time: 700 } }) === D.fingerprint(s));
   srv.close();
 

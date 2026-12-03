@@ -132,6 +132,26 @@ namespace StardewAgentBridge.Game
                     }
                     break;
                 }
+                case CarpenterMenu cm:
+                {
+                    // Robin's (or the wizard's) build menu: list every blueprint with its cost, so she can pick one with buy
+                    d["carpenter"] = cm.Builder;
+                    d["onFarm"] = cm.onFarm;
+                    d["money"] = Game1.player.Money;
+                    d["blueprints"] = cm.Blueprints.Select(b => new Dictionary<string, object>
+                    {
+                        ["index"] = b.Index,
+                        ["name"] = b.DisplayName,
+                        ["size"] = $"{b.TilesWide}×{b.TilesHigh}",
+                        ["cost"] = b.BuildCost,
+                        ["materials"] = (b.BuildMaterials ?? new()).Select(x => { string id = R.Get<string>(x, "ItemId"); int n = R.Get<int>(x, "Amount"); return $"{ItemRegistry.GetDataOrErrorItem(id).DisplayName}×{n}（有 {CarpenterHave(id)}）"; }).ToList(),
+                        ["days"] = b.BuildDays,
+                        ["upgrade"] = b.IsUpgrade ? (b.UpgradeFrom ?? "") : null,
+                        ["current"] = cm.Blueprint == b,
+                    }.Where(kv => kv.Value is not null).ToDictionary(kv => kv.Key, kv => kv.Value)).ToList();
+                    d["hint"] = "buy item=建筑名（或 index）直接下单：x, y 写农场上放的位置（建筑左上角那格），不写就自动找一块空地；钱和材料够才行，建好要等几天";
+                    break;
+                }
                 case GeodeMenu gm:
                     d["hint"] = "menu_click geodeSpot 砸一颗（可写晶球名），每颗 25g，背包要留一个空格；砸完一颗等 3 秒再砸下一颗";
                     d["cracking"] = gm.geodeAnimationTimer > 0;
@@ -184,6 +204,12 @@ namespace StardewAgentBridge.Game
                     if (m.GetType().Name == "BobberBar") d["fishing"] = true;
                     break;
             }
+        }
+
+        public static int CarpenterHave(string id)
+        {
+            string q = ItemRegistry.QualifyItemId(id) ?? id;
+            return Game1.player.Items.Where(x => x != null && x.QualifiedItemId == q).Sum(x => x.Stack);
         }
 
         public static bool CanSell(ShopMenu sm, Item it)

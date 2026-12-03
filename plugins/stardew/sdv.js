@@ -116,6 +116,7 @@ function menuText(m) {
   if (m.donatable) lines.push(`博物馆捐赠（已经捐了 ${m.donated} 件）：背包里能捐的 ${m.donatable.join('、') || '没有'}。${m.hint || ''}`);
   if (m.bundles) lines.push(`社区中心${m.room || ''}的收集包${m.open ? `（正打开「${m.open}」）` : ''}：` + m.bundles.map(b => `[${b.index}] ${b.name}${b.done ? '（完成）' : `（要放 ${b.slots} 样）：` + b.needs.map(n => `${n.item}×${n.qty}${n.quality ? `（品质≥${['', '银星', '金星', '', '铱星'][n.quality] || n.quality}）` : ''}${n.given ? '✓' : ''}`).join('、')}`).join('；') + `。${m.hint || ''}`);
   if (m.geodes) lines.push(`砸晶球（${m.cracking ? '正在砸' : '空着'}）：背包里 ${m.geodes.join('、') || '没有晶球'}。menu_click geodeSpot 砸一颗（target 也可以写晶球名），每颗 25g，砸完等 3 秒再砸下一颗`);
+  if (m.blueprints) lines.push(`${m.carpenter || '罗宾'}的建造图纸（你有 ${m.money}g）${m.onFarm ? '——现在在摆放画面，先 menu_click cancelButton 回图纸' : ''}：` + m.blueprints.map(b => `[${b.index}] ${b.name} ${b.size} ${b.cost}g${b.materials.length ? ' + ' + b.materials.join('、') : ''}，${b.days} 天${b.upgrade != null ? '（升级，暂不支持）' : ''}`).join('；') + `。${m.hint || ''}`);
   if (m.levels) lines.push('电梯能去：' + m.levels.join('、') + ' 层（elevator qty=层数）');
   if (m.buttons && m.buttons.length && !m.responses) lines.push('按钮：' + m.buttons.slice(0, 30).map(b => `[${b.i}] ${b.field}${b.name && b.name !== b.field ? ` ${b.name}` : ''}${b.label ? ` 「${b.label}」` : ''}${b.hover ? ` (${b.hover})` : ''}`).join('  '));
   return lines.join('\n');

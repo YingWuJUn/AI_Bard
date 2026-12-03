@@ -5,6 +5,7 @@ using Microsoft.Xna.Framework;
 using StardewAgentBridge.Game;
 using StardewValley;
 using StardewValley.Menus;
+using StardewValley.Buildings;
 using StardewValley.Objects;
 using static StardewAgentBridge.Game.Control;
 using SObject = StardewValley.Object;
@@ -222,6 +223,66 @@ namespace StardewAgentBridge.Tasks
         }
 
         // ── shop ──────────────────────────────────────────
+
+        /// <summary>
+        /// Robin's build menu: pick the blueprint by name or index and put it on the farm directly
+        /// (her mouse placement view is not usable from here). The game's own checks decide whether the spot is free.
+        /// </summary>
+        public static string Build(CarpenterMenu cm, string item, int? index, int? x, int? y)
+        {
+            if (cm.onFarm) throw new ActionError("现在是摆放画面，先 menu_click cancelButton 回到图纸，再 buy 建筑名");
+            var bps = cm.Blueprints;
+            var bp = index is int i && bps.FirstOrDefault(b => b.Index == i) is { } bi ? bi
+                : bps.FirstOrDefault(b => string.Equals(b.DisplayName, item, StringComparison.OrdinalIgnoreCase) || string.Equals(b.Id, item, StringComparison.OrdinalIgnoreCase))
+                  ?? bps.FirstOrDefault(b => item != null && ((b.DisplayName ?? "").Contains(item, StringComparison.OrdinalIgnoreCase) || (b.Id ?? "").Contains(item, StringComparison.OrdinalIgnoreCase)));
+            if (bp == null) throw new ActionError($"图纸里没有 {item ?? "第 " + index + " 个"}（有：{string.Join("、", bps.Select(b => b.DisplayName))}）");
+            if (bp.IsUpgrade) throw new ActionError($"{bp.DisplayName} 是升级现有建筑，现在还不支持");
+            cm.SetNewActiveBlueprint(bp);
+            if (!cm.DoesFarmerHaveEnoughResourcesToBuild())
+            {
+                var need = (bp.BuildMaterials ?? new()).Select(m => { string id = R.Get<string>(m, "ItemId"); return $"{ItemRegistry.GetDataOrErrorItem(id).DisplayName} {Menus.CarpenterHave(id)}/{R.Get<int>(m, "Amount")}"; });
+                throw new ActionError($"钱或材料不够：{bp.DisplayName} 要 {bp.BuildCost}g（有 {P.Money}g）" + (need.Any() ? "，" + string.Join("，", need) : ""));
+            }
+            if (!cm.CanBuildCurrentBlueprint()) throw new ActionError($"现在建不了 {bp.DisplayName}（{cm.Builder} 可能正在忙别的工程）");
+            GameLocation where = cm.TargetLocation ?? Game1.getFarm();
+            Building built = null;
+            Vector2 at = Vector2.Zero;
+            if (x is int bx && y is int by)
+            {
+                at = new Vector2(bx, by);
+                if (!where.buildStructure(bp.Id, at, P, out built, bp.MagicalConstruction, false))
+                    throw new ActionError($"({bx},{by}) 放不下 {bp.DisplayName}（{bp.TilesWide}×{bp.TilesHigh}，从这格往右往下都要是空地：没有作物、树、石头、建筑），换个位置或不写 x,y 让模组自己找");
+            }
+            else
+            {
+                // nearest free area to the farmhouse door; buildStructure does the real check, so just try candidates in order
+                Point door = where is Farm f ? f.GetMainFarmHouseEntry() : new Point(where.Map.Layers[0].LayerWidth / 2, where.Map.Layers[0].LayerHeight / 2);
+                int w = where.Map.Layers[0].LayerWidth, h = where.Map.Layers[0].LayerHeight, tries = 0;
+                var cands = new List<Vector2>();
+                for (int ty = 1; ty < h - bp.TilesHigh; ty++)
+                    for (int tx = 1; tx < w - bp.TilesWide; tx++)
+                    {
+                        bool ok = true;
+                        for (int yy = 0; yy < bp.TilesHigh && ok; yy++)
+                            for (int xx = 0; xx < bp.TilesWide && ok; xx++)
+                                ok = where.isBuildable(new Vector2(tx + xx, ty + yy), false);
+                        if (ok) cands.Add(new Vector2(tx, ty));
+                    }
+                foreach (var c in cands.OrderBy(c => Vector2.DistanceSquared(c + new Vector2(bp.TilesWide / 2f, bp.TilesHigh / 2f), new Vector2(door.X, door.Y + 4))))
+                {
+                    if (++tries > 300) break;
+                    if (where.buildStructure(bp.Id, c, P, out built, bp.MagicalConstruction, false)) { at = c; break; }
+                }
+                if (built == null) throw new ActionError($"农场上找不到能放 {bp.DisplayName}（{bp.TilesWide}×{bp.TilesHigh}）的空地，先清出一块再来");
+            }
+            try { if (built.skinId.Value == null && cm.currentBuilding != null) built.skinId.Value = cm.currentBuilding.skinId.Value; } catch { }
+            if (built.isUnderConstruction(false)) Game1.netWorldState.Value.MarkUnderConstruction(cm.Builder, built);
+            int money = P.Money;
+            cm.ConsumeResources();
+            try { cm.robinConstructionMessage(); } catch { cm.exitThisMenu(); }
+            int days = built.daysOfConstructionLeft.Value;
+            return $"下单建 {bp.DisplayName}：放在农场 ({(int)at.X},{(int)at.Y})，{bp.TilesWide}×{bp.TilesHigh}，花了 {money - P.Money}g 和材料" + (days > 0 ? $"，{days} 天后建好" : "，已经建好");
+        }
 
         public static string Buy(IClickableMenu m, string item, int? index, int qty)
         {
