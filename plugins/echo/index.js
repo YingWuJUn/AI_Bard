@@ -87,7 +87,7 @@ module.exports = function activate(api) {
     return ready;
   }
   function onMessage(m, resolveReady) {
-    if (m.ev === 'ready') { if (m.ok) { libVersion = m.version || ''; resolveReady(true); } else { lastError = intent.explain('import') + `（现在用的是：${python()}）`; api.log('Echo', m.error); resolveReady(false); const msg = lastError; stop(); lastError = msg; }   // 退掉，装好库后下一次会重新起 return; }
+    if (m.ev === 'ready') { if (m.ok) { libVersion = m.version || ''; resolveReady(true); } else { lastError = intent.explain('import') + `（现在用的是：${python()}）`; api.log('Echo', m.error); resolveReady(false); const msg = lastError; stop(); lastError = msg; } return; }   // 缺库时退掉，装好后下一次会重新起
     if (m.ev === 'login-data') { if (m.data && typeof m.data === 'object') writeLogin(m.data); return; }
     if (m.ev === 'log') { api.log('Echo', m.msg); return; }
     if (m.id != null && waits.has(m.id)) { const w = waits.get(m.id); waits.delete(m.id); w(m); }
