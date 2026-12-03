@@ -219,8 +219,9 @@ namespace StardewAgentBridge.Tasks
         private readonly int count;
         private readonly Walker walker = new();
         private Monster target;
-        private int kills, targetTicks, lastPlan = -100, swings;
+        private int kills, targetTicks, lastPlan = -100, swings, planFails;
         private bool selected;
+        private readonly HashSet<Monster> unreachable = new();   // walled in (stones, cliffs): no path from here
 
         public AttackTask(string who, int count)
         {
@@ -234,7 +235,7 @@ namespace StardewAgentBridge.Tasks
         {
             Vector2 me = P.getStandingPosition();
             return loc.characters.OfType<Monster>()
-                .Where(m => m.Health > 0 && !m.IsInvisible && (who == null || m.Name.Contains(who, StringComparison.OrdinalIgnoreCase) || (m.displayName ?? "").Contains(who, StringComparison.OrdinalIgnoreCase)))
+                .Where(m => m.Health > 0 && !m.IsInvisible && !unreachable.Contains(m) && (who == null || m.Name.Contains(who, StringComparison.OrdinalIgnoreCase) || (m.displayName ?? "").Contains(who, StringComparison.OrdinalIgnoreCase)))
                 .Where(m => Vector2.Distance(m.getStandingPosition(), me) < 64 * 40)
                 .OrderBy(m => Vector2.Distance(m.getStandingPosition(), me))
                 .FirstOrDefault();
@@ -258,8 +259,17 @@ namespace StardewAgentBridge.Tasks
                 if (target != null) { kills++; target = null; }
                 if (kills >= count) return Ok($"打倒了 {kills} 只");
                 target = Pick(loc);
-                targetTicks = 0; lastPlan = -100;
-                if (target == null) return kills > 0 ? Ok($"打倒了 {kills} 只，附近没有别的怪了") : Fail(who != null ? $"附近没有 {who}" : "附近没有怪物");
+                targetTicks = 0; lastPlan = -100; planFails = 0;
+                if (target == null)
+                {
+                    if (unreachable.Count > 0)
+                    {
+                        string walled = string.Join("、", unreachable.Where(m => Alive(m, loc)).Select(m => $"{m.displayName}({m.TilePoint.X},{m.TilePoint.Y})").Distinct().Take(4));
+                        string msg = $"够不着：{walled} 被石头或墙围住了，走不过去（先 clear 敲开挡路的石头，或者不管它）";
+                        return kills > 0 ? Ok($"打倒了 {kills} 只；" + msg) : Fail(msg);
+                    }
+                    return kills > 0 ? Ok($"打倒了 {kills} 只，附近没有别的怪了") : Fail(who != null ? $"附近没有 {who}" : "附近没有怪物");
+                }
             }
             if (++targetTicks > 60 * 25) return Fail($"打了 25 秒还没打倒 {target.displayName}（打倒了 {kills} 只）");
 
@@ -292,7 +302,14 @@ namespace StardewAgentBridge.Tasks
                     for (int dx = -r; dx <= r; dx++)
                         for (int dy = -r; dy <= r; dy++)
                             if ((dx != 0 || dy != 0) && Walk.Passable(loc, at.X + dx, at.Y + dy)) goals.Add(new Point(at.X + dx, at.Y + dy));
-                if (goals.Count == 0 || !walker.Plan(goals)) { walker.Error = null; return Step.Running; }
+                if (goals.Count == 0 || !walker.Plan(goals))
+                {
+                    walker.Error = null;
+                    // no path for a few tries in a row (monsters drift, so not on the first miss): try another one
+                    if (++planFails >= 4) { unreachable.Add(target); target = null; }
+                    return Step.Running;
+                }
+                planFails = 0;
             }
             if (walker.Tick() == Step.Failed) walker.Error = null;
             return Step.Running;
