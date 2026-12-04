@@ -26,7 +26,7 @@ const OLD_BG = /,?\s*full body, standing, centered, plain pure white background\
 // 差分用在哪：桌宠的几种状态（存角色包时据此填 states）
 const USES = { '': '不指定', happy: '开心时', think: '思考时', talk: '说话时', sleep: '睡觉', drag: '被拎起来', pat: '被摸头', poke: '被戳', idle: '待机时偶尔换' };
 const STATES = ['idle', 'happy', 'talk', 'think', 'drag', 'sleep', 'pat', 'poke'];
-const DEFAULT_VARIANTS = 8, MAX_VARIANTS = 20;
+const DEFAULT_VARIANTS = 8, MAX_VARIANTS = 30;   // 上限要比自带角色包的表情多（小克有 21 张差分），不然拿它改的时候会丢表情
 // 以前版本固定的 11 个表情（旧草稿转成差分用）
 const OLD_EXPR = [['happy', '开心', 'happy'], ['think', '思考', 'think'], ['sleepy', '犯困', 'sleep'], ['surprised', '惊讶', 'drag'], ['angry', '生气', 'poke'], ['proud', '得意', 'idle'], ['shy', '害羞', 'pat'], ['teary', '委屈', ''], ['puzzled', '疑惑', 'idle'], ['serious', '认真', ''], ['laugh', '大笑', '']];
 const STEPS = ['source', 'interview', 'text', 'main', 'prompts', 'sprites', 'saved'];
@@ -403,7 +403,7 @@ ${exampleOf('dafeiyu', 'memory-rules.md', 1800)}`;
     // 参考图也用这张：「再画一批主图」时照着原来的样子画
     D.source.ref = `ref-${stamp()}.png`; fs.copyFileSync(path.join(dir, D.main), path.join(dir, D.source.ref));
     const useOf = n => STATES.find(s => s !== 'idle' && P.states[s] === n) || ((P.states.idleVariants || []).includes(n) ? 'idle' : '');
-    D.variants = names.filter(n => n !== mainName).slice(0, MAX_VARIANTS).map((n, i) => {
+    D.variants = names.filter(n => n !== mainName).map((n, i) => {   // 原包有多少张就拷多少张，不按上限截（上限只管新画的）
       const key = `p${stamp()}${i}`;
       return { key, name: n.slice(0, 12), prompt: '', use: useOf(n), status: 'done', own: true, fromPack: true, file: copyIn(P.moods[n], `${key}-${stamp()}`) };
     });

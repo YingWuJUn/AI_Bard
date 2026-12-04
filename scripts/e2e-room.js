@@ -109,7 +109,7 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ per
   if (!fw) console.log('openSettings 返回', opened, '窗口', JSON.stringify(await wins()), await Promise.all(app.windows().map(async w => w.url() + ' ' + (await w.title().catch(e => e.message)) + ' ' + (w === sw))));
   if (!fw) check('大肥鱼的设置窗打开了', false); else {
     await fw.waitForSelector('#lookGallery figure', { timeout: 8000 }).catch(() => {});
-    const info = await fw.evaluate(() => ({ nav: [...document.querySelectorAll('nav *, aside *')].some(e => e.textContent.trim() === '她的图片'), cards: document.querySelectorAll('#lookGallery figure').length, h1: (document.querySelector('h1') || {}).textContent }));
+    const info = await fw.evaluate(() => ({ nav: [...document.querySelectorAll('nav *, aside *')].some(e => e.textContent.trim() === '她的图片'), cards: document.querySelectorAll('#lookGallery figure').length, h1: ((document.querySelector('h1') || {}).firstChild || {}).textContent }));   // 标题后面跟着「!」说明图标，只比标题自己的字
     check('大肥鱼的设置里有「她的图片」页，并直接打开', info.nav && info.h1 === '她的图片');
     const g = await fw.evaluate(() => window.pet.settings.get());
     check('列出的是大肥鱼自己角色包的表情', info.cards > 0 && info.cards === g.moodGallery.length && g.scope.petId === 'p1');
