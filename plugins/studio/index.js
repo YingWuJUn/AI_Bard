@@ -12,7 +12,8 @@ const DEFAULTS = {
                             // 联机房间里别的电脑带来的角色（id 是 r:电脑:角色）只有 { role, off: true（这一轮不让它参加） }
   serve: false,             // 我在别人的联机房间里时，接不接房主工作室派来的活（remote.js）。默认不接
   currency: 'CNY', persona: false,
-  swarm: false,             // 蜂群模式（照 Antigravity /swarm，DECISIONS #101）：不开就是原来的排队方式
+  mode: '',                 // 工作方式：'queue' 排队 / 'swarm' 蜂群 / 'team' 团队。空着的是旧配置，看下面的 swarm
+  swarm: false,             // 蜂群模式（照 Antigravity /swarm，DECISIONS #101）。和 mode 一起存着（mode === 'swarm'），旧版本只认这个
   parallel: 3,              // 蜂群模式下最多几个任务同时做
   branches: true,           // 每个 AI 在 项目/.studio/自己名字 的子文件夹里干活，那是它自己的分支；做完由指挥者决定合并哪些（用户 2026-11-11，DECISIONS #102）
   overrides: {},            // harness id → { command, model, args: { plan, edit, auto, cloud } }
@@ -56,6 +57,9 @@ module.exports = function activate(api) {
   const file = path.join(api.dataDir, 'config.json');
   let cfg = JSON.parse(JSON.stringify(DEFAULTS));
   try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch {}
+  const MODES = ['queue', 'swarm', 'team'];
+  if (!MODES.includes(cfg.mode)) cfg.mode = cfg.swarm ? 'swarm' : 'queue';
+  cfg.swarm = cfg.mode === 'swarm';
   const save = () => fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
   const fx = api.fx;
   // 每个项目花了多少（美元）：{ 项目 id: { total, months: { '2026-11': x }, alerted: { 'month:2026-11': true } } }
@@ -79,7 +83,7 @@ module.exports = function activate(api) {
   const history = () => histCache || (histCache = fs.readdirSync(path.join(api.dataDir, 'runs')).filter(f => /^\w+\.json$/.test(f)).sort().reverse().slice(0, 30).map(f => { try { const r = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', f), 'utf8')); return { id: r.id, request: short(r.request, 40), phase: r.phase, started: r.started, projectId: r.projectId }; } catch { return null; } }).filter(Boolean));
   const log = text => { if (!R) return; R.log.push({ t: now(), text }); if (R.log.length > 400) R.log.shift(); push(); };
   // 联机 · 工作室（remote.js）：开着联机房间时，别的电脑带来的、那边打开了「接活」的、这边没勾掉的角色也算团队成员，只出文字
-  const remote = Remote.create(api, { serving: () => !!cfg.serve, localNames: () => pets().map(p => p.name), changed: () => push(), joined: () => joinedHint() });
+  const remote = Remote.create(api, { serving: () => !!cfg.serve, localNames: () => [...pets().map(p => p.name), '调度者', '全体', '你', '用户'], changed: () => push(), joined: () => joinedHint() });
   const team = () => [...pets(), ...remote.members().filter(p => p.open && !(cfg.team[p.id] || {}).off)];
   const member = id => { const p = team().find(x => x.id === id); const t = cfg.team[id] || {}; if (p && p.remote) return { pet: p, role: t.role || '顾问', worker: 'text', model: '', effort: '', verifier: false, lead: false, remote: true }; return p && { pet: p, role: t.role || (p.isMain ? '产品经理' : '程序员'), worker: t.worker || 'text', model: t.model || '', effort: t.effort || '', verifier: !!t.verifier && !t.lead && !!t.worker && t.worker !== 'text', lead: !!t.lead }; };
   // 指挥者：团队里勾了「当指挥者」的那个角色就是调度者本人（用上面选的调度者工具干活）。指挥者和验证员也能接任务、和大家同时做（用户 2026-11-11 晚）
@@ -194,22 +198,25 @@ module.exports = function activate(api) {
     { const bad = badPath(p.path); if (bad) return { ok: false, text: bad }; }
     detCache = null;   // 真要开工时重新找一遍，刚装好的也能认出来
     if (!detect()[cfg.dispatcher.harness].found) return { ok: false, text: `没找到调度者 ${H.HARNESSES[cfg.dispatcher.harness].name}，先装好再来` };
-    const me = R = { id: new Date().toISOString().replace(/[-:T.]/g, '').slice(0, 17) + Math.random().toString(36).slice(2, 4), projectId: p.id, request: String(request || '').trim(), started: now(), phase: 'planning', tasks: [], log: [], cost: { input: 0, output: 0 }, report: '', notes: '', round: 1, collab: cfg.swarm ? 'swarm' : 'sequential', board: [], seen: 0 };
+    const me = R = { id: new Date().toISOString().replace(/[-:T.]/g, '').slice(0, 17) + Math.random().toString(36).slice(2, 4), projectId: p.id, request: String(request || '').trim(), started: now(), phase: 'planning', tasks: [], log: [], cost: { input: 0, output: 0 }, report: '', notes: '', round: 1, collab: cfg.mode === 'swarm' ? 'swarm' : cfg.mode === 'team' ? 'team' : 'sequential', board: [], seen: 0 };
     abort = new AbortController();
     api.emit('studio-work', { state: 'start', pets: pets().map(x => x.id) });
     push();
     try {
       if (p.type === 'github') { await ensureClone(p); live(me); }
+      if (R.collab === 'team') await teamScope();
+      else {
       log(`${H.HARNESSES[cfg.dispatcher.harness].name} 在看项目、拆任务…`);
       const r = await dispatcher(`你是一个小团队的调度者，现在在项目文件夹里（这一步只读文件了解项目，不要改任何东西）。\n\n用户的需求：\n${R.request}\n\n团队成员（任务只能分给这些人；你自己也可以接，名字写「调度者」）：\n${teamText()}\n\n把需求拆成几个任务，按执行顺序列出，每个任务交给最合适的人。${R.collab === 'swarm' ? SWARM_RULES : ''}${PLAN_FORMAT}`);
       const j = firstJson(r.text);
       if (!j || !Array.isArray(j.tasks) || !j.tasks.length) throw new Error('调度者没给出任务表：' + short(r.text, 300));
       R.tasks = toTasks(j.tasks); R.notes = String(j.notes || ''); R.phase = 'review';
       log(`拆好了 ${R.tasks.length} 个任务，等你点「开始」`);
+      }
     } catch (e) { if (e.stale || R !== me) return { ok: false }; R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; failDoing(R.phase); log('出错：' + e.message); }
     if (R !== me) return { ok: false };
     api.emit('studio-work', { state: 'stop', pets: pets().map(x => x.id) });
-    saveRun(); push(); return { ok: R.phase === 'review' };
+    saveRun(); push(); return { ok: R.phase === 'review' || R.phase === 'scoping' };
   }
 
   // ---------- 开工前：分支 / 快照 ----------
@@ -478,13 +485,16 @@ module.exports = function activate(api) {
     const swarm = R.collab === 'swarm';
     let ctx = done.length ? `\n\n前面已经完成的任务：\n${done.map(x => `- ${x.id}（${x.who}）${x.title}：${short(x.output, 1200)}`).join('\n')}` : '';
     if (swarm) ctx = swarmContext(t);
+    if (R.collab === 'team') ctx = teamContext(t);
+    const gate = t.kind === 'gate';
+    if (t.explore && !permOverride) permOverride = 'plan';   // 探路任务只读
     t.status = 'doing'; t.started = now(); push();
     // 每人一个分支：在它自己的子文件夹里干活，开工前把前面任务那些人的分支并进来
     const W = R.wt ? await enterWt(t) : null; live(me);
     if (W && !Remote.isRemote(t.assignee)) ctx += W.note;   // 联机成员在别的电脑上，这边的文件夹路径对它没用，也不该发过去
     if (t.assignee === 'dispatcher') {
       t.who = nameOf('dispatcher'); log(`${t.who}（调度者）在做：${t.title}`);
-      const r = await dispatcher(`你是这个团队的调度者，现在亲自做一个任务。\n\n用户的需求：${R.request}\n\n你的任务：${t.title}\n${t.detail}${ctx}\n\n做完后用几句话说明做了什么、改了哪些文件。${swarm ? SWARM_TALK : ''}`, permOverride || p.permission, allow, W && W.dir);
+      const r = await dispatcher(`你是这个团队的调度者，现在亲自做一个任务。\n\n用户的需求：${R.request}\n\n你的任务：${t.title}\n${t.detail}${ctx}\n\n${gate ? GATE : `做完后用几句话说明做了什么、改了哪些文件。${swarm ? SWARM_TALK : ''}`}`, permOverride || p.permission, allow, W && W.dir);
       if (W) r.text += await commitWt(t, r.text);
       return finishTask(t, r);
     }
@@ -493,7 +503,7 @@ module.exports = function activate(api) {
     const persona = cfg.persona ? `（你是${m.pet.name}，说话可以带一点自己的性格，但活要干好。）` : '';
     const prompt = swarm && t.kind === 'reply'
       ? `你是团队里的「${m.role}」${persona}。${m.verifier ? VERIFIER : ''}\n\n用户的需求：${R.request}${ctx}\n\n${t.detail}${SWARM_TALK}`
-      : `你是团队里的「${m.role}」${persona}。\n\n用户的需求：${R.request}\n\n你的任务：${t.title}\n${t.detail}${ctx}\n\n做完后用几句话说明你做了什么${m.worker === 'text' ? '，然后给出完整的产出' : '、改了哪些文件'}。${swarm ? SWARM_TALK : ''}`;
+      : `你是团队里的「${m.role}」${persona}。\n\n用户的需求：${R.request}\n\n你的任务：${t.title}\n${t.detail}${ctx}\n\n${gate ? GATE : `做完后用几句话说明你做了什么${m.worker === 'text' ? '，然后给出完整的产出' : '、改了哪些文件'}。${swarm ? SWARM_TALK : ''}`}`;
     api.emit('studio-work', { state: 'start', pets: [m.pet.id], title: t.title });
     m.pet.say(`在做：${short(t.title, 14)}`, undefined, 4000);
     log(`${m.pet.name}（${m.role}${m.remote ? `，在 ${m.pet.owner} 的电脑上，用那边的模型` : ''}）在做：${t.title}`);
@@ -553,6 +563,7 @@ module.exports = function activate(api) {
   }
   async function runAll() {
     if (R.collab === 'swarm') return runSwarm();
+    if (R.collab === 'team') return runTeam();
     const p = project(), me = R;
     while (true) {
       for (const t of R.tasks) {
@@ -581,6 +592,135 @@ module.exports = function activate(api) {
     }
     return finishRun();
   }
+  // ---------- 团队方式（照 Antigravity Teamwork 的做法）----------
+  // 适合大一点、要做很久的活：先问清楚 → 写任务书给你确认（只确认这一次）→ 分里程碑做 → 每个里程碑做完有人把关
+  // （评审、挑战、审计三个角度），没过就返工，返工两次还不过停下来问你 → 全部做完再对着验收标准逐条核对。
+  // 这一轮的状态都存在 R 上（questions、brief、accept、milestones、mi），中途等你确认、点继续时从停下的地方接着走。
+  // 没照搬的：Antigravity 里同一个里程碑的工人是并行的，这里按顺序做（要并行用蜂群）；没有 demo / benchmark 这类诚信档位。
+  const MAX_QUESTIONS = 5, MAX_MILESTONES = 8, MAX_FIX = 2;
+  const GATE = '你是这个里程碑的把关人，从三个角度检查，不要改实现代码：\n1. 评审：对照里程碑的目标和过关标准，改动对不对、全不全。\n2. 挑战：运行项目的测试，想反例和边界情况，试着把它弄坏。\n3. 审计：有没有糊弄——写死的结果、被跳过或删掉的测试、空的实现、说做了其实没做。\n最后只输出一个 JSON，不要别的文字：{"pass":true 或 false,"issues":[{"who":"该谁改（名字）","what":"问题是什么","where":"在哪个文件、怎么复现"}],"notes":"一句话结论"}。没有必须改的问题就 pass 为 true、issues 留空；只要有一条必须改的就 pass 为 false。';
+  const TEAM_INTRO = '这一轮用「团队」方式：先把需求问清楚、写成任务书给用户确认，再分里程碑做，每个里程碑做完有人把关。';
+  // 第一步：调度者读项目，列出动工前要问你的问题；没有要问的就直接写任务书
+  async function teamScope() {
+    log(`${H.HARNESSES[cfg.dispatcher.harness].name} 在看项目，想想有什么要先问你…`);
+    const r = await dispatcher(`你是一个小团队的调度者，现在在项目文件夹里（这一步只读文件了解项目，不要改任何东西）。\n\n用户的需求：\n${R.request}\n\n${TEAM_INTRO}\n现在是第一步：读项目，然后列出动工前必须向用户问清楚的问题。只问会改变做法、而且你从项目里看不出答案的；最多 ${MAX_QUESTIONS} 个；都清楚就留空。\n只输出一个 JSON，不要别的文字：{"questions":["问题"]}`);
+    const j = firstJson(r.text) || {};
+    const qs = (Array.isArray(j.questions) ? j.questions : []).map(q => short(String(q || '').trim(), 300)).filter(Boolean).slice(0, MAX_QUESTIONS);
+    if (!qs.length) return teamBrief();
+    R.questions = qs.map(q => ({ q, a: '' })); R.phase = 'scoping';
+    log(`调度者有 ${qs.length} 个问题要先问你`);
+  }
+  // 第二步：写任务书（目标、范围、验收标准、里程碑）。feedback 是你看完上一版后的修改意见
+  async function teamBrief(feedback) {
+    log(feedback ? '调度者在按你的意见改任务书…' : '调度者在写任务书…');
+    const qa = (R.questions || []).map(x => `问：${x.q}\n答：${x.a || '（用户没回答，你按最稳妥的做法定，并在任务书里写明这个假设）'}`).join('\n\n');
+    const r = await dispatcher(`你是一个小团队的调度者，现在在项目文件夹里（这一步只读文件，不要改任何东西）。\n\n用户的需求：\n${R.request}\n\n${TEAM_INTRO}\n${qa ? `你问过用户的问题：\n${qa}\n\n` : ''}${feedback && R.brief ? `你上一版的任务书：\n${short(R.brief, 6000)}\n\n用户看完后的修改意见：\n${feedback}\n\n` : ''}团队成员：\n${teamText()}\n\n现在写任务书给用户确认（用户只确认这一次，之后就照它做到底）：\n- brief：Markdown，写清目标、范围、明确不做什么、你做的假设。\n- accept：验收标准，一条一条，每条都要能检查（最后会逐条核对）。\n- milestones：1 到 ${MAX_MILESTONES} 个里程碑，按先后排；每个是一段能单独检查的成果，goal 写要交出什么，accept 写做到什么算过。\n只输出一个 JSON，不要别的文字：{"brief":"…","accept":["…"],"milestones":[{"title":"十几个字","goal":"…","accept":"…"}],"notes":"给用户的一句话"}`);
+    const j = firstJson(r.text);
+    if (!j || !Array.isArray(j.milestones) || !j.milestones.length) throw new Error('调度者没写出任务书：' + short(r.text, 300));
+    R.brief = String(j.brief || ''); R.accept = (Array.isArray(j.accept) ? j.accept : []).map(x => short(String(x || '').trim(), 400)).filter(Boolean).slice(0, 20);
+    R.milestones = j.milestones.slice(0, MAX_MILESTONES).map((m, i) => ({ id: `m${i + 1}`, title: short((m && m.title) || `里程碑 ${i + 1}`, 40), goal: String((m && m.goal) || ''), accept: String((m && m.accept) || ''), status: 'todo', planned: false, gates: [] }));
+    R.mi = 0; R.notes = String(j.notes || ''); R.phase = 'review';
+    log(`任务书写好了（${R.milestones.length} 个里程碑），你看过同意后点「开工」`);
+  }
+  // 问答、改任务书：和拆任务一样是调度者在想，能停；改任务书出错的话留着上一版
+  async function teamStep(fn, keep) {
+    const me = R; R.phase = 'planning'; R.error = ''; abort = new AbortController(); push();
+    try { await fn(); }
+    catch (e) {
+      if (e.stale || R !== me) return view();
+      if (keep && e.message !== '已停止') { R.phase = 'review'; log('没改成，任务书还是上一版：' + e.message); }
+      else { R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; log(R.phase === 'stopped' ? '停下了' : '出错：' + e.message); }
+    }
+    if (R !== me) return view();
+    saveRun(); push(); return view();
+  }
+  // 开工时给干活的人看的：任务书、现在是哪个里程碑、前面的里程碑、这个里程碑里已经做完的
+  function teamContext(t) {
+    const M = R.milestones.find(m => m.id === t.mile) || R.milestones[R.mi] || {};
+    const before = R.milestones.slice(0, R.milestones.indexOf(M)).map(m => `- ${m.id}「${m.title}」：${m.status === 'passed' ? '已通过把关' : m.status === 'waived' ? '把关没过，用户放行了' : m.status}${m.gates.length && m.gates[m.gates.length - 1].notes ? `（${short(m.gates[m.gates.length - 1].notes, 200)}）` : ''}`).join('\n');
+    const done = R.tasks.filter(x => x.mile === M.id && x.status === 'done' && x !== t);
+    let c = `\n\n任务书：\n${short(R.brief, 3000)}\n\n现在在做里程碑 ${M.id}「${M.title}」：${M.goal}\n过关标准：${M.accept}`;
+    if (before) c += `\n\n前面的里程碑：\n${before}`;
+    if (done.length) c += `\n\n这个里程碑里已经完成的任务：\n${done.map(x => `- ${x.id}（${x.who}）${x.title}：${short(x.output, 1200)}`).join('\n')}`;
+    if (t.explore) c += '\n\n这是探路任务：只读，不要改任何文件，把看到的、查到的写清楚给后面的人用。';
+    if (t.files && t.files.length) c += `\n\n你负责的文件：${t.files.join('、')}。别的文件不要动。`;
+    return c;
+  }
+  // 把关人：团队里勾了「当把关人」的（用它的工具）；没有就是调度者自己
+  const gateKeeper = () => { const v = pets().find(p => (member(p.id) || {}).verifier); return v ? v.id : 'dispatcher'; };
+  const teamTasks = (list, M, extra = {}) => { const src = (list || []).slice(0, 30), more = toTasks(src, R.tasks.length); more.forEach((t, i) => { t.mile = M.id; if (src[i] && src[i].explore) t.explore = true; Object.assign(t, extra); }); return more; };
+  async function runTeam() {
+    const me = R;
+    while (R.mi < R.milestones.length) {
+      const M = R.milestones[R.mi];
+      if (abort.signal.aborted) throw new Error('已停止');
+      if (R.tasks.length > 200) throw new Error('这一轮的任务已经超过 200 个，先停下。看看任务书是不是太大了，拆成几轮来做');
+      if (!M.planned) {
+        if (budgetStop()) return;
+        M.status = 'doing'; R.phase = 'running'; push();
+        log(`里程碑 ${M.id}「${M.title}」：调度者在安排任务…`);
+        const r = await dispatcher(`你是一个小团队的调度者，现在在项目文件夹里（这一步只读，不要改任何东西）。\n\n用户的需求：\n${R.request}${teamContext({ mile: M.id })}\n\n团队成员（任务只能分给这些人；你自己也可以接，名字写「调度者」）：\n${teamText()}\n\n给这个里程碑安排任务，按执行顺序列出（它们会一个接一个做）：\n- 需要先弄清楚的事，安排探路任务（"explore": true）：只读，看代码、查资料，把发现写出来。\n- 动手的任务在 files 里写清它负责哪些文件；两个任务不要负责同一个文件。\n- 不要安排「检查」「验收」任务：这个里程碑做完会有把关人专门检查。\n最后只输出一个 JSON，不要别的文字：{"tasks":[{"assignee":"名字","title":"十几个字的标题","detail":"具体要做什么、做完的标准","explore":false,"files":["会改的文件或文件夹"]}]}`);
+        const j = firstJson(r.text);
+        if (!j || !Array.isArray(j.tasks) || !j.tasks.length) throw new Error(`调度者没给里程碑 ${M.id} 安排任务：` + short(r.text, 300));
+        const more = teamTasks(j.tasks, M); R.tasks.push(...more); M.planned = true;
+        log(`里程碑 ${M.id}：${more.length} 个任务`); saveRun(); push();
+      }
+      R.phase = 'running';
+      for (const t of R.tasks.filter(x => x.mile === M.id)) {
+        if (t.status === 'done' || t.status === 'skipped' || t.status === 'failed') continue;
+        if (abort.signal.aborted) throw new Error('已停止');
+        if (budgetStop()) return;
+        const ok = await doTask(t, t.allowOnce ? 'auto' : null, t.allow || null); live(me);
+        t.allowOnce = false; t.allow = null; saveRun(); push();
+        if (!ok) return;   // 等用户确认
+      }
+      // 这个里程碑的任务都做完了：把关。把关也是一个任务（把关人在自己的文件夹里并上大家的改动来看、来跑测试）
+      const last = R.tasks.filter(x => x.mile === M.id).pop();
+      if (!last || last.kind !== 'gate') {
+        const keeper = gateKeeper();
+        R.tasks.push({ id: `g${M.id.slice(1)}-${M.gates.length + 1}`, kind: 'gate', mile: M.id, assignee: keeper, title: `把关：${M.title}`, detail: `检查里程碑 ${M.id}「${M.title}」。\n目标：${M.goal}\n过关标准：${M.accept}`, deps: [], files: [], status: 'todo', output: '', input: 0, output_tokens: 0 });
+        log(`里程碑 ${M.id} 做完了，${nameOf(keeper)}在把关…`); saveRun(); push();
+        continue;   // 回到上面那个循环去做它
+      }
+      // 把关的结论只判一次（判完以后可能因为额度预警停下，回来时不能再记一遍）
+      let g = M.gates[M.gates.length - 1];
+      if (!last.judged) {
+        const j = firstJson(last.output), issues = (j && Array.isArray(j.issues) ? j.issues : []).slice(0, 12).map(x => ({ who: short(String((x && x.who) || ''), 40), what: short(String((x && x.what) || (typeof x === 'string' ? x : '')), 600), where: short(String((x && x.where) || ''), 300) })).filter(x => x.what);
+        g = j && typeof j.pass === 'boolean' ? { pass: j.pass, issues, notes: short(String(j.notes || ''), 400) } : { pass: false, issues: [{ who: '', what: '把关人没按格式给出结论：' + short(last.output, 300), where: '' }], notes: '' };
+        if (last.status !== 'done') { g.pass = false; if (!g.issues.length) g.issues = [{ who: '', what: '把关没做成：' + short(last.output, 300), where: '' }]; }
+        if (!g.pass && !g.issues.length) g.issues = [{ who: '', what: g.notes || '把关人说没过，但没写具体问题', where: '' }];
+        last.judged = true; M.gates.push(g);
+        if (g.pass) { M.status = 'passed'; log(`里程碑 ${M.id} 通过把关${g.notes ? '：' + g.notes : ''}`); R.mi++; saveRun(); push(); continue; }
+        log(`里程碑 ${M.id} 没通过把关（第 ${M.gates.length} 次）：${g.issues.map(x => x.what).join('；').slice(0, 300)}`); saveRun();
+      }
+      let more = [];
+      if (M.gates.length <= MAX_FIX) {
+        if (budgetStop()) return;
+        const r = await dispatcher(`你是一个小团队的调度者（这一步只读，不要改任何东西）。\n\n用户的需求：\n${R.request}${teamContext({ mile: M.id })}\n\n这个里程碑没通过把关，把关人指出的问题：\n${g.issues.map((x, i) => `${i + 1}. ${x.who ? `（${x.who}）` : ''}${x.what}${x.where ? `　位置：${x.where}` : ''}`).join('\n')}\n\n团队成员：\n${teamText()}\n\n只针对这些问题安排返工任务。最后只输出一个 JSON，不要别的文字：{"tasks":[{"assignee":"名字","title":"…","detail":"…","explore":false,"files":["…"]}]}`);
+        live(me);
+        const jj = firstJson(r.text);
+        more = jj && Array.isArray(jj.tasks) ? teamTasks(jj.tasks, M) : [];
+      }
+      if (more.length) { R.tasks.push(...more); R.round++; log(`调度者安排了 ${more.length} 个返工任务`); saveRun(); push(); continue; }
+      // 返工两次还不过（或者调度者不知道怎么改了）：停下来问你
+      M.status = 'failed'; R.phase = 'waiting';
+      R.confirm = { type: 'gate', denials: [`里程碑 ${M.id}「${M.title}」返工后还是没通过把关：`, ...g.issues.slice(0, 8).map(x => `${x.who ? `（${x.who}）` : ''}${x.what}`)] };
+      log(`里程碑 ${M.id} 没过把关，等你决定`); saveRun(); push(); win().focus();
+      return;
+    }
+    // 全部里程碑走完：对着任务书的验收标准逐条核对，写报告
+    if (budgetStop()) return;
+    R.phase = 'reporting'; push(); log('调度者在对着验收标准逐条核对…');
+    const stats = await branchStats(); live(me);
+    const r = await dispatcher(`你是这个团队的调度者，现在做最后的验收（这一步只读，不要改任何东西）。\n\n用户的需求：\n${R.request}\n\n任务书：\n${short(R.brief, 4000)}\n\n验收标准：\n${R.accept.map((x, i) => `${i + 1}. ${x}`).join('\n') || '（任务书里没列，按需求本身判断）'}\n\n里程碑：\n${R.milestones.map(m => `- ${m.id}「${m.title}」：${m.status === 'passed' ? '通过把关' : '把关没过，用户放行了'}`).join('\n')}${stats}\n\n请检查${R.wt ? '各人子文件夹（各自的分支）' : '项目文件夹'}里的实际改动，逐条核对验收标准：做到了要有依据（哪个文件、哪条测试），没做到就如实写没做到。\n只输出一个 JSON，不要别的文字：{"criteria":[{"text":"验收标准原文","pass":true,"evidence":"依据"}],"report":"给用户的总结报告，Markdown：做了什么、改了哪些文件、每个人做了什么、还剩什么问题或需要用户决定的事"}`);
+    const j = firstJson(r.text) || {};
+    R.audit = (Array.isArray(j.criteria) ? j.criteria : []).slice(0, 20).map(x => ({ text: short(String((x && x.text) || ''), 400), pass: !!(x && x.pass), evidence: short(String((x && x.evidence) || ''), 600) })).filter(x => x.text);
+    R.report = (j.report ? String(j.report) : r.text)
+      + (R.audit.length ? `\n\n## 验收\n${R.audit.map(x => `- ${x.pass ? '✓' : '✗'} ${x.text}${x.evidence ? `：${x.evidence}` : ''}`).join('\n')}` : '')
+      + `\n\n## 里程碑\n${R.milestones.map(m => `- ${m.id}「${m.title}」：${m.status === 'passed' ? `通过把关（第 ${m.gates.length} 次）` : '把关没过，你放行了'}`).join('\n')}`;
+    return finishRun();
+  }
+
   // ---------- 蜂群模式（照 Antigravity /swarm 的做法，DECISIONS #101）----------
   // 公屏帖子：{ n, t, from: 桌宠 id | 'dispatcher' | 'user', name, to: ['名字' | '全体' | '调度者'], text, task }
   // 大家在公屏上用 @名字 说话，被 @ 到的人醒来接着干（没被 @ 的不调用、不花钱）；调度者只拆活、看结果、汇报。
@@ -871,6 +1011,16 @@ module.exports = function activate(api) {
       return view();
     }
     const fail = e => { if (e.stale || R !== me) return; R.phase = e.message === '已停止' ? 'stopped' : 'error'; R.error = e.message; failDoing(R.phase); log(R.phase === 'stopped' ? '停下了' : '出错：' + e.message); saveRun(); push(); };
+    if (R.confirm.type === 'gate') {
+      R.confirm = null;
+      const M = R.milestones[R.mi];
+      if (!allow) { R.phase = 'stopped'; log('里程碑没过把关，你让大家停下'); saveRun(); push(); return view(); }
+      if (M) { M.status = 'waived'; R.mi++; }
+      log('你放行了，接着做');
+      R.phase = 'running'; abort = new AbortController(); push();
+      runAll().catch(fail);
+      return view();
+    }
     if (R.confirm.type === 'deliver') {
       R.confirm = null;
       if (!allow) { log(`你没同意推送。改动留在本地分支 ${R.branch} 上，没有提交也没有推送`); wrapUp(); return view(); }
@@ -958,6 +1108,17 @@ module.exports = function activate(api) {
     const to = mentions(text, true);
     post('user', to.length ? to : ['调度者'], text); saveRun(); return view();
   });
+  // 团队方式：回答调度者的问题（可以留空）→ 写任务书；看完任务书提修改意见 → 重写
+  api.handle('scope', ({ answers } = {}) => {
+    if (!R || R.collab !== 'team' || R.phase !== 'scoping') return view();
+    (R.questions || []).forEach((x, i) => { x.a = short(String((Array.isArray(answers) ? answers[i] : '') || '').trim(), 2000); });
+    return teamStep(() => teamBrief());
+  });
+  api.handle('revise', ({ text } = {}) => {
+    text = String(text || '').trim().slice(0, 4000);
+    if (!R || R.collab !== 'team' || R.phase !== 'review' || !text) return view();
+    return teamStep(() => teamBrief(text), true);
+  });
   api.handle('restore', () => restore().catch(e => ({ ok: false, text: '没还原成：' + e.message })));
   api.handle('load', ({ id }) => { if (R && ['planning', 'running', 'reporting', 'waiting'].includes(R.phase)) return view(); try { R = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', String(id).replace(/\W/g, '') + '.json'), 'utf8')); } catch {} push(); return view(); });
   api.handle('pickFolder', () => api.pickFile({ title: '选项目文件夹', directory: true }));
@@ -969,14 +1130,15 @@ module.exports = function activate(api) {
       cfg.dispatcher = { ...cfg.dispatcher, ...patch.dispatcher };
     }
     if (patch.team) for (const [id, v] of Object.entries(patch.team)) {
+      if (Remote.isRemote(id)) { const o = { ...(cfg.team[id] || {}) }; if ('role' in v) o.role = String(v.role || '').slice(0, 40); if ('off' in v) o.off = !!v.off; cfg.team[id] = { role: o.role || '', off: !!o.off }; continue; }   // 联机成员只有这两样能设（当不了指挥者，也不会顶掉现在的指挥者）
       if (v.lead) for (const k of Object.keys(cfg.team)) if (k !== id) cfg.team[k] = { ...cfg.team[k], lead: false };   // 指挥者只有一个
-      if (Remote.isRemote(id)) { const o = { ...(cfg.team[id] || {}) }; if ('role' in v) o.role = String(v.role || '').slice(0, 40); if ('off' in v) o.off = !!v.off; cfg.team[id] = { role: o.role || '', off: !!o.off }; continue; }   // 联机成员只有这两样能设
       cfg.team[id] = { ...(cfg.team[id] || {}), ...v };
     }
     if ('serve' in patch) { cfg.serve = !!patch.serve; remote.tellOpen(); }
     if (patch.currency && fx.CURRENCIES.includes(patch.currency)) cfg.currency = patch.currency;
     if ('persona' in patch) cfg.persona = !!patch.persona;
-    if ('swarm' in patch) cfg.swarm = !!patch.swarm;
+    if ('swarm' in patch && !('mode' in patch)) patch.mode = patch.swarm ? 'swarm' : (cfg.mode === 'swarm' ? 'queue' : cfg.mode);   // 旧写法
+    if ('mode' in patch && MODES.includes(patch.mode)) { cfg.mode = patch.mode; cfg.swarm = cfg.mode === 'swarm'; }
     if ('branches' in patch) cfg.branches = !!patch.branches;
     if ('parallel' in patch) cfg.parallel = Math.max(1, Math.min(6, Math.round(+patch.parallel) || 3));
     if (patch.overrides) for (const [id, v] of Object.entries(patch.overrides)) cfg.overrides[id] = { ...(cfg.overrides[id] || {}), ...v, args: { ...((cfg.overrides[id] || {}).args || {}), ...(v.args || {}) } }; if (patch.overrides) detCache = null;

@@ -115,9 +115,34 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSO
 
   // 蜂群模式（DECISIONS #101，照 Antigravity /swarm）：打开开关；任务书贴公屏；互不依赖的任务同时做；@ 谁谁醒；
   // 改了文件的交给验证员，验证员 @ 写的人返工，返工完交回验证员，通过后调度者收尾
-  await w.setChecked('#swarm', true); await sleep(400);
-  check('设置里打开了蜂群模式，团队里出现「当验证员」', (await state()).cfg.swarm === true && await w.isChecked('#team input[data-id=p2][data-k=verifier]'));
+  check('工作方式默认是排队，「最多几个任务同时做」只在蜂群时出现', await w.inputValue('#mode') === 'queue' && await w.isHidden('#parallel'));
   await w.click('#editorTitle'); await sleep(500); await w.fill('#bAmount', '0'); await w.click('#saveProject'); await sleep(800);
+  // 团队方式（照 Antigravity Teamwork）：先问清楚 → 任务书确认一次 → 分里程碑做 → 每个里程碑把关 → 最后逐条核对验收标准
+  await w.selectOption('#mode', 'team'); await sleep(400);
+  check('工作方式选「团队」：验证员那个勾变成「当把关人」，按钮变成「让调度者看需求」', (await state()).cfg.mode === 'team' && /当把关人/.test(await w.textContent('#team [data-member=p2]')) && await w.isChecked('#team input[data-id=p2][data-k=verifier]') && (await w.textContent('#plan')) === '让调度者看需求' && await w.isHidden('#parallel'));
+  await w.fill('#req', '做一个导出功能'); await w.click('#plan');
+  s = await waitPhase(['scoping', 'review', 'error']);
+  check('团队：调度者先问你两件事，一题一个输入框', s.run.phase === 'scoping' && await w.isVisible('#scopeCard') && await w.locator('#questions textarea').count() === 2 && /导出要支持哪些格式/.test(await w.textContent('#questions')) && await w.isHidden('#briefCard') && await w.isHidden('#start'));
+  await w.fill('#questions textarea[data-q="0"]', 'CSV'); await sleep(1200);
+  check('状态一直在推过来，打到一半的回答不会被清掉', await w.inputValue('#questions textarea[data-q="0"]') === 'CSV');
+  await w.screenshot({ path: path.join(OUT, 'studio-team-questions.png'), fullPage: true });
+  await w.click('#scopeGo');
+  s = await waitPhase(['review', 'error']);
+  check('团队：答完出任务书（目标、验收标准、里程碑），开工按钮写着「同意任务书，开工」', s.run.phase === 'review' && await w.isHidden('#scopeCard') && /格式：CSV/.test(await w.textContent('#brief')) && await w.locator('#milestones .ms').count() === 2 && /有 m1\.txt 而且写了版本号/.test(await w.textContent('#accept')) && (await w.textContent('#start')) === '同意任务书，开工' && await w.isVisible('#reviseRow'));
+  await w.fill('#revise', '先不做导入'); await w.click('#reviseBtn');
+  await sleep(600); s = await waitPhase(['review', 'error']);
+  check('团队：提修改意见，任务书改了', s.run.phase === 'review' && /已按意见修改：先不做导入/.test(await w.textContent('#brief')));
+  await w.screenshot({ path: path.join(OUT, 'studio-team-brief.png'), fullPage: true });
+  await w.click('#start');
+  s = await waitPhase(['done', 'error', 'waiting'], 120);
+  check('团队：两个里程碑都通过把关，做完', s.run.phase === 'done' && s.run.milestones.every(m => m.status === 'passed') && s.run.milestones[0].gates.length === 2);
+  check('团队：任务表里标着里程碑和探路任务；里程碑一栏写着通过把关、把关了几次', /m1 · /.test(await w.textContent('#tasks')) && /探路/.test(await w.textContent('#tasks')) && /通过把关（把关 2 次）/.test(await w.textContent('#milestones .ms[data-ms=m1]')) && await w.isHidden('#reviseRow'));
+  check('团队：验收标准逐条打了勾，报告里有验收一段', /✓ 有 m1\.txt 而且写了版本号/.test(await w.textContent('#accept')) && /## 验收/.test(await w.textContent('#report')) && fs.readFileSync(path.join(PROJ, 'm1.txt'), 'utf8').includes('版本号'));
+  await w.screenshot({ path: path.join(OUT, 'studio-team-done.png'), fullPage: true });
+
+  // 蜂群
+  await w.selectOption('#mode', 'swarm'); await sleep(400);
+  check('工作方式选「蜂群」，团队里出现「当验证员」', (await state()).cfg.swarm === true && (await state()).cfg.mode === 'swarm' && await w.isVisible('#parallel') && await w.isChecked('#team input[data-id=p2][data-k=verifier]'));
   await w.fill('#req', '同时做两件事'); await w.click('#plan');
   s = await waitPhase(['review', 'error']);
   check('蜂群：拆好了两个互不依赖的任务，没分给验证员', s.run.collab === 'swarm' && s.run.phase === 'review' && s.run.tasks.length === 2 && s.run.tasks.every(t => !t.deps.length && t.assignee !== 'p2'));

@@ -46,7 +46,8 @@ function check(d, from) {
   return null;
 }
 
-// api：插件接口；serving()：这台电脑现在接不接活；localNames()：这边桌面上角色的名字（重名时好区分）；changed()：名单或状态变了，界面该刷新了；
+// api：插件接口；serving()：这台电脑现在接不接活；localNames()：这边已经占用的名字（桌面上的角色，还有「调度者」「全体」这类有特殊意思的；
+// 别的电脑带来的角色叫这些名字时会带上主人的名字，免得任务被分错人）；changed()：名单或状态变了，界面该刷新了；
 // joined()：刚进了别人的房间
 function create(api, { serving, localNames, changed, joined = () => {} }) {
   const lan = api.lan || null;

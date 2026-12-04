@@ -44,6 +44,7 @@ const waitPhase = (C, phases, ms) => until(() => { const r = C.state().run; retu
   check('太长的任务说明：留开头和结尾，中间省掉', Remote.clip('头' + 'x'.repeat(70000) + '尾', 60000).length === 60000 && Remote.clip('头' + 'x'.repeat(70000) + '尾', 60000).startsWith('头') && Remote.clip('头' + 'x'.repeat(70000) + '尾', 60000).endsWith('尾') && Remote.clip('短', 10) === '短');
 
   const H = computer('房主', [['main', '小克']]), G = computer('阿明', [['main', '小克'], ['p2', '灵梦']]);
+  const X = computer('路人', [['main', '调度者']]);
   const st = await H.lan.open();
   await G.lan.join({ address: '127.0.0.1', port: st.port, code: st.code });
   H.share(); G.share();
@@ -61,8 +62,10 @@ const waitPhase = (C, phases, ms) => until(() => { const r = C.state().run; retu
   // ---------- 打开接活：排队方式跑一轮 ----------
   G.call('setConfig', { serve: true });
   check('加入方打开「接联机工作室的活」，房主那边马上看得到', await until(() => H.state().pets.filter(p => p.remote).every(p => p.open === true)) && G.config().serve === true);
+  H.call('setConfig', { team: { main: { lead: true } } });
   H.call('setConfig', { team: { [rP2]: { off: true, lead: true, worker: 'claude' } } });
-  check('房主可以不让某个联机角色参加；联机角色只能设工作角色和参不参加（当不了指挥者、换不了工具）', JSON.stringify(H.config().team[rP2]) === '{"role":"","off":true}');
+  check('房主可以不让某个联机角色参加；联机角色只能设工作角色和参不参加（当不了指挥者、换不了工具，也顶不掉现在的指挥者）', JSON.stringify(H.config().team[rP2]) === '{"role":"","off":true}' && H.config().team.main.lead === true);
+  H.call('setConfig', { team: { main: { lead: false } } });
   G.pet('main').script = o => `说明写好了：${o.messages[0].content.includes('hello.txt') ? '看到任务了' : '没看到任务'}`;
   await H.call('plan', { request: '做个小东西', projectId: 'px' });
   let R = H.state().run;
@@ -106,6 +109,12 @@ const waitPhase = (C, phases, ms) => until(() => { const r = C.state().run; retu
   const postR = R.board.find(b => b.from === rMain);
   check('联机成员的帖子只交给调度者看：里面写的 @ 不会叫醒这边的成员', !!postR && postR.to.join() === '调度者' && !R.tasks.some(t => t.kind === 'reply' && t.assignee === 'main') && H.state().members.some(m => m.id === rMain && /阿明 电脑上的模型/.test(m.model)), postR);
   H.call('setConfig', { swarm: false });
+
+  // ---------- 名字和「调度者」撞了的角色 ----------
+  await X.lan.join({ address: '127.0.0.1', port: st.port, code: st.code }); X.share(); X.call('setConfig', { serve: true });
+  const rX = `r:${X.lan.me.id}:main`;
+  check('别的电脑带来的角色叫「调度者」：带上主人的名字，分给调度者的任务不会跑到它那里', await until(() => (H.state().pets.find(p => p.id === rX) || {}).open === true) && H.state().pets.find(p => p.id === rX).name === '调度者（路人）');
+  X.lan.leave(); await until(() => H.state().pets.every(p => p.id !== rX));
 
   // ---------- 那边关掉接活 / 离开 ----------
   G.pet('main').script = null;

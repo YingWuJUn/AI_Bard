@@ -28,7 +28,14 @@
   .s-todo { color: var(--muted); } .s-doing { color: var(--accent); font-weight: 600; } .s-done { color: var(--ok); } .s-waiting { color: var(--warn); font-weight: 600; } .s-skipped { color: var(--muted); } .s-failed { color: var(--err); font-weight: 600; }
   .confirm { border-color: var(--warn); background: var(--accent-weak); }
   #log { font-size: 12px; color: var(--muted); max-height: 160px; overflow-y: auto; white-space: pre-wrap; }
-  #report { white-space: pre-wrap; line-height: 1.6; }
+  #report, #brief { white-space: pre-wrap; line-height: 1.6; }
+  #questions { display: grid; gap: 8px; }
+  #questions label { display: grid; gap: 4px; font-size: 13px; }
+  #questions textarea { width: 100%; height: 44px; resize: vertical; }
+  #accept, #milestones { font-size: 13px; line-height: 1.6; margin-top: 8px; }
+  .ms { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+  .ms .muted { grid-column: 2 / 4; }
+  .ms.now b { color: var(--accent); }
   .top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .top h1 { font-size: 18px; margin: 0; flex: 1; }
   .cost { font-size: 13px; color: var(--muted); }
@@ -90,7 +97,8 @@
   </section>
   <section><h2>其他</h2>
     <div class="card">
-      <label class="small"><input type="checkbox" id="swarm"> 蜂群模式 <span class="i" tabindex="0" data-tip="照 Antigravity /swarm：大家在公屏上 @ 着协作，能同时做的一起做，验证员检查改动。">!</span></label>
+      <label class="small" for="mode">工作方式 <span class="i" tabindex="0" data-tip="排队：调度者拆好任务，大家一个接一个做，适合小改动。&#10;蜂群（照 Antigravity /swarm）：大家在公屏上 @ 着协作，能同时做的一起做，验证员检查改动，适合能拆开并行的活。&#10;团队（照 Antigravity Teamwork）：调度者先问清楚、写任务书给你确认，再分里程碑做，每个里程碑做完有人把关，最后对着验收标准逐条核对，适合大一点、要做很久的活。">!</span></label>
+      <select id="mode"><option value="queue">排队</option><option value="swarm">蜂群</option><option value="team">团队</option></select>
       <label class="small"><input type="checkbox" id="branches"> 每人一个分支 <span class="i" tabindex="0" data-tip="各自在「项目/.studio/自己名字」子文件夹里干活，做完由指挥者决定合并哪些（项目不是 git 仓库的会先 git init）。">!</span></label>
       <label class="small" for="parallel" id="parallelLabel">最多几个任务同时做</label>
       <select id="parallel"></select>
@@ -111,6 +119,14 @@
     <div class="row"><button class="primary" type="button" id="plan">让调度者拆任务</button><button class="secondary" type="button" id="start" hidden>开始</button><button class="quiet" type="button" id="stop" hidden>停下</button><span class="grow"></span><button class="quiet" type="button" id="restore" hidden>还原到开工前</button></div>
     <div class="err" id="err"></div>
   </div>
+  <div class="card" id="scopeCard" hidden><h2>动工前先问你几件事 <span class="i" tabindex="0" data-tip="团队方式：调度者看过项目后觉得要先问清楚的事。可以留空不答，它会按最稳妥的做法定，并在任务书里写明。">!</span></h2>
+    <div id="questions"></div>
+    <div class="row"><button class="primary" type="button" id="scopeGo">答好了，写任务书</button></div></div>
+  <div class="card" id="briefCard" hidden><h2>任务书 <span class="i" tabindex="0" data-tip="团队方式：你只确认这一次。同意后就照它分里程碑做到底，每个里程碑做完有人把关，最后对着验收标准逐条核对。">!</span></h2>
+    <div id="brief"></div>
+    <div id="accept"></div>
+    <div id="milestones"></div>
+    <div class="row" id="reviseRow"><input id="revise" class="grow" placeholder="哪里要改，比如：先不做导出，里程碑 2 拆成两个" aria-label="任务书的修改意见"><button class="secondary" type="button" id="reviseBtn">让调度者改任务书</button></div></div>
   <div class="card confirm" id="confirm" hidden></div>
   <div class="card" id="tasksCard" hidden><h2 id="tasksTitle">任务</h2><div class="muted" id="notes"></div><table><thead><tr><th>#</th><th>谁</th><th>任务</th><th>状态</th><th>花费</th></tr></thead><tbody id="tasks"></tbody></table></div>
   <div class="card" id="boardCard" hidden><h2>公屏 <span class="i" tabindex="0" data-tip="蜂群模式：大家在这里用 @名字 说话，被 @ 到的人会被叫醒接着干。你也可以说话：写 @名字 直接叫那个人，不写就是给调度者。">!</span></h2>
