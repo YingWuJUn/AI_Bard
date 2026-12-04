@@ -18,6 +18,7 @@ check('清理：出货写成 items', JSON.stringify(C({ action: 'ship', item: '�
 check('清理：只写背包格子的 select', C({ action: 'select', index: 3 }).slot === 3);
 check('清理：开新档的名字、农场、喜欢的东西', (o => o.name === '小克' && o.farm === '吟游' && o.favorite === '故事')(C({ action: 'new_game', item: '小克', target: '吟游', text: '故事' })));
 check('清理：动物名', C({ action: 'animal', npc: '小白' }).name === '小白');
+check('背包：鱼竿写出装着的鱼饵和浮标', D.inventoryText([{ slot: 3, name: '铱金鱼竿', stack: 1, tool: 'FishingRod', level: 4, attached: ['鱼饵×30', '陷阱浮标'] }]).includes('装着：鱼饵×30、陷阱浮标'));
 check('清理：area 写成长方形，空的去掉', JSON.stringify(C({ action: 'water', area: [60, 15, 62, 16] }).area) === '[60,15,62,16]' && C({ action: 'water' }).area === undefined);
 check('清理：clear 的半径和砍树', (o => o.radius === 6 && o.trees === true && o.qty === undefined)(C({ action: 'clear', qty: 6, target: 'trees' })));
 check('清理：forage / pickup 的半径', C({ action: 'pickup', qty: 8 }).radius === 8 && C({ action: 'forage', qty: 20 }).radius === 20);

@@ -640,9 +640,22 @@ namespace StardewAgentBridge.Tasks
 
         private Step Done(string why) => caught > 0 ? Ok(Summary() + "；" + why) : Fail(why);
 
-        private string Summary() => caught > 0
+        private string Summary() => (caught > 0
             ? $"甩了 {cast} 竿，钓上来 {caught} 样：{string.Join("、", got)}" + (lost > 0 ? $"，跑了 {lost} 条" : "")
-            : $"甩了 {cast} 竿，没钓到" + (lost > 0 ? $"（跑了 {lost} 条）" : "");
+            : $"甩了 {cast} 竿，没钓到" + (lost > 0 ? $"（跑了 {lost} 条）" : "")) + LegendNote();
+
+        // the five legendary fish bite only once per save: say so when she fishes where one lives and already has it
+        private static readonly Dictionary<string, string> Legends = new()
+        {
+            ["Forest"] = "(O)775", ["Mountain"] = "(O)163", ["Beach"] = "(O)159", ["Town"] = "(O)160", ["Sewer"] = "(O)682",
+        };
+
+        private static string LegendNote()
+        {
+            if (P.currentLocation == null || !Legends.TryGetValue(P.currentLocation.Name, out string id)) return "";
+            if (!P.fishCaught.ContainsKey(id)) return "";
+            return $"（这里的传说鱼 {ItemRegistry.GetDataOrErrorItem(id).DisplayName} 你已经钓到过了，传说鱼每种只能钓一条，不会再上钩）";
+        }
 
         private static void Reel(FishingRod rod)
         {

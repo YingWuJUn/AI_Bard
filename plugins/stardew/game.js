@@ -98,7 +98,7 @@ const TASK = `你在玩电子游戏《星露谷物语》（Stardew Valley），�
 - visit target：去用某个地方（自动走过去按键）：calendar 日历、help_wanted 任务板、mailbox 信箱、店主名开商店（pierre 杂货、marnie 牧场、robin 木匠、clint 铁匠、willy 鱼店、gus 酒馆、harvey 诊所），矿里 ladder / elevator。
 - interact x,y 或 tiles, item：按动作键：收菜、捡东西、开箱子 / 冰箱、进门、和柜台说话（开商店）、看信箱、播种（item 写种子，对耕过的空地）、放肥料、把东西放进机器、放置物品。
 - talk npc：走过去聊天。gift npc,item：送礼（每人每周两次、每天一次）。animal npc[,item]：摸动物，或者 item 写挤奶桶 / 剪刀。
-- select item：换手上的东西。eat item：吃东西回体力。equip item：戴戒指 / 穿鞋 / 戴帽子。swap index→qty：交换背包两格（index 是第一格，qty 是第二格）。trash item,qty：扔掉。
+- select item：换手上的东西。eat item：吃东西回体力。equip item：戴戒指 / 穿鞋 / 戴帽子，也能把鱼饵、浮标装到鱼竿上（背包里鱼竿那格会写「装着：…」）。swap index→qty：交换背包两格（index 是第一格，qty 是第二格）。trash item,qty：扔掉。
 - ship item,qty：走到出货箱把东西放进去（第二天早上按价结算）。
 - craft item,qty：用背包里的材料做东西。cook item,qty：在有厨房的家里做菜。
 - fish x,y[,qty]：在这片水边钓鱼，qty 是甩几竿（自己找岸边、甩竿、咬钩、钓鱼小游戏都由模组做）。背包满了钓上来的东西会留在开着的箱子里。

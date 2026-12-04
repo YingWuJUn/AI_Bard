@@ -38,7 +38,7 @@ namespace StardewAgentBridge.Api
             ["swing"] = "dir?：挥一下武器",
             ["craft"] = "recipe, qty?：用背包里的材料做东西",
             ["cook"] = "recipe, qty?：在有厨房的家里做菜（会用冰箱里的材料）",
-            ["equip"] = "item 或 slot：戴上戒指、穿上鞋子、帽子",
+            ["equip"] = "item 或 slot：戴上戒指、穿上鞋子、帽子；鱼饵、浮标等渔具装到鱼竿上",
             ["swap"] = "from, to：交换背包里两格",
             ["trash"] = "item 或 slot, qty?：扔掉",
             ["dialogue_next"] = "翻到下一句对话 / 关掉信 / 确认出货单和升级",
@@ -296,11 +296,28 @@ namespace StardewAgentBridge.Api
                     P.hat.Value = hat;
                     P.Items[s] = oldHat;
                     return "戴上 " + hat.DisplayName;
+                case SObject o when o.Category == SObject.baitCategory || o.Category == SObject.tackleCategory:
+                    return AttachToRod(s, o);
                 default:
                     throw new ActionError($"{it.DisplayName} 不能穿戴");
             }
             P.Items[s] = null;
             return "戴上 " + it.DisplayName;
+        }
+
+        /// <summary>Bait or tackle: put it on a fishing rod in the backpack (the one in hand first, then the best), like right-clicking it onto the rod.</summary>
+        private static string AttachToRod(int s, SObject o)
+        {
+            var rods = P.Items.OfType<FishingRod>().OrderByDescending(r => r == P.CurrentTool).ThenByDescending(r => r.UpgradeLevel).ToList();
+            if (rods.Count == 0) throw new ActionError("背包里没有鱼竿");
+            FishingRod rod = rods.FirstOrDefault(r => r.canThisBeAttached(o));
+            if (rod == null)
+                throw new ActionError($"{o.DisplayName} 装不到你的鱼竿上（竹竿、训练竿没有槽；玻璃纤维竿只能装鱼饵；铱金竿才能装浮标这类渔具）");
+            SObject old = rod.attach(o);
+            if (ReferenceEquals(old, o)) throw new ActionError($"{o.DisplayName} 没装上 {rod.DisplayName}");
+            P.Items[s] = old;
+            Game1.playSound("button1");
+            return $"把 {o.DisplayName} 装到 {rod.DisplayName} 上" + (old != null ? $"（换下来的 {old.DisplayName}×{old.Stack} 放回背包）" : "");
         }
 
         private static string Swap(int from, int to)

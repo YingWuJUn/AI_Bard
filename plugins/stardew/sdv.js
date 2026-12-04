@@ -48,6 +48,7 @@ function inventoryText(inv) {
   return (inv || []).map(i => {
     const bits = [];
     if (i.tool) bits.push(i.tool === 'WateringCan' ? `水 ${i.water}/${i.waterMax}` : i.level ? `${i.level} 级` : '');
+    if (Array.isArray(i.attached)) bits.push(`装着：${i.attached.join('、')}`);
     if (i.stack > 1) bits.push(`×${i.stack}`);
     if (i.quality) bits.push(['', '银星', '金星', '', '铱星'][i.quality] || '');
     if (i.edible) bits.push(`吃了+${i.energy}体力`);

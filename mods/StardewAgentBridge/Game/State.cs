@@ -124,6 +124,8 @@ namespace StardewAgentBridge.Game
                 d["level"] = t.UpgradeLevel;
                 if (t is WateringCan can) { d["water"] = can.WaterLeft; d["waterMax"] = can.waterCanMax; }
                 if (t is MeleeWeapon w && w.isScythe()) d["tool"] = "Scythe";
+                if (t is FishingRod rod && rod.AttachmentSlotsCount > 0)
+                    d["attached"] = rod.attachments.Select(a => a == null ? "空" : a.Stack > 1 ? $"{a.DisplayName}×{a.Stack}" : a.DisplayName).ToList();
             }
             if (it is SObject o)
             {
