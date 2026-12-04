@@ -128,6 +128,18 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/config.json', JSON.stringify({ t
       check('再点「语音」回到上次看的那个标签', await sw.evaluate(() => document.querySelector('.tabs [aria-selected=true]').textContent === '语音助手'));
       await sw.evaluate(() => [...document.querySelectorAll('.tabs [role=tab]')].find(b => b.textContent === '朗读').click()); await sleep(900);
       await sw.screenshot({ path: OUT + '/settings-tts.png', fullPage: true });
+      check('朗读：默认只排 1 句，有「声音生成好之前不想后面的话」', await sw.evaluate(() => document.querySelector('input[aria-label="最多排几句"]').value === '1' && [...document.querySelectorAll('label.check')].some(l => /声音生成好之前/.test(l.textContent) && l.querySelector('input').checked)));
+      // 本机模型（直接调用）：选上以后出现 CosyVoice 文件夹，没填时说清楚
+      await sw.evaluate(() => { const e = document.querySelector('select[aria-label="用什么读"]'); e.value = 'local'; e.dispatchEvent(new Event('change', { bubbles: true })); }); await sleep(900);
+      check('朗读：选「本机模型（直接调用）」后要填 CosyVoice 文件夹，没填时有提示', await sw.evaluate(() => /CosyVoice 文件夹/.test(document.body.innerText) && /还没填 CosyVoice 文件夹/.test(document.body.innerText) && !!document.querySelector('details.more')) || (console.log(await sw.evaluate(() => document.body.innerText.slice(0, 800))), false));
+      await sw.screenshot({ path: OUT + '/settings-tts-local.png', fullPage: true });
+      await sw.evaluate(() => { const e = document.querySelector('select[aria-label="用什么读"]'); e.value = 'system'; e.dispatchEvent(new Event('change', { bubbles: true })); }); await sleep(600);
+      // 番茄钟在「生活方式」页
+      await P(() => window.pet.openSettings('lifestyle:life')); await sleep(1500);
+      check('生活方式页有番茄钟：开始专注、专注 25 分钟', await sw.evaluate(() => [...document.querySelectorAll('h2')].some(x => /番茄钟/.test(x.textContent)) && [...document.querySelectorAll('button')].some(b => /开始专注/.test(b.textContent)) && document.querySelector('input[aria-label="专注"]').value === '25'));
+      await sw.evaluate(() => [...document.querySelectorAll('button')].find(b => /开始专注/.test(b.textContent)).click()); await sleep(1300);
+      check('点开始后页面上显示还剩多久，按钮换成停下 / 暂停 / 跳过', await sw.evaluate(() => /专注.*还剩 2[45]:\d\d/.test(document.body.innerText) && ['停下', '暂停', '跳过这一段'].every(t => [...document.querySelectorAll('button')].some(b => b.textContent.trim() === t))) || (console.log(await sw.evaluate(() => document.body.innerText.slice(0, 600))), false));
+      await sw.screenshot({ path: OUT + '/settings-pomodoro.png', fullPage: true });
       await go('同步');
       await sw.screenshot({ path: OUT + '/settings-sync.png', fullPage: true });
     } else check('设置窗打开', false);
@@ -137,6 +149,15 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/config.json', JSON.stringify({ t
     const tr = await P(() => window.pet.plugin.call('tts', 'test', {}));
     check('朗读：地址不对时说清楚', tr && tr.ok === false && /http/.test(tr.text) || (console.log(tr), false));
 
+    // ---- 番茄钟 ----
+    let pm = await P(() => window.pet.plugin.call('lifestyle', 'state'));
+    check('番茄钟在跑：专注中，桌宠头上的牌子显示倒计时', pm.pomodoro.phase === 'focus' && /^2[45]:\d\d$/.test(pm.pomodoro.clock) && await P(() => /2[45]:\d\d/.test(document.body.innerText)) || (console.log(pm.pomodoro, await P(() => document.body.innerText)), false));
+    await pet.screenshot({ path: OUT + '/pet-pomodoro.png' });
+    check('专注时她不主动搭话', await app.evaluate(() => { const ctx = process.mainModule.require(Object.keys(process.mainModule.constructor._cache).find(k => /[\\/]src[\\/]app[\\/]ctx\.js$/.test(k))); return !!(ctx.hush && ctx.hush.size); }));
+    pm = await P(() => window.pet.plugin.call('lifestyle', 'pomodoro', { op: 'skip' }));
+    check('跳过这一段：进休息（跳过的不算做完），可以搭话了', pm.phase === 'rest' && pm.total === 0 && await app.evaluate(() => { const ctx = process.mainModule.require(Object.keys(process.mainModule.constructor._cache).find(k => /[\\/]src[\\/]app[\\/]ctx\.js$/.test(k))); return !ctx.hush.size; }), pm);
+    pm = await P(() => window.pet.plugin.call('lifestyle', 'pomodoro', { op: 'stop' }));
+    check('停下', pm.phase === 'idle');
     // ---- 菜单 ----
     await app.evaluate(({ Menu }) => { Menu.prototype.popup = function () { const a = this.items.find(i => i.label === '动作'); global.__act = a.submenu.items.map(i => i.label); }; });
     await P(() => window.pet.menu()); await sleep(300);

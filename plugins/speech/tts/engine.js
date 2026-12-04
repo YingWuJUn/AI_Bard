@@ -4,11 +4,26 @@
 //   http    自己的语音服务（比如本机的 GPT-SoVITS），地址模板里 {text} 换成要读的话
 //   voicestudio  本机的 VoiceStudio（默认 http://127.0.0.1:3900/generate），用参考音克隆音色：
 //           cfg.voicestudio = { url, ref_audio(本机文件), instruct, seed, engine, effect_preset, language }
+//   local   本机模型（直接调用）：自己起一个常驻的 CosyVoice 进程（local.js），不用开 VoiceStudio：
+//           cfg.local = { repo(CosyVoice 文件夹), python, model, dir(人设文件夹), ref_audio, ref_text, instruct, seed }
 const fs = require('fs');
 const path = require('path');
 const { getEnv } = require('../../../src/core/env');
 const DEFAULTS = { openai: { base: 'https://api.openai.com/v1', model: 'gpt-4o-mini-tts' } };
+// 音色：v.dir 是人设文件夹，用里面 desk-pet.json 的 live.voice；v 里自己填了的（参考音、instruct、seed）优先
+function voiceOf(v) {
+  v = v || {};
+  if (!v.dir) return v;
+  const k = require('../../live/pack').readPack(v.dir);
+  if (!k.voice) throw new Error(`人设文件夹里没有配音参数（${k.error || 'desk-pet.json 的 live.voice'}）`);
+  const own = Object.fromEntries(Object.entries(v).filter(([key, x]) => key !== 'dir' && x !== '' && x != null));
+  return { ...k.voice, ...own };
+}
+// 本机模型要的那几样：参考音、参考音念的字、语气描述、seed、语速
+const localVoice = (cfg, v = voiceOf(cfg.local)) => ({ ref_audio: v.ref_audio || '', ref_text: v.ref_text || '', instruct: v.instruct || '', seed: v.seed, speed: Number(v.speed) || Number(cfg.rate) || 1 });
+
 async function fetchAudio(cfg, text) {
+  if (cfg.engine === 'local') return require('./local').synth(cfg.local || {}, text, localVoice(cfg));
   if (cfg.engine === 'openai') {
     const o = cfg.openai, key = getEnv(o.keyEnv);
     if (!key) throw new Error(`没找到 ${o.keyEnv}：到「连接」页填 key，或者设环境变量`);
@@ -33,14 +48,7 @@ async function fetchAudio(cfg, text) {
     return { mime: r.headers.get('content-type') || 'audio/wav', data: buf.toString('base64') };
   }
   if (cfg.engine === 'voicestudio') {
-    let v = cfg.voicestudio || {};
-    // dir：人设文件夹，音色用里面 desk-pet.json 的 live.voice；这里自己填了的（参考音、instruct、seed）优先
-    if (v.dir) {
-      const k = require('../../live/pack').readPack(v.dir);
-      if (!k.voice) throw new Error(`人设文件夹里没有配音参数（${k.error || 'desk-pet.json 的 live.voice'}）`);
-      const own = Object.fromEntries(Object.entries(v).filter(([key, x]) => key !== 'dir' && x !== '' && x != null));
-      v = { ...k.voice, ...own };
-    }
+    const v = voiceOf(cfg.voicestudio);
     const base = String(v.url || 'http://127.0.0.1:3900').replace(/\/+$/, '').replace(/\/generate$/, '');
     // 只连本机：参考音是自己的声音，不往外发
     if (!/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(base)) throw new Error('VoiceStudio 只能连本机（http://127.0.0.1:端口）');
@@ -67,4 +75,20 @@ async function fetchAudio(cfg, text) {
   return null;   // system：在窗口里直接读
 }
 
-module.exports = { fetchAudio };
+// 一段话拆成几句，一句一句合成：第一句好了就先读，后面的边读边生成，不用等整段
+function sentences(text, max = 60) {
+  const out = [];
+  for (const raw of String(text || '').split(/(?<=[。！？!?；;…\n])/)) {
+    let s = raw.trim(); if (!s) continue;
+    while (s.length > max) {   // 一句太长：在靠后的逗号处断开
+      let cut = -1; for (const m of s.slice(0, max).matchAll(/[，,、：:]/g)) cut = m.index;
+      if (cut < max / 3) cut = max - 1;
+      out.push(s.slice(0, cut + 1)); s = s.slice(cut + 1).trim();
+    }
+    // 只有两三个字的（「好呀。」）并到上一句后面，免得为它单跑一次
+    if (s) { if (out.length && (s.length < 5 || out[out.length - 1].length < 5) && out[out.length - 1].length + s.length <= max) out[out.length - 1] += s; else out.push(s); }
+  }
+  return out;
+}
+
+module.exports = { fetchAudio, voiceOf, localVoice, sentences };

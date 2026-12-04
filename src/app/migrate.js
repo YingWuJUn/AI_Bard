@@ -1,8 +1,9 @@
 // 旧版设置升级：以前模型直接写的是类型 id（比如 codex-cli、jev），自动转成连接。
 const adapters = require('../core/adapters');
 const { getEnv } = require('../core/env');
+const SHRINK = 320 - 245;   // 桌宠窗口矮了多少（app/ctx.js 的 BASE_H：0.2 以前 320，现在 245）
 
-function migrateSettings(settings) {
+function migrateSettings(settings, profiles) {
   const provs = [...(settings.get('providers') || [])], patch = {};
   for (const [role, cfg] of Object.entries(settings.get('models'))) {
     if (!cfg.adapter || provs.some(p => p.id === cfg.adapter)) continue;
@@ -26,6 +27,16 @@ function migrateSettings(settings) {
     if (settings.get('autoGen.imagesPerDay') === oldDefault) p['autoGen.imagesPerDay'] = 5;
     if (settings.get('autoGen.reviewImages') === false) p['autoGen.reviewImages'] = true;
     settings.apply(p, { record: false });
+  }
+  // rev 3（0.2）：桌宠窗口变矮了（角色小了 30%，气泡不变），存着的位置是窗口左上角，往下挪同样的高度，脚还站在原来的地方；
+  // 连接名还是当时默认的「反重力（Antigravity）」的，跟着改成 Antigravity（自己起过名字的不动）
+  if (rev < 3) {
+    const drop = scale => Math.round(SHRINK * (Number(scale) || 1)), p = { defaultsRev: 3 }, scale = settings.get('scale');
+    if (settings.get('y') != null) p.y = settings.get('y') + drop(scale);
+    const list = settings.get('providers') || [];
+    if (list.some(x => x.name === '反重力（Antigravity）')) p.providers = list.map(x => (x.name === '反重力（Antigravity）' ? { ...x, name: 'Antigravity' } : x));
+    settings.apply(p, { record: false });
+    if (profiles) { let hit = false; for (const x of profiles.list()) if (x.y != null) { x.y += drop(x.scale == null ? scale : x.scale); hit = true; } if (hit) profiles.save(); }
   }
 }
 

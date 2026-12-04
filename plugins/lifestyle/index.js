@@ -3,6 +3,7 @@
 const fs = require('fs');
 const { writeAtomic } = require('../../src/core/safe');
 const path = require('path');
+const Pomo = require('./pomodoro');
 
 const LEVELS = { 好动: [25, 60], 一般: [60, 150], 安静: [180, 420], 不动: null };  // 两次行动之间隔几秒（随机）
 const BLACKLIST = ['密码', 'password', '银行', 'bank', '支付', '登录', 'login', 'sign in', '无痕', 'incognito', 'inprivate', 'private',
@@ -332,6 +333,32 @@ module.exports = function activate(api) {
     look(f, pet).then(r => api.log('看应用', r.ok === false ? '没看：' + r.text : r.text ? `看完了（${String(r.text).length} 个字）` : '看完了，没什么要说的'));
   }, 5000);
 
+  // ---------- 番茄钟（pomodoro.js 管计时，这里管说话、状态牌和菜单） ----------
+  cfg.pomodoro = Pomo.normalize(cfg.pomodoro);
+  let pomoPet = 'main';
+  const pomoHandle = () => api.pets.get(pomoPet) || api.pets.get('main');
+  // 倒计时挂在她脚边的状态牌上（和爬塔的状态牌是同一个位置）
+  const pomoBadge = () => {
+    const s = pomo.state(), pet = pomoHandle(); if (!pet) return;
+    pet.activity(s.phase === 'idle' ? null : { state: s.paused ? 'wait' : s.phase === 'focus' ? 'act' : 'idle', text: s.name + (s.paused ? '（暂停）' : ''), place: s.clock, tags: s.phase === 'focus' ? [`第 ${s.done + 1} 个`] : [] });
+  };
+  const pomo = Pomo.create({ cfg: () => cfg.pomodoro, onPhase: ({ phase, from, done }) => {
+    const pet = pomoHandle(), c = Pomo.normalize(cfg.pomodoro), rest = phase === 'rest' || phase === 'long';
+    // 专注的时候她不主动搭话、角色之间也不闲聊（设置里能关）；你找她聊天照常
+    if (api.setHush) api.setHush(phase === 'focus' && c.hush);
+    if (pet) {
+      if (phase === 'focus') pet.say(from === 'idle' ? `开始专注 ${c.focus} 分钟，我先不吵你` : `休息好了，接着专注 ${c.focus} 分钟`, undefined, 5000);
+      else if (rest) pet.say(from === 'focus' ? `第 ${done} 个番茄做完了，${phase === 'long' ? '这次多歇会儿，' : ''}休息 ${c[phase]} 分钟` : `休息 ${c[phase]} 分钟`, undefined, 8000);
+      else pet.say(from === 'focus' ? '番茄钟停了' : '休息好了，番茄钟先停在这儿', undefined, 4000);
+    }
+    // 人可能没在看桌宠：换段的时候再发一条系统通知
+    if (api.notify && from !== 'idle' && phase !== 'idle') api.notify({ title: '番茄钟', body: rest ? `专注结束，休息 ${c[phase]} 分钟` : `休息结束，开始专注 ${c.focus} 分钟` });
+    pomoBadge(); api.refreshSettings();
+  } });
+  setInterval(() => { if (pomo.state().phase === 'idle') return; pomo.tick(); pomoBadge(); }, 1000);
+  api.addMenuItem({ label: '番茄钟：开始 / 停下', place: 'action', click: pet => { if (pomo.state().phase === 'idle') { pomoPet = pet.id; pomo.start(); } else pomo.stop(); } });
+  api.handle('pomodoro', ({ op } = {}) => { if (['start', 'stop', 'skip', 'pause', 'resume'].includes(op)) { pomo[op](); pomoBadge(); } return pomo.state(); });
+
   // ---------- 设置页 ----------
   api.addSettingsPage({ id: 'life', title: '生活方式', icon: 'walk', script: 'page.js' });
   api.handle('state', () => ({
@@ -339,6 +366,7 @@ module.exports = function activate(api) {
     pets: api.pets.list().map(p => ({ id: p.id, name: p.name, isMain: p.isMain, perched: !!(S.get(p.id) || {}).perch, why: why(p) })),
     seen: [...seen.values()].sort((a, b) => b.t - a.t).map(s => s.process),
     observations, lastError, lastSkip, looksHour: looks.filter(t => Date.now() - t < 3600e3).length, watching, night: night(),
+    pomodoro: pomo.state(),
   }));
   // 右键菜单里显示哪些（菜单项写 toggle: 'room' / 'studio'）
   const menus = () => { if (api.setMenuToggles) api.setMenuToggles({ room: !!cfg.menuRoom, studio: !!cfg.menuStudio, trpg: !!cfg.menuTrpg, spire: !!cfg.menuSpire, stardew: !!cfg.menuStardew, live: !!cfg.menuLive }); };
@@ -352,7 +380,8 @@ module.exports = function activate(api) {
     }
     for (const k of ['menuRoom', 'menuStudio', 'menuTrpg', 'menuSpire', 'menuStardew', 'menuLive']) if (k in patch) patch[k] = !!patch[k];
     for (const [k, v] of Object.entries(patch || {})) {
-      if (k === 'watch') cfg.watch = { ...cfg.watch, ...v, model: { ...cfg.watch.model, ...(v.model || {}) } };
+      if (k === 'pomodoro') cfg.pomodoro = Pomo.normalize({ ...cfg.pomodoro, ...(v || {}) });
+      else if (k === 'watch') cfg.watch = { ...cfg.watch, ...v, model: { ...cfg.watch.model, ...(v.model || {}) } };
       else if (k === 'levels' || k === 'paused') { cfg[k] = { ...cfg[k], ...v }; for (const [id, x] of Object.entries(v)) if (x == null || x === false) delete cfg[k][id]; }
       else cfg[k] = v;
     }

@@ -208,6 +208,16 @@ function makePluginApi(p, mgr) {
       if (on) { if (!cur) q.setQuiet(true, why); return true; }
       if (cur === why) q.setQuiet(false); return true;
     },
+    // 先别主动说话（番茄钟专注时、朗读还在生成上一句时）：桌宠不藏，只是不自己找话说、角色之间不闲聊；你找她聊天照常回。
+    // 每个插件各管各的：几个插件都开着时，全关掉才恢复。切换时所有插件会收到 'hush' 事件 { on }
+    setHush: on => {
+      const set = ctx.hush || (ctx.hush = new Set()), was = set.size > 0;
+      if (on) set.add(p.id); else set.delete(p.id);
+      const now = set.size > 0;
+      if (now !== was) { for (const x of ctx.pets.values()) send(x.win, 'pet:hush', now); mgr.emit('hush', { on: now }); }
+      return now;
+    },
+    hushed: () => !!(ctx.hush && ctx.hush.size),
     // 右键菜单开关（生活方式插件设置）：菜单项写 toggle: 'room'，开关是 false 时不在右键菜单里显示（完整菜单里一直有）
     setMenuToggles: t => { ctx.menuToggles = t && typeof t === 'object' ? { ...t } : null; },
     menuToggles: () => ({ ...(ctx.menuToggles || {}) }),

@@ -86,8 +86,8 @@ app.whenReady().then(() => { try {
   const UD = ctx.UD();
   ctx.keys = new KeyStore(UD, safeStorage); setKeyStore(ctx.keys);
   ctx.settings = new Settings(UD).load();
-  migrateSettings(ctx.settings);
   ctx.profiles = new Profiles(UD).load();
+  migrateSettings(ctx.settings, ctx.profiles);
   ctx.settings.setMaxListeners(50);
   fs.mkdirSync(path.join(UD, 'plugins'), { recursive: true });
   ctx.plugins = new Plugins({ dirs: [path.join(UD, 'plugins'), path.join(ctx.ROOT, 'plugins')], builtinDir: path.join(ctx.ROOT, 'plugins'), settings: ctx.settings, makeApi: makePluginApi, reviewsFile: path.join(UD, 'plugin-reviews.json') });

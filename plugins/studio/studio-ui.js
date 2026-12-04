@@ -7,7 +7,8 @@
   const ST = { todo: '等着', doing: '在做', done: '做完了', waiting: '等你确认', skipped: '跳过', failed: '失败了' };
   let S = null, editing = null, dPick = null;
   // 调度者和团队成员用同一个选模型控件：工具（Claude Code、Codex…）当「连接」
-  const tools = note => Object.entries(S.harnesses).map(([id, h]) => ({ id, name: h.name, models: h.models, efforts: h.efforts, effortInName: !!h.effortInName, available: !!h.found, note }));
+  // kind：成员用的工具后面标（CLI）或（Agent），两种都能改项目里的文件（说明在「团队分工」的「!」里）
+  const tools = kind => Object.entries(S.harnesses).map(([id, h]) => ({ id, name: h.name, models: h.models, efforts: h.efforts, effortInName: !!h.effortInName, available: !!h.found, note: kind ? (h.kind === 'agent' ? '（Agent）' : '（CLI）') : '' }));
 
   // 团队：一个成员一行，各画各的。状态一直在推过来，只有内容真的变了的那一行才重画，
   // 而且正在往里打字的那一行先不动（不然「自己填」模型名打到一半会被清掉），等这一行改完再跟上
@@ -29,7 +30,7 @@
       <div data-pick></div>
       <span></span><label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="lead" ${t.lead ? 'checked' : ''}> 当指挥者 <span class="i" tabindex="0" data-tip="就是调度者本人，用上面选的工具；也能接任务。">!</span></label>
       ${c.mode !== 'queue' && !t.lead && (t.worker || 'text') !== 'text' ? `<span></span><label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="verifier" ${t.verifier ? 'checked' : ''}> ${c.mode === 'team' ? '当把关人' : '当验证员'} <span class="i" tabindex="0" data-tip="${c.mode === 'team' ? '团队方式用：每个里程碑做完由它检查（评审、挑战、审计），也能接任务。没有人当把关人就由调度者自己把关。' : '蜂群模式用：检查别人的改动、跑测试，也能接任务。'}">!</span></label>` : ''}`;
-    const pick = ModelPick.create({ conns: tools('（能改文件）'), lead: [['text', '只出文字（用她自己的语言模型）']], label: `${p.name}干活`, switchTo: 'default', ...(S.pick || {}),
+    const pick = ModelPick.create({ conns: tools(true), lead: [['text', '只出文字（用她自己的语言模型）']], label: `${p.name}干活`, switchTo: 'default', ...(S.pick || {}),
       value: { adapter: t.worker || 'text', model: t.model || '', effort: t.effort || '' },
       onChange: async v => apply(await call('setConfig', { team: { [p.id]: { worker: v.adapter, model: v.model, effort: v.effort } } })) });
     pick.el.classList.add('mp-narrow'); pick.el.dataset.pick = p.id; el.querySelector('[data-pick]').replaceWith(pick.el);
@@ -74,9 +75,9 @@
     // 调度者
     const d = S.harnesses[c.dispatcher.harness], dv = { adapter: c.dispatcher.harness, model: c.dispatcher.model || '', effort: c.dispatcher.effort || '' };
     if (!dPick) {
-      dPick = ModelPick.create({ conns: tools(''), value: dv, label: '调度者', switchTo: 'default', ...(S.pick || {}), onChange: async v => apply(await call('setConfig', { dispatcher: { harness: v.adapter, model: v.model, effort: v.effort } })) });
+      dPick = ModelPick.create({ conns: tools(false), value: dv, label: '调度者', switchTo: 'default', ...(S.pick || {}), onChange: async v => apply(await call('setConfig', { dispatcher: { harness: v.adapter, model: v.model, effort: v.effort } })) });
       dPick.el.classList.add('mp-narrow'); $('dPick').replaceChildren(dPick.el);
-    } else if (!dPick.el.contains(document.activeElement)) dPick.set(dv, tools(''));
+    } else if (!dPick.el.contains(document.activeElement)) dPick.set(dv, tools(false));
     $('dNote').textContent = d.found ? `项目规则写在 ${d.memory} 里，它会自己读。${d.verified ? '' : '这个工具的参数还没在真机上验证过。'}` : '这台电脑上没找到它，先装好、登录好（或者在设置 → 工作室里填路径）。';
     // 团队
     drawTeam(c);

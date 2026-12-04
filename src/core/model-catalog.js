@@ -47,4 +47,12 @@ function classify(id) {
 const tags = ids => Object.fromEntries([...new Set(ids || [])].map(id => [id, classify(id)]));
 // 给设置页的「各家最新模型」看
 const catalog = () => ({ checked: CHECKED, families: FAMILIES.map(({ id, name, latest }) => ({ id, name, latest })) });
-module.exports = { classify, tags, catalog, familyOf, norm, FAMILIES, CHECKED };
+// 别名在界面上怎么写：Claude Code 的 opus / sonnet / haiku / fable 指的是这一家现在最新的那一代，写成「Opus 5.5」（跟着上面的 latest 走）
+const { modelName } = require('../renderer/model-pick');
+const ALIAS = /^(opus|sonnet|haiku|fable)$/;
+function aliasNames(ids) {
+  const out = {}, claude = FAMILIES.find(f => f.id === 'anthropic').latest;
+  for (const id of ids || []) { const m = String(id); if (!ALIAS.test(m)) continue; const l = claude.find(x => x.startsWith(`claude-${m}-`)); if (l) out[m] = modelName(l); }
+  return out;
+}
+module.exports = { classify, tags, catalog, familyOf, norm, aliasNames, modelName, FAMILIES, CHECKED };

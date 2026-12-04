@@ -103,12 +103,34 @@
     return bases.find(m => !isOld || !isOld(m)) || bases[0] || '';
   }
 
-  // 一句话说清选的是什么（列表、提示里用）：「反重力 / gemini-4-carbon · 高」
+  // 模型名在界面上怎么写（用户 2026-12-04：不要带横杠的代号，写成「Opus 5.5」这样）。只改显示，存的、发给模型的还是原来的名字。
+  //   claude-opus-5-5 → Opus 5.5，claude-3-5-sonnet-20241022 → Sonnet 3.5 (20241022)，gpt-6.2-sol → GPT-6.2 Sol，
+  //   gemini-4-carbon → Gemini 4 Carbon，deepseek-v4.1-flash → DeepSeek V4.1 Flash；认不出的原样返回
+  const VENDOR = /^(anthropic|openai|google|deepseek)[/.]/i;
+  const words = s => String(s || '').split('-').filter(Boolean).map(w => (/^(tts|api|hd|xl)$/i.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1))).join(' ');
+  function modelName(id) {
+    const raw = String(id == null ? '' : id);
+    let m = raw.replace(VENDOR, ''), tail = '';
+    const t = /(\[[^\]]*\]|:[a-z-]+)$/i.exec(m);
+    if (t) { tail = ' ' + t[0]; m = m.slice(0, t.index); }
+    const date = x => (x ? ` (${x})` : ''), rest = x => (x ? ' ' + words(x) : '');
+    let r;
+    if ((r = /^claude-([a-z]+)-(\d+)(?:[-.](\d)(?!\d))?(?:-(\d{8}|\d{4}-\d{2}-\d{2}))?(?:-(.+))?$/i.exec(m))) return `${words(r[1])} ${r[2]}${r[3] ? '.' + r[3] : ''}${rest(r[5])}${date(r[4])}${tail}`;
+    if ((r = /^claude-(\d+)(?:[-.](\d)(?!\d))?-([a-z]+)(?:-(\d{8}|\d{4}-\d{2}-\d{2}))?(?:-(.+))?$/i.exec(m))) return `${words(r[3])} ${r[1]}${r[2] ? '.' + r[2] : ''}${rest(r[5])}${date(r[4])}${tail}`;
+    if ((r = /^gpt-(\d+(?:\.\d+)?)(?:-(.+))?$/i.exec(m))) return `GPT-${r[1]}${rest(r[2])}${tail}`;
+    if ((r = /^gemini-(\d+(?:\.\d+)?)(?:-(.+))?$/i.exec(m))) return `Gemini ${r[1]}${rest(r[2])}${tail}`;
+    if ((r = /^deepseek-(.+)$/i.exec(m))) return `DeepSeek${rest(r[1].replace(/^v(?=\d)/i, 'V'))}${tail}`;
+    return raw;
+  }
+  // 这个连接里的模型怎么写：连接自己给了名字的（Claude Code 的 opus / sonnet 这类别名 → Opus 5.5）用它的
+  const nameIn = (conn, m) => (conn && conn.modelNames && Object.prototype.hasOwnProperty.call(conn.modelNames, m) ? conn.modelNames[m] : modelName(m));
+
+  // 一句话说清选的是什么（列表、提示里用）：「Antigravity / Gemini 4 Carbon · 高」
   function describe(conns, value, fallback) {
     const v = value || {}, conn = (conns || []).find(c => c.id === v.adapter);
     if (!conn) return fallback || '';
     const s = toView(conn, v);
-    return conn.name + (s.base ? ' / ' + s.base : '') + (s.effort ? ' · ' + (EFFORT_NAMES[s.effort] || s.effort) : '');
+    return conn.name + (s.base ? ' / ' + nameIn(conn, s.base) : '') + (s.effort ? ' · ' + (EFFORT_NAMES[s.effort] || s.effort) : '');
   }
 
   // 连接 id → { live: [], tags: {}, pending: Promise }（服务商实时列表，一个窗口里只问一次；同一个连接的几个控件等同一份结果）。
@@ -186,11 +208,16 @@
       const old = [...liveB.filter(isOld), ...sugB.filter(isOld)].filter((m, i, a) => a.indexOf(m) === i);
       const oldShown = o.showOld ? old.filter(m => !visSug.includes(m)) : [];
       const known = [...visSug, ...latest, ...other, ...oldShown];
-      const group = (label, list) => { const g = el('optgroup', { label }); g.append(...list.map(m => opt(m, m))); return g; };
+      // 列表里显示好读的名字（Opus 5.5），鼠标停上去能看到真正的模型名；两个模型写出来一样时（带日期的快照之类）就用原名，免得分不清
+      const all = [...new Set([cur, ...known].filter(Boolean))], seen = new Map();
+      for (const m of all) { const n = nameIn(c, m); seen.set(n, (seen.get(n) || 0) + 1); }
+      const label = m => { const n = nameIn(c, m); return seen.get(n) > 1 ? m : n; };
+      const item = (m, more) => opt(m, label(m) + (more || ''), label(m) === m ? {} : { title: m });
+      const group = (label, list) => { const g = el('optgroup', { label }); g.append(...list.map(m => item(m))); return g; };
       const hiddenOld = o.showOld ? 0 : old.filter(m => m !== cur).length;
       selModel.replaceChildren(
         opt('', '默认模型'),
-        ...(cur && !known.includes(cur) ? [opt(cur, cur + (isOld(cur) ? '（旧模型）' : ''))] : []),
+        ...(cur && !known.includes(cur) ? [item(cur, isOld(cur) ? '（旧模型）' : '')] : []),
         ...(visSug.length ? [group('常用', visSug)] : []),
         ...(latest.length ? [group(`服务商提供的 · 各家最新（${latest.length}）`, latest)] : []),
         ...(other.length ? [group(`服务商提供的 · 其他（${other.length}）`, other)] : []),
@@ -290,7 +317,7 @@
     return { el: sel, get: () => sel.value, set: (val, es) => fill(es || efforts, val) };
   }
 
-  const api = { EFFORTS, EFFORT_NAMES, EFFORT_TIP, CUSTOM, effortLabel, splitEffort, joinEffort, basesOf, effortsFor, listed, toView, toValue, applyEffort, effortsOfValue, firstModel, describe, create, effortSelect };
+  const api = { EFFORTS, EFFORT_NAMES, EFFORT_TIP, CUSTOM, effortLabel, modelName, nameIn, splitEffort, joinEffort, basesOf, effortsFor, listed, toView, toValue, applyEffort, effortsOfValue, firstModel, describe, create, effortSelect };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.ModelPick = api;
 })(typeof window !== 'undefined' ? window : null);

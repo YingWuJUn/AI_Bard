@@ -149,7 +149,7 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
     return h('div', { class: 'latest-models' },
       check('showOldModels', D.settings.showOldModels, '显示旧模型', '默认只列 Claude、GPT、Gemini、DeepSeek 各家最新一代的模型，旧的藏起来。认不出是哪家的模型（比如 Llama、Qwen、本机模型）一直都会列出来。已经选了的旧模型不受影响，照样能用。'),
       h('details', {}, h('summary', {}, `各家最新模型（${c.checked} 核对）`),
-        h('ul', {}, c.families.map(f => h('li', {}, h('b', {}, f.name + '：'), f.latest.join('、'))))));
+        h('ul', {}, c.families.map(f => h('li', {}, h('b', {}, f.name + '：'), f.latest.map(m => ModelPick.modelName(m)).join('、'))))));
   }
 
   // ---------- 各页 ----------
@@ -504,6 +504,8 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
       };
       // 勾选改了但还没重启：说一声
       const later = p => (p.wanted !== p.enabled && !/重启/.test(p.status || '') ? `，重启后${p.wanted ? '打开' : '停用'}` : '');
+      // 正常加载的不用说（用户 2026-12-04）；停用、加载失败、等重启这些才写出来
+      const state = p => { const st = p.status === '已加载' ? '' : p.status || '', l = later(p); return st + (st ? l : l.replace(/^，/, '')); };
       const canCheck = p => p.builtin || ['reviewed', 'trusted'].includes((p.review || {}).state);
       const ext = !!(D.settings.plugins || {}).allowExternal;
       const WARN = '外部插件和这个程序本身权限一样大：能读写你电脑上的文件、联网、运行命令、读到环境变量里的 API key。\n\n插件声明的权限只管它通过插件接口做的事，程序关不住它直接做别的；AI 审查是帮你读一遍代码，也可能看漏。\n\n只装你信得过的人写的插件。确定打开吗？';
@@ -514,9 +516,9 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
         h('div', { class: 'list' }, D.plugins.length ? D.plugins.map(p => h('div', { class: 'item' },
           h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: p.wanted, disabled: !p.wanted && (!canCheck(p) || (!p.builtin && !ext)), onchange: e => toggle(p, e.target.checked, e.target) }),
             h('b', {}, p.name || p.id), h('span', { class: 'muted' }, p.version || ''), p.builtin ? null : h('span', { class: 'badge' }, '外部')),
-          h('div', { class: 'help', style: 'margin-left:24px' }, `${p.description || ''} · ${p.status}${later(p)}`),   // ui-note: status
+          h('div', { class: 'help', style: 'margin-left:24px' }, [p.description || '', state(p)].filter(Boolean).join(' · ')),   // ui-note: status
           p.parts ? h('div', { class: 'parts' }, p.parts.map(x => h('span', { class: 'part' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: x.wanted, disabled: !p.wanted, 'aria-label': `${p.name}：${x.name}`, onchange: e => toggle(x, e.target.checked, e.target) }), x.name),
-            info(`${x.description}\n\n${x.status}${later(x)}`)))) : null,
+            info([x.description, state(x)].filter(Boolean).join('\n\n'))))) : null,
           report(p), reviewBtn(p)))
           : h('div', { class: 'empty' }, '没有插件。')),
         h('div', { class: 'controls', style: 'margin-top:14px' }, btn('secondary', '打开插件文件夹', () => window.pet.openFolder('plugins'), 'folder'),

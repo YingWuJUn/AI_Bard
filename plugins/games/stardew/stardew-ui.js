@@ -111,7 +111,7 @@
     playPick = ModelPick.create({ conns, value: PlayModel.toPick(c, conns), label: '星露谷出手', lead: [['chat', '跟她的语言模型（推荐）'], ['idle', '跟她的待机模型（便宜）']],
       leadEfforts: k => ModelPick.effortsOfValue(conns, (S.follow || {})[k]), ...(S.pick || {}) });
     $('playPick').replaceChildren(playPick.el);
-    consultPick = ModelPick.create({ conns, value: c.consult || {}, label: '请教', lead: [['', '自动（反重力 Neon）']], tail: [['off', '不问']], ...(S.pick || {}) });
+    consultPick = ModelPick.create({ conns, value: c.consult || {}, label: '请教', lead: [['', '自动（Antigravity Neon）']], tail: [['off', '不问']], ...(S.pick || {}) });
     $('consultPick').replaceChildren(consultPick.el);
     $('bubble').checked = !!c.bubble; $('indicator').checked = c.indicator !== false; $('learn').checked = c.learn !== false; $('testOut').textContent = '';
     $('optSheet').hidden = false;

@@ -37,7 +37,12 @@ check('来回一遍不变', ['gemini-4-carbon-high', 'gemini-4-neon-medium', 'au
 check('连接不在了：只留连接 id', eq(MP.toValue(null, 'gone', 'x', 'high'), { adapter: 'gone', model: '', effort: '' }));
 
 // ---------- 一句话说明 ----------
-check('说明：连接 / 模型 · 努力度', MP.describe([claude, agy], { adapter: 'agy', model: 'gemini-4-carbon-high' }) === '反重力 / gemini-4-carbon · 高' && MP.describe([claude], { adapter: 'cc', model: '', effort: '' }) === 'Claude Code');
+check('说明：连接 / 模型 · 努力度', MP.describe([claude, agy], { adapter: 'agy', model: 'gemini-4-carbon-high' }) === '反重力 / Gemini 4 Carbon · 高' && MP.describe([claude], { adapter: 'cc', model: '', effort: '' }) === 'Claude Code');
+// ---------- 模型名的写法（用户 2026-12-04：不显示带横杠的代号） ----------
+const names = { 'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-fable-5-2': 'Fable 5.2', 'claude-opus-5[1m]': 'Opus 5 [1m]', 'gpt-6.2-sol': 'GPT-6.2 Sol', 'gemini-4-carbon': 'Gemini 4 Carbon', 'deepseek-v4.1-flash': 'DeepSeek V4.1 Flash', 'my-own-model': 'my-own-model', auto: 'auto', '': '' };
+const wrong = Object.entries(names).filter(([id, n]) => MP.modelName(id) !== n).map(([id]) => `${id} → ${MP.modelName(id)}`);
+check('模型名：家族 + 版本号', !wrong.length, wrong);
+check('模型名：连接自己给的别名优先', MP.nameIn({ modelNames: { opus: 'Opus 5.5' } }, 'opus') === 'Opus 5.5' && MP.nameIn({ modelNames: {} }, 'opus') === 'opus' && MP.nameIn(null, 'claude-haiku-5-5') === 'Haiku 5.5');
 check('说明：连接不在了用调用方给的话', MP.describe([claude], { adapter: 'gone' }, '跟她的语言模型') === '跟她的语言模型');
 
 // ---------- 自己填的、列表里没有的模型（审查 #1） ----------

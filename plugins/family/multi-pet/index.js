@@ -74,7 +74,7 @@ module.exports = function activate(api) {
   api.on('ready', () => { api.pets.startAll(); schedule(); });
   api.on('tick', ({ idle }) => {
     if (!next || Date.now() < next || talking || busyRoom()) return;
-    if (api.quiet && api.quiet()) { schedule(); return; }   // 免打扰：不闲聊
+    if ((api.quiet && api.quiet()) || (api.hushed && api.hushed())) { schedule(); return; }   // 免打扰、番茄钟专注、朗读还没跟上：不闲聊
     if (cfg.pauseWhenAway && idle > 600) { schedule(); return; }  // 没人看就不聊，省点额度
     converse().then(r => api.log('闲聊结果', r.text)).catch(e => api.log(e.message));
   });

@@ -1,6 +1,7 @@
 html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; font-family: "Microsoft YaHei UI", "PingFang SC", sans-serif; }
-#stage { position: absolute; left: 0; top: 0; width: 240px; height: 320px; transform-origin: top left; }
-#pet { position: absolute; left: 20px; right: 20px; bottom: 0; height: 250px; cursor: grab; transform-origin: 50% 100%; animation: breathe 3.2s ease-in-out infinite; }
+/* 角色本身比以前小 30%（用户 2026-12-04）：窗口宽度不变，气泡和状态牌还是原来的大小，字不会跟着变小 */
+#stage { position: absolute; left: 0; top: 0; width: 240px; height: 245px; transform-origin: top left; }
+#pet { position: absolute; left: 50px; right: 50px; bottom: 0; height: 175px; cursor: grab; transform-origin: 50% 100%; animation: breathe 3.2s ease-in-out infinite; }
 #pet:active { cursor: grabbing; }
 #pet img { width: 100%; height: 100%; display: block; object-fit: contain; object-position: bottom; pointer-events: none; -webkit-user-drag: none; }
 .hidden { display: none !important; }
@@ -19,7 +20,7 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 #bubble::after { content: ""; position: absolute; left: 50%; bottom: -9px; margin-left: -8px; border: 8px solid transparent; border-top-color: #e8742a; border-bottom: 0; }
 @keyframes pop { from { transform: scale(.7); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 
-#zzz { position: absolute; right: 40px; top: 84px; color: #6c6a9a; font-weight: bold; }
+#zzz { position: absolute; right: 62px; top: 78px; color: #6c6a9a; font-weight: bold; }
 #zzz span { position: absolute; animation: float 3s ease-in infinite; opacity: 0; }
 #zzz span:nth-child(1) { font-size: 12px; }
 #zzz span:nth-child(2) { font-size: 16px; animation-delay: 1s; }

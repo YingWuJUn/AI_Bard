@@ -6,7 +6,7 @@ const { fileURLToPath, pathToFileURL } = require('url');
 const ctx = {
   ROOT: path.join(__dirname, '..', '..'),
   SRC: path.join(__dirname, '..'),
-  BASE_W: 240, BASE_H: 320,
+  BASE_W: 240, BASE_H: 245,   // 和 renderer/style.css 的 #stage 一致
   SCALES: { '小': 0.75, '中': 1, '大': 1.35 },
   settings: null, profiles: null, plugins: null, tray: null, sync: null,
   pets: new Map(),   // 桌宠 id（主角色是 main，其他是档案 id）→ 桌宠

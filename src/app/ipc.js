@@ -21,7 +21,7 @@ const H = (ch, fn) => ctx.handle(ch, P(fn));
 const O = (ch, fn) => ctx.on(ch, P(fn));
 
 function registerPetIpc() {
-  H('init', pet => ({ character: pet.characters.view(), settings: pet.settings.get(), isMain: pet.isMain, name: pet.name() }));
+  H('init', pet => ({ character: pet.characters.view(), settings: pet.settings.get(), isMain: pet.isMain, name: pet.name(), hushed: !!(ctx.hush && ctx.hush.size) }));
   O('set-ignore', (pet, v) => pet.win && !pet.win.isDestroyed() && pet.win.setIgnoreMouseEvents(v, { forward: true }));
   O('pet-state', (pet, st) => { pet.rendererState = st; });
   O('drag', (pet, { dx, dy }) => { cancelMove(pet); ctx.plugins.emit('dragged', { pet: pet.id }); const w = pet.win; if (!w || w.isDestroyed()) return; const [x, y] = w.getPosition(); w.setPosition(x + dx, y + dy); });

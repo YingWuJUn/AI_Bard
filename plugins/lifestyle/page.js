@@ -42,6 +42,23 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
         h('label', { class: 'check' }, '你离开电脑', h('input', { type: 'number', class: 'num', value: cfg.awaySeconds, min: 30, onchange: e => set({ awaySeconds: Math.max(30, Number(e.target.value) || 120) }) }), '秒后她就歇着'))),
     ...petRows);
 
+  // ---------- 番茄钟 ----------
+  const P = cfg.pomodoro, T = S.pomodoro, running = T.phase !== 'idle';
+  const num = (key, label, max) => h('label', { class: 'check' }, label, h('input', { type: 'number', class: 'num', value: P[key], min: 1, max, 'aria-label': label, onchange: e => set({ pomodoro: { [key]: Number(e.target.value) } }) }), key === 'rounds' ? '个专注后长休息' : '分钟');
+  const op = name => async () => { await call('pomodoro', { op: name }); redraw(); };
+  const pomo = h('div', { class: 'list' },
+    h('div', { class: 'item' },
+      h('div', { class: 'controls' },
+        running ? btn('secondary', '停下', op('stop'), 'x') : btn('primary', '开始专注', op('start'), 'play'),
+        running ? btn('secondary', T.paused ? '继续' : '暂停', op(T.paused ? 'resume' : 'pause')) : null,
+        running ? btn('secondary', '跳过这一段', op('skip')) : null,
+        h('span', { class: 'muted', 'data-note': 'status' }, running ? `${T.name}${T.paused ? '（暂停）' : ''}，还剩 ${T.clock}` + (T.total ? ` · 已经做完 ${T.total} 个` : '') : T.total ? `这次打开以来做完了 ${T.total} 个` : ''))),
+    h('div', { class: 'item' },
+      h('div', { class: 'controls' }, num('focus', '专注', 180), num('rest', '休息', 60), num('long', '长休息', 120), num('rounds', '每', 12)),
+      h('div', { style: 'margin-top:8px;display:grid;gap:6px' },
+        check(P.auto, '休息完自动开始下一个', e => set({ pomodoro: { auto: e.target.checked } }), '关掉的话，休息结束就停下，等你再点开始。'),
+        check(P.hush, '专注的时候她不主动搭话', e => set({ pomodoro: { hush: e.target.checked } }), '专注时她不自己找话说，角色之间也不闲聊；你找她聊天照常回。休息的时候恢复。'))));
+
   // ---------- 看应用 ----------
   const chip = (name, onremove) => h('span', { class: 'badge user', style: 'font-size:13px;padding:2px 8px;display:inline-flex;gap:4px;align-items:center' }, name,
     h('button', { class: 'quiet', type: 'button', style: 'height:auto;padding:0 2px;min-width:0', 'aria-label': `移除${name}`, onclick: onremove }, '×'));
@@ -107,5 +124,6 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
   return [h('h1', {}, '生活方式'), h('p', { class: 'lead' }, '让她在桌面上自己过日子：溜达、跳上窗口坐着、你忙的时候让开。走动不花额度。'),
     h('h2', {}, '聊天室和工作室', info('聊天室：几只桌宠一起聊天。工作室：接上 Claude Code、Codex 这些工具，大家一起干活。')), modeBox,
     h('h2', {}, '走动'), move,
+    h('h2', {}, '番茄钟', info('专注一段、休息一段，轮着来。倒计时显示在她脚边；右键她 →「动作」→「番茄钟：开始 / 停下」也能开关。到点了她会说一声，也会发一条系统通知。')), pomo,
     h('h2', {}, '看应用', info('默认关闭。打开后她会偶尔瞄一眼你允许的程序，记进日记，可能说一句。会调用模型，花额度。')), watch];
 });

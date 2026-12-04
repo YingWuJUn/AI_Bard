@@ -213,6 +213,7 @@ function describeConnection(p, a, { fresh = false } = {}) {
     id: p.id, name: p.name, type: p.type, kinds: a.kinds || [], vision: !!a.vision, visionViaFile: !!a.visionViaFile,
     models: (a.modelsFor ? a.modelsFor(o) : a.models) || [], imageModels: (a.imageModelsFor ? a.imageModelsFor(o) : a.imageModels) || [],
     efforts, effortInName: !!a.effortInName && !efforts.length, available: availableOf(p, a, o, fresh),
+    modelNames: require('./model-catalog').aliasNames((a.modelsFor ? a.modelsFor(o) : a.models) || []),
   };
 }
 

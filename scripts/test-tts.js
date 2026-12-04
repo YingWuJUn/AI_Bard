@@ -1,0 +1,88 @@
+// 朗读插件的回归测试：拆句、本机模型（假的语音进程）、只排 1 句、声音生成好之前不想后面的话。
+// node scripts/test-tts.js（不开 Electron，不出声）
+const fs = require('fs'), path = require('path'), os = require('os');
+let failed = 0; const check = (name, ok, extra) => { console.log((ok ? '通过 ' : '失败 ') + name + (ok || extra === undefined ? '' : `：${JSON.stringify(extra)}`)); if (!ok) failed++; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// ---------- 拆句 ----------
+const { sentences } = require('../plugins/speech/tts/engine');
+check('按句号问号叹号拆开', eq(sentences('今天写了三个小时代码。要不要先存个档？休息五分钟吧！'), ['今天写了三个小时代码。', '要不要先存个档？', '休息五分钟吧！']));
+check('两三个字的并到旁边那句', eq(sentences('好呀。那我们现在就出发去看看。'), ['好呀。那我们现在就出发去看看。']) && eq(sentences('那我们现在就出发去看看。好呀。'), ['那我们现在就出发去看看。好呀。']));
+check('一句太长在逗号处断开', sentences('一二三四五六七八九，'.repeat(12)).every(x => x.length <= 60 && /，$/.test(x)), sentences('一二三四五六七八九，'.repeat(12)));
+check('没有标点的长话也断得开', sentences('啊'.repeat(150)).every(x => x.length <= 60) && sentences('啊'.repeat(150)).join('').length === 150);
+check('空的不出句子', eq(sentences(''), []) && eq(sentences('  \n '), []));
+
+(async () => {
+  // ---------- 本机模型：假的语音进程 ----------
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'tts-data-')), log = path.join(data, 'sidecar.json');
+  const repo = path.join(data, 'CosyVoice'); fs.mkdirSync(path.join(repo, 'cosyvoice'), { recursive: true });
+  const ref = path.join(data, 'ref.wav'); fs.writeFileSync(ref, 'x');
+  process.env.XIAOKE_TTS_SIDECAR = path.join(__dirname, 'fake-tts-sidecar.js');
+  process.env.FAKE_TTS_LOG = log; process.env.FAKE_TTS_DELAY = '80';
+  const Local = require('../plugins/speech/tts/local');
+  check('没填 CosyVoice 文件夹会说', Local.problems({}).join().includes('还没填') && Local.problems({ repo: data }).join().includes('不是 CosyVoice') && !Local.problems({ repo }).length);
+  fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ enabled: true, engine: 'local', what: 'all', local: { repo, python: process.execPath, ref_audio: ref, instruct: '温柔一点', seed: 42 } }));
+
+  const handlers = {}, ev = {}, sent = [], hush = [];
+  let quiet = false;
+  const api = {
+    dataDir: data, log: () => {}, quiet: () => quiet, refreshSettings: () => {}, addSettingsPage: () => {},
+    on: (e, f) => { (ev[e] = ev[e] || []).push(f); }, emit: (e, d) => (ev[e] || []).forEach(f => f(d)), handle: (m, f) => { handlers[m] = f; },
+    setHush: on => { if (hush[hush.length - 1] !== on) hush.push(on); }, pets: { list: () => [] },
+    // 假的放声音窗口：收到一句，过一会儿回报读完了（PLAY 毫秒）
+    openWindow: () => { setTimeout(() => handlers.voices([]), 10); return win; },
+  };
+  const win = { isOpen: true, send: (ch, d) => { if (ch !== 'speak') return; sent.push({ text: d.text, at: Date.now(), audio: d.audio }); setTimeout(() => handlers.ended(d.seq), PLAY); } };
+  let PLAY = 200;
+  require('../plugins/speech/tts/index.js')(api);
+  handlers.state();      // 设置页一开，放声音的窗口就开了
+  await sleep(400);
+  check('打开桌宠就把模型加载好了', Local.status().ready && handlers.state().local.ready, Local.status());
+  const seen = () => { try { return JSON.parse(fs.readFileSync(log, 'utf8')); } catch { return { argv: [], seen: [] }; } };
+  check('进程带着 CosyVoice 文件夹和预热用的参考音', seen().argv.includes('--repo') && seen().argv.includes(repo) && seen().argv.includes('--warm-ref') && seen().argv.includes(ref), seen().argv);
+
+  // 一段三句：第一句好了就读，后面的边读边生成
+  const t0 = Date.now();
+  ev.said.forEach(f => f({ text: '今天写了三个小时代码。要不要先存个档？休息五分钟吧！', pet: 'main' }));
+  await sleep(1200);
+  check('三句分开读，顺序对', eq(sent.map(x => x.text), ['今天写了三个小时代码。', '要不要先存个档？', '休息五分钟吧！']), sent.map(x => x.text));
+  check('第一句不等后两句（第一句开读时只合成了一句）', sent[0].at - t0 < 80 * 2 + 120, sent[0].at - t0);
+  check('第二句在第一句读的时候就生成了', seen().seen[1].at < sent[0].at + PLAY, { gen: seen().seen[1].at - t0, read0: sent[0].at - t0 });
+  check('交给窗口的是 wav', sent[0].audio.mime === 'audio/wav' && Buffer.from(sent[0].audio.data, 'base64').slice(0, 4).toString() === 'RIFF' && Buffer.from(sent[0].audio.data, 'base64').length === 44 + 2400 * 11);
+  check('音色参数传给了模型', seen().seen[0].ref_audio === ref && seen().seen[0].instruct === '温柔一点' && seen().seen[0].seed === 42, seen().seen[0]);
+  check('声音没生成好时让她先别想后面的话，都生成好了才放开', eq(hush, [true, false]), hush);
+
+  // 只排 1 句：正在读的时候又来三句，只留最后一句
+  sent.length = 0; hush.length = 0; PLAY = 400;
+  const say = t => ev.said.forEach(f => f({ text: t, pet: 'main' }));
+  say('第一句话在这里。'); await sleep(150);
+  say('第二句话会被挤掉。'); say('第三句话也会被挤掉。'); say('第四句话留下来。');
+  await sleep(1500);
+  check('默认只排 1 句，新的挤掉旧的', eq(sent.map(x => x.text), ['第一句话在这里。', '第四句话留下来。']), sent.map(x => x.text));
+  check('第一句生成好就放开；后面又排上了再拦住，排着的那句生成好才放开', eq(hush, [true, false, true, false]), hush);
+  handlers.setConfig({ queue: 3, waitGen: false }); sent.length = 0; hush.length = 0; PLAY = 100;
+  say('第一句话在这里。'); await sleep(20); say('第二句话排着。'); say('第三句话排着。'); say('第四句话排着。'); say('第五句话排着。');
+  await sleep(1500);
+  check('改成排 3 句', eq(sent.map(x => x.text), ['第一句话在这里。', '第三句话排着。', '第四句话排着。', '第五句话排着。']), sent.map(x => x.text));
+  check('关掉「生成好之前不想后面的话」就不拦', !hush.includes(true), hush);
+
+  // 合成出错：这句不读，后面的照常
+  sent.length = 0;
+  say('这句会出错。'); await sleep(300); say('这句没问题的。'); await sleep(600);
+  check('一句出错不影响下一句，错误记下来', eq(sent.map(x => x.text), ['这句没问题的。']) , sent.map(x => x.text));
+  // 免打扰：不读
+  quiet = true; sent.length = 0; say('免打扰的时候不读。'); await sleep(300); quiet = false;
+  check('免打扰时不读', !sent.length);
+  // 别的插件点名要读（语音助手、主播）：朗读关着也读
+  handlers.setConfig({ enabled: false }); sent.length = 0;
+  ev['tts:speak'].forEach(f => f({ text: '语音助手的回答。', pet: 'main' })); await sleep(500);
+  check('朗读关着时，语音助手点名要读的照读', eq(sent.map(x => x.text), ['语音助手的回答。']));
+
+  // 换成别的方式：模型进程停掉
+  handlers.setConfig({ engine: 'system' }); await sleep(100);
+  check('换成系统语音后模型进程停了', !Local.status().running);
+  Local.stop();
+  console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
+  setTimeout(() => process.exit(failed ? 1 : 0), 1700);   // 等进程收尾
+})();

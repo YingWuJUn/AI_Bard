@@ -27,7 +27,7 @@
       table('按模型', S.model),
       table('按用途', S.role, '聊天 = 双击聊天；待机 = 主动搭话、角色之间闲聊、压缩记忆；判断 = 要不要说话、表情、审核、审视时打分；画图 = 画新表情。'),
       table('按角色', S.pet),
-      h('h2', {}, '单价', info('按各家公开的 API 标准价算（美元 / 百万 token），不含缓存、批量、夜间折扣，所以一般偏高一点。订阅制的工具（Codex、反重力、Claude 订阅）也按这个价折算，看的是"如果按 API 付费要多少"。价格不对、或者没有单价的模型，可以在这里自己填。')),
+      h('h2', {}, '单价', info('按各家公开的 API 标准价算（美元 / 百万 token），不含缓存、批量、夜间折扣，所以一般偏高一点。订阅制的工具（Codex、Antigravity、Claude 订阅）也按这个价折算，看的是"如果按 API 付费要多少"。价格不对、或者没有单价的模型，可以在这里自己填。')),
       h('div', { class: 'list' }, h('div', { class: 'item' }, S.priceRows.length ? h('table', { class: 'usage', id: 'priceTable' },
         h('thead', {}, h('tr', {}, ['模型', '输入', '输出', '来源', ''].map(x => h('th', {}, x)))),
         h('tbody', {}, S.priceRows.map(r => { const inp = (i, label) => h('input', { type: 'number', min: '0', step: 'any', value: r.price ? String(r.price[i]) : '', placeholder: '没有', style: 'width:72px', 'aria-label': `${r.model} ${label}单价`, onchange: async e => { const row = e.target.closest('tr').querySelectorAll('input'); const a = +row[0].value, b = +row[1].value; if (row[0].value !== '' && row[1].value !== '' && a >= 0 && b >= 0) { await call('setPrice', { model: r.matched || r.model, price: [a, b] }); redraw(); } } });

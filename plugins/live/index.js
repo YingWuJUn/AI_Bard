@@ -119,12 +119,15 @@ module.exports = function activate(api) {
       const v = pack().voice;
       if (!v) director.log.push({ t: Date.now(), kind: 'err', text: '人设文件夹里没有配音参数（desk-pet.json 的 live.voice），这句只出字幕' });
       else {
-        try { audio = await ttsEngine.fetchAudio({ engine: 'voicestudio', voicestudio: v }, line.text); speak = 'audio'; }
+        // 朗读插件选的是「本机模型（直接调用）」：这里也直接调，不用开 VoiceStudio；音色还是人设文件夹里的
+        const t = readTts();
+        const spec = t.engine === 'local' ? { engine: 'local', local: { ...(t.local || {}), dir: '', ref_audio: v.ref_audio || '', ref_text: v.ref_text || '', instruct: v.instruct || '', seed: v.seed == null ? '' : v.seed } } : { engine: 'voicestudio', voicestudio: v };
+        try { audio = await ttsEngine.fetchAudio(spec, line.text); speak = 'audio'; }
         catch (e) { director.log.push({ t: Date.now(), kind: 'err', text: `语音没拿到：${e.message}` }); }
       }
     } else if (cfg.voice === 'tts') {
       const t = readTts();
-      if (t.engine === 'openai' || t.engine === 'http') {
+      if (t.engine === 'openai' || t.engine === 'http' || t.engine === 'local') {
         try { audio = await ttsEngine.fetchAudio(t, line.text); speak = 'audio'; }
         catch (e) { director.log.push({ t: Date.now(), kind: 'err', text: `语音没拿到：${e.message}` }); }
       } else {

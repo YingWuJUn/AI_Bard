@@ -7,22 +7,23 @@ const os = require('os');
 const { spawn } = require('child_process');
 const { launchSpec, killTree, track } = require('../../src/core/proc');
 
+// kind：界面上标成（CLI）还是（Agent）。命令行编程工具（Claude Code、Codex、Command Code）算 CLI，自己带一整套代理流程的（Antigravity、DeepSeek Harness）算 Agent；两种都能改项目里的文件。
 // 权限三档 → 各家的参数。priceModel：没填模型时按它的默认模型、用公开 API 价折算花费（订阅制也算个等值）
 const HARNESSES = {
   claude: {
-    name: 'Claude Code', command: 'claude', site: 'docs.claude.com/claude-code',
+    name: 'Claude Code', kind: 'cli', command: 'claude', site: 'docs.claude.com/claude-code',
     args: { plan: '-p {prompt} --output-format stream-json --verbose --permission-mode plan --model {model} --effort {effort}', edit: '-p {prompt} --output-format stream-json --verbose --permission-mode acceptEdits --model {model} --effort {effort}', auto: '-p {prompt} --output-format stream-json --verbose --permission-mode bypassPermissions --model {model} --effort {effort}' },
     memory: 'CLAUDE.md', verified: true, priceModel: 'claude-opus-5-5',
     models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   },
   codex: {
-    name: 'Codex', command: 'codex', site: 'github.com/openai/codex',
+    name: 'Codex', kind: 'cli', command: 'codex', site: 'github.com/openai/codex',
     args: { plan: 'exec --json --skip-git-repo-check --sandbox read-only --model {model} -c model_reasoning_effort={effort} {prompt}', edit: 'exec --json --skip-git-repo-check --sandbox workspace-write --model {model} -c model_reasoning_effort={effort} {prompt}', auto: 'exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --model {model} -c model_reasoning_effort={effort} {prompt}' },
     memory: 'AGENTS.md', verified: true, priceModel: 'gpt-6.2-sol',
     models: ['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-astra', 'gpt-6.1-sol'], efforts: ['low', 'medium', 'high', 'xhigh'],
   },
   agy: {
-    name: '反重力（Antigravity）', command: 'agy', site: 'antigravity.google',
+    name: 'Antigravity', kind: 'agent', command: 'agy', site: 'antigravity.google',
     args: { plan: '--mode plan --model {model} -p {prompt}', edit: '--mode accept-edits --model {model} -p {prompt}', auto: '--mode auto --dangerously-skip-permissions --model {model} -p {prompt}' },   // agy --help 的 --mode 只有 accept-edits / auto / plan
     models: ['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low', 'gemini-4-neon-xhigh', 'gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-4-neon-low', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low', 'claude-opus-5-5-high', 'claude-opus-5-5-medium', 'claude-opus-5-5-low', 'claude-sonnet-5-5-high', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-low'], efforts: [], effortInName: true,   // 努力度写在模型名里（-high / -medium / -low）；界面上拆成两个框（src/renderer/model-pick.js）
     memory: 'GEMINI.md', verified: false, priceModel: 'gemini-4-carbon',   // 只确认过 --mode plan -p；改文件那一档的参数没在真机上试过
@@ -30,7 +31,7 @@ const HARNESSES = {
   cmdcode: {
     // 2026-11-11 在用户的 Windows 上查过 commandcode 1.88.5 --help（帮助里叫 cmd，Windows 上会撞到 cmd.exe，所以用 commandcode）；
     // plan 档实测通过（-p … --output-format json，最后一行 {"type":"result","finalText",usage}）。改文件两档没在真机上跑过
-    name: 'Command Code', command: 'commandcode', site: 'commandcode.ai',
+    name: 'Command Code', kind: 'cli', command: 'commandcode', site: 'commandcode.ai',
     args: {
       plan: '-p {prompt} --output-format json --permission-mode plan --no-session --skip-onboarding -t --model {model} --effort {effort}',
       edit: '-p {prompt} --output-format json --permission-mode accept-edits --no-session --skip-onboarding -t --model {model} --effort {effort}',
@@ -41,7 +42,7 @@ const HARNESSES = {
     memory: 'AGENTS.md', verified: false, priceModel: 'deepseek-v4.1-flash',
   },
   dsh: {
-    name: 'DeepSeek Harness', command: 'dsh', site: 'github.com/deepseek-ai/deepseek-harness',
+    name: 'DeepSeek Harness', kind: 'agent', command: 'dsh', site: 'github.com/deepseek-ai/deepseek-harness',
     args: { plan: '--profile headless {prompt}', edit: '--profile headless {prompt}', auto: '--profile headless {prompt}' },
     models: [], efforts: [],   // 模型和努力度都按 dsh 自己的设置
     // 没有命令行开关选权限：三档跑起来一样，实际权限按 dsh 自己的设置（默认 workspace-write，能改文件）。
@@ -179,6 +180,6 @@ function run(id, { prompt, model, effort, permission = 'edit', cwd, overrides = 
   });
 }
 
-const detect = overrides => Object.fromEntries(Object.entries(HARNESSES).map(([id, h]) => [id, { name: h.name, found: !!which((overrides[id] || {}).command || h.command), verified: h.verified, noReadOnly: !!h.noReadOnly, memory: h.memory, models: h.models || [], efforts: h.efforts || [], effortInName: !!h.effortInName }]));
+const detect = overrides => Object.fromEntries(Object.entries(HARNESSES).map(([id, h]) => [id, { name: h.name, found: !!which((overrides[id] || {}).command || h.command), verified: h.verified, noReadOnly: !!h.noReadOnly, memory: h.memory, kind: h.kind === 'agent' ? 'agent' : 'cli', models: h.models || [], efforts: h.efforts || [], effortInName: !!h.effortInName }]));
 
 module.exports = { HARNESSES, run, detect, which, parseOutput, buildArgs, allowedTools, home: os.homedir };
