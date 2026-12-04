@@ -22,6 +22,7 @@ function sourcesOf(meta) {
 
 module.exports = {
   id: 'gemini-api',
+  textOnly: true,   // 只出文字：别人写的提示词交给它，碰不到这台电脑上的文件
   name: 'Gemini API',
   group: 'API（要 key）',
   description: 'Google AI Studio 的 Gemini 接口。聊天和画图都能用，有免费额度。',

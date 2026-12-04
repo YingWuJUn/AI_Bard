@@ -64,6 +64,8 @@ function makeCli({ id, name, description, setup, command, args, promptVia = 'arg
     ...(generateImage ? { imageModels, generateImage } : {}),
     ...(webSearchArgs ? { webSearch: true } : {}),
     ...(effortInName ? { effortInName: true } : {}),
+    // 只出文字：精简模式下不加载任何工具，别人写的提示词交给它也碰不到这台电脑。别的命令行工具自己能读文件，不算
+    ...(lean ? { textOnly: o => !/--system-prompt|--tools\b/.test((o && o.args) || args) } : {}),
     // listArgs：这个工具能自己报出账号可用的模型（agy models）：每行开头是模型名。选模型时列在「服务商提供的」里，自带的列表过时了也能选到新模型
     ...(listArgs ? { async listModels(o) { const r = await run(o.command || command, listArgs, { timeout: 20000 }); return [...new Set(String(r.out || '').split(/\r?\n/).map(l => l.split(/\s/)[0]).filter(m => /^[a-z][\w.-]{2,79}$/i.test(m)))]; } } : {}),
     fields: [{ key: 'command', label: '命令', default: command, tip: CMD_TIP }, { key: 'args', label: '参数', default: args, tip: ARGS_TIP }],

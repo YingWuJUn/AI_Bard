@@ -2,6 +2,7 @@
 const { fetchT, jsonT } = require('../net');
 module.exports = {
   id: 'ollama',
+  textOnly: true,   // 只出文字：别人写的提示词交给它，碰不到这台电脑上的文件
   name: 'Ollama（本机模型）',
   group: '本机',
   description: '在自己电脑上跑开源模型，免费、不联网。适合当待机模型或判断模型。',

@@ -25,6 +25,7 @@ function sourcesOf(blocks) {
 
 module.exports = {
   id: 'claude-api',
+  textOnly: true,   // 只出文字：别人写的提示词交给它，碰不到这台电脑上的文件
   name: 'Claude API',
   group: 'API（要 key）',
   description: 'Anthropic 官方 API，按用量计费。',

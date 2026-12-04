@@ -20,7 +20,7 @@ function computer(name, petDefs, cfg = {}) {
   const pets = petDefs.map(([id, pname]) => ({
     id, name: pname, isMain: id === 'main', alive: true, said: [], calls: [], script: null,
     avatar: () => 'file:///x.png', say(t) { this.said.push(t); },
-    models: { llm: async function (role, o) { const p = pets.find(x => x.id === id); p.calls.push({ role, ...o }); return p.script ? p.script(o, p.calls.length) : `${pname}写的`; } },
+    models: { textOnly: () => !pets.find(x => x.id === id).cli, llm: async function (role, o) { const p = pets.find(x => x.id === id); p.calls.push({ role, ...o }); return p.script ? p.script(o, p.calls.length) : `${pname}写的`; } },
   }));
   const noop = () => {}, fx = { format: u => '$' + u, rates: () => ({ USD: 1 }), info: () => '', refresh: async () => {}, CURRENCIES: ['USD', 'CNY'] };
   const win = { isOpen: () => false, send: noop, bounds: () => null, focus: noop, close: noop };
@@ -41,6 +41,7 @@ const waitPhase = (C, phases, ms) => until(() => { const r = C.state().run; retu
   check('加入方发来的：只收 open / result / error，产出有长度上限', JSON.stringify(Remote.check({ t: 'result', id: 'abc123', text: ' 好了 ', junk: 1 }, 'guest')) === '{"t":"result","id":"abc123","text":"好了"}' && Remote.check({ t: 'open', on: 1 }, 'guest').on === false && Remote.check({ t: 'open', on: true }, 'guest').on === true
     && !Remote.check({ t: 'result', id: 'abc123', text: 'x'.repeat(Remote.MAX_RESULT + 1) }, 'guest') && !Remote.check({ t: 'result', id: 'abc123', text: '' }, 'guest') && !Remote.check({ t: 'task', id: 'abc123', pet: 'main', prompt: 'x' }, 'guest') && !Remote.check({ t: 'open', on: true }, 'host')
     && Remote.check({ t: 'error', id: 'abc123', text: 'x'.repeat(999) }, 'guest').text.length === 300);
+  check('「接不接活」里的接不了名单：只留像角色 id 的、去重、最多 16 个', Remote.check({ t: 'open', on: true, skip: ['p2', '../x', 5, 'p2'] }, 'guest').skip.join() === 'p2' && Remote.check({ t: 'open', on: true, skip: 'p2' }, 'guest').skip.length === 0 && Remote.check({ t: 'open', on: true, skip: Array.from({ length: 40 }, (_, i) => 'p' + i) }, 'guest').skip.length === 16);
   check('太长的任务说明：留开头和结尾，中间省掉', Remote.clip('头' + 'x'.repeat(70000) + '尾', 60000).length === 60000 && Remote.clip('头' + 'x'.repeat(70000) + '尾', 60000).startsWith('头') && Remote.clip('头' + 'x'.repeat(70000) + '尾', 60000).endsWith('尾') && Remote.clip('短', 10) === '短');
 
   const H = computer('房主', [['main', '小克']]), G = computer('阿明', [['main', '小克'], ['p2', '灵梦']]);
@@ -98,6 +99,19 @@ const waitPhase = (C, phases, ms) => until(() => { const r = C.state().run; retu
   await H.call('plan', { request: '做个小东西', projectId: 'px' });
   H.call('start');
   check('联机成员那边模型出错：这个任务记成没做成，这一轮照样收尾', await waitPhase(H, ['done', 'error', 'stopped']) && H.state().run.phase === 'done' && H.state().run.tasks[1].status === 'failed' && /额度用完了/.test(H.state().run.tasks[1].output), H.state().run);
+
+  // ---------- 语言模型是命令行工具（能读文件）的角色不接活 ----------
+  G.pet('main').script = null; G.pet('main').cli = true;
+  const before = G.pet('main').calls.length;
+  await H.call('plan', { request: '做个小东西', projectId: 'px' });
+  H.call('start');
+  check('加入方的角色换成了能读文件的命令行模型（房主还不知道）：那边不做，任务记成没做成，这一轮照样收尾', await waitPhase(H, ['done', 'error', 'stopped']) && H.state().run.phase === 'done' && H.state().run.tasks[1].status === 'failed' && /命令行工具/.test(H.state().run.tasks[1].output) && G.pet('main').calls.length === before, H.state().run.tasks[1]);
+  check('房主那边随后看得到它接不了、为什么；加入方自己也看得到', await until(() => { const p = H.state().pets.find(x => x.id === rMain); return p.open === false && p.why === 'cli'; }) && G.state().lan.skip.join() === 'main');
+  await H.call('plan', { request: '做个小东西', projectId: 'px' });
+  check('接不了的角色不会再被分到任务', H.state().run.phase === 'review' && H.state().run.tasks.every(t => !Remote.isRemote(t.assignee)), H.state().run.tasks);
+  H.call('stop');
+  G.pet('main').cli = false; G.share();
+  check('换回只出文字的模型：房主那边又能用了', await until(() => H.state().pets.find(x => x.id === rMain).open === true) && G.state().lan.skip.length === 0);
 
   // ---------- 蜂群模式：联机成员不能直接 @ 这边的成员 ----------
   H.call('setConfig', { swarm: true });

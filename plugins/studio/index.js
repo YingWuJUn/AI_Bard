@@ -135,7 +135,7 @@ module.exports = function activate(api) {
   function view() {
     return {
       cfg, perms: PERM, notifyKinds: NOTIFY, periods: PERIOD, budget: project() ? budgetInfo(project()) : null, harnesses: detect(), currencies: fx.CURRENCIES, fxInfo: fx.info(),
-      pets: [...pets().map(p => ({ id: p.id, name: p.name, avatar: p.avatar(), isMain: p.isMain })), ...remote.members().map(p => ({ id: p.id, name: p.name, avatar: p.avatar(), remote: true, owner: p.owner, open: p.open }))],
+      pets: [...pets().map(p => ({ id: p.id, name: p.name, avatar: p.avatar(), isMain: p.isMain })), ...remote.members().map(p => ({ id: p.id, name: p.name, avatar: p.avatar(), remote: true, owner: p.owner, open: p.open, why: p.why }))],
       lan: remote.info(),   // 联机：我是房主（别的电脑的角色列在 pets 里）还是在别人的房间里（接不接活、最近帮过什么）
       pick: pickInfo(),   // 选模型控件用：哪些模型算旧的、要不要列旧模型（和设置页一致）
       members: swarmMembers(),

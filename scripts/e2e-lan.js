@@ -10,10 +10,21 @@ const until = async (fn, ms = 20000) => { const t = Date.now(); while (Date.now(
 require('./out-dir').prepare(OUT); fs.mkdirSync(OUT, { recursive: true });
 let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
 
+// 假的「只出文字」模型：一个本机的小服务，学 Ollama 的 /api/chat，把提示词交给 fake-llm.js 回话。
+// 联机工作室只让语言模型是只出文字的角色接活（API 连接、Ollama 这类），命令行工具的不接
+const fakeApi = require('http').createServer((req, res) => {
+  let body = ''; req.on('data', d => (body += d)); req.on('end', () => {
+    let prompt = ''; try { prompt = JSON.parse(body).messages.map(m => m.content).join('\n\n'); } catch {}
+    const r = require('child_process').spawnSync(process.execPath, [FAKE], { input: prompt, encoding: 'utf8' });
+    res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ message: { content: (r.stdout || '').trim() || '写好了' }, prompt_eval_count: 1, eval_count: 1 }));
+  });
+});
+
 async function launch(name, who, profiles) {
   const dir = path.join(OUT, name); fs.mkdirSync(dir, { recursive: true });
   const prov = { id: 'fake', type: 'command', name: '假模型', options: { command: process.execPath, args: `"${FAKE}"`, promptVia: 'stdin' } };
-  fs.writeFileSync(dir + '/settings.json', JSON.stringify({ providers: [prov], models: { idle: { adapter: 'fake', model: '' }, chat: { adapter: 'fake', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: '', model: '' } }, moderation: { politics: false, r18: false } }));
+  const api = { id: 'api', type: 'ollama', name: '假 API 模型', options: { host: `http://127.0.0.1:${fakeApi.address().port}` } };
+  fs.writeFileSync(dir + '/settings.json', JSON.stringify({ providers: [prov, api], models: { idle: { adapter: 'fake', model: '' }, chat: { adapter: 'fake', model: '' }, judge: { adapter: '', model: '' }, image: { adapter: '', model: '' } }, moderation: { politics: false, r18: false } }));
   if (profiles) fs.writeFileSync(dir + '/profiles.json', JSON.stringify(profiles));
   fs.writeFileSync(dir + '/lan.json', JSON.stringify({ id: name + '0001', name: who }));
   fs.mkdirSync(dir + '/plugin-data/lifestyle', { recursive: true }); fs.writeFileSync(dir + '/plugin-data/lifestyle/config.json', JSON.stringify({ nightQuiet: false, awaySeconds: 99999 }));
@@ -36,6 +47,7 @@ async function launch(name, who, profiles) {
 }
 
 (async () => {
+  await new Promise(r => fakeApi.listen(0, '127.0.0.1', r));
   const H = await launch('H', '房主电脑', [{ id: 'p1', name: '大肥鱼', character: 'dafeiyu', models: {}, scale: null, x: null, y: null, created: Date.now() }]);
   const G = await launch('G', '阿明');
   try {
@@ -84,7 +96,11 @@ async function launch(name, who, profiles) {
     check('房主的工作室团队里有阿明带来的小克，标着是谁的电脑、那边还没打开接活', await until(() => hw.evaluate(sel => { const r = document.querySelector(sel); return !!r && /小克（阿明）/.test(r.textContent) && /阿明 的电脑 · 那边还没打开接活/.test(r.textContent) && r.querySelector('input[data-k=role]').disabled && !r.querySelector('input[data-k=off]'); }, rrow)));
     check('加入方的工作室里有「联机」一栏：在谁的房间里，接活默认没开', await gw.evaluate(() => !document.getElementById('lanCard').hidden && /你在房主电脑的房间里/.test(document.getElementById('lanLine').textContent) && !document.getElementById('serve').checked) && await hw.evaluate(() => document.getElementById('lanCard').hidden));
     await gw.check('#serve');
-    check('加入方勾上「接联机工作室的活」：房主那边这一行变成能用，可以改工作角色、勾掉不让它参加', await until(() => hw.evaluate(sel => { const r = document.querySelector(sel); return /只出文字，用那边的模型/.test(r.textContent) && !r.querySelector('input[data-k=role]').disabled && r.querySelector('input[data-k=off]').checked; }, rrow)));
+    check('加入方的语言模型是命令行工具（能读这台电脑上的文件）：打开了接活也不接，两边都写着为什么', await until(() => hw.evaluate(sel => /那边的语言模型是命令行工具，不接活/.test(document.querySelector(sel).textContent) && document.querySelector(sel).querySelector('input[data-k=role]').disabled, rrow))
+      && await until(() => gw.evaluate(() => !document.getElementById('lanSkip').hidden && /小克不会接活：语言模型是命令行工具/.test(document.getElementById('lanSkip').textContent))));
+    await gw.screenshot({ path: OUT + '/lan-studio-guest-cli.png', fullPage: true });
+    await G.win.evaluate(() => window.pet.settings.set({ 'models.chat': { adapter: 'api', model: 'fake' } }));
+    check('加入方把语言模型换成只出文字的连接：房主那边这一行变成能用，可以改工作角色、勾掉不让它参加', await until(() => hw.evaluate(sel => { const r = document.querySelector(sel); return /只出文字，用那边的模型/.test(r.textContent) && !r.querySelector('input[data-k=role]').disabled && r.querySelector('input[data-k=off]').checked; }, rrow), 45000) && await gw.evaluate(() => document.getElementById('lanSkip').hidden));
     await hw.fill(`${rrow} input[data-k=role]`, '文案'); await hw.locator(`${rrow} input[data-k=role]`).blur(); await sleep(400);
     await hw.fill('#req', '请联机成员写一段说明'); await hw.click('#plan');
     const hstate = () => hw.evaluate(() => window.pet.plugin.call('studio', 'state'));

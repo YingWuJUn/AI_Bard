@@ -51,6 +51,16 @@ class ModelHub extends EventEmitter {
     if (!a) throw new Error(`连接「${p.name}」的类型 ${p.type} 已经不存在了`);
     return { a, options: { ...adapters.defaults(a), ...p.options }, provider: p };
   }
+  // 这个用途现在用的连接是不是「只出文字」的：API 连接、Ollama、不加载工具的 Claude Code。
+  // Codex、反重力、自定义命令这类自己能读这台电脑上的文件，别的电脑写的提示词不能直接交给它们（联机工作室接活前要看这个）。
+  // Claude API 额度用完会换成 Claude Code 连接，那个连接也要是只出文字的才算
+  textOnly(role) {
+    try {
+      const { a, options } = this.adapter(role), ok = (x, o) => (typeof x.textOnly === 'function' ? x.textOnly(o) === true : x.textOnly === true);
+      if (!ok(a, options)) return false;
+      const sub = this.subFor(a); return !sub || ok(sub.a, sub.options);
+    } catch { return false; }
+  }
   adapter(role) {
     const c = this.cfg(role);
     if (!this.isSet(role)) throw Object.assign(new Error(`还没设置${ROLE_NAMES[role] || role}`), { code: 'unset', role });

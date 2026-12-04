@@ -8,6 +8,8 @@ const EXTRA_DIRS = { agy: () => process.platform === 'win32' && process.env.LOCA
 
 function which(cmd) {
   const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
+  // 填的是完整路径：直接看这个文件在不在（以前拼到 PATH 的每个文件夹后面去找，永远找不到，连接就一直显示「没装」）
+  if (cmd && path.isAbsolute(cmd)) { for (const ext of ['', ...exts.filter(Boolean)]) { try { if (fs.statSync(cmd + ext).isFile()) return cmd + ext; } catch {} } return null; }
   for (const dir of [...(process.env.PATH || '').split(path.delimiter), ...(EXTRA_DIRS[cmd] ? EXTRA_DIRS[cmd]() : [])]) {
     for (const ext of exts) {
       const p = path.join(dir, cmd + ext);

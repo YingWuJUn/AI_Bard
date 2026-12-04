@@ -23,7 +23,7 @@ function make({ id, name, description, setup, preset, fixed }) {
        ...keyFields('').map(f => f.key === 'apiKeyEnv' ? { ...f, default: undefined, placeholder: '选了服务商可以留空' } : f),
        { key: 'imageModel', label: '画图模型', placeholder: '不画图就留空', tip: '只有支持画图的服务商要填，比如 OpenAI 填 gpt-image-2。填了以后这个连接也能当绘图模型。' }];
   return {
-    id, name, description, setup, group: 'API（要 key）',
+    id, name, description, setup, group: 'API（要 key）', textOnly: true,
     kinds: fixed ? ['llm'] : ['llm', 'image'], vision: id !== 'deepseek-api', models: fixed ? fixed.models : [], fields, PRESETS: fixed ? null : PRESETS,
     modelsFor: o => resolve(o).models || [],
     imageModelsFor: o => { const r = resolve(o); return r.imageModels || (r.imageModel ? [r.imageModel] : []); },

@@ -20,7 +20,7 @@
       el.classList.add('remote');
       el.innerHTML = `<div class="av" style="${p.avatar ? `background-image:url('${esc(p.avatar)}')` : ''}"></div>
         <div class="row"><b>${esc(p.name)}</b><input data-id="${esc(p.id)}" data-k="role" value="${esc(t.role || '顾问')}" aria-label="${esc(p.name)}的工作角色" class="grow" ${p.open ? '' : 'disabled'}></div>
-        <div class="muted" data-note="status">${esc(p.owner)} 的电脑 · ${p.open ? '只出文字，用那边的模型' : '那边还没打开接活'}</div>
+        <div class="muted" data-note="status">${esc(p.owner)} 的电脑 · ${p.open ? '只出文字，用那边的模型' : p.why === 'cli' ? '那边的语言模型是命令行工具，不接活' : '那边还没打开接活'}</div>
         ${p.open ? `<label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="off" ${t.off ? '' : 'checked'}> 让它参加 <span class="i" tabindex="0" data-tip="分给它的任务说明（连同前面任务的产出）会发到那台电脑，由那边的模型写完发回来，花的是那边的额度。它看不到这边的项目文件；发回来的文字只当资料用。">!</span></label>` : ''}`;
       return el;
     }
@@ -44,7 +44,7 @@
     for (const [id, r] of rows) if (!S.pets.some(p => p.id === id)) { r.el.remove(); rows.delete(id); }
     let prev = null;
     for (const p of S.pets) {
-      const t = c.team[p.id] || {}, sig = JSON.stringify([p.name, p.avatar, p.isMain, t, c.mode, p.remote ? [p.owner, p.open] : tool]);
+      const t = c.team[p.id] || {}, sig = JSON.stringify([p.name, p.avatar, p.isMain, t, c.mode, p.remote ? [p.owner, p.open, p.why] : tool]);
       let r = rows.get(p.id);
       if (!r || (r.sig !== sig && !typing(r.el))) {
         const el = memberRow(p, t, c), at = r ? focusKey(r.el) : '';
@@ -85,7 +85,10 @@
     $('lanCard').hidden = !guest;
     if (guest) {
       $('serve').checked = !!L.serving;
-      $('lanLine').textContent = `你在${L.host}的房间里` + (L.busy.length ? `，${L.busy.map(id => (S.pets.find(p => p.id === id) || { name: id }).name).join('、')}正在帮那边做事` : '');
+      const nameOf = id => (S.pets.find(p => p.id === id) || { name: id }).name;
+      $('lanLine').textContent = `你在${L.host}的房间里` + (L.busy.length ? `，${L.busy.map(nameOf).join('、')}正在帮那边做事` : '');
+      $('lanSkip').hidden = !(L.serving && L.skip && L.skip.length);
+      $('lanSkip').textContent = L.skip && L.skip.length ? `${L.skip.map(nameOf).join('、')}不会接活：语言模型是命令行工具（能读这台电脑上的文件）。要让这个角色接活，把语言模型换成 API 连接、Ollama 或 Claude Code` : '';
       $('served').innerHTML = L.served.map(x => `<div>${new Date(x.t).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })} ${esc(x.name)}：${esc(x.title)} · ${x.ok === null ? '在做' : x.ok ? '交了' : '没做成'}</div>`).join('');
     }
     $('currency').innerHTML = S.currencies.map(x => `<option ${x === c.currency ? 'selected' : ''}>${x}</option>`).join('');
