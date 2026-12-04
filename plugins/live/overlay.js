@@ -172,7 +172,7 @@ function makeOverlay({ moods, live2d = () => null, roomBg = (/* 'night' | 'day' 
       last = { type: 'line', ...rest, audio: audio ? `audio/${line.seq}` : '', at: Date.now() };
       broadcast(last);
     },
-    mood(mood) { broadcast({ type: 'mood', mood }); },
+    mood(mood, expr) { broadcast({ type: 'mood', mood, ...(expr !== undefined ? { expr } : {}) }); },
     clear() { last = null; broadcast({ type: 'clear' }); },
     hello(info) { helloInfo = { type: 'hello', ...info }; broadcast(helloInfo); },
     // 直播间用：爬塔画面变了（game）、她在想 / 出手 / 直觉（status）、进来一条弹幕礼物（dm）

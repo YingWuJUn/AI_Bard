@@ -17,6 +17,63 @@
 
   // ---------- Live2D ----------
   let L = null, loading = '', talking = false, mouth = 0, actx = null, analyser = null, buf = null;
+  // 心情 → 乐器（0 下垂手 / 1 鲁特琴 / 2 里拉琴 / 3 小提琴）和演奏节拍
+  const MOOD_INST = {
+    开怀大笑: { inst: 1, period: 0.58, amp: 1.0 },
+    燃起斗志: { inst: 1, period: 0.56, amp: 1.0 },
+    星星眼: { inst: 1, period: 0.64, amp: 0.95 },
+    得意: { inst: 1, period: 0.68, amp: 0.90 },
+    眨眼: { inst: 1, period: 0.70, amp: 0.85 },
+    害羞: { inst: 2, period: 0.90, amp: 0.85 },
+    脸红: { inst: 2, period: 0.86, amp: 0.88 },
+    思考: { inst: 2, period: 1.05, amp: 0.72 },
+    疑惑: { inst: 2, period: 1.00, amp: 0.75 },
+    犯困: { inst: 2, period: 1.45, amp: 0.55 },
+    委屈含泪: { inst: 3, period: 1.75, amp: 0.85 },
+    失落叹气: { inst: 3, period: 1.90, amp: 0.78 },
+    阴沉: { inst: 3, period: 2.00, amp: 0.72 },
+    担心害怕: { inst: 3, period: 1.35, amp: 0.82 },
+    嚎啕大哭: { inst: 3, period: 1.15, amp: 0.95 },
+    鼓腮生气: { inst: 3, period: 0.92, amp: 0.95 },
+    暴怒: { inst: 3, period: 0.74, amp: 1.0 },
+    平静微笑: { inst: 0, period: 1, amp: 0 },
+    惊讶: { inst: 0, period: 1, amp: 0 },
+    慌张: { inst: 0, period: 1, amp: 0 },
+    晕: { inst: 0, period: 1, amp: 0 },
+    嫌弃: { inst: 0, period: 1, amp: 0 },
+  };
+  const INST_ALIAS = { 0: 0, 1: 1, 2: 2, 3: 3, none: 0, 无: 0, 空手: 0, lute: 1, 鲁特琴: 1, lyre: 2, 里拉琴: 2, violin: 3, 小提琴: 3 };
+  const INST_DEF = [{ inst: 0, period: 1, amp: 0 }, { inst: 1, period: 0.65, amp: 0.92 }, { inst: 2, period: 0.98, amp: 0.80 }, { inst: 3, period: 1.45, amp: 0.86 }];
+  let curMood = '', instCfg = { inst: 0, period: 1, amp: 0 }, prevInst = 0, strumPhase = 0, strumEnv = 0, strumLastT = 0;
+  function instrumentFor(m) {
+    const k = String(m || '').trim();
+    if (!k) return INST_DEF[0];
+    const map = L && L.instruments;
+    if (map && Object.prototype.hasOwnProperty.call(map, k)) {
+      const v = map[k];
+      if (v && typeof v === 'object') {
+        const id = INST_ALIAS[String(v.inst ?? v.id ?? '').toLowerCase()] ?? (Number(v.inst) || 0);
+        return { inst: id, period: Number(v.period) || INST_DEF[id].period, amp: v.amp != null ? Number(v.amp) : INST_DEF[id].amp };
+      }
+      const id = INST_ALIAS[String(v).toLowerCase()];
+      if (id != null) return { ...INST_DEF[id] };
+    }
+    if (MOOD_INST[k]) return { ...MOOD_INST[k] };
+    if (/惊讶|慌张|晕|嫌弃|平静|微笑|smile/i.test(k)) return { ...INST_DEF[0] };
+    if (/happy|笑|斗志|星星|得意|眨眼|兴奋|proud|wink|star/i.test(k)) return { ...INST_DEF[1] };
+    if (/shy|害羞|脸红|blush|思考|疑惑|困|sleep|think/i.test(k)) return { ...INST_DEF[2] };
+    if (/cry|sad|哭|委屈|失落|叹气|阴沉|生气|暴怒|担心|害怕|gloom|fume|angry|tear|sigh|worr/i.test(k)) return { ...INST_DEF[3] };
+    return { ...INST_DEF[0] };
+  }
+  function setMood(m) {
+    curMood = m || '';
+    instCfg = instrumentFor(curMood);
+    if (instCfg.inst !== prevInst) {
+      strumEnv = 0;
+      strumPhase = 0;
+      prevInst = instCfg.inst;
+    }
+  }
   const load = src => new Promise((ok, bad) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const t = document.createElement('script'); t.src = src; t.onload = ok; t.onerror = () => bad(new Error(src + ' 没加载上')); document.head.append(t); });
   // 立绘真正画出来的那一块（模型画布常常比人大一圈，空白多在一边）：所有看得见的图层的外框，模型自己的坐标
   function artBox(m) {
@@ -44,11 +101,12 @@
   function layout() {
     if (!L) return;
     const m = L.model, bust = ROOM && document.body.dataset.pose !== 'stage', box = ROOM && $(bust ? 'l2dBust' : 'l2dBox');
-    if (box) {   // 直播间（offset* 是没缩放前的 1920×1080 坐标）
-      const k = h / 100 * (L.scale || 1), cx = box.offsetLeft + box.offsetWidth / 2;
+    if (box) {   // 直播间（offset* 是没缩放前的 1920×1080 坐标；减去 #l2d 自身偏移变成画布内坐标）
+      const cv = $('l2d'), ox = cv.offsetLeft || 0, oy = cv.offsetTop || 0;
+      const k = h / 100 * (L.scale || 1), cx = box.offsetLeft + box.offsetWidth / 2 - ox;
       // 半身像：#l2dBust 的上边 = 头顶，框里只露出全身高度的 data-frac 那么多，下面出画
-      if (bust) { const H = box.offsetHeight / (Number(box.dataset.frac) || 0.6) * k; place(m, H, cx, box.offsetTop + H); }
-      else place(m, box.offsetHeight * k, cx, box.offsetTop + box.offsetHeight);   // 站舞台：#l2dBox 的底边 = 脚底
+      if (bust) { const H = box.offsetHeight / (Number(box.dataset.frac) || 0.6) * k; place(m, H, cx, box.offsetTop - oy + H); }
+      else place(m, box.offsetHeight * k, cx, box.offsetTop + box.offsetHeight - oy);   // 站舞台：#l2dBox 的底边 = 脚底
       return;
     }
     const H = innerHeight * h / 100 * (L.scale || 1), gap = innerWidth * 0.03;
@@ -59,25 +117,58 @@
   }
   async function live2d(info) {
     if (!info) { if (L) { L.app.destroy(false, { children: true }); L = null; $('l2d').hidden = true; pet.hidden = false; } return; }
-    if ((L && L.url === info.model) || loading === info.model) { if (L) { L.scale = info.scale; L.lip = info.lip; layout(); } return; }
+    if ((L && L.url === info.model) || loading === info.model) { if (L) { L.scale = info.scale; L.lip = info.lip; L.instruments = info.instruments || {}; setMood(curMood); layout(); } return; }
     loading = info.model;
     try {
       for (const f of ['lib/core.js', 'lib/pixi.js', 'lib/unsafe-eval.js', 'lib/cubism4.js']) await load(f);
-      const app = L ? L.app : new PIXI.Application(ROOM ? { view: $('l2d'), backgroundAlpha: 0, width: 1920, height: 1080, antialias: true, autoDensity: true, resolution: Math.max(1, Math.min(innerWidth / 1920, innerHeight / 1080)) * (devicePixelRatio || 1) } : { view: $('l2d'), backgroundAlpha: 0, resizeTo: window, antialias: true });
+      const cv = $('l2d');
+      const app = L ? L.app : new PIXI.Application(ROOM ? { view: cv, backgroundAlpha: 0, width: cv.width || 1920, height: cv.height || 1080, antialias: false, autoDensity: false, resolution: 1 } : { view: cv, backgroundAlpha: 0, resizeTo: window, antialias: true });
       if (L) app.stage.removeChildren();
       const model = await PIXI.live2d.Live2DModel.from(info.model, { autoInteract: false });   // 不跟鼠标、不点
       model.anchor.set(0.5, 1);
       app.stage.addChild(model);
-      // 每帧动作算完以后改嘴：说话时按音量张嘴，不说话合上
+      let hasInst = false;
+      try {
+        const cm = model.internalModel.coreModel;
+        hasInst = typeof cm.getParameterIndex === 'function' ? cm.getParameterIndex('ParamInstrument') >= 0 : false;
+      } catch {}
+      // 每帧动作算完以后改嘴与乐器：说话时按音量张嘴，不说话合上；乐器跟随心情切换与拨弦
       model.internalModel.on('beforeModelUpdate', () => {
         const target = talking ? level() : 0;
         mouth += (target - mouth) * (target > mouth ? 0.6 : 0.3);
-        try { model.internalModel.coreModel.setParameterValueById('ParamMouthOpenY', Math.max(0, Math.min(1, mouth))); } catch {}
+        const mVal = mouth < 0.04 ? 0 : Math.max(0.06, Math.min(1, mouth));
+        try { model.internalModel.coreModel.setParameterValueById('ParamMouthOpenY', mVal); } catch {}
         window.__l2dMouth = mouth;   // 测试里看嘴张了多少
+        if (hasInst) {
+          const now = performance.now();
+          const dt = strumLastT ? Math.min(0.1, Math.max(0, (now - strumLastT) / 1000)) : 0;
+          strumLastT = now;
+          const inst = instCfg.inst || 0;
+          let strum = 0;
+          if (inst > 0) {
+            strumEnv = Math.min(1, strumEnv + dt / 0.25);
+            strumPhase = (strumPhase + dt / Math.max(0.25, instCfg.period)) % 1;
+            let wave = 0;
+            if (inst === 1) wave = strumPhase < 0.3 ? -Math.cos(Math.PI * strumPhase / 0.3) : Math.cos(Math.PI * (strumPhase - 0.3) / 0.7);
+            else if (inst === 2) wave = Math.sin(2 * Math.PI * strumPhase);
+            else { const s = Math.sin(2 * Math.PI * strumPhase); wave = Math.sign(s) * Math.pow(Math.abs(s), 0.75); }
+            strum = Math.max(-1, Math.min(1, wave * instCfg.amp * strumEnv));
+          } else {
+            strumEnv = 0;
+          }
+          try {
+            const cm = model.internalModel.coreModel;
+            cm.setParameterValueById('ParamInstrument', inst);
+            cm.setParameterValueById('ParamStrum', strum);
+          } catch {}
+          window.__l2dInstrument = inst;
+          window.__l2dStrum = strum;
+        }
       });
-      L = { app, model, url: info.model, scale: info.scale, lip: info.lip };
+      L = { app, model, url: info.model, scale: info.scale, lip: info.lip, instruments: info.instruments || {}, hasInst };
+      setMood(curMood);
       $('l2d').hidden = false; pet.hidden = true; layout();
-      setTimeout(() => { if (L && L.model === model) { L.art = null; layout(); window.__l2dArt = L.art; } }, 600);   // 动起来以后再量一次外框
+      setTimeout(() => { if (L && L.model === model && !instCfg.inst) { L.art = null; layout(); window.__l2dArt = L.art; } }, 600);   // 动起来以后再量一次外框（空手时才重算，避免乐器伸出导致缩放跳动）
       window.__l2dReady = true;
     } catch (e) { console.error('Live2D 没加载上', e); window.__l2dError = String(e && e.message || e); $('l2d').hidden = true; pet.hidden = false; }
     loading = '';
@@ -118,7 +209,7 @@
   function finish(seq) {
     if (seq !== cur) return;
     pet.classList.remove('talk'); talking = false; ended(seq);
-    clearTimeout(hideT); hideT = setTimeout(() => { if (seq === cur) { $('box').classList.remove('on'); sprite(''); expr(''); } }, 4500);
+    clearTimeout(hideT); hideT = setTimeout(() => { if (seq === cur) { $('box').classList.remove('on'); sprite(''); expr(''); setMood(''); } }, 4500);
   }
   function type(text, ms) {
     clearInterval(typeT); const el = $('text'); el.textContent = '';
@@ -127,7 +218,7 @@
   }
   function line(d) {
     stopAudio(); clearTimeout(hideT);
-    cur = d.seq; sprite(d.mood); expr(d.expr || '');
+    cur = d.seq; sprite(d.mood); expr(d.expr || ''); setMood(d.mood || '');
     $('name').textContent = name;
     const r = d.reply;
     $('reply').className = r && r.kind === 'sc' ? 'sc' : '';
@@ -157,8 +248,8 @@
     if (window.onRoom) try { window.onRoom(d); } catch (err) { console.error(err); }
     if (d.type === 'hello') { idleMood = d.idle || ''; name = d.name || ''; if (!cur || !$('box').classList.contains('on')) sprite(''); live2d(d.live2d || null); }
     else if (d.type === 'line') { if (d.seq !== cur && Date.now() - (d.at || 0) < 60000) line(d); }
-    else if (d.type === 'mood') sprite(d.mood);
-    else if (d.type === 'clear') { stopAudio(); clearInterval(typeT); cur = 0; talking = false; expr(''); pet.classList.remove('talk'); $('box').classList.remove('on'); sprite(''); }
+    else if (d.type === 'mood') { sprite(d.mood); expr(d.expr !== undefined ? (d.expr || '') : (d.mood || '')); setMood(d.mood || ''); }
+    else if (d.type === 'clear') { stopAudio(); clearInterval(typeT); cur = 0; talking = false; expr(''); setMood(''); pet.classList.remove('talk'); $('box').classList.remove('on'); sprite(''); }
   };
   sprite('');
 })();

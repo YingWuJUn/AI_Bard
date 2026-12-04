@@ -332,6 +332,25 @@ function makeClient(base = DEFAULT_URL, { timeout = 8000 } = {}) {
     if (r.status !== 200 || !r.json || r.json.ok === false) throw new Error(errText(r));
     raw = r.json.data || r.json; st = toState(raw, mem); return st;
   }
+  let lastPiles = null;
+  function parsePiles(view) {
+    const c = view && view.combat;
+    if (!c) return null;
+    const expand = list => {
+      const out = [];
+      for (const it of list || []) {
+        const id = (it && Array.isArray(it.card_ids) && it.card_ids[0]) || '';
+        if (!id) continue;
+        const head = String(it.line || '').split(/[：:\[]/)[0].trim();
+        const m = head.match(/\*(\d+)$/);
+        const n = m ? Math.max(1, Number(m[1])) : 1;
+        const up = /\+$/.test(head.replace(/\*\d+$/, '')) ? 1 : 0;
+        for (let i = 0; i < n; i++) out.push({ id, up });
+      }
+      return out;
+    };
+    return { draw: expand(c.draw), discard: expand(c.discard), exhaust: expand(c.exhaust) };
+  }
   const client = {
     backend: 'sts2agent',
     onAct: null,   // 每个动作做成以后调 onAct(做之前的原始状态, 发出去的动作)：直觉（intuition.js）在引擎里跟着走同一步
@@ -348,8 +367,14 @@ function makeClient(base = DEFAULT_URL, { timeout = 8000 } = {}) {
       if (!markdown) return readRaw();
       const r = await req('GET', '/decision-snapshot').catch(() => null);
       const view = r && r.status === 200 && r.json && r.json.ok !== false ? ((r.json.data || {}).state || r.json.data) : null;
-      if (view) return JSON.stringify(view);
+      if (view) { lastPiles = parsePiles(view) || lastPiles; return JSON.stringify(view); }
       const s = await readRaw(); return S.brief(s, false);
+    },
+    async piles() {
+      const r = await req('GET', '/decision-snapshot').catch(() => null);
+      const view = r && r.status === 200 && r.json && r.json.ok !== false ? ((r.json.data || {}).state || r.json.data) : null;
+      if (view) lastPiles = parsePiles(view) || lastPiles;
+      return lastPiles;
     },
     async act(body) {
       if (!raw || !st) await readRaw();

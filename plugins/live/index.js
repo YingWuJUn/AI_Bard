@@ -32,7 +32,7 @@ const DEFAULTS = {
   spire: { on: true, say: true, react: true },   // 联动爬塔：开着爬塔时，她知道游戏里的情况（回弹幕时带上），say 把她在游戏里说的话也念给观众，react 出了大事（Boss 战、打赢、血量危险、换幕）点评一句
   trpg: { on: true, say: true, react: true },    // 联动跑团：同上；她当 KP 或调查员时的台词念出来，大成功、大失败、疯狂、倒下、开场和结局点评一句
   persona: { dir: '' },
-  live2d: { model: '', core: '', moods: {}, scale: 1, lip: 1 },   // Live2D：model 填 .model3.json 的位置，core 填 live2dcubismcore.min.js 的位置；空 = 用立绘。moods：表情名 → 模型里的表情（不填按名字猜）         // 自己的设定文件夹（比如私人的人设仓库）：里面的 desk-pet.json 写直播用哪些人设文件、配音参数；空 = 用角色包里的人设
+  live2d: { model: '', core: '', moods: {}, instruments: {}, scale: 1, lip: 1 },   // Live2D：model 填 .model3.json 的位置，core 填 live2dcubismcore.min.js 的位置；空 = 用立绘。moods：表情名 → 模型里的表情（不填按名字猜）；instruments：表情名 → 乐器（0/1/2/3 或 none/lute/lyre/violin）         // 自己的设定文件夹（比如私人的人设仓库）：里面的 desk-pet.json 写直播用哪些人设文件、配音参数；空 = 用角色包里的人设
   // 直播间（OBS 浏览器源 /room，1920×1080）：title 正上方的大标题，sub 标题下面一行小字，bg 夜晚背景图、bgDay 白天背景图（png/jpg/webp，空 = 深色木纹底；只填一张就一直用那张），
   // night 几点换夜晚、day 几点换白天（按这台电脑的时间）
   // pose：bust 放大的半身像（默认）/ stage 全身站在舞台上
@@ -100,7 +100,7 @@ module.exports = function activate(api) {
     }
     return '';
   }
-  const l2dHello = () => { const L = l2d(); return L && L.dir && !L.error ? { model: 'l2d/' + encodeURIComponent(L.file), scale: Number(cfg.live2d.scale) || 1, lip: Number(cfg.live2d.lip) || 1 } : null; };
+  const l2dHello = () => { const L = l2d(); return L && L.dir && !L.error ? { model: 'l2d/' + encodeURIComponent(L.file), scale: Number(cfg.live2d.scale) || 1, lip: Number(cfg.live2d.lip) || 1, instruments: (cfg.live2d && cfg.live2d.instruments) || {} } : null; };
 
   // ---------- 画面网页 ----------
   const waits = new Map();   // seq → resolve：等画面念完

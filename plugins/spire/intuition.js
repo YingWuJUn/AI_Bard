@@ -206,6 +206,109 @@ function candidates(raw) {
   return out;
 }
 
+// 双人局单人实时直觉快照（STS2-Agent 原始状态 → Sts2Headless LiveSnap）
+function liveSnap(raw, { room = 'monster', piles = null } = {}) {
+  if (!raw || !raw.run) return null;
+  const scr = String(raw.screen || '').toUpperCase();
+  const r = raw.run, rw = raw.reward || {}, cp = (raw.combat && raw.combat.player) || null;
+  const me = ((r.players || []).find(p => p && p.is_local)) || (r.players || [])[0] || {};
+  const character = bare(me.character_id || r.character_id);
+  const deck = (r.deck || []).map(c => ({ id: bare(c.card_id), up: c.upgraded ? 1 : 0 }));
+  const relics = (r.relics || []).map(x => ({ id: bare(x.relic_id), stack: x.stack ?? null, melted: !!x.is_melted }));
+  const pots = Array.isArray(r.potions) ? r.potions : [];
+  const potions = pots.filter(x => x && x.occupied).map(x => ({ slot: Number(x.index ?? 0), id: bare(x.potion_id) }));
+  const base = {
+    screen: scr === 'REWARD' && rw.pending_card_choice ? 'CARD_REWARD' : scr,
+    room: String(room || 'monster').toLowerCase(),
+    character,
+    ascension: Number(r.ascension) || 0,
+    act: Number(r.act_id ?? r.act) || 0,
+    floor: Number(r.floor) || 0,
+    hp: Number(cp ? cp.current_hp : r.current_hp) || 1,
+    max_hp: Number(cp ? cp.max_hp : r.max_hp) || 80,
+    gold: Number(r.gold) || 0,
+    max_energy: Number(r.max_energy) || 3,
+    removals_used: Number(r.card_shop_removals_used) || 0,
+    boss_id: r.boss_id || null,
+    max_potion_slots: pots.length || 3,
+    deck, relics, potions,
+  };
+  if (raw.map && Array.isArray(raw.map.nodes) && raw.map.nodes.length) {
+    base.map = {
+      rows: Number(raw.map.rows) || 0,
+      cols: Number(raw.map.cols) || 0,
+      current_node: raw.map.current_node ? { row: raw.map.current_node.row, col: raw.map.current_node.col } : null,
+      boss_node: raw.map.boss_node ? { row: raw.map.boss_node.row, col: raw.map.boss_node.col } : null,
+      second_boss_node: raw.map.second_boss_node ? { row: raw.map.second_boss_node.row, col: raw.map.second_boss_node.col } : null,
+      nodes: raw.map.nodes.map(n => ({
+        row: n.row, col: n.col, node_type: n.node_type || 'Monster', visited: !!n.visited,
+        is_start: !!n.is_start, is_boss: !!n.is_boss, is_second_boss: !!n.is_second_boss,
+        children: (n.children || []).map(c => ({ row: c.row, col: c.col })),
+      })),
+      available_nodes: (raw.map.available_nodes || []).map(n => ({ row: n.row, col: n.col })),
+    };
+  }
+  if (scr === 'COMBAT' && raw.combat && cp) {
+    const c = raw.combat, rd = c.action_readiness || {};
+    if (rd.player_action_phase === false || rd.can_use_combat_actions === false) return null;
+    if (raw.selection && /^combat_/.test(raw.selection.kind || '')) return null;
+    base.combat = {
+      turn: Number(raw.turn) || 1,
+      block: Number(cp.block) || 0,
+      energy: Number(cp.energy) || 0,
+      stars: Number(cp.stars) || 0,
+      orb_capacity: Number(cp.orb_capacity) || 0,
+      orbs: (cp.orbs || []).map(o => bare(o.orb_id)),
+      powers: (cp.powers || []).map(p => ({ id: bare(p.power_id), amount: Number(p.amount) || 0 })),
+      pets: (cp.pets || []).map(pt => ({ id: bare(pt.pet_id), hp: pt.current_hp, max_hp: pt.max_hp, block: pt.block || 0, powers: (pt.powers || []).map(p => ({ id: bare(p.power_id), amount: Number(p.amount) || 0 })) })),
+      pet_missing: !!cp.pet_missing,
+      hand: (c.hand || []).map(h => ({ id: bare(h.card_id), up: h.upgraded ? 1 : 0, cost: h.energy_cost, costs_x: !!h.costs_x, star_cost: h.star_cost, playable: h.playable !== false })),
+      ...(piles ? { draw: piles.draw || [], discard: piles.discard || [], exhaust: piles.exhaust || [] } : {}),
+      enemies: (c.enemies || []).map(e => ({ id: bare(e.enemy_id), hp: e.current_hp, max_hp: e.max_hp, block: e.block || 0, alive: e.is_alive !== false, hittable: e.is_hittable !== false, move_id: e.move_id || null, powers: (e.powers || []).map(p => ({ id: bare(p.power_id), amount: Number(p.amount) || 0 })) })),
+    };
+    return base;
+  }
+  if (scr === 'REWARD' && rw.pending_card_choice) {
+    base.card_options = (rw.card_options || []).map(c => ({ id: bare(c.card_id), up: c.upgraded ? 1 : 0 }));
+    const { skip, others } = rewardAlts(raw);
+    base.card_alts = [...(skip || !(rw.alternatives || []).length ? ['SKIP'] : []), ...others.map(a => a.key || a.label)];
+    return base;
+  }
+  if (scr === 'MAP') return base.map && base.map.available_nodes.length ? base : null;
+  if (scr === 'SHOP' || scr === 'FAKE_MERCHANT') {
+    const sh = raw.shop || {};
+    if (sh.is_open === false) return null;
+    base.shop = {
+      cards: (sh.cards || []).map(x => ({ id: bare(x.card_id), up: x.upgraded ? 1 : 0, price: Number(x.price) || 0, stocked: x.is_stocked !== false, afford: !!x.enough_gold })),
+      relics: (sh.relics || []).map(x => ({ id: bare(x.relic_id), price: Number(x.price) || 0, stocked: x.is_stocked !== false, afford: !!x.enough_gold })),
+      potions: (sh.potions || []).map(x => ({ id: bare(x.potion_id), price: Number(x.price) || 0, stocked: x.is_stocked !== false, afford: !!x.enough_gold })),
+      removal: sh.card_removal ? { price: Number(sh.card_removal.price) || 75, available: !!sh.card_removal.available, used: !!sh.card_removal.used, afford: !!sh.card_removal.enough_gold } : null,
+    };
+    return base;
+  }
+  if (scr === 'REST') {
+    const opts = ((raw.rest || {}).options || []).filter(o => o.is_enabled !== false);
+    if (!opts.length) return null;
+    base.rest_options = opts.map(o => bare(o.option_id));
+    return base;
+  }
+  if (scr === 'CARD_SELECTION' && raw.selection && !/^combat_/.test(raw.selection.kind || '')) {
+    const sel = raw.selection;
+    base.selection = {
+      kind: sel.kind || '', min: Number(sel.min_select) || 0, max: Number(sel.max_select) || 1,
+      can_confirm: Array.isArray(raw.available_actions) && raw.available_actions.includes('confirm_selection'),
+      cancelable: false,
+      cards: (sel.cards || []).map(c => ({ id: bare(c.card_id), up: c.upgraded ? 1 : 0 })),
+    };
+    return base.selection.cards.length ? base : null;
+  }
+  if (scr === 'CHEST' && raw.chest && raw.chest.is_opened && !raw.chest.has_relic_been_claimed) {
+    base.relic_options = ((raw.chest.relic_options) || []).map(r => bare(r.relic_id));
+    return base.relic_options.length ? base : null;
+  }
+  return null;
+}
+
 // 双人局的推演（用户 2026-11-25：「尝试用直觉制作一个用于双人模式的推演」）：引擎只能开单人局、你的步子插件看不到，
 // 所以不跟整局；在选牌、商店这类画面，拿她自己现在的牌组在引擎里单人试打本幕的精英和 Boss，比较每个选项的胜率和掉血（没有队友帮忙，只当相对参考）
 function duoOptions(raw) {
@@ -643,6 +746,38 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
     return p;
   }
 
+  // 联机单人直觉：把真游戏实时状态直接塞给单人网络打分，支持战斗、选牌、地图、商店、篝火、删升选牌、宝箱
+  const liveCache = new Map();
+  let liveUnsupported = false, liveActive = false;
+  async function adviseLive(raw, fp, { room = 'monster', piles = null } = {}) {
+    const c = conf();
+    if (!c.on || liveUnsupported || !raw || !raw.run) return null;
+    if (liveCache.has(fp)) return liveCache.get(fp);
+    const snap = liveSnap(raw, { room, piles });
+    if (!snap) return null;
+    const w = (c.weights || {})[snap.character] || DEFAULT_WEIGHTS[snap.character];
+    if (!w) { status = `${snap.character || '这个角色'}还没有能用的网络`; return null; }
+    const weights = path.isAbsolute(w) ? w : path.join(c.adDir || '', w);
+    const obs = (c.obsFormat || {})[snap.character] || OBS_FORMAT[snap.character];
+    const cands = candidates(raw);
+    const r = await req('live_advise', { weights, ...(obs ? { obs_format: obs } : {}), snap, k: c.topK || 3, cands: cands.map(b => wantOf(raw, b)), line: snap.screen === 'COMBAT' && c.line !== false }, 30000);
+    if (!r.ok) {
+      if (r.error && /未知操作 live/.test(r.error)) liveUnsupported = true;
+      else log(`联机单人直觉没算出来：${r.error || r.off || ''}`);
+      return null;
+    }
+    if (!r.top || !r.top.length) { liveCache.set(fp, null); return null; }
+    const top = r.top.map(t => (t.cand != null && cands[t.cand] ? { ...t, label: candLabel(raw, cands[t.cand]) || t.label, body: cands[t.cand], ...(wantOf(raw, cands[t.cand]).k === 'card_skip' ? { skip: true } : {}) }
+      : Array.isArray(t.canon) && t.canon[0] === 'card_alt' && !/skip/i.test(String(t.canon[1])) ? { ...t, label: `${ALT_NAMES[String(t.canon[1]).split(':').pop().toUpperCase()] || t.label}（遗物多给的按钮，现在的模组点不了，别选它）`, blocked: true } : t));
+    const line = Array.isArray(r.line) && r.line.length ? r.line.map(e => ({ ...e, label: lineLabel(raw, e) })) : null;
+    const skip = r.skip && typeof r.skip.p === 'number' ? r.skip : null;
+    const out = { top, line, skip, more: r.line_more || '', text: hintText(top, line, r.line_more, skip), value: r.value, mpLive: true };
+    liveActive = true; status = '联机单人直觉参考中';
+    liveCache.set(fp, out);
+    if (liveCache.size > 30) liveCache.delete(liveCache.keys().next().value);
+    return out;
+  }
+
   // 复盘对照：一局打完调一下。桥照这局镜像里记下的步子重放（跟丢后按存档接上的局只有接上以后那一段），结果存一份在 intuition/audit-<种子>.json。
   // 返回 { ...摘要, text }；没镜像、没步子、桥出错都返回 null（复盘照常进行，只是没有这一段）
   async function audit(onProgress) {
@@ -668,10 +803,10 @@ module.exports = function makeIntuition({ cfg, dataDir, log = () => {}, spawnImp
   function close() { const p = proc; if (!p) return; try { p.stdin.write(JSON.stringify({ id: ++seq, op: 'close' }) + '\n'); } catch {} setTimeout(() => { try { p.kill(); } catch {} }, 3000); proc = null; }
 
   return {
-    sync, advise, observe, hello, close, solve, pick, duo, duoFight, audit,
+    sync, advise, adviseLive, observe, hello, close, solve, pick, duo, duoFight, audit,
     cheat: () => ({ ...(run.cheat || { state: 'idle' }), ready: !!run.ready && !run.off, steps: run.tape.length, route: run.route ? run.route.length : 0 }),
-    reset: () => { close(); run = { seed: '', off: '', ready: null, tape: [] }; last = null; status = conf().on ? '等新的一局' : '没开'; },
-    view: () => ({ on: !!conf().on, status: !conf().on ? '没开' : run.off ? (run.lost ? `跟丢了，等存档接上：${run.off}` : `这局没有：${run.off}`) : !run.seed ? '等开局' : status, seed: run.seed, steps: run.tape.length, cheat: run.cheat || null }),
+    reset: () => { close(); run = { seed: '', off: '', ready: null, tape: [] }; last = null; liveCache.clear(); liveUnsupported = false; liveActive = false; status = conf().on ? '等新的一局' : '没开'; },
+    view: () => ({ on: !!conf().on, status: !conf().on ? '没开' : run.off ? (run.lost ? `跟丢了，等存档接上：${run.off}` : `这局没有：${run.off}`) : (!run.seed && !liveActive) ? '等开局' : status, seed: run.seed, steps: run.tape.length, cheat: run.cheat || null }),
   };
 };
 module.exports.wantOf = wantOf;
@@ -683,6 +818,7 @@ module.exports.fightText = fightText;
 module.exports.fightEncounters = fightEncounters;
 module.exports.fightOptions = fightOptions;
 module.exports.realOf = realOf;
+module.exports.liveSnap = liveSnap;
 module.exports.findSave = findSave;
 module.exports.hintText = hintText;
 module.exports.auditText = auditText;

@@ -5,3 +5,4 @@ e2e-out/
 __pycache__/
 mods/*/bin/
 mods/*/obj/
+archive/
