@@ -77,7 +77,8 @@ async function pdf(buf) {
   const root = path.dirname(require.resolve('pdfjs-dist/package.json'));
   const task = pdfjs.getDocument({
     data: new Uint8Array(buf), isEvalSupported: false, disableFontFace: true, useSystemFonts: false, verbosity: 0,
-    cMapUrl: path.join(root, 'cmaps') + path.sep, cMapPacked: true, standardFontDataUrl: path.join(root, 'standard_fonts') + path.sep,
+    // pdfjs 要求这两个地址以 / 结尾（Windows 的 \ 会报 Invalid factory url）；Node 读文件时 / 和 \ 都认
+    cMapUrl: path.join(root, 'cmaps') + '/', cMapPacked: true, standardFontDataUrl: path.join(root, 'standard_fonts') + '/',
   });
   const doc = await task.promise;
   try {
