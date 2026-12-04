@@ -90,6 +90,7 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSO
   // 每人一个分支（DECISIONS #102）：大肥鱼在 项目/大肥鱼 子文件夹（它的分支）里改，项目文件夹本身还没动；子文件夹不算项目的改动
   check('每人一个分支：大肥鱼在自己的子文件夹里干活', fs.existsSync(path.join(PROJ, '.studio', '大肥鱼', 'hello.txt')) && !fs.existsSync(path.join(PROJ, 'hello.txt')) && /studio\/.+\/p1/.test(execFileSync('git', ['branch', '--list', 'studio/*'], { cwd: PROJ }).toString()));
   check('确认框写明只放行这几项', (await w.textContent('#confirm')).includes('只放行'));
+  { const rm = await w.evaluate(() => window.pet.plugin.call('studio', 'removeProject', { id: 'px' })); check('正在干活的项目删不掉', rm && rm.ok === false && /先点「停下」/.test(rm.text) && (await state()).cfg.projects.length === 1); }
   await w.screenshot({ path: path.join(OUT, 'studio-confirm.png') });
   // 点一个 AI 看它的实时进度
   check('看板：等你确认的任务卡和那一列都标着状态', s.crew.find(m => m.id === 'p1').state === 'waiting' && await w.locator('#tasks [data-col=p1] .col-head .dot.wait').count() === 1 && /等你确认/.test(await w.textContent('#tasks [data-col=p1] .tcard')) && /做完了/.test(await w.textContent('#tasks [data-col=main] .tcard')));

@@ -1200,7 +1200,12 @@ module.exports = function activate(api) {
     if (at >= 0) { for (const k of ['team', 'dispatcher']) if (cfg.projects[at][k]) item[k] = cfg.projects[at][k]; cfg.projects[at] = item; } else cfg.projects.push(item);
     cfg.active = item.id; save(); push(); return view();
   });
-  api.handle('removeProject', ({ id }) => { cfg.projects = cfg.projects.filter(x => x.id !== id); if (cfg.active === id) cfg.active = (cfg.projects[0] || {}).id || null; save(); push(); return view(); });
+  api.handle('removeProject', ({ id }) => {
+    // 正在干活的项目不让删（跑到一半项目没了，后面的任务找不到文件夹和团队）
+    if (R && R.projectId === id && ['planning', 'running', 'reporting', 'waiting'].includes(R.phase)) return { ok: false, text: '这个项目还在干活，先点「停下」再删' };
+    cfg.projects = cfg.projects.filter(x => x.id !== id); if (cfg.active === id) cfg.active = (cfg.projects[0] || {}).id || null;
+    save(); push(); return view();
+  });
   api.handle('openReport', () => { if (!R || !R.report) return false; const f = path.join(api.dataDir, 'runs', R.id + '-report.md'); fs.writeFileSync(f, R.report); api.openPath(f); return true; });
   api.on('ready', () => fx.refresh().then(push));
 };

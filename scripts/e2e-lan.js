@@ -101,7 +101,11 @@ async function launch(name, who, profiles) {
     await gw.screenshot({ path: OUT + '/lan-studio-guest-cli.png', fullPage: true });
     await G.win.evaluate(() => window.pet.settings.set({ 'models.chat': { adapter: 'api', model: 'fake' } }));
     check('加入方把语言模型换成只出文字的连接：房主那边这一行变成能用，可以改工作角色、勾掉不让它参加', await until(() => hw.evaluate(sel => { const r = document.querySelector(sel); return /只出文字，用那边的模型/.test(r.textContent) && !r.querySelector('input[data-k=role]').disabled && r.querySelector('input[data-k=off]').checked; }, rrow), 45000) && await gw.evaluate(() => document.getElementById('lanSkip').hidden));
+    // 团队分工在「项目设置 → 团队分工」这一页里
+    await hw.click('#openSettings'); await sleep(300); await hw.click('#sheetNav [data-pg=team]'); await sleep(200);
     await hw.fill(`${rrow} input[data-k=role]`, '文案'); await hw.locator(`${rrow} input[data-k=role]`).blur(); await sleep(400);
+    await hw.screenshot({ path: OUT + '/lan-studio-team.png' });
+    await hw.keyboard.press('Escape'); await sleep(250);
     await hw.fill('#req', '请联机成员写一段说明'); await hw.click('#plan');
     const hstate = () => hw.evaluate(() => window.pet.plugin.call('studio', 'state'));
     check('调度者把任务分给了联机成员', await until(async () => { const r = (await hstate()).run; return r && r.phase === 'review' && r.tasks.some(t => t.assignee.startsWith('r:')); }, 30000));
