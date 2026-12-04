@@ -28,7 +28,7 @@ module.exports = {
   setup: ['打开 aistudio.google.com，点 Get API key 创建 key', '把 key 粘贴到下面的「Key」里（加密存在这台电脑；也可以存成环境变量 GEMINI_API_KEY）', '回到这里点"测试连接"'],
   kinds: ['llm', 'image'], vision: true,
   imageModels: ['gemini-3.1-flash-image', 'gemini-3-pro-image', 'gemini-nano-banana-2.1'],   // Nano Banana 2 / Nano Banana Pro / Nano Banana 2.1（2026-11-25：-preview 版已停用）
-  models: ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-argon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'],   // 常用；能联网时会列出 key 能用的全部模型
+  models: ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'],   // 常用；能联网时会列出 key 能用的全部模型
   fields: [
     ...keyFields('GEMINI_API_KEY'),
     { key: 'imageModel', label: '画图模型', default: 'gemini-3.1-flash-image', tip: '当绘图模型时用的模型名。不画图可以不管。' },
