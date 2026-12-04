@@ -17,7 +17,7 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
     chk('menuTrpg', '右键菜单里显示「跑团」'),
     chk('menuSpire', '右键菜单里显示「爬塔」', '和她一起玩《杀戮尖塔2》（要在游戏里装 STS2-Agent 模组）。'),
     chk('menuStardew', '右键菜单里显示「星露谷」', '她自己玩《星露谷物语》（要装 SMAPI 和仓库里的 Stardew Agent Bridge 模组）。'),
-    chk('menuLive', '右键菜单里显示「直播」', '她在 B 站当主播：读弹幕姬转发的弹幕、挑着回，画面给 OBS 当浏览器源。'),
+    chk('menuLive', '右键菜单里显示「主播」', '主播模式：她边做事边说自己在干什么。也可以接进 B 站直播间：读弹幕姬转发的弹幕、挑着回，画面给 OBS 当浏览器源。'),
     chk('studioGather', '干活时走到工位旁', '工作室开着的时候，她们走到工作室窗口旁边；谁在干活，头顶会冒出在做什么。'),
     h('div', { class: 'item' },
       h('div', { class: 'controls' }, info('托盘 / 菜单栏图标的完整菜单里一直都有这几个。'),

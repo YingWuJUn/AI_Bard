@@ -1,4 +1,7 @@
-// 直播插件：她在 B 站当主播。弹幕从「弹幕源」进来（B 站直播开放平台，或者控制台里的彩排弹幕），
+// 主播插件（原来叫「直播」，用户 2026-12-04 改名；插件 id 和数据文件夹还是 live）。
+// 主播模式：她边做事边说自己在干什么（activity.js 收工作室、番茄钟、星露谷的动静，games.js 收爬塔、跑团的）。
+// 不接直播间（source: 'none'）时话说在桌面上：气泡 + 「朗读」的声音。
+// 接直播间时：弹幕从「弹幕源」进来（弹幕姬转发、B 站直播开放平台，或者控制台里的彩排弹幕），
 // 导播（director.js）挑着回，画面网页（overlay.js）给 OBS 当浏览器源，语音用「朗读」插件的引擎。
 // 开播、关播永远是用户自己在直播姬 / OBS 里点；插件只读弹幕，不发弹幕、不发动态。
 const fs = require('fs');
@@ -14,10 +17,14 @@ const { makeCrowd } = require('./crowd');
 const { readPack } = require('./pack');
 const { spireContext, spireEvents, trpgContext, trpgLine } = require('./games');
 const { makeMusic, DEFAULTS: MUSIC_DEFAULTS } = require('./music');
+const { makeActivity } = require('./activity');
 
 const DEFAULTS = {
   pet: 'main',
-  source: 'forward',            // forward 弹幕姬 / OBS 插件转发过来 / rehearsal 彩排（控制台里自己打弹幕）/ bili B 站直播开放平台
+  source: 'none',               // none 不接直播间，只在桌面上解说 / forward 弹幕姬、OBS 插件转发过来 / rehearsal 彩排（控制台里自己打弹幕）/ bili B 站直播开放平台
+  // 解说她手头在干什么：工作室接了任务、交了任务，番茄钟换段，开始玩星露谷这些时候说一句；手头有事、又有一阵没说话时说说做到哪了。
+  // 爬塔、跑团在下面各有各的开关
+  narrate: { on: true, studio: true, pomodoro: true, stardew: true },
   forward: { ws: '' },          // 转发工具要是开了 WebSocket（比如 ws://127.0.0.1:xxxx），填这里她去连；不填就等工具 POST 过来
   port: 47330,
   token: '',                    // 画面网页地址里的口令（第一次生成后不变，OBS 里填一次就行）
@@ -46,9 +53,9 @@ module.exports = function activate(api) {
   fs.mkdirSync(api.dataDir, { recursive: true });
   const file = path.join(api.dataDir, 'config.json');
   let cfg = JSON.parse(JSON.stringify(DEFAULTS));
-  try { const s = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...s, bili: { ...cfg.bili, ...(s.bili || {}) }, forward: { ...cfg.forward, ...(s.forward || {}) }, model: { ...cfg.model, ...(s.model || {}) }, persona: { ...cfg.persona, ...(s.persona || {}) }, spire: { ...cfg.spire, ...(s.spire || {}) }, trpg: { ...cfg.trpg, ...(s.trpg || {}) }, live2d: { ...cfg.live2d, ...(s.live2d || {}) }, room: { ...cfg.room, ...(s.room || {}) }, music: { ...cfg.music, ...(s.music || {}) }, auto: { ...cfg.auto, ...(s.auto || {}) }, director: { ...(s.director || {}) } }; } catch {}
+  try { const s = JSON.parse(fs.readFileSync(file, 'utf8')); cfg = { ...cfg, ...s, bili: { ...cfg.bili, ...(s.bili || {}) }, forward: { ...cfg.forward, ...(s.forward || {}) }, model: { ...cfg.model, ...(s.model || {}) }, persona: { ...cfg.persona, ...(s.persona || {}) }, spire: { ...cfg.spire, ...(s.spire || {}) }, narrate: { ...cfg.narrate, ...(s.narrate || {}) }, trpg: { ...cfg.trpg, ...(s.trpg || {}) }, live2d: { ...cfg.live2d, ...(s.live2d || {}) }, room: { ...cfg.room, ...(s.room || {}) }, music: { ...cfg.music, ...(s.music || {}) }, auto: { ...cfg.auto, ...(s.auto || {}) }, director: { ...(s.director || {}) } }; } catch {}
   if (!cfg.token) cfg.token = require('crypto').randomBytes(9).toString('base64url');
-  const save = () => { try { writeAtomic(file, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('直播设置没存上', e.message); } };
+  const save = () => { try { writeAtomic(file, JSON.stringify(cfg, null, 2)); } catch (e) { api.log('主播设置没存上', e.message); } };
   save();
 
   const pet = () => api.pets.get(cfg.pet) || api.pets.get('main');
@@ -114,6 +121,14 @@ module.exports = function activate(api) {
   // 一句话：先拿语音，交给画面，等画面念完（没有画面连着就按字数等一会儿）
   async function show(line) {
     const p = pet(); const mood = realMood(line.mood || 'talk');
+    // 没接直播间：话说在桌面上。先让「朗读」读（它记得刚读过这句，紧跟着的气泡不会再读一遍），再冒气泡；按字数等她说完
+    if (deskMode) {
+      if (cfg.voice !== 'off') api.emit('tts:speak', { text: line.text, pet: p ? p.id : 'main' });
+      const ms = Math.min(20000, 1500 + [...line.text].length * 230);
+      if (p) try { p.say(line.text, mood, ms + 1500); } catch {}
+      await new Promise(r => { waits.set(line.seq, r); setTimeout(() => { if (waits.get(line.seq) === r) { waits.delete(line.seq); r(); } }, ms); });
+      return;
+    }
     let audio = null, speak = 'none';
     if (cfg.voice === 'pack') {
       const v = pack().voice;
@@ -182,8 +197,14 @@ module.exports = function activate(api) {
     const now = Date.now();
     // 两个都开着：最近有动静的那个放前面
     const parts = [cfg.spire.on && { t: game ? game.t : 0, text: spireContext(game, now) }, cfg.trpg.on && { t: trpg ? trpg.t : 0, text: trpgContext(trpg, now) }].filter(x => x && x.text);
-    return parts.sort((a, b) => b.t - a.t).map(x => x.text).join('\n');
+    const doing = cfg.narrate.on ? activity.context(meId(), cfg.narrate) : '';
+    return [...parts.sort((a, b) => b.t - a.t).map(x => x.text), doing].filter(Boolean).join('\n');
   }
+  // 她手头的事（工作室、番茄钟、星露谷）：新动静交给导播说一句。这些插件自己会在桌面上冒气泡的那几句，
+  // 只在接了直播间时才念（那时桌面上的她藏着，观众听不到）；只在桌面上解说时不重复
+  const activity = makeActivity({ nameOf: id => (api.pets.get(id) || { name: id }).name });
+  const meId = () => (pet() || {}).id || '';
+  const note = text => { if (text && cfg.narrate.on && onAir()) director.ingest({ kind: 'event', text, game: 'activity' }); };
   const gameEvent = (text, which) => { if (onAir()) director.ingest({ kind: 'event', text, game: which }); };
   if (api.on) {
     api.on('spire:state', d => {
@@ -197,7 +218,11 @@ module.exports = function activate(api) {
       if (cfg.spire.on && cfg.spire.react) for (const e of evs) gameEvent(e, 'spire');
     });
     api.on('spire:status', d => { if (mine(d) && cfg.spire.on) overlay.status({ running: !!d.running, ind: d.ind || null, gut: d.gut || null }); });
-    api.on('spire:say', d => { if (mine(d) && cfg.spire.on && cfg.spire.say && onAir() && d.text) director.ingest({ kind: 'game', text: d.text, mood: d.mood }); });
+    api.on('spire:say', d => { if (mine(d) && cfg.spire.on && cfg.spire.say && onAir() && !deskMode && d.text) director.ingest({ kind: 'game', text: d.text, mood: d.mood }); });
+    api.on('studio-work', d => { const t = activity.studio(d, meId()); if (cfg.narrate.studio) note(t); });
+    api.on('pomodoro', d => { const t = activity.pomodoro(d); if (cfg.narrate.pomodoro && !deskMode) note(t); });
+    api.on('stardew:status', d => { const t = activity.stardew(d, meId()); if (cfg.narrate.stardew) note(t); });
+    api.on('stardew:say', d => { if (mine(d) && cfg.narrate.on && cfg.narrate.stardew && onAir() && !deskMode && d.text) director.ingest({ kind: 'game', text: d.text, mood: d.mood }); });
     api.on('trpg:state', d => {
       if (!d) return;
       const p = pet(), me = p ? p.id : '';
@@ -209,7 +234,7 @@ module.exports = function activate(api) {
       director.touchGame();
       const p = pet(), r = trpgLine(d.entry, p ? p.id : '');
       if (!r) return;
-      if (r.say && cfg.trpg.say) director.ingest({ kind: 'game', text: r.say, mood: r.mood });
+      if (r.say && cfg.trpg.say) { if (!deskMode) director.ingest({ kind: 'game', text: r.say, mood: r.mood }); }
       else if (r.event && cfg.trpg.react) gameEvent(r.event, 'trpg');
     });
   }
@@ -227,6 +252,9 @@ module.exports = function activate(api) {
     use: () => (cfg.model && cfg.model.adapter ? { adapter: cfg.model.adapter, model: cfg.model.model || '', effort: cfg.model.effort || '' } : null),
     persona: () => pack().text,
     context: () => gameContext(),
+    desk: () => deskMode,
+    working: () => cfg.narrate.on && activity.busy(meId(), cfg.narrate),
+    hold: () => deskMode && !!(api.hushed && api.hushed()),   // 朗读还在生成上一句、或者番茄钟专注时：先不想下一句
     cost: u => (api.costOf ? api.costOf(u.model, u.input, u.output) : null),
   }, cfg.director);
   // actAs 用 label 'live'：用量事件里 role 是 'live' 的就是直播花的；判断模型记成 judge，在直播的时候也算进来
@@ -246,11 +274,14 @@ module.exports = function activate(api) {
     return r;
   }
   let session = null, srcStatus = 'idle', srcText = '', anchor = null, autoTimer = null, startedAt = 0;
+  let deskMode = false;   // 这一场是不是「不接直播间，只在桌面上解说」（开始时定下来，中途不变）
   const setStatus = (s, text) => { srcStatus = s; srcText = text && typeof text !== 'object' ? String(text) : ''; if (s === 'live' && text && typeof text === 'object') anchor = text; push(); };
   async function goLive() {
     if (director.view().onAir) return view();
     const p = pet(); if (!p) return { ok: false, text: '桌面上没有这个角色' };
-    if (cfg.source === 'bili') {
+    deskMode = cfg.source === 'none';
+    if (deskMode) { setStatus('live', null); srcText = '没接直播间，她在桌面上边做边说'; }
+    else if (cfg.source === 'bili') {
       const b = cfg.bili;
       session = new bili.Session({
         appId: b.appId, code: b.code, keyId: getEnv(b.keyEnv), secret: getEnv(b.secretEnv), base: b.base || bili.BASE,
@@ -261,9 +292,9 @@ module.exports = function activate(api) {
     } else if (cfg.source === 'forward') { setStatus('live', null); srcText = cfg.forward.ws ? '在连转发工具…' : '等弹幕姬转发过来'; }
     else { setStatus('live', null); srcText = '彩排中（弹幕是你自己打的）'; }
     hello(); startedAt = Date.now();
-    if (cfg.quietPet && api.setQuiet) api.setQuiet(true);
+    if (cfg.quietPet && !deskMode && api.setQuiet) api.setQuiet(true);
     director.start(); restartAuto(); connectWs();
-    if (!music.start()) { const mv = music.view(); if (cfg.music.on && String(cfg.music.dir || '').trim()) director.log.push({ t: Date.now(), kind: 'err', text: `音乐没放起来：${mv.error || '曲库是空的'}` }); }
+    if (!deskMode && !music.start()) { const mv = music.view(); if (cfg.music.on && String(cfg.music.dir || '').trim()) director.log.push({ t: Date.now(), kind: 'err', text: `音乐没放起来：${mv.error || '曲库是空的'}` }); }
     push();
     return view();
   }
@@ -274,7 +305,7 @@ module.exports = function activate(api) {
     if (session) { const s = session; session = null; await s.stop(); }
     setStatus('idle', '');
     if (api.setQuiet) api.setQuiet(false);   // 只会关掉直播自己开的
-    if (wasOn) writeDiary().catch(e => api.log('直播日记没写成', e.message));
+    if (wasOn && !deskMode) writeDiary().catch(e => api.log('直播日记没写成', e.message));
     return view();
   }
   // 转发进来的弹幕：开着「转发」又在播时才收（没开播时收到的数一下，控制台里能看到工具连通了）
@@ -360,7 +391,7 @@ module.exports = function activate(api) {
       overlay: { url: overlay.url(), room: overlay.url() ? overlay.url() + 'room' : '', clients: overlay.clients, error: listenErr },
       forward: { url: overlay.url() ? overlay.url() + 'danmaku' : '', seen: forwardSeen, last: forwardLast, ws: !!wsConn },
       tts: { engine: t.engine },
-      game: gameContext(),
+      game: gameContext(), desk: deskMode,
       live2d: (() => { const L = l2d(); return L ? { error: L.error || '', expressions: L.expressions || [], motions: L.motions || [], map: Object.fromEntries((charOf(pet()) ? Object.keys(charOf(pet()).moods || {}) : []).map(m => [m, exprFor(m)])) } : null; })(),
       persona: (() => { const k = pack(); return { dir: k.dir, files: k.files, chars: k.text.length, voice: !!k.voice, error: k.error }; })(),
       keys: { id: !!getEnv(b.keyEnv), secret: !!getEnv(b.secretEnv) },
@@ -372,9 +403,9 @@ module.exports = function activate(api) {
       music: music.view(),
     };
   }
-  const open = () => { api.openWindow({ id: 'console', page: 'console.html', title: '直播', width: 1040, height: 760, minWidth: 620, minHeight: 500 }); setTimeout(push, 300); };
+  const open = () => { api.openWindow({ id: 'console', page: 'console.html', title: '主播', width: 1040, height: 760, minWidth: 620, minHeight: 500 }); setTimeout(push, 300); };
 
-  api.addMenuItem({ label: '直播', place: 'quick', order: 5, toggle: 'live', click: open });
+  api.addMenuItem({ label: '主播', place: 'quick', order: 5, toggle: 'live', click: open });
   api.handle('open', () => { open(); return true; });
   api.handle('state', () => view());
   api.handle('start', () => goLive());
@@ -390,9 +421,10 @@ module.exports = function activate(api) {
     take(ev); return view();
   });
   api.handle('cfg', (patch = {}) => {
+    if (director.view().onAir && 'source' in patch && patch.source !== cfg.source) { patch = { ...patch }; delete patch.source; }   // 正在播：不换来源（界面上也拦了）
     for (const [k, v] of Object.entries(patch)) {
       if (k === 'director') director.setCfg(v);
-      else if (k === 'bili' || k === 'auto' || k === 'forward' || k === 'model' || k === 'persona' || k === 'spire' || k === 'trpg' || k === 'live2d' || k === 'room' || k === 'music') cfg[k] = { ...cfg[k], ...(v || {}) };
+      else if (k === 'bili' || k === 'auto' || k === 'forward' || k === 'model' || k === 'persona' || k === 'spire' || k === 'trpg' || k === 'narrate' || k === 'live2d' || k === 'room' || k === 'music') cfg[k] = { ...cfg[k], ...(v || {}) };
       else if (k in DEFAULTS && k !== 'token') cfg[k] = v;
     }
     cfg.director = { ...director.cfg };

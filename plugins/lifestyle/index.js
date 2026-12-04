@@ -15,7 +15,7 @@ const DEFAULTS = {
   menuTrpg: false,                                // 右键菜单里显示「跑团」
   menuSpire: false,                               // 右键菜单里显示「爬塔」
   menuStardew: false,                             // 右键菜单里显示「星露谷」
-  menuLive: false,                                // 右键菜单里显示「直播」
+  menuLive: false,                                // 右键菜单里显示「主播」
   studioGather: false,                            // 工作室开着时走到工位旁边（聊天室开着时一直会凑过去，决策 87）
   level: '一般', levels: {}, paused: {}, perched: {},        // levels / paused：按桌宠 id 单独设
   style: 'auto',                                  // auto：角色包有行走帧就走，没有就蹦跳；hop / walk 固定
@@ -346,6 +346,8 @@ module.exports = function activate(api) {
     const pet = pomoHandle(), c = Pomo.normalize(cfg.pomodoro), rest = phase === 'rest' || phase === 'long';
     // 专注的时候她不主动搭话、角色之间也不闲聊（设置里能关）；你找她聊天照常
     if (api.setHush) api.setHush(phase === 'focus' && c.hush);
+    // 别的插件想知道番茄钟换段了（主播插件接了直播间时会跟观众说一句）
+    try { api.emit('pomodoro', { phase, from, done, minutes: phase === 'idle' ? 0 : c[phase], pet: pomoPet }); } catch {}
     if (pet) {
       if (phase === 'focus') pet.say(from === 'idle' ? `开始专注 ${c.focus} 分钟，我先不吵你` : `休息好了，接着专注 ${c.focus} 分钟`, undefined, 5000);
       else if (rest) pet.say(from === 'focus' ? `第 ${done} 个番茄做完了，${phase === 'long' ? '这次多歇会儿，' : ''}休息 ${c[phase]} 分钟` : `休息 ${c[phase]} 分钟`, undefined, 8000);
