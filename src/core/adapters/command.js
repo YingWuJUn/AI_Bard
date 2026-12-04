@@ -1,5 +1,5 @@
 // 命令行工具适配器：Claude Code、Gemini CLI、opencode、Command Code，以及完全自定义的命令。
-// args 用空格分隔，{prompt}、{model}、{effort} 会被替换；模型或档位为空时，它和前面的开关一起去掉。
+// args 用空格分隔，{prompt}、{model}、{effort} 会被替换；模型或努力度为空时，它和前面的开关一起去掉。
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -45,11 +45,11 @@ function buildArgs(template, prompt, model, promptVia, effort = '') {
 }
 
 const CMD_TIP = '终端里启动这个工具时敲的名字。一般不用改；装在别处时可以填完整路径，比如 C:\\tools\\claude.exe。';
-const ARGS_TIP = '启动时跟在命令后面的参数，用空格隔开。\n{prompt} 会换成发给模型的话，{model} 会换成「模型」页选的模型名，{effort} 会换成「模型」页选的档位（写了它，「模型」页才有档位可选）。\n一般不用改。';
-// 档位（思考的努力程度）：从低到高
+const ARGS_TIP = '启动时跟在命令后面的参数，用空格隔开。\n{prompt} 会换成发给模型的话，{model} 会换成「模型」页选的模型名，{effort} 会换成「模型」页选的努力度（写了它，「模型」页才有努力度可选）。\n一般不用改。';
+// 努力度（思考的努力程度）：从低到高
 const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-// efforts：这个工具支持的档位；effortArgs：参数模板里没写 {effort} 时，怎么把档位加到命令后面（以前添加的连接存的是旧模板）
+// efforts：这个工具支持的努力度；effortArgs：参数模板里没写 {effort} 时，怎么把努力度加到命令后面（以前添加的连接存的是旧模板）
 // webSearchArgs：联网搜索时加在命令后面的参数（Claude Code 打开它自带的 WebSearch / WebFetch 工具）；有它才算能联网搜
 // lean：精简模式（只有 Claude Code）。它每次默认带上自己的整套系统提示、所有工具说明、你装的 MCP 服务和 ~/.claude 里的记忆，
 //   回一个字也要 4 万 token（用户 2026-11-14 在 Mac 上实测：爬塔一步 32K）。精简后用我们自己的系统提示（--system-prompt），

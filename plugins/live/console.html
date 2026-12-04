@@ -95,7 +95,7 @@
     <span>谁来播</span><select id="pet"></select>
     <span>弹幕从哪来</span><select id="source"><option value="forward">弹幕姬 / OBS 插件转发过来</option><option value="rehearsal">彩排（自己打弹幕）</option><option value="bili">B 站直播开放平台</option></select>
     <span>这场在干什么</span><input type="text" id="topic" placeholder="比如：陪聊、听歌、爬塔">
-    <span>回弹幕的模型</span><div class="row"><select id="mAdapter" style="flex:1"></select><input type="text" id="mModel" placeholder="模型名，比如 gpt-6.2-sol" style="flex:1"><select id="mEffort"><option value="">默认档位</option><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option><option>ultra</option></select></div>
+    <span>回弹幕的模型</span><div class="row" id="mPick"></div>
     <span>人设文件夹</span><div><input type="text" id="pDir" placeholder="空 = 用角色包里的人设；填自己的设定文件夹（里面要有 desk-pet.json）" style="width:100%"><div class="hint" id="pDirOk"></div></div>
     <span>Live2D</span><div><input type="text" id="l2dModel" placeholder="空 = 用立绘；填模型的 .model3.json 文件位置" style="width:100%"><input type="text" id="l2dCore" placeholder="Cubism Core：live2dcubismcore.min.js 的位置（Live2D 官网的 Cubism SDK for Web 里有）" style="width:100%;margin-top:4px"><div class="row" style="margin-top:4px">大小 <input type="number" class="num" id="l2dScale" min="0.2" max="3" step="0.1"> 倍　嘴型灵敏度 <input type="number" class="num" id="l2dLip" min="0.2" max="3" step="0.1"></div><div class="hint" id="l2dOk"></div></div>
     <span>直播间 <span class="i" tabindex="0" data-tip="OBS 浏览器源填控制台里的「直播间地址」时用：正上方的标题、下面一行小字、背景图（png / jpg / webp，1920×1080 最好；空 = 深色木纹底）。白天、夜晚各填一张就按时间自动换；只填一张就一直用那张。">!</span></span><div><div class="row"><input type="text" id="roomTitle" placeholder="标题" style="flex:1"><input type="text" id="roomSub" placeholder="标题下面一行小字" style="flex:1"></div><input type="text" id="roomBg" placeholder="夜晚背景图的位置，比如 E:\AI\xiaoke\obs\tavern-night-1920.png" style="width:100%;margin-top:4px"><input type="text" id="roomBgDay" placeholder="白天背景图的位置（空 = 一直用夜晚那张）" style="width:100%;margin-top:4px"><div class="row" style="margin-top:4px">夜晚从 <input type="time" id="roomNight"> 白天从 <input type="time" id="roomDay">　她的样子 <select id="roomPose"><option value="bust">放大的半身像</option><option value="stage">全身站在舞台上</option></select></div></div>
@@ -155,5 +155,6 @@
   <div class="acts"><button class="primary" type="button" id="optOk">好</button></div>
 </div></div>
 <script src="../../src/renderer/icons.js"></script>
+<script src="../../src/renderer/model-pick.js"></script>
 <script src="console-ui.js"></script>
 </body></html>

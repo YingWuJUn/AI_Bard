@@ -1,7 +1,7 @@
 // 语音助手的设置页
 (() => {
   const opened = new Set();   // 折叠区的开关状态，刷新页面时保留
-  window.registerSettingsPage('voice:main', async ({ h, btn, field, info, call, redraw }) => {
+  window.registerSettingsPage('voice:main', async ({ h, btn, field, info, call, redraw, modelPick }) => {
     const S = await call('state'), c = S.cfg;
     const set = async patch => { await call('setConfig', patch); redraw(); };
     const out = h('span', { class: 'help', style: 'margin:0', 'aria-live': 'polite' });
@@ -59,7 +59,9 @@
               field('能做什么', h('select', { onchange: e => set({ claude: { mode: e.target.value } }) },
                 [['default', '查资料、看文件，改东西前不动手'], ['acceptEdits', '可以直接改文件']].map(([v, l]) => h('option', { value: v, selected: c.claude.mode === v }, l))), null,
                 '语音可能听错，所以默认只让它查和看；要它跑命令或改文件的事，它会先在回答里告诉你。\n「可以直接改文件」相当于 Claude Code 的 acceptEdits 模式，跑命令仍然按你 Claude Code 自己的权限设置。'),
-              field('模型', inp(c.claude.model, v => set({ claude: { model: v } }), { placeholder: '留空 = Claude Code 默认' })),
+              field('模型', modelPick({ conns: [{ id: 'claude', name: 'Claude Code', models: S.claude.models, efforts: S.claude.efforts }], hideConn: true, label: 'Claude Code 办事',
+                value: { adapter: 'claude', model: c.claude.model, effort: c.claude.effort }, listModels: null, onChange: v => set({ claude: { model: v.model, effort: v.effort } }) }).el, null,
+                '「默认模型」「默认努力度」就是 Claude Code 自己的默认。'),
               field('接着上一件事聊', num(c.claude.keepMin, v => set({ claude: { keepMin: v } }), { min: 0, max: 120 }), null, '这么多分钟内再唤起她，接着上一次的对话（她记得刚才说过什么）。0 = 每次都重新开始。'),
               field('命令', inp(c.claude.command, v => set({ claude: { command: v || 'claude' } })), null, '一般不用改；装在别处时填完整路径。')) : null),
           fold('record', '记录和摘要', '记录、摘要、灵感本放在哪，多久摘要一次，用哪个模型摘要。',
@@ -68,9 +70,10 @@
               '灵感本.md、记录/、摘要/、助手记录/ 都放在这里。这些是你的私人内容，别放进会公开的文件夹或仓库。'),
             field('多久摘要一次', num(c.summary.everyMin, v => set({ summary: { everyMin: v } }), { min: 5, max: 240 }), null, '分钟。到时间并且新攒了足够多的话才摘要；免打扰时不做，等回来再补。跨天时会把前一天剩下的补完。'),
             field('至少攒几句', num(c.summary.minLines, v => set({ summary: { minLines: v } }), { min: 1, max: 200 })),
-            field('摘要用的模型', h('select', { onchange: e => set({ summary: { role: e.target.value } }) },
-              [['chat', '语言模型（聊天用的那个）'], ['idle', '待机模型（一般更便宜）']].map(([v, l]) => h('option', { value: v, selected: c.summary.role === v }, l))), null,
-              '在「模型」页设置。想让文字完全不出这台电脑，就把这个模型设成本机的 Ollama。')),
+            field('摘要用的模型', modelPick({ label: '摘要', lead: [['chat', '跟她的语言模型'], ['idle', '跟她的待机模型（一般更便宜）']],
+              value: c.summary.use && c.summary.use.adapter ? c.summary.use : { adapter: c.summary.role === 'idle' ? 'idle' : 'chat' },
+              onChange: v => set({ summary: v.adapter === 'chat' || v.adapter === 'idle' ? { role: v.adapter, use: null } : { use: v } }) }).el, null,
+              '可以跟她平时的模型，也可以单独选一个。想让文字完全不出这台电脑，就选本机的 Ollama。')),
           fold('engine', '语音模型和麦克风', '转写、唤醒词、人声检测模型的位置，用哪个麦克风。',
             field('模型文件夹', inp(c.sttDir, v => set({ sttDir: v }), { placeholder: '里面有 venv、models、kws' }), null, '下面几项留空就从这里找：venv（装了 faster-whisper、sherpa-onnx、sounddevice 的 Python）、models/faster-whisper-…、kws/sherpa-onnx-kws-…、kws/silero_vad.onnx。准备方法见插件文件夹里的 README.md。'),
             field('Python', inp(c.python, v => set({ python: v }), { placeholder: S.paths.python })),

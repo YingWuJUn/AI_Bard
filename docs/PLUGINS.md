@@ -61,7 +61,7 @@ module.exports = function activate(api) {
 | `api.say(text, mood?, ms?)` | 让主角色说一句话，可指定表情名和显示毫秒数 |
 | `api.addMenuItem({ label, click, mainOnly?, place?, order? })` | 加一个菜单项。默认只出现在完整菜单（托盘 / Mac 菜单栏图标）里；`place: 'quick'` 时也出现在右键她的菜单里，`place: 'top'` 放在右键菜单最上面一组，`place: 'action'` 放进右键菜单的「动作」子菜单；`order` 数字小的排前面（不写算 100）。`click(pet)` 会收到点菜单的那个桌宠（见下面「桌宠句柄」）；`mainOnly: true` 时只在主角色的菜单里出现 |
 | `api.on(event, fn)` | 监听事件：`ready`、`chat`（用户发消息）、`reply`（角色回复）、`tick`（每分钟，带 `idle` 秒数和 `quiet`）、`said`（桌宠冒了一句气泡，带 `pet`、`text`；`system` 为 true 的是程序提示，`idle` 为 true 的是自言自语）、`quiet`（进入 / 退出免打扰，带 `on`、`why`：`manual` 或 `fullscreen`）、`dragged`（用户拖了某个桌宠，带 `pet`）、`peer-talk`（AI大家族开始/结束聊天，带 `state`、`pets`）、`usage`（每次调用模型后，带 `pet`、`petName`、`role`、`provider`、`providerName`、`type`、`model`、`input`、`output`、`total`、`estimated`、`onlyTotal`、`failed`） |
-| `api.models.llm(role, { system, messages, schema?, images?, use?, label? })` | 调用主角色设置里的模型，`role` 是 `chat` / `idle` / `judge`；给了 `schema` 就返回解析好的 JSON。`images: [{ mime, data(base64) }]` 发图（连接要支持看图：Claude、OpenAI、Gemini、Ollama、Codex）；`use: { adapter: 连接id, model, effort? }` 临时换一个连接（`effort` 是档位 low / medium / high / xhigh / max，连接不支持的不传）；`label` 是用量统计里显示的用途名 |
+| `api.models.llm(role, { system, messages, schema?, images?, use?, label? })` | 调用主角色设置里的模型，`role` 是 `chat` / `idle` / `judge`；给了 `schema` 就返回解析好的 JSON。`images: [{ mime, data(base64) }]` 发图（连接要支持看图：Claude、OpenAI、Gemini、Ollama、Codex）；`use: { adapter: 连接id, model, effort? }` 临时换一个连接（`effort` 是努力度 low / medium / high / xhigh / max，连接不支持的不传）；`label` 是用量统计里显示的用途名 |
 | `api.models.judge(state, questions)` | 调用判断模型，返回概率（没设判断模型时用待机模型，待机也没设才用语言模型）；`api.models.canJudge()` 看现在有没有能判断的模型 |
 | `api.models.image({ prompt, refImages, outPath })` | 调用绘图模型 |
 | `api.registerAdapter(adapter)` | 注册新的 AI 适配器（格式见 `src/core/adapters/` 里的例子） |
@@ -153,13 +153,30 @@ api.handle('state', () => ({ count: 1 }));
 `page.js` 在设置窗口里运行（不是主进程），只能通过 `call` 和插件通信：
 
 ```js
-window.registerSettingsPage('<插件id>:main', async ({ h, btn, field, info, icon, call, redraw }) => {
+window.registerSettingsPage('<插件id>:main', async ({ h, btn, field, info, icon, modelPick, call, redraw }) => {
   const s = await call('state');
   return [h('h1', {}, '我的插件'), h('p', {}, `计数：${s.count}`), btn('primary', '刷新', redraw)];
 });
 ```
 
 `h(tag, attrs, ...children)` 建元素，`btn(class, label, onclick, icon?)` 建按钮，`field(label, control, help?, tip?)` 建一行表单，`info(text)` 是带说明的小图标。完整例子见 `plugins/multi-pet/`。
+
+**选模型**一律用同一个控件（连接 + 模型 + 努力度），不要自己拼下拉框：
+
+- 设置页里：回调参数里的 `modelPick(opts)`，连接列表已经填好。
+- 插件自己的窗口里：页面加 `<script src="../../src/renderer/model-pick.js"></script>`，用 `ModelPick.create({ conns, ...opts })`；`conns` 从主进程拿 `api.models.chatConnections()`。
+
+```js
+const pick = modelPick({
+  label: '摘要',                                    // 给读屏用的名字
+  value: cfg.use,                                   // { adapter, model, effort }
+  lead: [['chat', '跟她的语言模型'], ['idle', '跟她的待机模型']],   // 排在连接前面的选项（可选）；tail 是排在后面的，比如 [['off', '不用']]
+  onChange: v => call('setConfig', { use: v }),     // v 也是 { adapter, model, effort }
+});
+field('摘要用的模型', pick.el);
+```
+
+存下来的值可以直接当 `api.models.llm(role, { use })` 的 `use`。努力度写在模型名里的连接（反重力的 `gemini-4-carbon-high`）界面上照样分成两个框，存的还是完整的模型名、`effort` 为空。其他选项见 `src/renderer/model-pick.js` 开头的说明。
 
 ## 加一个 AI 适配器
 

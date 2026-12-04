@@ -41,15 +41,24 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSO
   check('插件窗口拿不到设置、聊天接口', await w.evaluate(() => !window.pet.settings && !window.pet.chat && !window.pet.init));
   check('插件窗口不能调别的插件', await w.evaluate(() => window.pet.plugin.call('core-sync', 'state').then(() => false, e => /不能调用别的插件/.test(e.message))));
   // 调度者的模型和努力度：下拉选
-  await w.selectOption('#dModel', 'claude-sonnet-5-5'); await sleep(300);
-  await w.selectOption('#dEffort', 'high'); await sleep(300);
+  await w.selectOption('#dPick .mp-model', 'claude-sonnet-5-5'); await sleep(300);
+  await w.selectOption('#dPick .mp-effort', 'high'); await sleep(300);
   let st0 = await state();
   check('调度者可以选模型和努力度', st0.cfg.dispatcher.model === 'claude-sonnet-5-5' && st0.cfg.dispatcher.effort === 'high');
-  await w.selectOption('#dModel', { label: '自己填…' }); await w.fill('#dModelCustom', 'claude-opus-4-8'); await w.locator('#dModelCustom').blur(); await sleep(300);
+  await w.selectOption('#dPick select.mp-model', { label: '自己填…' }); await w.fill('#dPick .mp-custom', 'claude-opus-4-8'); await w.locator('#dPick .mp-custom').blur(); await sleep(300);
   st0 = await state();
-  check('也可以自己填模型名', st0.cfg.dispatcher.model === 'claude-opus-4-8' && await w.isVisible('#dModelCustom'));
+  check('也可以自己填模型名', st0.cfg.dispatcher.model === 'claude-opus-4-8' && await w.inputValue('#dPick select.mp-model') === 'claude-opus-4-8');
+  // 团队成员用的是同一个控件：工具 + 模型 + 努力度
+  const p1 = '#team .mp[data-pick="p1"]';
+  check('团队成员和调度者是同一个选模型控件', await w.locator(`${p1} select`).count() === 3 && await w.inputValue(`${p1} .mp-conn`) === 'claude');
+  await w.selectOption(`${p1} select.mp-model`, 'claude-haiku-5-5'); await sleep(300);
+  await w.selectOption(`${p1} .mp-effort`, 'low'); await sleep(300);
+  st0 = await state();
+  check('团队成员可以单独选模型和努力度', st0.cfg.team.p1.worker === 'claude' && st0.cfg.team.p1.model === 'claude-haiku-5-5' && st0.cfg.team.p1.effort === 'low');
+  check('只出文字的成员不选模型', await w.isHidden('#team .mp[data-pick="main"] select.mp-model'));
   await w.screenshot({ path: path.join(OUT, 'studio-dispatcher.png') });
-  await w.selectOption('#dModel', ''); await w.selectOption('#dEffort', ''); await sleep(300);
+  await w.selectOption(`${p1} select.mp-model`, ''); await sleep(200); await w.selectOption(`${p1} .mp-effort`, ''); await sleep(200);
+  await w.selectOption('#dPick select.mp-model', ''); await sleep(200); await w.selectOption('#dPick .mp-effort', ''); await sleep(300);
   await w.fill('#req', '加一个 hello.txt'); await w.click('#plan');
   let s = await waitPhase(['review', 'error']);
   check('调度者拆好了任务（2 个，分给两个人）', s.run.phase === 'review' && s.run.tasks.length === 2 && s.run.tasks[0].assignee === 'main' && s.run.tasks[1].assignee === 'p1');

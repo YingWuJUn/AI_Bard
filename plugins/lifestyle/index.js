@@ -21,7 +21,7 @@ const DEFAULTS = {
   climb: true, dodge: true, nightQuiet: true, awaySeconds: 120,
   watch: {
     enabled: false, apps: [], blacklist: BLACKLIST, cooldown: 10, perHour: 6, speak: true, exclude: [], allowDisk: false,  // exclude：不让看的角色 id（默认所有角色都能看）
-    model: { mode: 'idle', adapter: '', model: '' },  // idle 待机模型 / chat 语言模型 / custom 自己选
+    model: { mode: 'idle', adapter: '', model: '', effort: '' },  // idle 待机模型 / chat 语言模型 / custom 自己选（连接、模型、努力度）
   },
 };
 const FOOT = 0.03;  // 站在窗口顶上时往下沉一点，脚踩在边框上
@@ -275,7 +275,7 @@ module.exports = function activate(api) {
   const useOf = pet => {
     const m = W().model;
     if (m.mode === 'chat') return pet.models.cfg('chat');
-    if (m.mode === 'custom' && m.adapter) return { adapter: m.adapter, model: m.model };
+    if (m.mode === 'custom' && m.adapter) return { adapter: m.adapter, model: m.model, effort: m.effort || '' };
     return undefined;  // 待机模型（没设时用语言模型）
   };
 

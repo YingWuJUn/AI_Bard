@@ -4,7 +4,7 @@
   const call = (m, a) => window.pet.plugin.call('live', m, a);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const showErr = r => { $('err').textContent = r && r.ok === false ? r.text : ''; return r; };
-  let S = null, stick = true;
+  let S = null, stick = true, mPick = null;
   const usd = v => (v > 0 ? `$${v < 0.01 ? v.toFixed(4) : v.toFixed(2)}` : '$0');
 
   function render() {
@@ -101,8 +101,9 @@
     const c = S.cfg, d = D();
     $('pet').innerHTML = S.pets.map(p => `<option value="${esc(p.id)}"${p.id === c.pet ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
     $('source').value = c.source; $('topic').value = d.topic || ''; $('voice').value = c.voice; $('bubble').checked = !!c.bubble; $('quietPet').checked = c.quietPet !== false; $('diary').checked = !!c.diary;
-    $('mAdapter').innerHTML = `<option value="">用她自己的语言模型</option>` + S.providers.map(p => `<option value="${esc(p.id)}"${p.id === c.model.adapter ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
-    $('mModel').value = c.model.model || ''; $('mEffort').value = c.model.effort || '';
+    // 回弹幕的模型：和设置里一样的选模型控件（连接 + 模型 + 努力度）
+    if (!mPick) { mPick = ModelPick.create({ conns: S.providers, value: c.model, label: '回弹幕', lead: [['', '跟她的语言模型']] }); $('mPick').replaceChildren(mPick.el); }
+    else mPick.set(c.model, S.providers);
     $('pDir').value = (c.persona && c.persona.dir) || '';
     const l2 = c.live2d || {}, L2 = S.live2d;
     $('l2dModel').value = l2.model || ''; $('l2dCore').value = l2.core || ''; $('l2dScale').value = l2.scale || 1; $('l2dLip').value = l2.lip || 1;
@@ -140,7 +141,7 @@
       pet: $('pet').value, source: $('source').value, voice: $('voice').value, bubble: $('bubble').checked, quietPet: $('quietPet').checked, diary: $('diary').checked,
       bili: { appId: $('appId').value.trim(), code: $('code').value.trim() },
       forward: { ws: $('fwdWs').value.trim() },
-      model: { adapter: $('mAdapter').value, model: $('mModel').value.trim(), effort: $('mEffort').value },
+      model: mPick ? mPick.get() : S.cfg.model,
       persona: { dir: $('pDir').value.trim() },
       live2d: { model: $('l2dModel').value.trim().replace(/^"|"$/g, ''), core: $('l2dCore').value.trim().replace(/^"|"$/g, ''), scale: Math.min(3, Math.max(0.2, Number($('l2dScale').value) || 1)), lip: Math.min(3, Math.max(0.2, Number($('l2dLip').value) || 1)) },
       spire: { on: $('spireOn').checked, say: $('spireSay').checked, react: $('spireReact').checked },

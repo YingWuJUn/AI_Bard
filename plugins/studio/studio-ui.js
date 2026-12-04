@@ -5,8 +5,9 @@
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const PHASE = { planning: '调度者在拆任务…', review: '任务拆好了，确认后点「开始」', running: '大家在干活…', waiting: '等你确认', reporting: '调度者在检查结果、写报告…', done: '做完了', stopped: '停下了', error: '出错了' };
   const ST = { todo: '等着', doing: '在做', done: '做完了', waiting: '等你确认', skipped: '跳过', failed: '失败了' };
-  let S = null, editing = null, customModel = false;
-  const CUSTOM = '__custom__';
+  let S = null, editing = null, dPick = null, teamSig = '';
+  // 调度者和团队成员用同一个选模型控件：工具（Claude Code、Codex…）当「连接」
+  const tools = note => Object.entries(S.harnesses).map(([id, h]) => ({ id, name: h.name, models: h.models, efforts: h.efforts, effortInName: !!h.effortInName, available: !!h.found, note }));
 
   function render() {
     if (!S) return;
@@ -24,25 +25,32 @@
     }
     $('pPerm').innerHTML = Object.entries(S.perms).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('');
     // 调度者
-    $('dispatcher').innerHTML = Object.entries(S.harnesses).map(([id, h]) => `<option value="${id}" ${id === c.dispatcher.harness ? 'selected' : ''}>${esc(h.name)}${h.found ? '' : '（没找到）'}</option>`).join('');
-    const d = S.harnesses[c.dispatcher.harness], dm = c.dispatcher.model || '';
-    const custom = customModel || (dm && !d.models.includes(dm));
-    $('dModel').innerHTML = `<option value="">它的默认</option>` + d.models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('') + `<option value="${CUSTOM}">自己填…</option>`;
-    $('dModel').value = custom ? CUSTOM : dm;
-    $('dModelCustom').hidden = !custom;
-    if (custom && document.activeElement !== $('dModelCustom')) $('dModelCustom').value = dm;
-    const EFF = { low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' };
-    $('dEffort').innerHTML = `<option value="">它的默认</option>` + d.efforts.map(e => `<option value="${e}">${EFF[e] || e}（${e}）</option>`).join('');
-    $('dEffort').value = d.efforts.includes(c.dispatcher.effort) ? c.dispatcher.effort : '';
-    $('dEffort').hidden = $('dEffortLabel').hidden = !d.efforts.length;
+    const d = S.harnesses[c.dispatcher.harness], dv = { adapter: c.dispatcher.harness, model: c.dispatcher.model || '', effort: c.dispatcher.effort || '' };
+    if (!dPick) {
+      dPick = ModelPick.create({ conns: tools(''), value: dv, label: '调度者', onChange: async v => apply(await call('setConfig', { dispatcher: { harness: v.adapter, model: v.model, effort: v.effort } })) });
+      dPick.el.classList.add('mp-narrow'); $('dPick').replaceChildren(dPick.el);
+    } else if (!dPick.el.contains(document.activeElement)) dPick.set(dv, tools(''));
     $('dNote').textContent = d.found ? `项目规则写在 ${d.memory} 里，它会自己读。${d.verified ? '' : '这个工具的参数还没在真机上验证过。'}` : '这台电脑上没找到它，先装好、登录好（或者在设置 → 工作室里填路径）。';
     // 团队
-    const workers = [['text', '只出文字（用她自己的语言模型）'], ...Object.entries(S.harnesses).map(([id, h]) => [id, `${h.name}（能改文件）${h.found ? '' : ' 没找到'}`])];
-    $('team').innerHTML = S.pets.map(p => { const t = c.team[p.id] || {}; return `<div class="member"><div class="av" style="${p.avatar ? `background-image:url('${esc(p.avatar)}')` : ''}"></div>
+    // 状态一直在推过来：团队这块只在内容真的变了才重画，免得正在选的下拉框被收起来
+    const sig = JSON.stringify([S.pets.map(p => [p.id, p.name, p.avatar, p.isMain]), c.team, !!c.swarm, Object.entries(S.harnesses).map(([id, h]) => [id, h.found])]);
+    if (sig !== teamSig) {
+      teamSig = sig;
+      const f = document.activeElement, fBox = f && f.closest && f.closest('#team [data-pick]'), fAt = fBox && [fBox.dataset.pick, f.className.split(' ')[0]];
+      $('team').innerHTML = S.pets.map(p => { const t = c.team[p.id] || {}; return `<div class="member"><div class="av" style="${p.avatar ? `background-image:url('${esc(p.avatar)}')` : ''}"></div>
       <div class="row"><b>${esc(p.name)}</b><input data-id="${esc(p.id)}" data-k="role" value="${esc(t.role || (p.isMain ? '产品经理' : '程序员'))}" aria-label="${esc(p.name)}的工作角色" class="grow"></div>
-      <select data-id="${esc(p.id)}" data-k="worker" aria-label="${esc(p.name)}用什么干活">${workers.map(([k, n]) => `<option value="${k}" ${(t.worker || 'text') === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+      <div data-pick="${esc(p.id)}"></div>
       <span></span><label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="lead" ${t.lead ? 'checked' : ''}> 当指挥者（就是调度者本人，用上面选的工具；也能接任务）</label>
       ${c.swarm && !t.lead && (t.worker || 'text') !== 'text' ? `<span></span><label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="verifier" ${t.verifier ? 'checked' : ''}> 当验证员（蜂群模式：检查别人的改动、跑测试，也能接任务）</label>` : ''}</div>`; }).join('') || '<div class="muted">桌面上还没有角色</div>';
+      for (const box of $('team').querySelectorAll('[data-pick]')) {
+        const id = box.dataset.pick, t = c.team[id] || {}, p = S.pets.find(x => x.id === id);
+        const pick = ModelPick.create({ conns: tools('（能改文件）'), lead: [['text', '只出文字（用她自己的语言模型）']], label: `${p ? p.name : ''}干活`,
+          value: { adapter: t.worker || 'text', model: t.model || '', effort: t.effort || '' },
+          onChange: async v => apply(await call('setConfig', { team: { [id]: { worker: v.adapter, model: v.model, effort: v.effort } } })) });
+        pick.el.classList.add('mp-narrow'); pick.el.dataset.pick = id; box.replaceWith(pick.el);
+      }
+      if (fAt) { const again = $('team').querySelector(`[data-pick="${CSS.escape(fAt[0])}"] .${fAt[1]}`); if (again) again.focus(); }
+    }
     $('currency').innerHTML = S.currencies.map(x => `<option ${x === c.currency ? 'selected' : ''}>${x}</option>`).join('');
     $('fx').textContent = S.fxInfo; $('persona').checked = !!c.persona;
     $('swarm').checked = !!c.swarm;
@@ -123,13 +131,6 @@
   };
   $('delProject').onclick = async () => { const p = S.cfg.projects.find(x => x.id === S.cfg.active); if (p && confirm(`从工作室里删掉「${p.name}」？项目文件不会动。`)) apply(await call('removeProject', { id: p.id })); };
   // 调度者 / 团队 / 其他
-  $('dispatcher').onchange = async e => { customModel = false; apply(await call('setConfig', { dispatcher: { harness: e.target.value } })); };
-  $('dModel').onchange = async e => {
-    if (e.target.value === CUSTOM) { customModel = true; render(); $('dModelCustom').focus(); return; }
-    customModel = false; apply(await call('setConfig', { dispatcher: { model: e.target.value } }));
-  };
-  $('dModelCustom').onchange = async e => apply(await call('setConfig', { dispatcher: { model: e.target.value.trim() } }));
-  $('dEffort').onchange = async e => apply(await call('setConfig', { dispatcher: { effort: e.target.value } }));
   $('team').onchange = async e => { const x = e.target; if (!x.dataset.id) return; apply(await call('setConfig', { team: { [x.dataset.id]: { [x.dataset.k]: x.type === 'checkbox' ? x.checked : x.value.trim() } } })); };
   $('currency').onchange = async e => apply(await call('setConfig', { currency: e.target.value }));
   $('persona').onchange = async e => apply(await call('setConfig', { persona: e.target.checked }));

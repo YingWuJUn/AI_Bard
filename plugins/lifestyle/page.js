@@ -1,6 +1,6 @@
 // 生活方式插件的设置页
 const lifeOpen = {};   // 「看应用」里哪些折叠展开着
-window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call, redraw, data }) => {
+window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call, redraw, data, modelPick }) => {
   const S = await call('state'), cfg = S.cfg, W = cfg.watch;
   const set = async patch => { await call('setConfig', patch); redraw(); };
   const setW = patch => set({ watch: patch });
@@ -58,10 +58,13 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
 
   const conns = (data.providers || []).filter(p => p.kinds.includes('llm'));
   const m = W.model, conn = conns.find(c => c.id === m.adapter);
-  const modelRow = [sel([['idle', '待机模型（默认）'], ['chat', '语言模型'], ['custom', '自己选…']], m.mode, e => setW({ model: { mode: e.target.value } }), '看图用哪个模型'),
-    m.mode === 'custom' ? sel([['', '选一个连接'], ...conns.map(c => [c.id, c.name + (c.vision ? '' : '（不能看图）')])], m.adapter, e => setW({ model: { adapter: e.target.value, model: '' } }), '看图用的连接') : null,
-    m.mode === 'custom' && conn ? h('input', { value: m.model || '', list: 'life-models', placeholder: '模型（留空用默认）', 'aria-label': '看图用的模型', style: 'width:200px', onchange: e => setW({ model: { model: e.target.value.trim() } }) }) : null,
-    m.mode === 'custom' && conn ? h('datalist', { id: 'life-models' }, (conn.models || []).map(x => h('option', { value: x }))) : null];
+  // 看图模型：和别处一样的选模型控件；前两项是「跟她的待机 / 语言模型」，其余是单独选的连接
+  const modelRow = modelPick({
+    conns: conns.map(c => ({ ...c, note: c.vision ? '' : '（不能看图）' })), label: '看图',
+    lead: [['idle', '跟她的待机模型（默认）'], ['chat', '跟她的语言模型']],
+    value: m.mode === 'custom' && m.adapter ? { adapter: m.adapter, model: m.model, effort: m.effort } : { adapter: m.mode === 'chat' ? 'chat' : 'idle' },
+    onChange: v => setW({ model: v.adapter === 'idle' || v.adapter === 'chat' ? { mode: v.adapter, adapter: '', model: '', effort: '' } : { mode: 'custom', adapter: v.adapter, model: v.model, effort: v.effort } }),
+  }).el;
   const visionWarn = (() => {
     const role = m.mode === 'chat' ? 'chat' : m.mode === 'idle' ? (data.settings.models.idle.adapter ? 'idle' : 'chat') : null;
     const c = role ? conns.find(x => x.id === data.settings.models[role].adapter) : conn;

@@ -296,12 +296,12 @@ rl.on('line', l => {
     check('不用想：跳过选牌回来的奖励画面（画面一样）算新的一步；别的画面照画面算', k0 !== Q.doneKey(rs(two), 'fpR', mk) && Q.doneKey(fight, 'fpF', mk) === 'fpF' && Q.doneKey(rs(two), 'fpR', null) === 'fpR');
     check('不用想：领不了的、别的画面不管', Q.reward(rs([{ index: 0, type: 'gold', claimable: false }])) === null && Q.reward({ state_type: 'map' }) === null);
   }
-  // 爬塔单独用一个连接和模型（用户 2026-11-27：换成反重力的 gemini neon），名字里的档位按爬塔的档位换
+  // 爬塔单独用一个连接和模型（用户 2026-11-27：换成反重力的 gemini neon），名字里的努力度按爬塔的努力度换
   {
     const E = require('../plugins/spire/game').effortUseOf;
     const pm = { models: { isSet: () => true, cfg: () => ({ adapter: 'claude', model: 'opus' }) } };
     const own = { play: { adapter: 'agy', model: 'gemini-4-neon-medium' }, effort: '', effortMonster: 'low' };
-    check('爬塔单独的模型：选了就用它，档位换进名字里（小怪战低档）', JSON.stringify(E(own, pm, 'elite')) === '{"use":{"adapter":"agy","model":"gemini-4-neon-medium"}}' && E(own, pm, 'monster').use.model === 'gemini-4-neon-low');
+    check('爬塔单独的模型：选了就用它，努力度换进名字里（小怪战低档）', JSON.stringify(E(own, pm, 'elite')) === '{"use":{"adapter":"agy","model":"gemini-4-neon-medium"}}' && E(own, pm, 'monster').use.model === 'gemini-4-neon-low');
     check('爬塔单独的模型：没选就照旧用她的模型', JSON.stringify(E({ play: { adapter: '' }, effort: '' }, pm, 'elite')) === '{}' && E({ effort: 'high' }, pm, 'elite').use.adapter === 'claude');
   }
   // 选牌：「不拿」的把握单独写出来；直觉的选项带着真游戏里要发的动作（九成以上把握时直接照做用）

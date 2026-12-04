@@ -17,6 +17,7 @@
   .member { display: grid; grid-template-columns: 32px 1fr; gap: 4px 8px; align-items: center; }
   .av { width: 32px; height: 32px; border-radius: 50%; background: var(--panel) center 8% / 190% auto no-repeat; border: 1px solid var(--line-strong); grid-row: span 2; }
   .member input, .member select { width: 100%; }
+  .member .mp { grid-column: 2; }
   .member label input { width: auto; margin: 0 4px 0 0; vertical-align: -2px; }
   textarea#req { width: 100%; height: 80px; resize: vertical; line-height: 1.5; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -74,12 +75,7 @@
   </section>
   <section><h2>调度者</h2>
     <div class="card">
-      <select id="dispatcher" aria-label="调度者"></select>
-      <label class="small" for="dModel">模型</label>
-      <select id="dModel"></select>
-      <input id="dModelCustom" placeholder="模型名" aria-label="调度者用的模型（自己填）" hidden>
-      <label class="small" for="dEffort" id="dEffortLabel">努力度</label>
-      <select id="dEffort"></select>
+      <div id="dPick"></div>
       <div class="muted" id="dNote"></div>
     </div>
   </section>
@@ -116,5 +112,6 @@
   <details class="card" id="logCard"><summary>过程记录</summary><div id="log"></div></details>
 </main>
 <script src="../../src/renderer/icons.js"></script>
+<script src="../../src/renderer/model-pick.js"></script>
 <script src="studio-ui.js"></script>
 </body></html>

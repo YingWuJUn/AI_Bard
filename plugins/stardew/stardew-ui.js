@@ -91,28 +91,34 @@
   }
   $('notesSave').onclick = async () => { S = await call('editNotes', { lessons: $('lessons').value.split('\n').map(x => x.trim()).filter(Boolean) }); render(); $('notesSheet').hidden = true; };
 
-  const fields = ['url', 'model', 'effort', 'perMinute', 'mapRadius', 'timeMode'];
+  const fields = ['url', 'perMinute', 'mapRadius', 'timeMode'];
+  const LEAD_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+  let playPick = null, consultPick = null;
+  // 存的是 model（chat|idle）+ play{adapter,model} + effort；控件里合成一个值
+  const playValue = c => {
+    const pl = c.play || {}, conn = (S.playConns || []).find(x => x.id === pl.adapter);
+    if (!pl.adapter) return { adapter: c.model === 'idle' ? 'idle' : 'chat', model: '', effort: c.effort || '' };
+    if (conn && conn.effortInName) { const [base, e] = ModelPick.splitEffort(pl.model); return { adapter: pl.adapter, model: e ? ModelPick.joinEffort(base, c.effort && c.effort !== 'max' ? c.effort : e) : pl.model, effort: '' }; }
+    return { adapter: pl.adapter, model: pl.model || '', effort: c.effort || '' };
+  };
   const collect = () => {
     const o = {}; for (const k of fields) o[k] = $(k).value;
     o.perMinute = Number(o.perMinute); o.mapRadius = Number(o.mapRadius);
     o.bubble = $('bubble').checked; o.indicator = $('indicator').checked; o.learn = $('learn').checked;
-    o.play = { adapter: $('playConn').value, model: $('playModel').value.trim() };
-    o.consult = { adapter: $('consultConn').value, model: $('consultModel').value.trim() };
+    const pv = playPick.get(), follow = pv.adapter === 'chat' || pv.adapter === 'idle';
+    o.model = follow ? pv.adapter : S.cfg.model;
+    o.play = follow ? { adapter: '', model: '' } : { adapter: pv.adapter, model: pv.model };
+    o.effort = pv.effort || (follow ? '' : ModelPick.splitEffort(pv.model)[1]);
+    o.consult = consultPick.get();
     return o;
   };
   $('optBtn').onclick = () => {
     const c = S.cfg;
     for (const k of fields) $(k).value = c[k] ?? '';
-    const pc = $('playConn'), pl = c.play || {};
-    pc.innerHTML = `<option value="">不单独选（用上面的）</option>${(S.playConns || []).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}`;
-    pc.value = pl.adapter || ''; $('playModel').value = pl.model || '';
-    const fillPlay = () => { const x = (S.playConns || []).find(y => y.id === pc.value); $('playModels').innerHTML = ((x && x.models) || []).map(m => `<option value="${esc(m)}">`).join(''); };
-    pc.onchange = fillPlay; fillPlay();
-    const cc = $('consultConn'), cl = c.consult || {};
-    cc.innerHTML = `<option value="">自动（反重力 Neon）</option><option value="off">不问</option>${(S.playConns || []).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}`;
-    cc.value = cl.adapter || ''; $('consultModel').value = cl.model || '';
-    const fillConsult = () => { const x = (S.playConns || []).find(y => y.id === cc.value); $('consultModels').innerHTML = ((x && x.models) || []).map(m => `<option value="${esc(m)}">`).join(''); };
-    cc.onchange = fillConsult; fillConsult();
+    playPick = ModelPick.create({ conns: S.playConns || [], value: playValue(c), label: '星露谷出手', lead: [['chat', '跟她的语言模型（推荐）'], ['idle', '跟她的待机模型（便宜）']], leadEfforts: LEAD_EFFORTS });
+    $('playPick').replaceChildren(playPick.el);
+    consultPick = ModelPick.create({ conns: S.playConns || [], value: c.consult || {}, label: '请教', lead: [['', '自动（反重力 Neon）']], tail: [['off', '不问']] });
+    $('consultPick').replaceChildren(consultPick.el);
     $('bubble').checked = !!c.bubble; $('indicator').checked = c.indicator !== false; $('learn').checked = c.learn !== false; $('testOut').textContent = '';
     $('optSheet').hidden = false;
   };

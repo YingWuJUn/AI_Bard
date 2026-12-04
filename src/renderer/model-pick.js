@@ -86,11 +86,13 @@
   // opts：
   //   conns      [{ id, name, models, imageModels?, efforts, effortInName?, available?, note? }]
   //   value      { adapter, model, effort }
-  //   lead       [[值, 文字]] 放在连接列表最前面的假选项，比如 [['', '跟她的语言模型']]；选了假选项时模型和努力度两个框不能选
+  //   lead       [[值, 文字]] 放在连接列表最前面的假选项，比如 [['', '跟她的语言模型']]；选了假选项时模型和努力度两个框收起来
   //   tail       [[值, 文字]] 放在最后面的假选项，比如 [['off', '不用']]
+  //   leadEfforts 选了假选项时努力度那个框也能选（比如「跟她的语言模型」但这里想得更省）：给能选的几档；leadEffortFirst 第一项的文字
   //   label      给读屏用的名字，比如「爬塔出手」
   //   kind       'image' 时列画图模型、不显示努力度
   //   noEffort   不显示努力度那个框
+  //   hideConn   不显示连接那个框（连接已经定死的地方，比如语音助手办事只用 Claude Code）
   //   listModels 异步函数 连接id → { live, tags }：服务商提供的全部模型（可选）
   //   tags       模型名 → latest / old / other；showOld：要不要列旧模型
   //   onChange   值变了：onChange({ adapter, model, effort })
@@ -107,7 +109,8 @@
     inpModel.setAttribute('aria-label', o.label + '的模型名（自己填）'); selEffort.setAttribute('aria-label', o.label + '的努力度');
     selEffort.setAttribute('data-tip', EFFORT_TIP);
     const hasEffort = !o.noEffort && o.kind !== 'image';
-    wrap.append(selConn, selModel, inpModel); if (hasEffort) wrap.append(selEffort);
+    if (!o.hideConn) wrap.append(selConn);
+    wrap.append(selModel, inpModel); if (hasEffort) wrap.append(selEffort);
 
     // 画图模型不分努力度：名字里带的后缀（gemini-3.8-flash-low）也不拆，原样列出来
     const prep = list => (o.kind === 'image' ? (list || []).map(c => ({ ...c, effortInName: false })) : list || []);
@@ -134,7 +137,8 @@
     function drawModel() {
       const c = conn();
       inpModel.hidden = true; selModel.hidden = false; selModel.disabled = !c;
-      if (!c) { selModel.replaceChildren(opt('', pseudo() ? '—' : '先选连接')); return; }
+      // 选的是假选项（跟她的模型、不用…）：没有模型可选，这个框收起来
+      if (!c) { selModel.hidden = pseudo(); selModel.replaceChildren(opt('', '先选连接')); return; }
       const sug = listOf(c), live = ((liveCache[c.id] || {}).live || []).filter(m => !sug.includes(m) && (o.kind !== 'image' || /image|dall-e|imagen/i.test(m)));
       const cur = toView(c, v).base;
       const sugB = basesOf(c, sug), liveB = basesOf(c, live).filter(m => !sugB.includes(m));
@@ -160,8 +164,14 @@
     function drawEffort() {
       if (!hasEffort) return;
       const c = conn(), s = c ? toView(c, v) : null, es = c ? effortsFor(c, s.base, listOf(c)) : [];
+      selEffort.hidden = false;
+      if (!c && pseudo() && o.leadEfforts && !o.tail.some(([x]) => x === v.adapter)) {
+        selEffort.disabled = false;
+        selEffort.replaceChildren(opt('', o.leadEffortFirst || '默认努力度'), ...o.leadEfforts.map(e => opt(e, effortLabel(e))));
+        selEffort.value = o.leadEfforts.includes(v.effort) ? v.effort : ''; return;
+      }
       selEffort.disabled = !es.length;
-      if (!es.length) { selEffort.replaceChildren(opt('', c ? '不分努力度' : '—')); return; }
+      if (!es.length) { selEffort.hidden = !c && pseudo(); selEffort.replaceChildren(opt('', c ? '不分努力度' : '—')); return; }
       selEffort.replaceChildren(...(inName(c) ? [] : [opt('', '默认努力度')]), ...es.map(e => opt(e, effortLabel(e))));
       selEffort.value = es.includes(s.effort) ? s.effort : inName(c) ? toView(c, toValue(c, v.adapter, s.base, s.effort)).effort : '';
     }
@@ -191,7 +201,7 @@
     };
     inpModel.onchange = () => setModel(inpModel.value.trim());
     inpModel.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); drawModel(); } };
-    selEffort.onchange = () => { const c = conn(); v = toValue(c, v.adapter, toView(c, v).base, selEffort.value); emit(); };
+    selEffort.onchange = () => { const c = conn(); v = c ? toValue(c, v.adapter, toView(c, v).base, selEffort.value) : { adapter: v.adapter, model: '', effort: selEffort.value }; emit(); };
 
     draw(); loadLive();
     return {

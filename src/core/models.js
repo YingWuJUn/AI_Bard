@@ -4,7 +4,7 @@ const { EventEmitter } = require('events');
 const { est } = require('./memory');
 const adapters = require('./adapters');
 const { tags } = require('./model-catalog');
-// 档位（思考的努力程度）：只传这个连接支持的；不支持或没选就不传，用模型自己的默认
+// 努力度（思考的努力程度）：只传这个连接支持的；不支持或没选就不传，用模型自己的默认
 const effortsOf = (a, o) => (a.effortsFor ? a.effortsFor(o) : a.efforts) || [];
 const effortOf = (a, o, e) => (e && effortsOf(a, o).includes(e) ? e : '');
 const QUOTA_RETRY_MS = 60 * 60 * 1000;

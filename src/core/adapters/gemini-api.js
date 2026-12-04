@@ -34,7 +34,7 @@ module.exports = {
     { key: 'imageModel', label: '画图模型', default: 'gemini-3.1-flash-image', tip: '当绘图模型时用的模型名。不画图可以不管。' },
   ],
   available: o => !!getEnv(o.apiKeyEnv, o.keyScope),
-  // 档位：thinkingConfig.thinkingLevel（Gemini 3 以后的模型）。旧模型不认的话去掉再发一次
+  // 努力度：thinkingConfig.thinkingLevel（Gemini 3 以后的模型）。旧模型不认的话去掉再发一次
   efforts: ['low', 'medium', 'high'],
 
   async listModels(o) {

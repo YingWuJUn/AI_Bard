@@ -63,7 +63,7 @@ module.exports = function makeResearch({ models, cfg, getNotes, saveNotes, withN
     const job = running, c = conn();
     try {
       if (!c) throw new Error('能联网搜索的连接不见了');
-      const use = { adapter: c.id, model: (cfg().search || {}).model || '' };
+      const want = cfg().search || {}, use = { adapter: c.id, model: want.model || '', ...(want.adapter === c.id && want.effort ? { effort: want.effort } : {}) };
       let sources = [], searches = 0;
       const r = await models().llm('chat', {
         use, label: 'spire-search', webSearch: { maxUses: 4 }, onSources: (s, n) => { sources = s || []; searches = n || 0; }, schema: SEARCH_SCHEMA, maxTokens: 1500,

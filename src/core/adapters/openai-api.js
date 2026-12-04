@@ -28,7 +28,7 @@ function make({ id, name, description, setup, preset, fixed }) {
     modelsFor: o => resolve(o).models || [],
     imageModelsFor: o => { const r = resolve(o); return r.imageModels || (r.imageModel ? [r.imageModel] : []); },
     available: o => !!getEnv(resolve(o).apiKeyEnv, o.keyScope),
-    // 档位：reasoning_effort。中转站转给不支持的模型时会报错，那样就去掉档位再发一次
+    // 努力度：reasoning_effort。中转站转给不支持的模型时会报错，那样就去掉努力度再发一次
     efforts: ['low', 'medium', 'high', 'xhigh'],
     // 从服务商的 GET /models 拉模型列表（拉不到就用内置列表）
     async listModels(options) {

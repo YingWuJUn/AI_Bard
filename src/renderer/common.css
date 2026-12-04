@@ -69,3 +69,8 @@ details.more[open] { padding-bottom: 12px; }
 .mp > .mp-model { flex: 1.4 1 130px; }
 .mp > .mp-effort, select.mp-effort { flex: 0 0 118px; width: 118px; }
 .mp > select:disabled { opacity: .6; }
+.mp > [hidden] { display: none; }
+/* 窄的地方（侧边栏）：连接占一整行，模型和努力度排第二行 */
+.mp.mp-narrow > .mp-conn { flex-basis: 100%; }
+.mp.mp-narrow > .mp-model { flex: 1 1 90px; }
+.mp.mp-narrow > .mp-effort { flex: 0 0 96px; width: 96px; }

@@ -127,7 +127,7 @@ async function t4() {
   check('#4 连接信息里标出了「只能从文件看图」', adapters.get('codex-cli').visionViaFile === true && !adapters.get('claude-api').visionViaFile);
 }
 
-// 档位：各连接把选的档位传给模型；不支持的档位不传（用户 2026-11-11）
+// 努力度：各连接把选的努力度传给模型；不支持的努力度不传（用户 2026-11-11）
 async function tEffort() {
   const adapters = require('../src/core/adapters'), { ModelHub } = require('../src/core/models');
   // Claude API：output_config.effort，输出上限放宽
@@ -140,17 +140,17 @@ async function tEffort() {
   await hub.llm('chat', { system: 's', messages: [{ role: 'user', content: 'hi' }] });
   await hub.llm('idle', { system: 's', messages: [{ role: 'user', content: 'hi' }] });
   srv.close();
-  check('档位：Claude API 传 output_config.effort，放宽输出上限', bodies[0].output_config && bodies[0].output_config.effort === 'high' && bodies[0].max_tokens > 1024);
-  check('档位：不支持的档位不传', !bodies[1].output_config && bodies[1].max_tokens === 1024);
-  // 自定义命令：参数里写了 {effort} 才有档位；Claude Code 旧模板自动加 --effort
+  check('努力度：Claude API 传 output_config.effort，放宽输出上限', bodies[0].output_config && bodies[0].output_config.effort === 'high' && bodies[0].max_tokens > 1024);
+  check('努力度：不支持的努力度不传', !bodies[1].output_config && bodies[1].max_tokens === 1024);
+  // 自定义命令：参数里写了 {effort} 才有努力度；Claude Code 旧模板自动加 --effort
   const echo = path.join(ROOT, 'echo.js'); fs.writeFileSync(echo, 'process.stdout.write(JSON.stringify(process.argv.slice(2)))');
   const cmd = adapters.get('command');
-  check('档位：自定义命令没写 {effort} 时没有档位', cmd.effortsFor({ args: '{prompt}' }).length === 0 && cmd.effortsFor({ args: '--e {effort} {prompt}' }).includes('high'));
+  check('努力度：自定义命令没写 {effort} 时没有努力度', cmd.effortsFor({ args: '{prompt}' }).length === 0 && cmd.effortsFor({ args: '--e {effort} {prompt}' }).includes('high'));
   const out = JSON.parse(await cmd.chat({ system: 's', messages: [], model: '', effort: 'low', options: { command: process.execPath, args: `"${echo}" --model {model} --e {effort}`, promptVia: 'stdin' } }));
-  check('档位：{effort} 换成选的档位，没选模型时 --model 去掉', JSON.stringify(out) === JSON.stringify(['--e', 'low']) || (console.log(out), false));
+  check('努力度：{effort} 换成选的努力度，没选模型时 --model 去掉', JSON.stringify(out) === JSON.stringify(['--e', 'low']) || (console.log(out), false));
   const cc = adapters.get('cli-claude');
   const out2 = JSON.parse(await cc.chat({ system: 's', messages: [], model: 'opus', effort: 'max', options: { command: process.execPath, args: `"${echo}" --model {model}` } }));
-  check('档位：Claude Code 旧模板自动加 --effort', JSON.stringify(out2.slice(0, 4)) === JSON.stringify(['--model', 'opus', '--effort', 'max']) && out2.includes('--strict-mcp-config') || (console.log(out2), false));
+  check('努力度：Claude Code 旧模板自动加 --effort', JSON.stringify(out2.slice(0, 4)) === JSON.stringify(['--model', 'opus', '--effort', 'max']) && out2.includes('--strict-mcp-config') || (console.log(out2), false));
   // 精简模式：要 JSON 结果拿真实用量（含缓存）；有 session 时接着同一段对话（--resume），只发最后一句；接不上就开新的
   const fakeCC = path.join(ROOT, 'fake-cc.js');
   fs.writeFileSync(fakeCC, `const a = process.argv.slice(2), i = a.indexOf('--resume'), sid = i >= 0 ? a[i + 1] : '';

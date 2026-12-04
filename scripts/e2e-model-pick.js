@@ -1,10 +1,11 @@
-// 端到端测试：统一的选模型控件（src/renderer/model-pick.js）在设置「模型」页上能选连接、模型、努力度，存下来的值对。
+// 端到端测试：统一的选模型控件（src/renderer/model-pick.js）在设置「模型」页和各插件里能选连接、模型、努力度，存下来的值对。
 // 需要 playwright-core：node scripts/e2e-model-pick.js [输出文件夹]
 const { _electron: electron } = require('playwright-core');
 const fs = require('fs'), path = require('path'), os = require('os');
 const APP = path.join(__dirname, '..'), OUT = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'xiaoke-e2e-model-pick'));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 require('./out-dir').prepare(OUT);
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 let failed = 0; const check = (name, ok, extra) => { console.log((ok ? '通过 ' : '失败 ') + name + (ok || extra === undefined ? '' : ' → ' + JSON.stringify(extra))); if (!ok) failed++; };
 
 (async () => {
@@ -65,6 +66,66 @@ let failed = 0; const check = (name, ok, extra) => { console.log((ok ? '通过 '
     s = await P(() => window.pet.settings.get());
     check('选回未选择：连接、模型、努力度都清空', !s.settings.models.chat.adapter && !s.settings.models.chat.model && !s.settings.models.chat.effort, s.settings.models.chat);
     await set.screenshot({ path: path.join(OUT, 'models-2.png') });
+
+    // ---------- 插件里也是同一个控件 ----------
+    // 设置窗里的插件页：生活方式（看图的模型）、语音助手（办事的 Claude Code、摘要的模型）
+    const page = async id => { await P(id => window.pet.openSettings(id), id); await sleep(1800); };
+    const boxes = () => set.evaluate(() => [...document.querySelectorAll('.mp')].map(m => ({ label: (m.querySelector('.mp-model') || m.querySelector('.mp-conn')).getAttribute('aria-label'), sels: [...m.querySelectorAll('select')].map(x => x.className).join() })));
+    const setPick = async (label, cls, value) => { await set.evaluate(([label, cls, value]) => { const el = [...document.querySelectorAll('.mp')].map(m => m.querySelector('select.' + cls)).find(e => e && e.getAttribute('aria-label').startsWith(label)); el.value = value; el.dispatchEvent(new Event('change')); }, [label, cls, value]); await sleep(900); };
+    await page('lifestyle:life');
+    let b = await boxes();
+    check('生活方式「看图」用的是同一个控件', b.some(x => x.label.startsWith('看图') && x.sels === 'mp-conn,mp-model,mp-effort'), b);
+    await setPick('看图', 'mp-conn', claude.id); await setPick('看图', 'mp-effort', 'low');
+    let lc = await P(() => window.pet.plugin.call('lifestyle', 'state'));
+    const wm = (lc.cfg || lc).watch.model;
+    check('生活方式：单独选的连接、模型、努力度都存下来', wm.mode === 'custom' && wm.adapter === claude.id && wm.model === claude.models[0] && wm.effort === 'low', wm);
+    await page('voice:main');
+    b = await boxes();
+    check('语音助手：办事的 Claude Code 只选模型和努力度，摘要是完整的控件', b.some(x => x.label.startsWith('Claude Code 办事') && x.sels === 'mp-model,mp-effort') && b.some(x => x.label.startsWith('摘要') && x.sels === 'mp-conn,mp-model,mp-effort'), b);
+    await setPick('Claude Code 办事', 'mp-model', 'opus'); await setPick('Claude Code 办事', 'mp-effort', 'high');
+    await setPick('摘要', 'mp-conn', agy.id);
+    let vc = (await P(() => window.pet.plugin.call('voice', 'state'))).cfg;
+    check('语音助手：Claude Code 的模型和努力度存下来', vc.claude.model === 'opus' && vc.claude.effort === 'high', vc.claude);
+    check('语音助手：摘要单独选了反重力（努力度拼在模型名里）', vc.summary.use && vc.summary.use.adapter === agy.id && vc.summary.use.model === 'gemini-4-carbon-medium', vc.summary);
+    await setPick('摘要', 'mp-conn', 'idle');
+    vc = (await P(() => window.pet.plugin.call('voice', 'state'))).cfg;
+    check('语音助手：摘要选回「跟她的待机模型」', vc.summary.role === 'idle' && !vc.summary.use, vc.summary);
+    await set.screenshot({ path: path.join(OUT, 'voice.png'), fullPage: true });
+
+    // 插件自己的窗口：爬塔、星露谷、直播、工作室
+    const open = async (id, file) => { await P(id => window.pet.plugin.call(id, 'open'), id); await sleep(2500); return app.windows().find(w => w.url().includes(file)); };
+    const unfold = w => w.evaluate(() => document.querySelectorAll('#optSheet details').forEach(d => { d.open = true; }));
+    const picksIn = w => w.evaluate(() => [...document.querySelectorAll('.mp')].map(m => [...m.children].filter(x => !x.hidden).map(x => x.className.split(' ')[0]).join()));
+    const sp = await open('spire', 'spire.html'); await sp.click('#optBtn'); await sleep(400); await unfold(sp);
+    check('爬塔：出手和找思路是同一个控件；跟她的模型时只剩连接和努力度', eq(await picksIn(sp), ['mp-conn,mp-effort', 'mp-conn']), await picksIn(sp));
+    await sp.selectOption('#playPick .mp-conn', agy.id); await sp.selectOption('#playPick select.mp-model', 'gemini-4-neon'); await sp.selectOption('#playPick .mp-effort', 'high');
+    await sp.selectOption('#searchPick .mp-conn', 'off');
+    await sp.screenshot({ path: path.join(OUT, 'spire.png') });
+    await sp.keyboard.press('Escape'); await sleep(600);
+    let sc = (await P(() => window.pet.plugin.call('spire', 'state'))).cfg;
+    check('爬塔：单独选的模型存成 play，努力度存成 effort', sc.play.adapter === agy.id && sc.play.model === 'gemini-4-neon-high' && sc.effort === 'high' && sc.search.adapter === 'off', { play: sc.play, effort: sc.effort, search: sc.search });
+    await sp.click('#optBtn'); await sleep(400); await unfold(sp);
+    check('爬塔：再打开设置，选的还在', await sp.inputValue('#playPick .mp-conn') === agy.id && await sp.inputValue('#playPick select.mp-model') === 'gemini-4-neon' && await sp.inputValue('#playPick .mp-effort') === 'high');
+    await sp.selectOption('#playPick .mp-conn', 'idle'); await sp.selectOption('#playPick .mp-effort', 'low'); await sp.keyboard.press('Escape'); await sleep(600);
+    sc = (await P(() => window.pet.plugin.call('spire', 'state'))).cfg;
+    check('爬塔：选回「跟她的待机模型」+ 低', sc.model === 'idle' && !sc.play.adapter && sc.effort === 'low', { model: sc.model, play: sc.play, effort: sc.effort });
+
+    const sd = await open('stardew', 'stardew.html'); await sd.click('#optBtn'); await sleep(400); await unfold(sd);
+    check('星露谷：出手和请教是同一个控件', eq(await picksIn(sd), ['mp-conn,mp-effort', 'mp-conn']), await picksIn(sd));
+    await sd.selectOption('#playPick .mp-conn', claude.id); await sd.selectOption('#playPick .mp-effort', 'low');
+    await sd.selectOption('#consultPick .mp-conn', agy.id);
+    await sd.screenshot({ path: path.join(OUT, 'stardew.png') });
+    await sd.keyboard.press('Escape'); await sleep(600);
+    const dc = (await P(() => window.pet.plugin.call('stardew', 'state'))).cfg;
+    check('星露谷：存成 play + effort，请教存成 consult', dc.play.adapter === claude.id && dc.play.model === claude.models[0] && dc.effort === 'low' && dc.consult.adapter === agy.id && dc.consult.model === 'gemini-4-carbon-medium', { play: dc.play, effort: dc.effort, consult: dc.consult });
+
+    const lv = await open('live', 'console.html');
+    await lv.click('#optBtn'); await sleep(400);
+    check('直播：回弹幕的模型是同一个控件', (await picksIn(lv)).length === 1 && await lv.locator('#mPick .mp-conn').count() === 1, await picksIn(lv));
+
+    const stu = await open('studio', 'studio.html');
+    const sps = await picksIn(stu);
+    check('工作室：调度者和每个成员都是同一个控件', sps.length >= 2 && sps[0] === 'mp-conn,mp-model,mp-effort', sps);
     check('没有报错', errors.length === 0, errors.slice(0, 2));
   } catch (e) { check('脚本跑完', false, e.message); }
   await app.close().catch(() => {});

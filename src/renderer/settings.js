@@ -25,7 +25,10 @@
   function pluginPage(id) {
     const meta = D.pluginPages.find(p => p.id === id), render = pluginRender[id];
     if (!render) return [h('h1', {}, meta ? meta.title : id), h('p', { class: 'help' }, '正在加载插件页面…')];
-    const ctx = { h, btn, field, info, icon, data: D, redraw: () => draw(true), call: (method, args) => window.pet.plugin.call(meta.plugin, method, args) };
+    // modelPick：和「模型」页一样的选模型控件，连接默认列能聊天的那些；插件页只要给 value、lead、onChange
+    const modelPick = opts => ModelPick.create({ conns: D.providers.filter(p => p.kinds.includes('llm')), tags: { ...(D.modelTags || {}), ...tagCache }, showOld: showOld(),
+      listModels: id => S.listModels(id).then(r => { Object.assign(tagCache, r.tags || {}); return r; }), ...opts });
+    const ctx = { h, btn, field, info, icon, modelPick, data: D, redraw: () => draw(true), call: (method, args) => window.pet.plugin.call(meta.plugin, method, args) };
     try {
       const out = render(ctx);
       if (out && typeof out.then === 'function') { const box = h('div', {}, h('p', { class: 'help' }, '加载中…')); out.then(nodes => box.replaceChildren(...[nodes].flat(2).filter(Boolean))).catch(e => box.replaceChildren(h('p', { class: 'help' }, '插件页面出错：' + e.message))); return box; }

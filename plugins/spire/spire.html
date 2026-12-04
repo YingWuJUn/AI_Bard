@@ -171,10 +171,8 @@
   </div>
 
   <details class="grp"><summary>出手 <small>模型、速度、开新局</small></summary><div class="grid">
-    <span class="lab">用哪个模型</span><select id="model" aria-label="用哪个模型"><option value="chat">她的语言模型（推荐）</option><option value="idle">她的待机模型（便宜）</option></select>
-    <span class="lab">爬塔单独用 <span class="i" tabindex="0" data-tip="只给爬塔换一个连接和模型，她平时聊天、直播说话还用原来的。选了这里，上面「用哪个模型」就不管了。模型名后面带档位的（比如反重力的 gemini-4-neon-medium），会按下面的档位换成 -low、-high 这些。">!</span></span><div class="row"><select id="playConn" aria-label="爬塔单独用哪个连接" style="flex:1"></select><input id="playModel" list="playModels" placeholder="模型" aria-label="爬塔单独用的模型" style="width:12em"><datalist id="playModels"></datalist></div>
-    <span class="lab">档位 <span class="i" tabindex="0" data-tip="只管爬塔，想得多更准但更慢、更费；不改平时聊天的档位。连接不支持的档位会被忽略。">!</span></span><select id="effort" aria-label="爬塔用的档位"><option value="">跟模型设置一样</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="xhigh">更高</option><option value="max">最高</option></select>
-    <span class="lab">小怪战档位 <span class="i" tabindex="0" data-tip="普通小怪战单独用的档位，精英、Boss 和其他画面还用上面的档位。小怪战占了一局大部分步数，调低能明显变快、变省。">!</span></span><select id="effortMonster" aria-label="普通小怪战用的档位"><option value="">和上面一样</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="xhigh">更高</option><option value="max">最高</option></select>
+    <span class="lab">用哪个模型 <span class="i" tabindex="0" data-tip="默认跟她的语言模型。也可以只给爬塔换一个连接和模型，她平时聊天、直播说话还用原来的。努力度只管爬塔：想得多更准，但更慢、更费。">!</span></span><div class="row" id="playPick"></div>
+    <span class="lab">小怪战 <span class="i" tabindex="0" data-tip="普通小怪战单独用的努力度，精英、Boss 和其他画面还用上面的。小怪战占了一局大部分步数，调低能明显变快、变省。">!</span></span><span id="monsterPick"></span>
     <span class="lab">每分钟最多 <span class="i" tabindex="0" data-tip="战斗里一回合想一次，限一下免得太费。">!</span></span><span><input class="num" type="number" min="1" max="60" id="perMinute" aria-label="每分钟最多想几次"> 次</span>
     <span class="lab">每步间隔 <span class="i" tabindex="0" data-tip="慢一点你看得清她怎么出牌。">!</span></span><span><input class="num" type="number" min="0" max="10000" step="100" id="delay" aria-label="每步间隔毫秒"> 毫秒</span>
     <span class="lab">开新局选</span><input id="character" placeholder="不写让她自己挑，比如 IRONCLAD" aria-label="开新局选哪个角色">
@@ -192,7 +190,7 @@
     <span class="lab">复盘</span><label class="chk"><input type="checkbox" id="learn"> 打完一局自己复盘 <span class="i" tabindex="0" data-tip="更新心得，调整给判断模型的说明。">!</span></label>
     <span class="lab">她的工具</span><label class="chk"><input type="checkbox" id="toolsOn"> 复盘时让她写小工具 <span class="i" tabindex="0" data-tip="一小段 JavaScript，画面变了在隔离环境里跑，帮她记录和算东西（不能读写文件、联网、运行程序，每次最多 0.2 秒）。">!</span></label>
     <span></span><label class="chk"><input type="checkbox" id="toolAsk"> 新写或改过的工具要我点「启用」才跑</label>
-    <span class="lab">找思路用 <span class="i" tabindex="0" data-tip="用能联网搜索的连接查攻略，查到的在后台合并进心得。Claude Code 用它自带的网页搜索和网页读取（走你的 Claude 订阅额度）；Gemini API 用 Google 搜索、Claude API 用网页搜索工具，可能另收一点费用。">!</span></span><div class="row"><select id="searchConn" aria-label="找思路用哪个连接" style="flex:1"></select><input id="searchModel" list="searchModels" placeholder="模型（留空默认）" aria-label="找思路用的模型" style="width:10em"><datalist id="searchModels"></datalist></div>
+    <span class="lab">找思路用 <span class="i" tabindex="0" data-tip="用能联网搜索的连接查攻略，查到的在后台合并进心得。Claude Code 用它自带的网页搜索和网页读取（走你的 Claude 订阅额度）；Gemini API 用 Google 搜索、Claude API 用网页搜索工具，可能另收一点费用。">!</span></span><div class="row" id="searchPick"></div>
     <span></span><label class="chk"><input type="checkbox" id="searchAuto"> 拿不准或输了时自己查，每局最多 <input class="num" type="number" min="0" max="10" id="searchPerRun" aria-label="每局最多查几次"> 次</label>
   </div></details>
 
@@ -229,5 +227,6 @@
   <div id="toolList" style="display:grid;gap:10px"></div>
 </div></div>
 <script src="../../src/renderer/icons.js"></script>
+<script src="../../src/renderer/model-pick.js"></script>
 <script src="spire-ui.js"></script>
 </body></html>

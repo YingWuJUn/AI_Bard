@@ -36,11 +36,11 @@ const { makeLedger } = require('./ledger');
 const BACKENDS = { sts2agent: { name: 'STS2-Agent', url: A.DEFAULT_URL, make: u => A.makeClient(u) }, sts2mcp: { name: 'STS2MCP', url: S.DEFAULT_URL, make: u => S.makeClient(u) } };
 const DEFAULTS = { backend: 'sts2agent', urls: { sts2agent: A.DEFAULT_URL, sts2mcp: S.DEFAULT_URL }, intuition: { ...makeIntuition.DEFAULTS }, url: A.DEFAULT_URL, pet: 'main', mode: 'play', advise: 'key', model: 'chat', effort: '', effortMonster: '', perMinute: 8, delay: 1200, bubble: true, keepGoing: false, character: '', jev: false, learn: true, search: { adapter: '', model: '' }, play: { adapter: '', model: '' }, searchAuto: true, searchPerRun: 3, tools: true, toolApproval: 'auto', indicator: true, ascension: '' };
 
-// 爬塔单独的档位（用户 2026-11-26「只想爬塔用中档」）：同一个连接和模型，只换档位；不设就跟「模型」页一样
+// 爬塔单独的努力度（用户 2026-11-26「只想爬塔用中档」）：同一个连接和模型，只换努力度；不设就跟「模型」页一样
 // 普通小怪战可以再单设一档（用户 2026-11-26「普通小怪战改用低档」），精英、Boss 和其他画面还用上面那档
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // 爬塔单独用的连接和模型（用户 2026-11-27：「把小克爬塔用的模型改成 agycli 的 gemini neon」）：不改她平时聊天的模型。
-// 模型名自带档位的（反重力的 gemini-4-neon-medium 这种），按爬塔的档位换掉名字后面的档位
+// 模型名自带努力度的（反重力的 gemini-4-neon-medium 这种），按爬塔的努力度换掉名字后面的努力度
 const TIER = /-(low|medium|high|xhigh)$/;
 function effortUseOf(cfg, p, room) {
   const effort = (room === 'monster' && cfg.effortMonster) || cfg.effort;
@@ -853,7 +853,7 @@ module.exports = function makeGame(api) {
       if ('toolApproval' in p) cfg.toolApproval = p.toolApproval === 'ask' ? 'ask' : 'auto';
       for (const k of ['bubble', 'keepGoing', 'jev', 'learn', 'tools', 'indicator']) if (k in p) cfg[k] = !!p[k];
       if ('play' in p) { const x = p.play || {}; cfg.play = { adapter: String(x.adapter || '').slice(0, 80), model: String(x.model || '').trim().slice(0, 80) }; }
-      if ('search' in p) { const x = p.search || {}; cfg.search = { adapter: String(x.adapter || '').slice(0, 80), model: String(x.model || '').trim().slice(0, 80) }; }
+      if ('search' in p) { const x = p.search || {}; cfg.search = { adapter: String(x.adapter || '').slice(0, 80), model: String(x.model || '').trim().slice(0, 80), effort: EFFORTS.includes(x.effort) ? x.effort : '' }; }
       if ('searchAuto' in p) cfg.searchAuto = !!p.searchAuto;
       if ('searchPerRun' in p) cfg.searchPerRun = Math.max(0, Math.min(10, Math.round(Number(p.searchPerRun) || 0)));
       if ('character' in p) cfg.character = String(p.character || '').trim().slice(0, 40);

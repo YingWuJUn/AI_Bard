@@ -15,7 +15,7 @@ const path = require('path');
 const { writeAtomic } = require('../../src/core/safe');
 const D = require('./sdv');
 
-const DEFAULTS = { url: D.DEFAULT_URL, pet: 'main', model: 'chat', play: { adapter: '', model: '' }, consult: { adapter: '', model: '' }, effort: '', perMinute: 8, delay: 600, timeMode: 'auto', mapRadius: 10, bubble: true, learn: true, indicator: true };
+const DEFAULTS = { url: D.DEFAULT_URL, pet: 'main', model: 'chat', play: { adapter: '', model: '' }, consult: { adapter: '', model: '', effort: '' }, effort: '', perMinute: 8, delay: 600, timeMode: 'auto', mapRadius: 10, bubble: true, learn: true, indicator: true };
 const LOG_MAX = 300;
 const NOTES_MAX = 24;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -495,7 +495,8 @@ module.exports = function makeGame(api) {
     const c = list.find(x => x.id === want.adapter) || list.find(x => x.type === 'cli-agy');
     if (!c) return null;
     const model = want.model || (c.type === 'cli-agy' ? 'gemini-4-neon-medium' : '');
-    return { conn: c, use: { adapter: c.id, model }, from: fromName(c, model) };
+    const effort = want.adapter === c.id && EFFORTS.includes(want.effort) ? want.effort : '';
+    return { conn: c, use: { adapter: c.id, model, ...(effort ? { effort } : {}) }, from: fromName(c, model) };
   }
   function fromName(c, model) {
     const m = /gemini-\d+(?:\.\d+)?-([a-z]+)/i.exec(model || '');
@@ -569,7 +570,7 @@ module.exports = function makeGame(api) {
       if ('mapRadius' in p) cfg.mapRadius = Math.max(0, Math.min(20, Number(p.mapRadius) || 0));
       if ('timeMode' in p && ['run', 'freeze', 'auto'].includes(p.timeMode)) { cfg.timeMode = p.timeMode; if (running) client.time(cfg.timeMode).catch(() => {}); }
       if ('play' in p) cfg.play = { adapter: String((p.play || {}).adapter || ''), model: String((p.play || {}).model || '') };
-      if ('consult' in p) cfg.consult = { adapter: String((p.consult || {}).adapter || '').slice(0, 80), model: String((p.consult || {}).model || '').trim().slice(0, 80) };
+      if ('consult' in p) cfg.consult = { adapter: String((p.consult || {}).adapter || '').slice(0, 80), model: String((p.consult || {}).model || '').trim().slice(0, 80), effort: EFFORTS.includes((p.consult || {}).effort) ? p.consult.effort : '' };
       saveCfg(); push(); return view();
     },
     test: async () => { try { const h = await client.health(); conn = { ok: true, text: '连上了', hello: { mod: h.mod, game: h.game, smapi: h.smapi } }; push(); return { ok: true, text: `连上了：星露谷 ${h.game}，SMAPI ${h.smapi}，模组 ${h.mod}${h.ready ? '，在游戏里' : '，在标题画面'}` }; } catch (e) { return { ok: false, text: friendly(e) }; } },

@@ -163,14 +163,12 @@
     <select id="timeMode" aria-label="游戏时间"><option value="auto">她想的时候停钟（推荐）</option><option value="run">照常走</option><option value="freeze">一直停着</option></select>
   </div>
   <details class="grp"><summary>出手 <small>模型、速度</small></summary><div class="grid">
-    <span class="lab">用哪个模型</span><select id="model" aria-label="用哪个模型"><option value="chat">她的语言模型（推荐）</option><option value="idle">她的待机模型（便宜）</option></select>
-    <span class="lab">星露谷单独用 <span class="i" tabindex="0" data-tip="只给星露谷换一个连接和模型，她平时聊天还用原来的。选了这里，上面「用哪个模型」就不管了。">!</span></span><div class="row"><select id="playConn" aria-label="单独用哪个连接" style="flex:1"></select><input id="playModel" list="playModels" placeholder="模型" aria-label="单独用的模型" style="width:12em"><datalist id="playModels"></datalist></div>
-    <span class="lab">档位</span><select id="effort" aria-label="档位"><option value="">跟模型设置一样</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="xhigh">更高</option><option value="max">最高</option></select>
+    <span class="lab">用哪个模型 <span class="i" tabindex="0" data-tip="跟她平时的模型，或只给星露谷单独选一个连接和模型（她平时聊天不变）。\n努力度越高想得越细，也越慢越费。">!</span></span><div class="row" id="playPick"></div>
     <span class="lab">每分钟最多 <span class="i" tabindex="0" data-tip="限一下免得太费。">!</span></span><span><input class="num" type="number" min="1" max="30" id="perMinute" aria-label="每分钟最多想几次"> 次</span>
     <span class="lab">地图范围 <span class="i" tabindex="0" data-tip="每次给她看身边多大一块文字地图（格），0 不给。大一点她更好找路，但更费。">!</span></span><span><input class="num" type="number" min="0" max="20" id="mapRadius" aria-label="地图范围"> 格</span>
   </div></details>
   <details class="grp"><summary>请教 <small>她睡前好奇的事问谁</small></summary><div class="grid">
-    <span class="lab">问谁 <span class="i" tabindex="0" data-tip="每天结束时，她会写下一件最感兴趣的事，这里选的模型在后台写回信，第二天带给她。不选就找反重力（gemini-4-neon-medium）；选「不问」就只记下问题。">!</span></span><div class="row"><select id="consultConn" aria-label="请教用哪个连接" style="flex:1"></select><input id="consultModel" list="consultModels" placeholder="模型" aria-label="请教用的模型" style="width:12em"><datalist id="consultModels"></datalist></div>
+    <span class="lab">问谁 <span class="i" tabindex="0" data-tip="每天结束时，她会写下一件最感兴趣的事，这里选的模型在后台写回信，第二天带给她。选「自动」就找反重力（gemini-4-neon-medium）；选「不问」就只记下问题。">!</span></span><div class="row" id="consultPick"></div>
   </div></details>
   <details class="grp"><summary>显示和学习</summary><div class="grid">
     <span></span><label class="chk"><input type="checkbox" id="bubble"> 她说的话也在桌面上冒气泡</label>
@@ -187,5 +185,6 @@
 </div></div>
 
 <script src="../../src/renderer/icons.js"></script>
+<script src="../../src/renderer/model-pick.js"></script>
 <script src="stardew-ui.js"></script>
 </body></html>
