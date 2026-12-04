@@ -155,6 +155,9 @@ module.exports = function makeRoom(api) {
     return { ok: true };
   }
 
+  // 这个话题里有没有别的电脑的人或角色（现在在，或者说过话）：有的话，这边的角色接话时不带自己的重点记忆
+  const farIn = t => !!t && (t.participants.some(wire.isRemote) || t.messages.some(m => typeof m.who === 'string' && /^[ur]:/.test(m.who)));
+
   // ---------- 各自看聊天室 ----------
   const rand = () => { const lo = Math.max(1, cfg.scanMin), hi = Math.max(lo, cfg.scanMax); return (lo + Math.random() * (hi - lo)) * 1000; };
   const running = () => topic && !topic.ended && !paused && !minimized && !guesting();
@@ -199,7 +202,7 @@ module.exports = function makeRoom(api) {
     const t0 = topic;
     thinking.set(id, t0); push();
     let r = null;
-    try { r = await pet.roomTalk({ topic: t0.title, participants: names, transcript, moderator: isMod, phase, useChat: cfg.model === 'chat', canPass: !must, revive }); lastError = r ? null : `${nm}没说出话（模型没设好或者被审核拦下）`; }
+    try { r = await pet.roomTalk({ topic: t0.title, participants: names, transcript, moderator: isMod, phase, useChat: cfg.model === 'chat', canPass: !must, revive, shared: farIn(t0) }); lastError = r ? null : `${nm}没说出话（模型没设好或者被审核拦下）`; }
     catch (e) { lastError = `${nm}：${e.message}`; }
     finally { thinking.delete(id); }
     if (topic !== t0 || t0.ended) { if (r && !r.pass) save0(t0); push(); return; }
@@ -349,7 +352,7 @@ module.exports = function makeRoom(api) {
     const transcript = said.map(m => ({ name: m.who === myUser ? '用户' : m.name, text: m.text, me: m.who === rid }));
     gThinking.add(id); win().send('room', view());
     let r = null;
-    try { r = await pet.roomTalk({ topic: t.title, participants: names, transcript, moderator: false, phase: 'talk', useChat: cfg.model === 'chat', canPass: !must, revive: false }); if (!r) lastError = `${pet.name}没说出话（模型没设好或者被审核拦下）`; }
+    try { r = await pet.roomTalk({ topic: t.title, participants: names, transcript, moderator: false, phase: 'talk', useChat: cfg.model === 'chat', canPass: !must, revive: false, shared: true }); if (!r) lastError = `${pet.name}没说出话（模型没设好或者被审核拦下）`; }
     catch (e) { lastError = `${pet.name}：${e.message}`; }
     finally { gThinking.delete(id); }
     if (gRunning() && R.topic.id === t.id && r && !r.pass && r.say) {

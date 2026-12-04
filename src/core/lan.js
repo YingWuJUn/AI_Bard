@@ -241,7 +241,15 @@ class Lan extends EventEmitter {
     if (this.locked) return { error: '房间码试错太多次，房间先锁上了。让房主换一个新的房间码' };
     if (this.guests.size >= MAX_GUESTS && !this.guests.has(p.from)) return { error: `房间满了（最多 ${MAX_GUESTS} 台电脑）` };
     this.tries = 0; this.warn = '';
-    const old = this.guests.get(p.from); if (old) { this.guests.delete(old.id); if (old.wait) { clearTimeout(old.wait.timer); try { old.wait.reply({ error: '你在别处重新加入了', gone: true }); } catch {} } }
+    // 同一个编号重新加入（那边重启了程序）：先当成旧的那次离开了，等着它回话的功能（工作室派出去的任务这类）马上知道，不用干等。
+    // 旧的那次还活着、新的却从另一个地址来：不让进，免得房间里别的电脑顶着它的编号冒充它
+    const old = this.guests.get(p.from);
+    if (old && old.address !== address && now() - old.seen < this.opt.pollMs + 10e3) return { error: '这个编号的电脑已经在房间里了。如果是你自己换了网络，等一分钟再加入' };
+    if (old) {
+      this.guests.delete(old.id);
+      if (old.wait) { clearTimeout(old.wait.timer); try { old.wait.reply({ error: '你在别处重新加入了', gone: true }); } catch {} old.wait = null; }
+      this.emit('leave', { id: old.id, name: old.name, why: '重新加入' });
+    }
     const g = { id: p.from, name: cleanName(r.name, '客人'), key: p.key, pets: [], address, seen: now(), ns: new Set(), nMax: 0, seq: 0, queue: [], bytes: 0, wait: null, rate: [] };
     this.guests.set(g.id, g);
     this.emit('join', { id: g.id, name: g.name });

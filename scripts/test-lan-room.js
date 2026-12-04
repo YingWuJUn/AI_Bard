@@ -57,6 +57,7 @@ const talk = text => (o, n) => ({ say: `${text}${n}`, mood: 'happy', next: '' })
   check('房主开话题：参加的有两边的四个角色，主持者是房主这边的', H.view().topic.participants.join() === ['main', 'p1', rMain, rP2].join() && H.view().topic.moderator === 'main');
   check('加入方看到同一个话题；房主说的话在加入方那边显示成房主的名字', await until(() => { const t = G.view().topic; return t && t.title === '聊聊猫' && t.messages[0].who === 'u:' + hid && t.messages[0].name === '房主'; }), G.view().topic);
   check('加入方带来的角色用自己电脑上的模型接话，发到房主的聊天室里', await until(() => H.view().topic.messages.some(m => m.who === rMain)) && H.view().topic.messages.find(m => m.who === rMain).name === '小克（阿明）' && /^阿明家小克说/.test(H.view().topic.messages.find(m => m.who === rMain).text));
+  check('有别的电脑在的话题：两边的角色接话时都标成联机（不带自己的重点记忆）', await until(() => G.pet('main').calls.length > 0 && H.pet('main').calls.length > 0) && G.pet('main').calls.every(c => c.shared === true) && H.pet('main').calls.filter(c => c.topic === H.view().topic.title).every(c => c.shared === true), [G.pet('main').calls.map(c => c.shared), H.pet('main').calls.map(c => c.shared)]);
   check('她在自己那台电脑的桌面上说出来（房主收下了才说）', await until(() => G.pet('main').said.length > 0) && H.pet('main').said.every(t => !/阿明家/.test(t)));
   check('不想说的可以不说（灵梦一直没开口）', G.pet('p2').calls.length > 0 && !H.view().topic.messages.some(m => m.who === rP2));
   const call = G.pet('main').calls[0];

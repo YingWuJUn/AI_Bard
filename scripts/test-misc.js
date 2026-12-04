@@ -201,11 +201,11 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: J
   { // 联机工作室接活前要看：语言模型是不是「只出文字」的（别的电脑写的提示词交给它，碰不碰得到这台电脑的文件）
     const { ModelHub } = require('../src/core/models');
     const provs = [{ id: 'api', type: 'claude-api' }, { id: 'ds', type: 'deepseek-api' }, { id: 'oa', type: 'openai-api' }, { id: 'gm', type: 'gemini-api' }, { id: 'ol', type: 'ollama' }, { id: 'cc', type: 'cli-claude' },
-      { id: 'cc2', type: 'cli-claude', options: { args: '-p {prompt} --model {model} --tools Read' } }, { id: 'cx', type: 'codex-cli' }, { id: 'agy', type: 'cli-agy' }, { id: 'gc', type: 'cli-gemini' }, { id: 'cmd', type: 'command', options: { command: 'x' } }];
+      { id: 'cc2', type: 'cli-claude', options: { args: '-p {prompt} --model {model} --tools Read' } }, { id: 'cc3', type: 'cli-claude', options: { command: 'my-wrapper' } }, { id: 'cc4', type: 'cli-claude', options: { command: 'C:\\Tools\\Claude.EXE' } }, { id: 'cx', type: 'codex-cli' }, { id: 'agy', type: 'cli-agy' }, { id: 'gc', type: 'cli-gemini' }, { id: 'cmd', type: 'command', options: { command: 'x' } }];
     const only = (id, list = provs, extra = {}) => new ModelHub({ get: k => (k === 'providers' ? list : k === 'models' ? { chat: { adapter: id } } : extra[k]) }, ROOT).textOnly('chat');
-    check('只出文字的连接：各家 API、Ollama、不加载工具的 Claude Code', ['api', 'ds', 'oa', 'gm', 'ol', 'cc'].every(id => only(id) === true), ['api', 'ds', 'oa', 'gm', 'ol', 'cc'].map(id => only(id)));
-    check('不算只出文字：Codex、反重力、Gemini CLI、自定义命令、自己改过参数的 Claude Code、没设模型、连接不在了', ['cx', 'agy', 'gc', 'cmd', 'cc2', '', 'gone'].every(id => only(id) === false), ['cx', 'agy', 'gc', 'cmd', 'cc2', '', 'gone'].map(id => only(id)));
-    check('Claude API 额度用完会换成 Claude Code：那个连接改过参数（会加载工具）的话也不算', (() => { const node = o => ({ ...o, options: { ...o.options, command: process.execPath } });   // 命令换成这台机器上一定有的，测试机上不一定装了 claude
+    check('只出文字的连接：各家 API、Ollama、不加载工具的 Claude Code', ['api', 'ds', 'oa', 'gm', 'ol', 'cc', 'cc4'].every(id => only(id) === true), ['api', 'ds', 'oa', 'gm', 'ol', 'cc', 'cc4'].map(id => only(id)));
+    check('不算只出文字：Codex、反重力、Gemini CLI、自定义命令、自己改过参数或把命令换成别的程序的 Claude Code、没设模型、连接不在了', ['cx', 'agy', 'gc', 'cmd', 'cc2', 'cc3', '', 'gone'].every(id => only(id) === false), ['cx', 'agy', 'gc', 'cmd', 'cc2', 'cc3', '', 'gone'].map(id => only(id)));
+    check('Claude API 额度用完会换成 Claude Code：那个连接改过参数（会加载工具）的话也不算', (() => { const fake = path.join(ROOT, 'claude'); fs.writeFileSync(fake, ''); const node = o => ({ ...o, options: { ...o.options, command: fake } });   // 命令指到一个一定在的文件，测试机上不一定装了 claude
       return only('api', [provs[0], node(provs[6])]) === false && only('api', [provs[0], node(provs[6])], { quotaFallback: false }) === true && only('api', [provs[0], node(provs[5])]) === true; })());
   }
   { // 0.1.5：判断模型没设时用待机模型，待机也没设才用语言模型；一键套用预设（用户 2026-11-11）

@@ -23,6 +23,8 @@ if (prompt.includes('列出动工前必须向用户问清楚的问题')) {
 } else if (prompt.includes('逐条核对验收标准')) {
   const crit = [...(prompt.split('验收标准：\n')[1] || '').split('\n\n')[0].matchAll(/^\d+\. (.+)$/gm)].map(m => m[1]);
   out(JSON.stringify({ criteria: crit.map((text, i) => ({ text, pass: !(i === 0 && prompt.includes('一直不过')), evidence: i === 0 ? 'm1.txt' : '发布说明在任务产出里' })), report: '## 总结（团队）\n- 分两个里程碑做完了' }));
+} else if (prompt.includes('你是这个里程碑的把关人') && prompt.includes('把关不说话')) {
+  out('我看了一下，大概没问题吧。');   // 没按格式给结论
 } else if (prompt.includes('你是这个里程碑的把关人')) {
   // 把关人要在自己的文件夹里看得到大家的改动
   if (/把关：写出 m1\.txt/.test(mine)) {

@@ -101,6 +101,20 @@ const raw = (port, route, body, headers = {}) => new Promise((resolve, reject) =
   await a.join({ address: addr, code: st.code });
   check('出去以后用房间码还能再进来', host.guests.size === 1 && a.role === 'guest');
 
+  // 同一台电脑重启后重新加入（编号一样）：房主那边先算旧的离开、再算新的进来；别的地址顶着它的编号来就不让进
+  {
+    const seenEv = []; const onL = e => seenEv.push('leave:' + e.why), onJ = () => seenEv.push('join'); host.on('leave', onL); host.on('join', onJ);
+    const a2 = mk('阿明'); a2.channel('room', say);
+    await a2.join({ address: addr, code: host.code });
+    check('同一个编号重新加入：先当旧的离开了，再进来，房间里还是一台', a2.me.id === a.me.id && seenEv.join() === 'leave:重新加入,join' && host.guests.size === 1 && await a2.send('room', { text: '回来了' }) === true, seenEv);
+    await until(() => a.role === null);
+    host.guests.get(a.me.id).address = '10.9.9.9';
+    const e = await err(a.join({ address: addr, code: host.code }));
+    check('旧的还在、新的从另一个地址来：不让进（防冒充）', /已经在房间里了/.test(e) && host.guests.size === 1, e);
+    host.guests.get(a.me.id).address = '127.0.0.1'; a2.leave(); await until(() => host.guests.size === 0);
+    await a.join({ address: addr, code: host.code });
+    host.removeListener('leave', onL); host.removeListener('join', onJ);
+  }
   // 连着输错 5 次：锁上，房主换码才能再进
   const c = mk('路人');
   for (let i = 0; i < 5; i++) await err(c.join({ address: addr, code: wrong }));

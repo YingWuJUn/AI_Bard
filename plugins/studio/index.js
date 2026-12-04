@@ -676,25 +676,26 @@ module.exports = function activate(api) {
       }
       // 这个里程碑的任务都做完了：把关。把关也是一个任务（把关人在自己的文件夹里并上大家的改动来看、来跑测试）
       const last = R.tasks.filter(x => x.mile === M.id).pop();
-      if (!last || last.kind !== 'gate') {
+      const addGate = why => {
         const keeper = gateKeeper();
         R.tasks.push({ id: `g${M.id.slice(1)}-${M.gates.length + 1}`, kind: 'gate', mile: M.id, assignee: keeper, title: `把关：${M.title}`, detail: `检查里程碑 ${M.id}「${M.title}」。\n目标：${M.goal}\n过关标准：${M.accept}`, deps: [], files: [], status: 'todo', output: '', input: 0, output_tokens: 0 });
-        log(`里程碑 ${M.id} 做完了，${nameOf(keeper)}在把关…`); saveRun(); push();
-        continue;   // 回到上面那个循环去做它
-      }
+        log(`里程碑 ${M.id} ${why}，${nameOf(keeper)}在把关…`); saveRun(); push();
+      };
+      if (!last || last.kind !== 'gate') { addGate('做完了'); continue; }   // 回到上面那个循环去做它
       // 把关的结论只判一次（判完以后可能因为额度预警停下，回来时不能再记一遍）
       let g = M.gates[M.gates.length - 1];
       if (!last.judged) {
         const j = firstJson(last.output), issues = (j && Array.isArray(j.issues) ? j.issues : []).slice(0, 12).map(x => ({ who: short(String((x && x.who) || ''), 40), what: short(String((x && x.what) || (typeof x === 'string' ? x : '')), 600), where: short(String((x && x.where) || ''), 300) })).filter(x => x.what);
-        g = j && typeof j.pass === 'boolean' ? { pass: j.pass, issues, notes: short(String(j.notes || ''), 400) } : { pass: false, issues: [{ who: '', what: '把关人没按格式给出结论：' + short(last.output, 300), where: '' }], notes: '' };
-        if (last.status !== 'done') { g.pass = false; if (!g.issues.length) g.issues = [{ who: '', what: '把关没做成：' + short(last.output, 300), where: '' }]; }
+        // 把关本身没做成（没给出结论、你没同意它要运行的命令、工具出错）：不是活儿有问题，不让大家白返工。再把关一次，还不成就停下来问你
+        g = j && typeof j.pass === 'boolean' && last.status === 'done' ? { pass: j.pass, issues, notes: short(String(j.notes || ''), 400) } : { pass: false, broken: true, issues: [{ who: '', what: '把关没做成（没给出结论）：' + short(last.output, 300), where: '' }], notes: '' };
         if (!g.pass && !g.issues.length) g.issues = [{ who: '', what: g.notes || '把关人说没过，但没写具体问题', where: '' }];
         last.judged = true; M.gates.push(g);
         if (g.pass) { M.status = 'passed'; log(`里程碑 ${M.id} 通过把关${g.notes ? '：' + g.notes : ''}`); R.mi++; saveRun(); push(); continue; }
         log(`里程碑 ${M.id} 没通过把关（第 ${M.gates.length} 次）：${g.issues.map(x => x.what).join('；').slice(0, 300)}`); saveRun();
+        if (g.broken && M.gates.filter(x => x.broken).length < 2) { addGate('的把关没给出结论，再来一次'); continue; }
       }
       let more = [];
-      if (M.gates.length <= MAX_FIX) {
+      if (M.gates.length <= MAX_FIX && !g.broken) {
         if (budgetStop()) return;
         const r = await dispatcher(`你是一个小团队的调度者（这一步只读，不要改任何东西）。\n\n用户的需求：\n${R.request}${teamContext({ mile: M.id })}\n\n这个里程碑没通过把关，把关人指出的问题：\n${g.issues.map((x, i) => `${i + 1}. ${x.who ? `（${x.who}）` : ''}${x.what}${x.where ? `　位置：${x.where}` : ''}`).join('\n')}\n\n团队成员：\n${teamText()}\n\n只针对这些问题安排返工任务。最后只输出一个 JSON，不要别的文字：{"tasks":[{"assignee":"名字","title":"…","detail":"…","explore":false,"files":["…"]}]}`);
         live(me);
@@ -704,7 +705,7 @@ module.exports = function activate(api) {
       if (more.length) { R.tasks.push(...more); R.round++; log(`调度者安排了 ${more.length} 个返工任务`); saveRun(); push(); continue; }
       // 返工两次还不过（或者调度者不知道怎么改了）：停下来问你
       M.status = 'failed'; R.phase = 'waiting';
-      R.confirm = { type: 'gate', denials: [`里程碑 ${M.id}「${M.title}」返工后还是没通过把关：`, ...g.issues.slice(0, 8).map(x => `${x.who ? `（${x.who}）` : ''}${x.what}`)] };
+      R.confirm = { type: 'gate', denials: [g.broken ? `里程碑 ${M.id}「${M.title}」的把关没做成，没人检查过这一段：` : `里程碑 ${M.id}「${M.title}」返工后还是没通过把关：`, ...g.issues.slice(0, 8).map(x => `${x.who ? `（${x.who}）` : ''}${x.what}`)] };
       log(`里程碑 ${M.id} 没过把关，等你决定`); saveRun(); push(); win().focus();
       return;
     }

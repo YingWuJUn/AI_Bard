@@ -82,6 +82,15 @@ function studio(name, cfg = {}) {
   C.call('answer', { allow: false });
   check('你不放行：这一轮停下', C.state().run.phase === 'stopped' && C.state().run.milestones[0].status === 'failed');
 
+  // ---------- 把关本身没做成（没给出结论）：再把关一次，还不成就问你，不让大家白返工 ----------
+  const D = studio('d', { mode: 'team', team: { main: { role: '产品经理', worker: 'text' }, p1: { role: '程序员', worker: 'claude' } } });
+  await D.call('plan', { request: '不用问，直接做，把关不说话', projectId: 'px' });
+  D.call('start');
+  check('把关人两次都没给出结论：停下来等你决定，写明是把关没做成', await D.waitPhase(['done', 'error', 'stopped', 'waiting'], 120000) && D.state().run.phase === 'waiting' && D.state().run.confirm.type === 'gate' && /把关没做成，没人检查过这一段/.test(D.state().run.confirm.denials[0]), D.state().run.error || D.state().run.confirm);
+  R = D.state().run;
+  check('没有安排返工（活儿本身没人说有问题），把关一共做了两次', R.tasks.filter(t => t.kind === 'gate').length === 2 && !R.tasks.some(t => /返工/.test(t.title)) && R.milestones[0].gates.length === 2 && R.milestones[0].gates.every(g => g.broken && !g.pass), R.tasks.map(t => t.title));
+  D.call('stop');
+
   // ---------- 排队方式不受影响 ----------
   const Q = studio('q');
   await Q.call('plan', { request: '做个小东西', projectId: 'px' });
