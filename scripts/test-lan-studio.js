@@ -65,7 +65,8 @@ const waitPhase = (C, phases, ms) => until(() => { const r = C.state().run; retu
   check('加入方打开「接联机工作室的活」，房主那边马上看得到', await until(() => H.state().pets.filter(p => p.remote).every(p => p.open === true)) && G.config().serve === true);
   H.call('setConfig', { team: { main: { lead: true } } });
   H.call('setConfig', { team: { [rP2]: { off: true, lead: true, worker: 'claude' } } });
-  check('房主可以不让某个联机角色参加；联机角色只能设工作角色和参不参加（当不了指挥者、换不了工具，也顶不掉现在的指挥者）', JSON.stringify(H.config().team[rP2]) === '{"role":"","off":true}' && H.config().team.main.lead === true);
+  check('房主可以不让某个联机角色参加；联机角色只能设工作角色和参不参加（当不了指挥者、换不了工具，也顶不掉现在的指挥者）', JSON.stringify(H.state().team[rP2]) === '{"role":"","off":true}' && H.state().team.main.lead === true, H.state().team);
+  check('团队分工存在项目里（跟着项目走）', JSON.stringify((H.config().projects.find(p => p.id === H.config().active) || {}).team || null) === JSON.stringify(H.state().team));
   H.call('setConfig', { team: { main: { lead: false } } });
   G.pet('main').script = o => `说明写好了：${o.messages[0].content.includes('hello.txt') ? '看到任务了' : '没看到任务'}`;
   await H.call('plan', { request: '做个小东西', projectId: 'px' });

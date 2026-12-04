@@ -1,7 +1,9 @@
-// 测试用的假 harness，输出格式模仿 Claude Code 的 --output-format json。
+// 测试用的假 harness，输出格式模仿 Claude Code 的 --output-format stream-json：先出两行过程（一句话、用了一个工具），最后一行是结果。
 // 用法：node fake-harness.js <plan|edit|auto> <提示词>
 const fs = require('fs');
 const [mode, prompt = ''] = process.argv.slice(2);
+// 过程：工作室的「实时进度」读的就是这种行
+console.log(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: '我先看一下项目' }, { type: 'tool_use', name: 'Read', input: { file_path: 'README.md' } }] } }));
 const out = (result, extra = {}) => console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result, total_cost_usd: 0.0123, usage: { input_tokens: 1200, output_tokens: 300 }, permission_denials: [], ...extra }));
 // ---------- 团队方式 ----------
 const mine = (prompt.match(/你的任务：([^\n]*)/) || [])[1] || '';   // 干活的人拿到的任务标题

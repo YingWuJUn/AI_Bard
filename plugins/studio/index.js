@@ -80,14 +80,18 @@ module.exports = function activate(api) {
   let detCache = null, detAt = 0, histCache = null;
   const detect = () => { if (!detCache || now() - detAt > 60000) { detCache = H.detect(cfg.overrides); detAt = now(); } return detCache; };
   const pickInfo = () => { try { return api.models && api.models.pickInfo ? api.models.pickInfo(Object.values(detect())) : null; } catch { return null; } };
-  const history = () => histCache || (histCache = fs.readdirSync(path.join(api.dataDir, 'runs')).filter(f => /^\w+\.json$/.test(f)).sort().reverse().slice(0, 30).map(f => { try { const r = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', f), 'utf8')); return { id: r.id, request: short(r.request, 40), phase: r.phase, started: r.started, projectId: r.projectId }; } catch { return null; } }).filter(Boolean));
+  const history = () => histCache || (histCache = fs.readdirSync(path.join(api.dataDir, 'runs')).filter(f => /^\w+\.json$/.test(f)).sort().reverse().slice(0, 80).map(f => { try { const r = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', f), 'utf8')); return { id: r.id, request: short(r.request, 40), phase: r.phase, started: r.started, projectId: r.projectId }; } catch { return null; } }).filter(Boolean));
   const log = text => { if (!R) return; R.log.push({ t: now(), text }); if (R.log.length > 400) R.log.shift(); push(); };
   // 联机 · 工作室（remote.js）：开着联机房间时，别的电脑带来的、那边打开了「接活」的、这边没勾掉的角色也算团队成员，只出文字
   const remote = Remote.create(api, { serving: () => !!cfg.serve, localNames: () => [...pets().map(p => p.name), '调度者', '全体', '你', '用户'], changed: () => push(), joined: () => joinedHint() });
-  const team = () => [...pets(), ...remote.members().filter(p => p.open && !(cfg.team[p.id] || {}).off)];
-  const member = id => { const p = team().find(x => x.id === id); const t = cfg.team[id] || {}; if (p && p.remote) return { pet: p, role: t.role || '顾问', worker: 'text', model: '', effort: '', verifier: false, lead: false, remote: true }; return p && { pet: p, role: t.role || (p.isMain ? '产品经理' : '程序员'), worker: t.worker || 'text', model: t.model || '', effort: t.effort || '', verifier: !!t.verifier && !t.lead && !!t.worker && t.worker !== 'text', lead: !!t.lead }; };
+  // 团队分工和调度者跟着项目走（用户 2026-12-04：团队分工放在项目设置里）。项目自己还没设过的，用以前全局那一份
+  const activeProject = () => cfg.projects.find(p => p.id === cfg.active);
+  const teamCfg = (p = project()) => (p && p.team) || cfg.team;
+  const dispCfg = (p = project()) => (p && p.dispatcher) || cfg.dispatcher;
+  const team = pr => [...pets(), ...remote.members().filter(p => p.open && !(teamCfg(pr)[p.id] || {}).off)];
+  const member = (id, pr) => { const p = team(pr).find(x => x.id === id); const t = teamCfg(pr)[id] || {}; if (p && p.remote) return { pet: p, role: t.role || '顾问', worker: 'text', model: '', effort: '', verifier: false, lead: false, remote: true }; return p && { pet: p, role: t.role || (p.isMain ? '产品经理' : '程序员'), worker: t.worker || 'text', model: t.model || '', effort: t.effort || '', verifier: !!t.verifier && !t.lead && !!t.worker && t.worker !== 'text', lead: !!t.lead }; };
   // 指挥者：团队里勾了「当指挥者」的那个角色就是调度者本人（用上面选的调度者工具干活）。指挥者和验证员也能接任务、和大家同时做（用户 2026-11-11 晚）
-  const lead = () => pets().find(p => (cfg.team[p.id] || {}).lead);
+  const lead = () => pets().find(p => (teamCfg()[p.id] || {}).lead);
 
   // 没填模型就按这个 harness 的默认模型算价
   const priceModel = (id, model) => model || (cfg.overrides[id] || {}).model || (H.HARNESSES[id] || {}).priceModel || id;
@@ -139,10 +143,36 @@ module.exports = function activate(api) {
       lan: remote.info(),   // 联机：我是房主（别的电脑的角色列在 pets 里）还是在别人的房间里（接不接活、最近帮过什么）
       pick: pickInfo(),   // 选模型控件用：哪些模型算旧的、要不要列旧模型（和设置页一致）
       members: swarmMembers(),
+      // 新界面用：现在选中的项目的团队分工和调度者、看板上的每一列、每个 AI 的实时进度
+      team: teamCfg(activeProject()), dispatcher: dispCfg(activeProject()), crew: crew(),
+      live: R && liveRun === R.id ? Object.fromEntries([...liveLines].map(([k, a]) => [k, a.slice(-80)])) : {},
       run: R && { ...R, costText: R.cost.usd != null ? `≈ ${fx.format(R.cost.usd, cfg.currency)}${R.cost.partial ? '+' : ''}` : '', tasks: R.tasks.map(t => ({ ...t, costText: t.usd != null ? fx.format(t.usd, cfg.currency) : '' })) },
       history: history().map(h => ({ ...h, project: (project(h.projectId) || {}).name })),
     };
   }
+  // 看板上的每一列：调度者 + 团队里的每个成员（工作角色、用什么干活、现在闲着、在做还是等你确认）。
+  // 现在显示的这一轮是别的项目的（那个项目还在干活，你切到了另一个标签）时，列的是选中项目的团队，都算闲着
+  function crew() {
+    const mine = !!R && R.projectId === cfg.active, pr = mine ? project() : activeProject();
+    const busy = new Set(mine ? R.tasks.filter(t => t.status === 'doing').map(t => t.assignee) : []);
+    const asking = new Set(mine ? R.tasks.filter(t => t.status === 'waiting').map(t => t.assignee) : []);   // 它的任务停着等你确认
+    const stateOf = id => (busy.has(id) ? 'active' : asking.has(id) ? 'waiting' : 'idle');
+    const d = dispCfg(pr), L = pets().find(p => (teamCfg(pr)[p.id] || {}).lead);
+    const kind = h => ((H.HARNESSES[h] || {}).kind === 'agent' ? 'agent' : 'cli');
+    return [{ id: 'dispatcher', pet: L ? L.id : '', name: L ? L.name : '调度者', avatar: L ? L.avatar() : '', role: L ? '指挥者' : '拆任务、检查、写报告', worker: d.harness, tool: (H.HARNESSES[d.harness] || {}).name || d.harness, kind: kind(d.harness), model: d.model || '', state: mine && ['planning', 'reporting'].includes(R.phase) ? 'active' : stateOf('dispatcher') },
+      ...team(pr).filter(p => !member(p.id, pr).lead).map(p => { const m = member(p.id, pr); return { id: p.id, name: p.name, avatar: p.avatar(), role: m.role, verifier: !!m.verifier, worker: m.worker, remote: !!m.remote, owner: m.remote ? p.owner : '', tool: m.remote || m.worker === 'text' ? '' : (H.HARNESSES[m.worker] || {}).name || m.worker, kind: m.remote || m.worker === 'text' ? 'text' : kind(m.worker), model: m.model || '', state: stateOf(p.id) }; })];
+  }
+  // 实时进度（不存盘）：每个 AI 最近说了什么、在用什么工具。工作室里点开那个 AI 就能看到
+  const liveLines = new Map();   // 'dispatcher' / 角色 id → [{ t, kind, text, task }]
+  let liveRun = null, liveT = null;
+  function feed(who, kind, text, task) {
+    if (!R) return;
+    if (liveRun !== R.id) { liveLines.clear(); liveRun = R.id; }
+    let a = liveLines.get(who); if (!a) liveLines.set(who, a = []);
+    a.push({ t: now(), kind, text: String(text).slice(0, 500), task: task || '' }); if (a.length > 120) a.splice(0, a.length - 120);
+    if (!liveT) liveT = setTimeout(() => { liveT = null; push(); }, 400);   // 一秒最多推两三次
+  }
+  const watch = (harness, who, task) => { const run = R; return line => { if (R !== run) return; for (const x of H.progress(harness, line)) feed(who, x.kind, x.text, task); }; };
   // 合并短时间里的多次刷新，一次只发一份
   let pushT = null;
   const push = () => { if (pushT) return; pushT = setTimeout(() => { pushT = null; win().send('studio', view()); }, 50); };
@@ -157,12 +187,13 @@ module.exports = function activate(api) {
     log(`注意：${h.name} 没有命令行开关能限制权限，「${PERM[perm] || perm}」对它不保证生效，实际能做什么按它自己的设置（默认可以改文件）`);
   }
   async function dispatcher(prompt, permission = 'plan', allow, cwd) {
-    const p = project(), d = cfg.dispatcher, L = lead();
+    const p = project(), d = dispCfg(), L = lead();
     if (L) { const m = member(L.id); if (m) m.pet.say('我想想怎么安排…', undefined, 3000); }
     const perm = p.cloud && (cfg.overrides[d.harness] || {}).args && cfg.overrides[d.harness].args.cloud ? 'cloud' : permission;
     const me = R;
     warnPerm(d.harness, perm);
-    const r = await H.run(d.harness, { prompt, model: d.model, effort: d.effort, permission: perm, cwd: cwd || p.path, overrides: cfg.overrides, signal: abort.signal, allow });
+    feed('dispatcher', 'note', perm === 'plan' ? '在看项目、想怎么安排（只读）' : '在动手做');
+    const r = await H.run(d.harness, { prompt, model: d.model, effort: d.effort, permission: perm, cwd: cwd || p.path, overrides: cfg.overrides, signal: abort.signal, allow, onLine: watch(d.harness, 'dispatcher') });
     live(me);
     addCost(null, r.usage, r.costUsd, priceModel(d.harness, d.model), { harness: d.harness, pet: L ? L.id : 'studio', petName: L ? L.name : '调度者' });
     if (r.error) throw new Error(r.error);
@@ -197,7 +228,7 @@ module.exports = function activate(api) {
     if (!p.path || !fs.existsSync(p.path)) { if (p.type !== 'github') return { ok: false, text: '项目文件夹不存在' }; }
     { const bad = badPath(p.path); if (bad) return { ok: false, text: bad }; }
     detCache = null;   // 真要开工时重新找一遍，刚装好的也能认出来
-    if (!detect()[cfg.dispatcher.harness].found) return { ok: false, text: `没找到调度者 ${H.HARNESSES[cfg.dispatcher.harness].name}，先装好再来` };
+    if (!detect()[dispCfg(p).harness].found) return { ok: false, text: `没找到调度者 ${H.HARNESSES[dispCfg(p).harness].name}，先装好再来` };
     const me = R = { id: new Date().toISOString().replace(/[-:T.]/g, '').slice(0, 17) + Math.random().toString(36).slice(2, 4), projectId: p.id, request: String(request || '').trim(), started: now(), phase: 'planning', tasks: [], log: [], cost: { input: 0, output: 0 }, report: '', notes: '', round: 1, collab: cfg.mode === 'swarm' ? 'swarm' : cfg.mode === 'team' ? 'team' : 'sequential', board: [], seen: 0 };
     abort = new AbortController();
     api.emit('studio-work', { state: 'start', pets: pets().map(x => x.id) });
@@ -206,7 +237,7 @@ module.exports = function activate(api) {
       if (p.type === 'github') { await ensureClone(p); live(me); }
       if (R.collab === 'team') await teamScope();
       else {
-      log(`${H.HARNESSES[cfg.dispatcher.harness].name} 在看项目、拆任务…`);
+      log(`${H.HARNESSES[dispCfg().harness].name} 在看项目、拆任务…`);
       const r = await dispatcher(`你是一个小团队的调度者，现在在项目文件夹里（这一步只读文件了解项目，不要改任何东西）。\n\n用户的需求：\n${R.request}\n\n团队成员（任务只能分给这些人；你自己也可以接，名字写「调度者」）：\n${teamText()}\n\n把需求拆成几个任务，按执行顺序列出，每个任务交给最合适的人。${R.collab === 'swarm' ? SWARM_RULES : ''}${PLAN_FORMAT}`);
       const j = firstJson(r.text);
       if (!j || !Array.isArray(j.tasks) || !j.tasks.length) throw new Error('调度者没给出任务表：' + short(r.text, 300));
@@ -511,6 +542,7 @@ module.exports = function activate(api) {
       if (m.remote) {
         // 联机成员：任务说明发到它那台电脑，用那边的模型写，花的是那边的额度（这边不记用量）
         (R.remoteNames = R.remoteNames || {})[m.pet.id] = m.pet.name;
+        feed(m.pet.id, 'note', `任务发到 ${m.pet.owner} 的电脑上了，等那边写完发回来`, t.id);
         const text = await remote.ask(m.pet, { system: `你是一个小团队里的「${m.role}」，认真完成分给你的任务，只输出文字。`, prompt, title: t.title, signal: abort.signal });
         live(me);
         const note = W ? await commitWt(t, text, true) : '';
@@ -518,13 +550,15 @@ module.exports = function activate(api) {
       }
       if (m.worker === 'text') {
         calling.set(m.pet.id, { task: t, run: R });
+        feed(m.pet.id, 'note', '用她自己的语言模型在写（这种方式没有中间过程，写完一起出来）', t.id);
         const text = await m.pet.models.llm('chat', { system: `你是一个小团队里的「${m.role}」，认真完成分给你的任务。${persona}`, messages: [{ role: 'user', content: prompt }] });
         calling.delete(m.pet.id); live(me);
         const note = W ? await commitWt(t, String(text), true) : '';
         return finishTask(t, { text: String(text) + note, usage: { input: 0, output: 0 }, costUsd: 0, denials: [], skipCost: true });
       }
       warnPerm(m.worker, permOverride || p.permission);
-      const r = await H.run(m.worker, { prompt, model: m.model, effort: m.effort, permission: permOverride || p.permission, cwd: W ? W.dir : p.path, overrides: cfg.overrides, signal: abort.signal, allow });
+      feed(m.pet.id, 'note', `开工：${t.title}`, t.id);
+      const r = await H.run(m.worker, { prompt, model: m.model, effort: m.effort, permission: permOverride || p.permission, cwd: W ? W.dir : p.path, overrides: cfg.overrides, signal: abort.signal, allow, onLine: watch(m.worker, m.pet.id, t.id) });
       live(me);
       addCost(t, r.usage, r.costUsd, priceModel(m.worker, m.model), { harness: m.worker, pet: m.pet.id, petName: m.pet.name });
       if (r.error) { t.output = [r.text, r.stderr].filter(Boolean).join('\n\n'); throw new Error(r.error); }
@@ -539,6 +573,7 @@ module.exports = function activate(api) {
   }
   function finishTask(t, r) {
     t.output = r.text; t.ms = now() - t.started;
+    feed(t.assignee, 'say', short(r.text || '（没有产出）', 400), t.id); feed(t.assignee, 'note', `交了：${t.title}`, t.id);
     if (r.denials && r.denials.length && project().permission !== 'auto') {
       // 能只放行这几项就只放行这几项；写不成规则的（命令里有括号等）只能整个任务改用全自动重做，界面上要说清楚
       const raw = (r.denialsRaw || []).slice(0, 8), fine = raw.length === r.denials.slice(0, 8).length && raw.every(d => H.allowedTools([d]).length === 1);   // 两个一样的命令去重后少一条，不算写不成规则
@@ -602,7 +637,7 @@ module.exports = function activate(api) {
   const TEAM_INTRO = '这一轮用「团队」方式：先把需求问清楚、写成任务书给用户确认，再分里程碑做，每个里程碑做完有人把关。';
   // 第一步：调度者读项目，列出动工前要问你的问题；没有要问的就直接写任务书
   async function teamScope() {
-    log(`${H.HARNESSES[cfg.dispatcher.harness].name} 在看项目，想想有什么要先问你…`);
+    log(`${H.HARNESSES[dispCfg().harness].name} 在看项目，想想有什么要先问你…`);
     const r = await dispatcher(`你是一个小团队的调度者，现在在项目文件夹里（这一步只读文件了解项目，不要改任何东西）。\n\n用户的需求：\n${R.request}\n\n${TEAM_INTRO}\n现在是第一步：读项目，然后列出动工前必须向用户问清楚的问题。只问会改变做法、而且你从项目里看不出答案的；最多 ${MAX_QUESTIONS} 个；都清楚就留空。\n只输出一个 JSON，不要别的文字：{"questions":["问题"]}`);
     const j = firstJson(r.text) || {};
     const qs = (Array.isArray(j.questions) ? j.questions : []).map(q => short(String(q || '').trim(), 300)).filter(Boolean).slice(0, MAX_QUESTIONS);
@@ -928,7 +963,7 @@ module.exports = function activate(api) {
     if (!R || R.collab !== 'swarm') return [];
     const busy = new Set(R.tasks.filter(t => t.status === 'doing').map(t => t.assignee));
     const last = id => { const b = (R.board || []).filter(x => x.from === id).pop(); return b ? b.n : null; };
-    const d = cfg.dispatcher;
+    const d = dispCfg();
     const L = lead();
     return [{ id: 'dispatcher', name: nameOf('dispatcher'), avatar: L ? L.avatar() : '', role: L ? '指挥者' : '总指挥', state: ['planning', 'reporting'].includes(R.phase) || busy.has('dispatcher') ? 'active' : 'waiting', model: `${(H.HARNESSES[d.harness] || {}).name || d.harness}${d.model ? ' · ' + d.model : ''}`, last: last('dispatcher') },
       ...team().filter(p => !member(p.id).lead).map(p => { const m = member(p.id); return { id: p.id, name: p.name, avatar: p.avatar(), role: m.verifier ? '验证员' : m.role, state: busy.has(p.id) ? 'active' : 'waiting', model: m.remote ? `${p.owner} 电脑上的模型` : m.worker === 'text' ? '她自己的语言模型' : `${H.HARNESSES[m.worker].name}${m.model ? ' · ' + m.model : ''}`, last: last(p.id) }; })];
@@ -1122,18 +1157,25 @@ module.exports = function activate(api) {
   });
   api.handle('restore', () => restore().catch(e => ({ ok: false, text: '没还原成：' + e.message })));
   api.handle('load', ({ id }) => { if (R && ['planning', 'running', 'reporting', 'waiting'].includes(R.phase)) return view(); try { R = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', String(id).replace(/\W/g, '') + '.json'), 'utf8')); } catch {} push(); return view(); });
+  // 左边任务选单的「新任务」：把现在显示的这一轮收起来（它已经存着了，选单里还能点回来）
+  api.handle('new', () => { if (R && !['planning', 'running', 'reporting', 'waiting'].includes(R.phase)) R = null; push(); return view(); });
   api.handle('pickFolder', () => api.pickFile({ title: '选项目文件夹', directory: true }));
   api.handle('setConfig', patch => {
     patch = patch || {};
+    // 调度者和团队分工改的是现在选中的那个项目的；第一次改时先把全局那份抄过来。还没有项目时改全局的（新项目从它开始）
+    const ap = activeProject();
     if (patch.dispatcher) {
+      const cur = dispCfg(ap);
       // 换了调度者：模型和努力度清空（各家的名字不通用）
-      if (patch.dispatcher.harness && patch.dispatcher.harness !== cfg.dispatcher.harness && !('model' in patch.dispatcher)) patch.dispatcher = { ...patch.dispatcher, model: '', effort: '' };
-      cfg.dispatcher = { ...cfg.dispatcher, ...patch.dispatcher };
+      if (patch.dispatcher.harness && patch.dispatcher.harness !== cur.harness && !('model' in patch.dispatcher)) patch.dispatcher = { ...patch.dispatcher, model: '', effort: '' };
+      if (ap) ap.dispatcher = { ...cur, ...patch.dispatcher }; else cfg.dispatcher = { ...cur, ...patch.dispatcher };
     }
+    if (patch.team && ap && !ap.team) ap.team = JSON.parse(JSON.stringify(cfg.team));
+    const tm = ap ? ap.team : cfg.team;
     if (patch.team) for (const [id, v] of Object.entries(patch.team)) {
-      if (Remote.isRemote(id)) { const o = { ...(cfg.team[id] || {}) }; if ('role' in v) o.role = String(v.role || '').slice(0, 40); if ('off' in v) o.off = !!v.off; cfg.team[id] = { role: o.role || '', off: !!o.off }; continue; }   // 联机成员只有这两样能设（当不了指挥者，也不会顶掉现在的指挥者）
-      if (v.lead) for (const k of Object.keys(cfg.team)) if (k !== id) cfg.team[k] = { ...cfg.team[k], lead: false };   // 指挥者只有一个
-      cfg.team[id] = { ...(cfg.team[id] || {}), ...v };
+      if (Remote.isRemote(id)) { const o = { ...(tm[id] || {}) }; if ('role' in v) o.role = String(v.role || '').slice(0, 40); if ('off' in v) o.off = !!v.off; tm[id] = { role: o.role || '', off: !!o.off }; continue; }   // 联机成员只有这两样能设（当不了指挥者，也不会顶掉现在的指挥者）
+      if (v.lead) for (const k of Object.keys(tm)) if (k !== id) tm[k] = { ...tm[k], lead: false };   // 指挥者只有一个
+      tm[id] = { ...(tm[id] || {}), ...v };
     }
     if ('serve' in patch) { cfg.serve = !!patch.serve; remote.tellOpen(); }
     if (patch.currency && fx.CURRENCIES.includes(patch.currency)) cfg.currency = patch.currency;
@@ -1153,7 +1195,10 @@ module.exports = function activate(api) {
     if (item.budget.amount && !item.budget.notify.length) return { ok: false, text: '设了预警额度的话，至少选一种提醒方式' };
     if (item.type === 'github' && !/^[\w.-]+\/[\w.-]+$/.test(item.repo)) return { ok: false, text: 'GitHub 仓库写成 用户名/仓库名' };
     { const bad = badPath(item.path); if (bad) return { ok: false, text: bad }; }
-    cfg.projects = cfg.projects.filter(x => x.id !== item.id).concat(item); cfg.active = item.id; save(); push(); return view();
+    // 改已有的项目：团队分工、调度者留着，标签的位置也不变
+    const at = cfg.projects.findIndex(x => x.id === item.id);
+    if (at >= 0) { for (const k of ['team', 'dispatcher']) if (cfg.projects[at][k]) item[k] = cfg.projects[at][k]; cfg.projects[at] = item; } else cfg.projects.push(item);
+    cfg.active = item.id; save(); push(); return view();
   });
   api.handle('removeProject', ({ id }) => { cfg.projects = cfg.projects.filter(x => x.id !== id); if (cfg.active === id) cfg.active = (cfg.projects[0] || {}).id || null; save(); push(); return view(); });
   api.handle('openReport', () => { if (!R || !R.report) return false; const f = path.join(api.dataDir, 'runs', R.id + '-report.md'); fs.writeFileSync(f, R.report); api.openPath(f); return true; });

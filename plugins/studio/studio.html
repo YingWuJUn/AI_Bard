@@ -5,26 +5,49 @@
 <link rel="stylesheet" href="../../src/renderer/common.css">
 <style>
   [hidden] { display: none !important; }
-  body { margin: 0; height: 100vh; display: grid; grid-template-columns: 290px 1fr; }
-  aside { overflow-x: hidden; background: var(--side); border-right: 1px solid var(--line); overflow-y: auto; padding: 14px; display: grid; gap: 14px; align-content: start; }
-  main { overflow-y: auto; padding: 16px 20px 24px; display: grid; gap: 14px; align-content: start; }
+  body { margin: 0; height: 100vh; display: grid; grid-template: auto 1fr / 232px 1fr; }
+  /* 顶上一排项目标签 */
+  header { grid-column: 1 / 3; display: flex; align-items: center; gap: 6px; padding: 8px 12px 0; background: var(--side); border-bottom: 1px solid var(--line); min-width: 0; }
+  #projTabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; align-self: flex-end; }
+  #projTabs::-webkit-scrollbar { display: none; }
+  .ptab { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border: 1px solid transparent; border-bottom: 0; border-radius: 10px 10px 0 0; background: transparent; color: var(--muted); font-size: 13px; white-space: nowrap; max-width: 220px; }
+  .ptab span.nm { overflow: hidden; text-overflow: ellipsis; }
+  .ptab:hover { color: var(--ink); background: color-mix(in srgb, var(--panel) 50%, transparent); }
+  .ptab[aria-selected=true] { background: var(--bg); color: var(--ink); font-weight: 600; border-color: var(--line); margin-bottom: -1px; height: 35px; }
+  .ptab .dot, .col-head .dot, .run .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); flex: none; }
+  .dot.on { background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
+  .dot.wait { background: var(--warn); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .dot.on { animation: none; } }
+  header .side { display: flex; align-items: center; gap: 8px; margin-left: auto; padding-bottom: 6px; white-space: nowrap; }
+  header button { flex: none; }
+  /* 左边：任务选单 */
+  aside { overflow: hidden auto; background: var(--side); border-right: 1px solid var(--line); padding: 12px 10px; display: grid; gap: 10px; align-content: start; }
+  #runs { display: grid; gap: 2px; }
+  .run { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: center; text-align: left; width: 100%; height: auto; white-space: normal; padding: 7px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font-size: 13px; }
+  .run:hover { background: color-mix(in srgb, var(--panel) 60%, transparent); }
+  .run[aria-current=true] { background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+  .run .rq { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.4; }
+  .run .meta { grid-column: 2; font-size: 11.5px; color: var(--muted); }
+  main { overflow-y: auto; padding: 16px 20px 24px; display: grid; gap: 14px; align-content: start; min-width: 0; }
   h2 { font-size: 14px; margin: 0 0 6px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 8px; min-width: 0; }
   .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .grow { flex: 1; min-width: 0; }
   label.small, .muted { font-size: 12px; color: var(--muted); }
   input, select, textarea { min-width: 0; }
-  .member { display: grid; grid-template-columns: 32px 1fr; gap: 4px 8px; align-items: center; }
-  .av { width: 32px; height: 32px; border-radius: 50%; background: var(--panel) center 8% / 190% auto no-repeat; border: 1px solid var(--line-strong); grid-row: span 2; }
+  .member { display: grid; grid-template-columns: 32px 1fr; gap: 4px 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+  .member:first-child { border-top: 0; padding-top: 0; }
+  .av { width: 32px; height: 32px; border-radius: 50%; background: var(--side) center 8% / 190% auto no-repeat; border: 1px solid var(--line-strong); grid-row: span 2; flex: none; }
+  .av.blank { display: grid; place-items: center; font-size: 13px; font-weight: 600; color: var(--muted); }
   .member input, .member select { width: 100%; }
   .member .mp { grid-column: 2; }
   .member.remote > .muted, .member.remote > label { grid-column: 2; }
   .member label input { width: auto; margin: 0 4px 0 0; vertical-align: -2px; }
-  textarea#req { width: 100%; height: 80px; resize: vertical; line-height: 1.5; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { color: var(--muted); font-weight: normal; }
-  td.st { white-space: nowrap; }
+  textarea#req { width: 100%; height: 84px; resize: vertical; line-height: 1.5; }
+  #reqShow { white-space: pre-wrap; line-height: 1.6; font-size: 14px; overflow-wrap: anywhere; }
+  .opts { display: flex; gap: 6px 14px; align-items: center; flex-wrap: wrap; }
+  .opts select { height: 30px; }
   .s-todo { color: var(--muted); } .s-doing { color: var(--accent); font-weight: 600; } .s-done { color: var(--ok); } .s-waiting { color: var(--warn); font-weight: 600; } .s-skipped { color: var(--muted); } .s-failed { color: var(--err); font-weight: 600; }
   .confirm { border-color: var(--warn); background: var(--accent-weak); }
   #log { font-size: 12px; color: var(--muted); max-height: 160px; overflow-y: auto; white-space: pre-wrap; }
@@ -41,7 +64,26 @@
   .cost { font-size: 13px; color: var(--muted); }
   details summary { cursor: pointer; font-size: 13px; }
   .err { color: var(--err); font-size: 13px; }
-  .over { color: var(--err); font-weight: 600; }
+  .over { color: var(--err); font-weight: 600; font-size: 12px; }
+  /* 看板：一个 AI 一列 */
+  #tasks { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(186px, 1fr); gap: 10px; overflow-x: auto; padding-bottom: 4px; }
+  .col { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 8px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+  .col.active { border-color: var(--accent); }
+  .col-head { display: grid; grid-template-columns: 32px 1fr auto; gap: 1px 8px; align-items: center; text-align: left; width: 100%; height: auto; white-space: normal; padding: 4px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); }
+  .col-head:hover { background: var(--side); }
+  .col-head b { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .col-head .sub { grid-column: 2 / 4; font-size: 11.5px; color: var(--muted); line-height: 1.4; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+  .peek { font-size: 12px; color: var(--muted); border-left: 2px solid var(--accent); padding-left: 6px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.45; overflow-wrap: anywhere; }
+  .tcard { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px; font-size: 13px; min-width: 0; }
+  .tcard.t-doing { border-color: var(--accent); }
+  .tcard.t-waiting { border-color: var(--warn); }
+  .tcard > summary { list-style: none; display: grid; gap: 3px; }
+  .tcard > summary::-webkit-details-marker { display: none; }
+  .tcard .tt { font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+  .tcard .tm { display: flex; gap: 6px; font-size: 11.5px; color: var(--muted); flex-wrap: wrap; }
+  .tcard .body { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; }
+  .tcard .body b { color: var(--ink); }
+  .none { font-size: 12px; color: var(--muted); padding: 2px 4px; }
   #board { display: grid; gap: 8px; max-height: 360px; overflow-y: auto; }
   .post { display: grid; grid-template-columns: 28px 1fr; gap: 2px 8px; font-size: 13px; }
   .post .av { width: 28px; height: 28px; grid-row: span 2; }
@@ -50,44 +92,39 @@
   .post .txt { white-space: pre-wrap; line-height: 1.5; overflow-wrap: anywhere; }
   .post.p-dispatcher .txt { color: var(--accent); }
   .post.p-user .txt { font-weight: 600; }
-  #members { display: flex; flex-wrap: wrap; gap: 6px; }
-  .mem { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px 3px 4px; font-size: 12px; }
-  .mem .av { width: 22px; height: 22px; }
-  .mem .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
-  .mem.active .dot { background: var(--ok); }
-  .mem .muted { font-size: 11px; }
-  @media (max-width: 760px) { body { grid-template-columns: 1fr; height: auto; } aside { border-right: 0; border-bottom: 1px solid var(--line); } }
+  /* 项目设置（二级页面在左边一列）、某个 AI 的实时进度（右边抽屉） */
+  .backdrop { position: fixed; inset: 0; background: rgba(30, 20, 10, .32); display: grid; z-index: 20; }
+  .sheet { place-self: center; width: min(760px, calc(100vw - 40px)); height: min(640px, calc(100vh - 40px)); background: var(--bg); border: 1px solid var(--line); border-radius: 14px; display: grid; grid-template: auto 1fr / 150px 1fr; overflow: hidden; box-shadow: 0 18px 50px rgba(0, 0, 0, .25); }
+  .sheet-head { grid-column: 1 / 3; display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .sheet-head h1 { font-size: 16px; margin: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #sheetNav { background: var(--side); border-right: 1px solid var(--line); padding: 10px 8px; display: grid; gap: 2px; align-content: start; }
+  #sheetNav button { justify-content: flex-start; height: 34px; border: 0; background: transparent; color: var(--ink); font-size: 13px; border-radius: 8px; padding: 0 10px; text-align: left; }
+  #sheetNav button:hover { background: color-mix(in srgb, var(--panel) 60%, transparent); }
+  #sheetNav button[aria-selected=true] { background: var(--panel); font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); }
+  .sheet-body { overflow-y: auto; padding: 14px 16px 18px; display: grid; gap: 12px; align-content: start; }
+  .form { display: grid; gap: 8px; }
+  .drawer { justify-self: end; width: min(460px, calc(100vw - 60px)); height: 100vh; background: var(--bg); border-left: 1px solid var(--line); display: grid; grid-template-rows: auto 1fr; box-shadow: -14px 0 40px rgba(0, 0, 0, .2); }
+  .drawer-head { display: grid; grid-template-columns: 40px 1fr auto; gap: 2px 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .drawer-head .av { width: 40px; height: 40px; }
+  .drawer-head b { font-size: 15px; }
+  .drawer-head .sub { grid-column: 2; font-size: 12px; color: var(--muted); }
+  .drawer-body { overflow-y: auto; padding: 12px 14px 18px; display: grid; gap: 12px; align-content: start; }
+  #liveBox { display: grid; gap: 5px; max-height: 46vh; overflow-y: auto; font-size: 12.5px; line-height: 1.5; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  .ln { display: grid; grid-template-columns: 54px 1fr; gap: 6px; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .ln time { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; padding-top: 1px; }
+  .ln.k-tool span { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--accent); }
+  .ln.k-note span { color: var(--muted); }
+  @media (max-width: 760px) { body { grid-template: auto auto 1fr / 1fr; height: auto; } header, aside, main { grid-column: 1; } aside { border-right: 0; border-bottom: 1px solid var(--line); max-height: 180px; } }
 </style></head>
 <body>
+<header>
+  <div id="projTabs" role="tablist" aria-label="项目"></div>
+  <button class="quiet" type="button" id="newProject" aria-label="新建项目" data-tip="新建项目">＋</button>
+  <div class="side"><span class="muted" id="budgetLine" data-note="status"></span><button class="secondary" type="button" id="openSettings">项目设置</button></div>
+</header>
 <aside>
-  <section><h2>项目</h2>
-    <div class="card">
-      <div class="row"><select id="project" class="grow" aria-label="选项目"></select><button class="quiet" type="button" id="delProject" aria-label="删除这个项目" data-tip="删除这个项目">删除</button></div>
-      <div class="muted" id="budgetLine"></div>
-      <details id="editor"><summary id="editorTitle">新建项目</summary>
-        <div style="display:grid;gap:6px;margin-top:8px">
-          <input id="pName" placeholder="项目名" aria-label="项目名">
-          <div class="row"><label class="small"><input type="radio" name="ptype" value="local" checked> 本地文件夹</label><label class="small"><input type="radio" name="ptype" value="github"> GitHub 仓库</label></div>
-          <input id="pRepo" placeholder="用户名/仓库名" aria-label="GitHub 仓库" hidden>
-          <div class="row"><input id="pPath" class="grow" placeholder="项目文件夹（GitHub 项目：克隆到哪）" aria-label="项目文件夹"><button class="secondary" type="button" id="pickPath">选…</button></div>
-          <label class="small">权限</label>
-          <select id="pPerm" aria-label="权限"></select>
-          <label class="small">额度预警 <span class="i" tabindex="0" data-tip="花费超过这个数就提醒你，填 0 不预警。">!</span></label>
-          <div style="display:grid;grid-template-columns:1fr auto auto;gap:6px"><input id="bAmount" type="number" min="0" step="any" placeholder="0" aria-label="预警金额"><select id="bCur" aria-label="预警金额的币种"></select><select id="bPeriod" aria-label="按月还是累计"></select></div>
-          <div class="row" id="bNotify"></div>
-          <label class="small"><input type="checkbox" id="pCloud"> 调度者有云端版本时用云端 <span class="i" tabindex="0" data-tip="要在设置 → 工作室里填云端参数。">!</span></label>
-          <div class="row"><button class="primary" type="button" id="saveProject">保存项目</button><span class="err" id="pErr"></span></div>
-        </div>
-      </details>
-    </div>
-  </section>
-  <section><h2>调度者</h2>
-    <div class="card">
-      <div id="dPick"></div>
-      <div class="muted" id="dNote"></div>
-    </div>
-  </section>
-  <section><h2>团队分工 <span class="i" tabindex="0" data-tip="每个角色选一种干活的办法：&#10;只出文字：用她自己的语言模型写方案、文案、评审意见，不碰文件。&#10;标着（CLI）或（Agent）的工具：在项目文件夹里干活，能读、能改文件，能运行命令（权限按项目设置里选的那一档）。">!</span></h2><div class="card" id="team"></div></section>
+  <button class="primary" type="button" id="newTask">＋ 新任务</button>
+  <div id="runs" aria-label="这个项目的任务"></div>
   <section id="lanCard" hidden><h2>联机</h2>
     <div class="card">
       <div class="muted" id="lanLine"></div>
@@ -96,30 +133,25 @@
       <div class="muted" id="served"></div>
     </div>
   </section>
-  <section><h2>其他</h2>
-    <div class="card">
-      <label class="small" for="mode">工作方式 <span class="i" tabindex="0" data-tip="排队：调度者拆好任务，大家一个接一个做，适合小改动。&#10;蜂群（照 Antigravity /swarm）：大家在公屏上 @ 着协作，能同时做的一起做，验证员检查改动，适合能拆开并行的活。&#10;团队（照 Antigravity Teamwork）：调度者先问清楚、写任务书给你确认，再分里程碑做，每个里程碑做完有人把关，最后对着验收标准逐条核对，适合大一点、要做很久的活。">!</span></label>
-      <select id="mode"><option value="queue">排队</option><option value="swarm">蜂群</option><option value="team">团队</option></select>
-      <label class="small"><input type="checkbox" id="branches"> 每人一个分支 <span class="i" tabindex="0" data-tip="各自在「项目/.studio/自己名字」子文件夹里干活，做完由指挥者决定合并哪些（项目不是 git 仓库的会先 git init）。">!</span></label>
-      <label class="small" for="parallel" id="parallelLabel">最多几个任务同时做</label>
-      <select id="parallel"></select>
-      <details class="more" id="otherMore"><summary>更多设置</summary><div style="display:grid;gap:6px">
-      <label class="small">花费显示成</label>
-      <select id="currency" aria-label="币种"></select>
-      <div class="muted" id="fx"></div>
-      <label class="small"><input type="checkbox" id="persona"> 带上她们的人设 <span class="i" tabindex="0" data-tip="默认不带：工作室里用的是这些工具自己的记忆和规则。">!</span></label>
-      </div></details>
-      <select id="history" aria-label="以前的工作"></select>
-    </div>
-  </section>
 </aside>
 <main>
   <div class="top"><h1 id="title">工作室</h1><span class="cost" id="cost"></span></div>
-  <div class="card">
+  <div class="card" id="composer">
     <textarea id="req" placeholder="说说要做什么，比如：给项目加一个深色模式，设置页里能切换" aria-label="需求"></textarea>
-    <div class="row"><button class="primary" type="button" id="plan">让调度者拆任务</button><button class="secondary" type="button" id="start" hidden>开始</button><button class="quiet" type="button" id="stop" hidden>停下</button><span class="grow"></span><button class="quiet" type="button" id="restore" hidden>还原到开工前</button></div>
-    <div class="err" id="err"></div>
+    <div class="opts">
+      <label class="small" for="mode">工作方式 <span class="i" tabindex="0" data-tip="排队：调度者拆好任务，大家一个接一个做，适合小改动。&#10;蜂群（照 Antigravity /swarm）：大家在公屏上 @ 着协作，能同时做的一起做，验证员检查改动，适合能拆开并行的活。&#10;团队（照 Antigravity Teamwork）：调度者先问清楚、写任务书给你确认，再分里程碑做，每个里程碑做完有人把关，最后对着验收标准逐条核对，适合大一点、要做很久的活。">!</span></label>
+      <select id="mode"><option value="queue">排队</option><option value="swarm">蜂群</option><option value="team">团队</option></select>
+      <label class="small" for="parallel" id="parallelLabel">最多同时做</label>
+      <select id="parallel" aria-label="最多几个任务同时做"></select>
+      <label class="small"><input type="checkbox" id="branches"> 每人一个分支 <span class="i" tabindex="0" data-tip="各自在「项目/.studio/自己名字」子文件夹里干活，做完由指挥者决定合并哪些（项目不是 git 仓库的会先 git init）。">!</span></label>
+    </div>
+    <div class="row"><button class="primary" type="button" id="plan">让调度者拆任务</button><span class="muted" id="busyElse" data-note="status"></span></div>
   </div>
+  <div class="card" id="runCard" hidden>
+    <div id="reqShow"></div>
+    <div class="row"><button class="primary" type="button" id="start" hidden>开始</button><button class="secondary" type="button" id="stop" hidden>停下</button><span class="grow"></span><button class="quiet" type="button" id="restore" hidden>还原到开工前</button></div>
+  </div>
+  <div class="err" id="err"></div>
   <div class="card" id="scopeCard" hidden><h2>动工前先问你几件事 <span class="i" tabindex="0" data-tip="团队方式：调度者看过项目后觉得要先问清楚的事。可以留空不答，它会按最稳妥的做法定，并在任务书里写明。">!</span></h2>
     <div id="questions"></div>
     <div class="row"><button class="primary" type="button" id="scopeGo">答好了，写任务书</button></div></div>
@@ -129,13 +161,66 @@
     <div id="milestones"></div>
     <div class="row" id="reviseRow"><input id="revise" class="grow" placeholder="哪里要改，比如：先不做导出，里程碑 2 拆成两个" aria-label="任务书的修改意见"><button class="secondary" type="button" id="reviseBtn">让调度者改任务书</button></div></div>
   <div class="card confirm" id="confirm" hidden></div>
-  <div class="card" id="tasksCard" hidden><h2 id="tasksTitle">任务</h2><div class="muted" id="notes"></div><table><thead><tr><th>#</th><th>谁</th><th>任务</th><th>状态</th><th>花费</th></tr></thead><tbody id="tasks"></tbody></table></div>
+  <div class="card" id="tasksCard"><h2 id="tasksTitle">看板 <span class="i" tabindex="0" data-tip="一个 AI 一列：调度者把任务分给谁，就出现在谁那一列，状态跟着变。&#10;点一个 AI 的名字，看它现在在做什么、刚说了什么、用了什么工具。&#10;点一张任务卡，看任务说明和产出。">!</span></h2><div class="muted" id="notes"></div><div id="tasks"></div></div>
   <div class="card" id="boardCard" hidden><h2>公屏 <span class="i" tabindex="0" data-tip="蜂群模式：大家在这里用 @名字 说话，被 @ 到的人会被叫醒接着干。你也可以说话：写 @名字 直接叫那个人，不写就是给调度者。">!</span></h2>
-    <div id="members"></div><div id="board"></div>
+    <div id="board"></div>
     <div class="row" id="sayRow"><input id="say" class="grow" placeholder="在公屏上说点什么，比如：@大肥鱼 别改 README" aria-label="在公屏上说话"><button class="secondary" type="button" id="sayBtn">发到公屏</button></div></div>
   <div class="card" id="reportCard" hidden><div class="row"><h2 class="grow" style="margin:0">总结报告</h2><button class="quiet" type="button" id="openReport">用别的程序打开</button></div><div id="report"></div></div>
-  <details class="card" id="logCard"><summary>过程记录</summary><div id="log"></div></details>
+  <details class="card" id="logCard" hidden><summary>过程记录</summary><div id="log"></div></details>
 </main>
+
+<div class="backdrop" id="sheet" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="sheet-head"><h1 id="sheetTitle">项目设置</h1><button class="quiet" type="button" id="sheetClose" aria-label="关上">关上</button></div>
+    <nav id="sheetNav" role="tablist" aria-label="项目设置的分页">
+      <button type="button" role="tab" data-pg="basic">基本</button>
+      <button type="button" role="tab" data-pg="team">团队分工</button>
+      <button type="button" role="tab" data-pg="more">其他</button>
+    </nav>
+    <div class="sheet-body" id="pg-basic">
+      <div class="form">
+        <input id="pName" placeholder="项目名" aria-label="项目名">
+        <div class="row"><label class="small"><input type="radio" name="ptype" value="local" checked> 本地文件夹</label><label class="small"><input type="radio" name="ptype" value="github"> GitHub 仓库</label></div>
+        <input id="pRepo" placeholder="用户名/仓库名" aria-label="GitHub 仓库" hidden>
+        <div class="row"><input id="pPath" class="grow" placeholder="项目文件夹（GitHub 项目：克隆到哪）" aria-label="项目文件夹"><button class="secondary" type="button" id="pickPath">选…</button></div>
+        <label class="small" for="pPerm">权限 <span class="i" tabindex="0" data-tip="标着（CLI）或（Agent）的工具在这个项目里能做到哪一步：只出方案、能改文件、还是全自动（运行命令、联网都不再问你）。">!</span></label>
+        <select id="pPerm" aria-label="权限"></select>
+        <label class="small">额度预警 <span class="i" tabindex="0" data-tip="花费超过这个数就提醒你，填 0 不预警。">!</span></label>
+        <div style="display:grid;grid-template-columns:1fr auto auto;gap:6px"><input id="bAmount" type="number" min="0" step="any" placeholder="0" aria-label="预警金额"><select id="bCur" aria-label="预警金额的币种"></select><select id="bPeriod" aria-label="按月还是累计"></select></div>
+        <div class="row" id="bNotify"></div>
+        <label class="small"><input type="checkbox" id="pCloud"> 调度者有云端版本时用云端 <span class="i" tabindex="0" data-tip="要在设置 → 工作室里填云端参数。">!</span></label>
+        <div class="row"><button class="primary" type="button" id="saveProject">保存项目</button><span class="err grow" id="pErr"></span><button class="quiet" type="button" id="delProject">删除这个项目</button></div>
+      </div>
+    </div>
+    <div class="sheet-body" id="pg-team" hidden>
+      <section><h2>调度者 <span class="i" tabindex="0" data-tip="负责看项目、拆任务、检查结果、写报告的那个工具。每个项目可以用不一样的。">!</span></h2>
+        <div class="card">
+          <div id="dPick"></div>
+          <div class="muted" id="dNote" data-note="status"></div>
+        </div>
+      </section>
+      <section><h2>团队分工 <span class="i" tabindex="0" data-tip="这个项目里每个角色干什么、用什么干（每个项目各设各的；还没有项目时设的是默认分工，新项目从它开始）。&#10;只出文字：用她自己的语言模型写方案、文案、评审意见，不碰文件。&#10;标着（CLI）或（Agent）的工具：在项目文件夹里干活，能读、能改文件，能运行命令（权限按「基本」页里选的那一档）。">!</span></h2><div class="card" id="team"></div></section>
+    </div>
+    <div class="sheet-body" id="pg-more" hidden>
+      <div class="form">
+        <label class="small" for="currency">花费显示成 <span class="i" tabindex="0" data-tip="这一页的两项所有项目共用。">!</span></label>
+        <select id="currency" aria-label="币种"></select>
+        <div class="muted" id="fx" data-note="status"></div>
+        <label class="small"><input type="checkbox" id="persona"> 带上她们的人设 <span class="i" tabindex="0" data-tip="默认不带：工作室里用的是这些工具自己的记忆和规则。">!</span></label>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="backdrop" id="drawer" hidden>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dwName">
+    <div class="drawer-head"><span class="av" id="dwAv"></span><b id="dwName"></b><button class="quiet" type="button" id="dwClose" aria-label="关上">关上</button><div class="sub" id="dwSub"></div></div>
+    <div class="drawer-body">
+      <section><h2>实时进度 <span class="i" tabindex="0" data-tip="它刚说的话、正在用的工具（运行命令、读写文件），一边做一边出来。&#10;只出文字的角色和联机成员没有中间过程，写完一起出来。&#10;只留这一轮最近的一百多条，不存盘。">!</span></h2><div id="liveBox" aria-live="polite"></div></section>
+      <section><h2>分给它的任务</h2><div id="dwTasks" style="display:grid;gap:8px"></div></section>
+    </div>
+  </div>
+</div>
 <script src="../../src/renderer/icons.js"></script>
 <script src="../../src/renderer/model-pick.js"></script>
 <script src="studio-ui.js"></script>

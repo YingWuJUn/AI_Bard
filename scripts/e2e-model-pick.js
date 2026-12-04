@@ -191,11 +191,13 @@ const until = async (fn, ms = 20000) => { const t0 = Date.now(); while (Date.now
     check('插件窗口：loadUi 能载入选模型控件，别的文件不给载', lu.ok === true && lu.has === 'function' && /没有这个界面部件/.test(lu.bad), lu);
 
     const stu = await open('studio', 'studio.html');
+    // 调度者和团队分工在项目设置的「团队分工」页里；还没有项目时从「＋」进去，设的是默认分工
+    await stu.click('#newProject'); await sleep(300); await stu.click('#sheetNav [data-pg=team]'); await sleep(300);
     const sps = await picksIn(stu);
     check('工作室：调度者和每个成员都是同一个控件', sps.length >= 2 && sps[0] === 'mp-conn,mp-model,mp-effort', sps);
     // 只换工具：模型回到「默认模型」（工具自己设的默认值生效），不替用户定成列表第一个
     await stu.selectOption('#dPick .mp-conn', 'codex'); await sleep(500);
-    let sd2 = (await P(() => window.pet.plugin.call('studio', 'state'))).cfg.dispatcher;
+    let sd2 = (await P(() => window.pet.plugin.call('studio', 'state'))).dispatcher;
     check('工作室：调度者只换工具，模型留空用工具的默认', sd2.harness === 'codex' && sd2.model === '' && sd2.effort === '', sd2);
     // 成员那行「自己填」打到一半，来了别的状态推送（另一个成员的设置变了）：这一行不重画，字还在
     const row = '#team .member .mp';
@@ -205,7 +207,7 @@ const until = async (fn, ms = 20000) => { const t0 = Date.now(); while (Date.now
     const draft = await stu.evaluate(sel => { const i = document.querySelector(sel + ' input.mp-custom'); return { value: i && i.value, hidden: i && i.hidden, focused: document.activeElement === i }; }, row);
     check('工作室：成员手填模型名打到一半，状态推送过来不会清掉', draft.value === 'half-typed' && draft.hidden === false && draft.focused, draft);
     await stu.press(`${row} input.mp-custom`, 'Tab'); await sleep(600);
-    const tm = Object.values((await P(() => window.pet.plugin.call('studio', 'state'))).cfg.team)[0];
+    const tm = Object.values((await P(() => window.pet.plugin.call('studio', 'state'))).team)[0];
     check('工作室：填完存下来，这一行再跟上新的状态', tm && tm.worker === 'claude' && tm.model === 'half-typed' && await stu.locator('#team [data-k="verifier"]').count() === 1, tm);
     check('没有报错', errors.length === 0, errors.slice(0, 2));
   } catch (e) { check('脚本跑完', false, e.message); }
