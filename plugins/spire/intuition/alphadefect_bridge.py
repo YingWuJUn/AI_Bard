@@ -156,10 +156,12 @@ class Bridge:
     def _load_net(self, path: str):
         if path in self.nets:
             return self.nets[path]
+        import contextlib
         m = self._import()
         blob = m["torch"].load(path, map_location="cpu", weights_only=True)
         net = m["PolicyValueNet"](m["ModelConfig"](**blob["config"]["model"])).eval()
-        m["load_state"](net, blob["state"], blob.get("content_names"))
+        with contextlib.redirect_stdout(sys.stderr):
+            m["load_state"](net, blob["state"], blob.get("content_names"))
         self.nets[path] = (net, int(blob.get("obs_format") or 0))
         return self.nets[path]
 
@@ -364,65 +366,71 @@ class Bridge:
     # 推的时候不偷看：先存下镜像现在的局面，换掉以后要用的随机数、重洗抽牌堆（reseed，和 AlphaDefect 自己的公平搜索一样），再照网络最看好的一步步走；
     # 手牌一多出新牌（抽牌、生成牌）就停，因为那是假想的牌序，后面的她到时候再问。推完把镜像恢复原样，恢复后和原来不一样就算跟丢（按存档重接）。
 
+    def _rollout_line(self, eng: "Engine", o, s: dict, kind_of, max_steps: int = 10) -> tuple[list, str]:
+        m = self._import()
+        ids = lambda x: [(n_(c.get("id")), bool(c.get("up"))) for c in x.get("hand") or []]  # noqa: E731
+        line, more = [], ""
+        orig = list(range(len(s.get("hand") or [])))     # 现在手里每张牌在这回合开始推演时的手牌位置（她按那个编号出牌）
+        for _ in range(max_steps):
+            if o.done or not o.in_combat or kind_of(o) != "COMBAT":
+                more = "" if o.done or not o.in_combat else "select"
+                break
+            ch, labels = s.get("choices") or [], o.labels or []
+            if int(o.num_actions) <= 1:
+                g, pg = 0, 1.0
+            else:
+                logits, _ = self._net_out(o)
+                p = m["torch"].softmax(logits.double(), -1).numpy()
+                cls = m["eq"](o)
+                tot: dict[int, float] = {}
+                for i, c in enumerate(cls):
+                    tot[c] = tot.get(c, 0.0) + float(p[i])
+                best = max(tot, key=lambda c: tot[c])
+                g, pg = next(i for i, c in enumerate(cls) if c == best), tot[best]
+            c = ch[g] if g < len(ch) else None
+            e = {"p": round(pg, 4), "label": labels[g] if g < len(labels) else "", "canon": c}
+            enemies = s.get("enemies") or []
+            if c and c[0] == "play":
+                h = c[1]
+                e["hand"] = orig[h] if isinstance(h, int) and 0 <= h < len(orig) else None
+                t = _nth_enemy(enemies, c[2])
+                if t:
+                    e["target"] = {"id": t[0], "nth": t[1]}
+            elif c and c[0] == "potion":
+                t = _nth_enemy(enemies, c[2]) if len(c) > 2 else None
+                if t:
+                    e["target"] = {"id": t[0], "nth": t[1]}
+            line.append(e)
+            if not c or c[0] == "end_turn":
+                break
+            before = ids(s)
+            o = self._parse(eng.ask({"op": "step", "action": int(g)}))
+            if o.done or not o.in_combat:
+                break
+            s = json.loads(eng.ask({"op": "state"}).decode("utf-8"))
+            if c[0] == "play" and isinstance(c[1], int) and 0 <= c[1] < len(before):
+                del before[c[1]]
+                if c[1] < len(orig):
+                    del orig[c[1]]
+            if ids(s) != before:        # 手牌不只是少了打出去的那张：抽了牌、生成了牌、弃了牌，后面是假想的牌序，不往下推
+                more = "draw" if kind_of(o) == "COMBAT" else "select"
+                break
+        else:
+            more = "long"
+        return line, more
+
     def _turn_line(self, st: dict, max_steps: int = 10) -> dict:
         import zlib
         m = self._import()
         eng, o0 = self.engine, self.obs
         kind_of = lambda o: m["DecisionKind"](int(o.header[1])).name  # noqa: E731
-        ids = lambda s: [(n_(c.get("id")), bool(c.get("up"))) for c in s.get("hand") or []]  # noqa: E731
         seed = zlib.crc32(f"{(self.reset_req or {}).get('seed')}:{len(self.tape)}:line".encode()) & 0x3FFFFFFF
         line, more = [], ""
         eng.ask({"op": "snapshot", "slot": LINE_SLOT})
         try:
             o = self._parse(eng.ask({"op": "restore", "slot": LINE_SLOT, "reseed": seed, "keep_top": True}))
             s = json.loads(eng.ask({"op": "state"}).decode("utf-8"))
-            orig = list(range(len(s.get("hand") or [])))     # 现在手里每张牌在这回合开始推演时的手牌位置（她按那个编号出牌）
-            for _ in range(max_steps):
-                if o.done or not o.in_combat or kind_of(o) != "COMBAT":
-                    more = "" if o.done or not o.in_combat else "select"
-                    break
-                ch, labels = s.get("choices") or [], o.labels or []
-                if int(o.num_actions) <= 1:
-                    g, pg = 0, 1.0
-                else:
-                    logits, _ = self._net_out(o)
-                    p = m["torch"].softmax(logits.double(), -1).numpy()
-                    cls = m["eq"](o)
-                    tot: dict[int, float] = {}
-                    for i, c in enumerate(cls):
-                        tot[c] = tot.get(c, 0.0) + float(p[i])
-                    best = max(tot, key=lambda c: tot[c])
-                    g, pg = next(i for i, c in enumerate(cls) if c == best), tot[best]
-                c = ch[g] if g < len(ch) else None
-                e = {"p": round(pg, 4), "label": labels[g] if g < len(labels) else "", "canon": c}
-                enemies = s.get("enemies") or []
-                if c and c[0] == "play":
-                    h = c[1]
-                    e["hand"] = orig[h] if isinstance(h, int) and 0 <= h < len(orig) else None
-                    t = _nth_enemy(enemies, c[2])
-                    if t:
-                        e["target"] = {"id": t[0], "nth": t[1]}
-                elif c and c[0] == "potion":
-                    t = _nth_enemy(enemies, c[2]) if len(c) > 2 else None
-                    if t:
-                        e["target"] = {"id": t[0], "nth": t[1]}
-                line.append(e)
-                if not c or c[0] == "end_turn":
-                    break
-                before = ids(s)
-                o = self._parse(eng.ask({"op": "step", "action": int(g)}))
-                if o.done or not o.in_combat:
-                    break
-                s = json.loads(eng.ask({"op": "state"}).decode("utf-8"))
-                if c[0] == "play" and isinstance(c[1], int) and 0 <= c[1] < len(before):
-                    del before[c[1]]
-                    if c[1] < len(orig):
-                        del orig[c[1]]
-                if ids(s) != before:        # 手牌不只是少了打出去的那张：抽了牌、生成了牌、弃了牌，后面是假想的牌序，不往下推
-                    more = "draw" if kind_of(o) == "COMBAT" else "select"
-                    break
-            else:
-                more = "long"
+            line, more = self._rollout_line(eng, o, s, kind_of, max_steps)
         finally:
             try:
                 back = self._parse(eng.ask({"op": "restore", "slot": LINE_SLOT}))
@@ -689,6 +697,65 @@ class Bridge:
         finally:
             self.net = old_net
         return {"ok": True, "results": results, "secs": round(time.time() - t0)}
+
+    def live_advise(self, req):
+        """联机单人直觉参考：不走整局镜像，直接从当前画面快照构造单帧决策给网络打分。"""
+        import zlib
+        snap = req.get("snap")
+        if not snap:
+            return {"ok": False, "error": "缺少 snap"}
+        net, fmt = self._load_net(req["weights"])
+        m = self._import()
+        if self.trialer is None:
+            self.trialer = Engine(self.dotnet, self.dll, self.game)
+        eng = self.trialer
+        fmt = int(req.get("obs_format") or 0) or fmt
+        live_req = {"op": "live", "snap": snap, "labels": True, "route_summary": True}
+        if fmt:
+            live_req["obs_format"] = fmt
+        o = m["parse"](eng.ask(live_req))
+        kind_of = lambda x: m["DecisionKind"](int(x.header[1])).name  # noqa: E731
+        kind = kind_of(o)
+        if int(o.num_actions) <= 1:
+            return {"ok": True, "top": [], "kind": kind, "single": True}
+        st = json.loads(eng.ask({"op": "state"}).decode("utf-8"))
+        old_net, self.net = self.net, net
+        try:
+            logits, values = self._net_out(o)
+            p = m["torch"].softmax(logits, -1).numpy()
+            cls = m["eq"](o)
+            tot: dict[int, float] = {}
+            for i, c in enumerate(cls):
+                tot[c] = tot.get(c, 0.0) + float(p[i])
+            choices = st.get("choices") or []
+            labels = o.labels or []
+            k = max(1, min(8, int(req.get("k") or 3)))
+            top = sorted(tot.items(), key=lambda x: -x[1])[:k]
+            cand_of: dict[int, int] = {}
+            for ci, w in enumerate(req.get("cands") or []):
+                j = match(self._skip_adj(w or {}), choices, st)
+                if j is not None and j < len(cls):
+                    cand_of.setdefault(cls[j], ci)
+            out = {"ok": True, "kind": kind, "value": values,
+                   "top": [{"index": i, "p": round(v, 4), "canon": choices[i] if i < len(choices) else None, "label": labels[i] if i < len(labels) else "",
+                            **({"cand": cand_of[i]} if i in cand_of else {})} for i, v in top]}
+            if kind == "CARD_REWARD":
+                for i, c in enumerate(choices):
+                    if c and c[0] == "card_alt" and "skip" in str(c[1]).lower() and i < len(cls):
+                        out["skip"] = {"p": round(tot.get(cls[i], 0.0), 4), **({"cand": cand_of[cls[i]]} if cls[i] in cand_of else {})}
+                        break
+            if req.get("line") and st.get("in_combat") and kind == "COMBAT":
+                try:
+                    seed = zlib.crc32(f"live:{snap.get('floor', 0)}:{len((snap.get('combat') or {}).get('hand') or [])}".encode()) & 0x3FFFFFFF
+                    o_r = m["parse"](eng.ask({"op": "reseed", "seed": seed, "keep_top": True}))
+                    s_r = json.loads(eng.ask({"op": "state"}).decode("utf-8"))
+                    line, more = self._rollout_line(eng, o_r, s_r, kind_of)
+                    out.update({"line": line, "line_more": more})
+                except Exception as e:
+                    out["line_error"] = f"{type(e).__name__}: {e}"[:200]
+            return out
+        finally:
+            self.net = old_net
 
     def pick(self, req):
         """照通关路线：真游戏这一步该点哪一个候选（cands 是插件把真游戏能点的每个动作翻成的 want）。"""
@@ -1019,7 +1086,7 @@ def main():
                 res = b.close(req)
                 out.write(json.dumps({"id": rid, **res}, ensure_ascii=False) + "\n"); out.flush()
                 break
-            fn = {"hello": b.hello, "start": b.start, "advise": b.advise, "step": b.step, "solve": b.solve, "pick": b.pick, "trial": b.trial, "resync": b.resync, "audit": b.audit}.get(op)
+            fn = {"hello": b.hello, "start": b.start, "advise": b.advise, "live_advise": b.live_advise, "step": b.step, "solve": b.solve, "pick": b.pick, "trial": b.trial, "resync": b.resync, "audit": b.audit}.get(op)
             res = fn(req) if fn else {"ok": False, "error": f"不认识 {op}"}
         except Exception as e:
             log(traceback.format_exc())

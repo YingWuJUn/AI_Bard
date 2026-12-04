@@ -157,14 +157,15 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
   }
   {
     const srv = await fake.start({ mp: true });
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), said = [], notes = [];
-    const game = require('../plugins/spire/game')(fakeApi(tmp, said, notes));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), said = [], notes = [], prompts = [];
+    const game = require('../plugins/spire/game')(fakeApi(tmp, said, notes, { prompts }));
     game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60 });
     game.start();
     const ok = await runUntil(game, v => v.history.length === 1 && !v.running);
     const ends = srv.actions.filter(a => a.action === 'end_turn').length, rounds = srv.game.raw.round;
     check('双排：进联机局后自动换到多人接口、打完一局', ok && game.view().history[0].mp === true);
     check('双排：结束回合是投票，等队友时不重复投', ends >= 1 && !srv.actions.some((a, i) => a.action === 'end_turn' && srv.actions[i + 1] && srv.actions[i + 1].action === 'end_turn') || (console.log(srv.actions.map(a => a.action)), false));
+    check('双排：奖励画面不问模型（金币直接领、选牌直接点开）', !prompts.some(c => /游戏画面：\n# rewards/.test(c)));
     check('双排：日记写的是和用户双排', /双排/.test(notes[0] && notes[0].content) && rounds >= 1);
     srv.close();
   }
@@ -179,6 +180,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     const v = game.view(), types = judge.calls.map(c => c.q.pick.instructions.slice(0, 12));
     check('判断模型：地图、选牌、事件都交给它', ok && judge.calls.length >= 3 && v.log.filter(e => e.kind === 'jev').length === judge.calls.length || (console.log(judge.calls.length, v.log.map(e => e.kind + ' ' + e.text)), false));
     check('判断模型的选项带编号和说明，选牌有「跳过」', judge.calls.some(c => c.q.pick.options.some(o => /^\[0\] Uppercut/.test(o)) && c.q.pick.options.includes('跳过，不拿牌')));
+    check('判断模型收到更多情报：遗物说明、Boss、事件正文', judge.calls.some(c => /At the end of combat, heal 6 HP/.test(c.state) && /本幕 Boss：Vantom/.test(c.state)) && judge.calls.some(c => /事件：Cursed Tome/.test(c.state) && /A dusty tome whispers to you/.test(c.state)));
     check('判断模型选了就照做（选牌拿了第一张）', srv.actions.some(a => a.action === 'select_card_reward' && a.card_index === 0));
     check('记录里写着判断模型的概率', v.log.some(e => e.kind === 'jev' && /70%/.test(e.text)));
     check('复盘：心得第 1 版，加了一条', v.notes.rev === 1 && v.notes.lessons.length === 1 && /血量不到一半/.test(v.notes.lessons[0]));
@@ -353,7 +355,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
       const full = { state_type: 'rewards', rewards: { items: [{ index: 0, type: 'potion', description: '预知之滴' }, { index: 1, type: 'card', description: '将一张牌添加到你的牌组。' }], can_proceed: true }, player: { potions: [{ slot: 0, name: '再生药水' }, { slot: 1, name: '虚弱药水' }], max_potion_slots: 2 } };
       check('真画面：药水栏满了，不领药水（说清楚），还能领牌', !!S.toRequest({ action: 'claim_reward', index: 0 }, full).error && S.toRequest({ action: 'claim_reward', index: 1 }, full).body && /药水栏满了/.test(S.brief(full, false)));
       const onlyPotion = { ...full, rewards: { items: [full.rewards.items[0]], can_proceed: true } };
-      check('真画面：只剩领不了的药水：直接继续', C.build(onlyPotion).direct.action === 'proceed');
+      check('真画面：只剩满栏药水：不直接跳过（留给她决定要不要换药水）', C.build(onlyPotion) === null);
     }
     check('真画面：防御不加目标', !S.toRequest({ action: 'play_card', index: 4, target: '' }, R.monster).body.target);
   }

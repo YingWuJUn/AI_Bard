@@ -207,6 +207,12 @@ rl.on('line', l => {
   else if (q.op === 'resync') { require('fs').writeFileSync(process.env.GUT_LOG + '.resync', JSON.stringify(q)); r = q.save.includes('SEED123') ? { ok: true, floor: 7, steps: q.wants.length } : { ok: false, off: '对不上' }; }
   else if (q.op === 'hello') r = { ok: true, python: 'fake', engine_game_version: 'v0.113.1' };
   else if (q.op === 'audit') { process.stdout.write(JSON.stringify({ id: q.id, progress: { done: 1, of: 2, floor: 3, secs: 1 } }) + '\\n'); r = tape.length ? JSON.parse(process.env.GUT_AUDIT) : { ok: false, error: '这局没有记下步子' }; }
+  else if (q.op === 'live_advise') {
+    require('fs').writeFileSync(process.env.GUT_LOG + '.live', JSON.stringify(q));
+    if (process.env.GUT_NO_LIVE === '1') r = { ok: false, error: '未知操作 live' };
+    else if (q.snap.screen === 'COMBAT') r = { ok: true, kind: 'COMBAT', top: [{ index: 1, p: 0.78, label: '出 STRIKE_IRONCLAD → CULTIST', cand: q.cands.findIndex(w => w.k === 'play' && w.hand === 0 && w.target && w.target.id === 'CULTIST') }, { index: 2, p: 0.22, label: '结束回合', cand: q.cands.findIndex(w => w.k === 'end_turn') }], line: [{ p: 0.78, label: '出 STRIKE_IRONCLAD → CULTIST', canon: ['play', 0, 2], hand: 0, target: { id: 'CULTIST', nth: 0 } }, { p: 0.88, label: '结束回合', canon: ['end_turn'] }], line_more: '' };
+    else r = { ok: true, kind: q.snap.screen, top: [{ index: 0, p: 0.65, label: 'option0', cand: 0 }], ...(q.snap.screen === 'CARD_REWARD' ? { skip: { p: 0.12 } } : {}) };
+  }
   else r = { ok: true };
   process.stdout.write(JSON.stringify({ id: q.id, ...r }) + '\\n');
   if (q.op === 'close') process.exit(0);
@@ -278,6 +284,12 @@ rl.on('line', l => {
     const m2b = {}; Q.reward(rs(two), m2b); m2b.alt = true;
     check('不用想：献祭以后那份选牌没了，接着点开剩下的；要是还在就当跳过', Q.reward(rs(two.slice(1)), m1).step.index === 1 && !m1.alt && !m1.skips && Q.reward(rs(two), m2b).step.index === 1 && m2b.skips === 1);
     check('不用想：想过不要的遗物不再问，往前走', Q.reward(rs(all.slice(2, 3)), { asked: 'relic:遗物 A' }).step.action === 'proceed');
+    const firePot = { index: 0, type: 'potion', description: '火焰药水', claimable: false };
+    const cardItem = { index: 1, type: 'card', description: '选牌' };
+    check('不用想：STS2-Agent 满栏药水+选牌，先不思考直接点开选牌', (r => r && r.why === 'card' && r.step.index === 1)(Q.reward(rs([firePot, cardItem], { potions: [{}, {}, {}] }))));
+    check('不用想：选牌看完了只剩 STS2-Agent 满栏药水，让她想要不要扔一瓶换；想过不再问直接继续', (r1 => r1 && r1.think === 'potion(满):火焰药水')(Q.reward(rs([firePot], { potions: [{}, {}, {}] }))) && Q.reward(rs([firePot], { potions: [{}, {}, {}] }), { asked: 'potion(满):火焰药水' }).step.action === 'proceed');
+    const potRelic = [firePot, { index: 1, type: 'relic', description: '遗物 A' }];
+    check('不用想：满栏药水+遗物都想过没动就继续；拿完遗物后还会单独再问一次满栏药水', Q.reward(rs(potRelic, { potions: [{}, {}, {}] }), { asked: 'potion(满):火焰药水|relic:遗物 A' }).step.action === 'proceed' && (r => r && r.think === 'potion(满):火焰药水')(Q.reward(rs([firePot], { potions: [{}, {}, {}] }), { asked: 'potion(满):火焰药水|relic:遗物 A' })));
     const fight = { state_type: 'monster' };
     check('不用想：战斗里只剩结束回合（没牌可出、没药可喝）就直接结束', Q.onlyEndTurn(fight, { available_actions: ['end_turn', 'discard_potion'] }) && !Q.onlyEndTurn(fight, { available_actions: ['end_turn', 'play_card'] }) && !Q.onlyEndTurn(fight, { available_actions: ['end_turn', 'use_potion'] }) && !Q.onlyEndTurn({ state_type: 'hand_select' }, { available_actions: ['end_turn'] }) && !Q.onlyEndTurn(fight, null));
     const mk = { skips: 0 }, k0 = Q.doneKey(rs(two), 'fpR', mk); mk.skips++;
@@ -380,6 +392,65 @@ rl.on('line', l => {
     check('想一想在哪：只勾商店和 Boss', T(c, 'boss', {}) && T(c, 'shop', shop) && !T(c, 'elite', {}) && !T(c, 'card_reward', rew));
   }
   check('战前推演：赢得少算很危险', /很危险/.test(fT([{ label: '这场', fights: 4, wins: 1, hp_lost: 100 }], 4, 'boss', 50, false)));
+  // Jev 扩展情报：C.buildState 带入牌组、遗物说明、药水效果、Boss 距离、多步路线前瞻、队友投票/血量、致死标记
+  {
+    const rawRich = {
+      ...map,
+      run: {
+        ...map.run,
+        max_energy: 3, boss_id: 'ENCOUNTER.HEXAGHOST_BOSS',
+        deck: [
+          { card_id: 'STRIKE_IRONCLAD', name: '打击', card_type: 'Attack', energy_cost: 1, rarity: 'Basic', upgraded: false },
+          { card_id: 'STRIKE_IRONCLAD', name: '打击', card_type: 'Attack', energy_cost: 1, rarity: 'Basic', upgraded: false },
+          { card_id: 'BASH', name: '痛击', card_type: 'Attack', energy_cost: 2, rarity: 'Starter', upgraded: false, resolved_rules_text: '造成 8 点伤害，施加 2 层易伤。' },
+          { card_id: 'INFLAME', name: '燃烧', card_type: 'Power', energy_cost: 1, rarity: 'Uncommon', upgraded: true, resolved_rules_text: '获得 3 点力量。' },
+        ],
+        relics: [{ relic_id: 'BURNING_BLOOD', name: '燃烧之血', description: '战斗结束时回复 6 点生命。', stack: 2 }],
+        potions: [{ index: 0, occupied: true, potion_id: 'FIRE_POTION', name: '火焰药水', description: '造成 20 点伤害。' }],
+        players: [
+          { player_id: 'p1', is_local: true, character_name: '铁甲战士', current_hp: 65, max_hp: 80, gold: 120 },
+          { player_id: 'p2', is_local: false, character_name: '静默猎手', current_hp: 48, max_hp: 70, gold: 90, deck: [{}, {}, {}], relics: [{ name: '蛇之戒指' }] },
+        ],
+      },
+      map: {
+        ...map.map,
+        rows: 15, boss_node: { row: 15, col: 3 },
+        nodes: [
+          { row: 2, col: 3, node_type: 'Monster', visited: true, children: [{ row: 3, col: 2 }, { row: 3, col: 4 }] },
+          { row: 3, col: 2, node_type: 'Elite', visited: false, children: [{ row: 4, col: 2 }] },
+          { row: 3, col: 4, node_type: 'RestSite', visited: false, children: [{ row: 4, col: 2 }] },
+          { row: 4, col: 2, node_type: 'Shop', visited: false, children: [{ row: 15, col: 3 }] },
+          { row: 15, col: 3, node_type: 'Boss', visited: false, is_boss: true, children: [] },
+        ],
+        player_votes: [{ player_id: 'p2', is_local: false, coord: { row: 3, col: 2 } }],
+      },
+    };
+    const stMap = C.buildState(A.toState(rawRich), rawRich, { mp: true });
+    check('Jev 情报：牌组、遗物说明、药水、Boss与距离、多步路线前瞻、队友投票与状态', /本幕 Boss：HEXAGHOST_BOSS/.test(stMap) && /距 Boss 约 13 层/.test(stMap) && /燃烧之血×2（战斗结束时回复 6 点生命。）/.test(stMap) && /火焰药水：造成 20 点伤害/.test(stMap) && /牌组（共 4 张：攻击 3 \/ 技能 0 \/ 能力 1，已升级 1 张）/.test(stMap) && /路线前瞻：/.test(stMap) && /静默猎手 投了 \[0\] Elite/.test(stMap) && /队友 静默猎手：HP 48\/70/.test(stMap) || (console.log(stMap), false));
+    const stRest = C.buildState(A.toState(rest), rawRich, {});
+    check('Jev 情报：篝火列出可升级的未升级牌', /可升级的未升级牌：.*痛击/.test(stRest) && !/可升级的未升级牌：[^\n]*燃烧/.test(stRest));
+    const killEv = C.build(A.toState({ ...event, event: { ...event.event, options: [{ index: 0, title: '献祭', description: '丢 99 血', will_kill_player: true }, { index: 1, title: '离开', description: '走人' }] } }));
+    check('Jev 情报：事件致死选项标出【会致死！】', /【会致死！】/.test(killEv.options[0].label) && !/【会致死！】/.test(killEv.options[1].label));
+  }
+  // 联机单人直觉快照与 adviseLive
+  {
+    const ls = makeIntuition.liveSnap;
+    const combatSnap = ls({ ...combat, run: { ...combat.run, boss_id: 'ENCOUNTER.SLIME_BOSS_BOSS', max_energy: 3, relics: [{ relic_id: 'BURNING_BLOOD' }], deck: [{ card_id: 'STRIKE_IRONCLAD' }] } }, { room: 'elite', piles: { draw: [{ id: 'CARD.BASH', up: 0 }], discard: [], exhaust: [] } });
+    const waitSnap = ls({ ...combat, combat: { ...combat.combat, action_readiness: { can_use_combat_actions: false } } });
+    const cardSnap = ls(cardReward), mapSnap = ls(map), shopSnap = ls({ ...shop, shop: { ...shop.shop, is_open: true } }), restSnap = ls(rest), evSnap = ls(event);
+    const selSnap = ls({ screen: 'CARD_SELECTION', available_actions: ['select_deck_card', 'confirm_selection'], run: combat.run, selection: { kind: 'upgrade_card', min_select: 1, max_select: 1, cards: [{ card_id: 'BASH', upgraded: false }] } });
+    const chestSnap = ls({ screen: 'CHEST', run: combat.run, chest: { is_opened: true, has_relic_been_claimed: false, relic_options: [{ relic_id: 'VAJRA' }] } });
+    check('联机直觉快照：覆盖战斗/选牌/地图/商店/篝火/删升/宝箱，敌人回合和事件跳过', combatSnap && combatSnap.combat.draw.length === 1 && combatSnap.room === 'elite' && waitSnap === null && cardSnap.card_options.length === 2 && mapSnap.map.available_nodes.length === 2 && shopSnap.shop.cards.length === 1 && restSnap.rest_options.length === 2 && selSnap.selection.kind === 'upgrade_card' && chestSnap.relic_options[0] === 'VAJRA' && evSnap === null);
+    const gl = makeIntuition({ cfg: () => ({ ...cfg, topK: 3 }), dataDir: tmp, spawnImpl });
+    const lRes = await gl.adviseLive(combat, 'mpFp1', { room: 'monster' });
+    const lSame = await gl.adviseLive(combat, 'mpFp1', { room: 'monster' });
+    check('联机直觉：战斗拿整回合与名字映射、同画面缓存命中', lRes && lRes.mpLive === true && lSame === lRes && /这一回合它会这样打/.test(lRes.text) && lRes.top[0].label === '出 Strike → Cultist' && /联机单人直觉/.test(gl.view().status || ''));
+    const cRes = await gl.adviseLive(cardReward, 'mpFpCard');
+    check('联机直觉：选牌带跳过概率', cRes && /不拿牌（跳过）：12%/.test(cRes.text));
+    const gNoLive = makeIntuition({ cfg: () => cfg, dataDir: tmp, spawnImpl: (cmd, args, o) => spawn(process.execPath, [fakeBridge], { ...o, env: { ...process.env, GUT_LOG: gutLog, GUT_NO_LIVE: '1' } }) });
+    check('联机直觉：旧引擎不支持 op live 时安静回退 null', (await gNoLive.adviseLive(combat, 'mpFp2')) === null && (await gNoLive.adviseLive(combat, 'mpFp3')) === null);
+    gl.close(); gNoLive.close();
+  }
   gut.close(); gut2.close(); gut3.close();
   fs.rmSync(tmp, { recursive: true, force: true });
 

@@ -93,7 +93,7 @@ const AUDIT_TASK = '\n还有一段「和直觉的对照」：先看哪一类画�
 // 几种画面固定带的一句（用户 2026-11-26：「捡遗物只检查和其他遗物或卡牌的配合」「选牌的时候一定要考虑不捡卡的选项」）
 const RELIC_HINT = '拿遗物只看一件事：它和你现有的遗物、牌组有没有配合或者冲突。没有冲突就拿，别的不用多想。';
 const HINTS = {
-  rewards: `这个画面的金币、有空位时的药水、选牌奖励，程序会替你点开，你只管剩下的。${RELIC_HINT}`,
+  rewards: `这个画面的金币、有空位时的药水、选牌奖励，程序会替你点开，你只管剩下的。药水栏满且奖励里有药水时，比较新药水和身上的药水：想换就先 discard_potion 扔掉一瓶（程序会自动领新的），不换就 proceed。${RELIC_HINT}`,
   treasure: RELIC_HINT, relic_select: RELIC_HINT,
   card_reward: '「不拿牌（跳过）」是正式的选项，每次都要和这几张牌一起比：拿了会不会让牌组变慢、变臃肿，抽到关键牌的机会变少？比不过「不拿」就跳过。',
 };
@@ -458,10 +458,23 @@ module.exports = function makeGame(api) {
   // 按网络的估值每局丢掉的差不多是开局的全部期望。所以直觉有把握的地方默认照做，要改得说出它没算到的具体东西；拿主意的还是她。设置里关掉就和以前一样只当参考
   const trustOn = () => !(cfg.intuition && cfg.intuition.trust === false);
   const TRUST = '直觉自己打这个难度能赢六七成，比你最近的成绩好得多，所以默认照它的来。它把握在七成以上的那一步，只有你能指出它没算到的具体东西（比如这回合能斩杀、不挡这回合会死、它点的牌其实打不出来）才改，在 plan 里写清楚改了哪一步、为什么；心得和它不一样不算理由。它把握不到五成的地方几个选项差不多，你自己拿主意。';
-  const gutText = g => g.duo && !g.gut ? `${g.text}\n这只是参考，你自己拿主意；和推演最好的不一样的话，在 plan 里说一句为什么。`
-    : `${g.duo ? g.text : `你的直觉（一个打了很多局的强化学习网络；百分比是它觉得该这么走的把握）：\n${g.text}`}\n${trustOn() ? TRUST + (g.duo ? '想一想试打出来的结果和直觉不一样时，算一条具体理由。' : '') : '直觉只是参考，你自己拿主意；和直觉不一样的话，在 plan 里说一句为什么。'}`;
+  const MP_LIVE_NOTE = '以上是单人强化学习网络按你自身状态算出的参考（看不到队友手牌、意图和协作）：出牌顺序、单卡强度和路线框架很有参考价值，但若队友能帮你补伤、挡伤、上易伤或已投了别的路线，请结合队友情况自行拿主意。';
+  const gutText = g => g.mpLive ? `${g.text}\n${MP_LIVE_NOTE}`
+    : g.duo && !g.gut ? `${g.text}\n这只是参考，你自己拿主意；和推演最好的不一样的话，在 plan 里说一句为什么。`
+      : `${g.duo ? g.text : `你的直觉（一个打了很多局的强化学习网络；百分比是它觉得该这么走的把握）：\n${g.text}`}\n${trustOn() ? TRUST + (g.duo ? '想一想试打出来的结果和直觉不一样时，算一条具体理由。' : '') : '直觉只是参考，你自己拿主意；和直觉不一样的话，在 plan 里说一句为什么。'}`;
   async function gutFor(s, fp) {
-    if (duoOn() && running) return trialFor(s, fp, false);
+    if (duoOn() && running) {
+      const piles = S.isCombat(s) && client.piles ? await client.piles().catch(() => null) : null;
+      const live = await intuition.adviseLive(client.raw, fp, { room: s.state_type, piles }).catch(e => { api.log('联机直觉出错', e.message); return null; });
+      if (live && live.text && gutShown !== 'mp:' + fp) {
+        gutShown = 'mp:' + fp;
+        add('gut', live.line ? `单人直觉参考（这回合）：${live.line.map(t => `${t.label || '?'} ${Math.round(t.p * 100)}%`).join(' → ')}` : `单人直觉参考：${live.top.map(t => `${t.label || '?'} ${Math.round(t.p * 100)}%`).join('；')}`);
+      }
+      const trial = await trialFor(s, fp, false);
+      if (live && trial) return { ...trial, top: live.top, line: live.line, skip: live.skip, value: live.value, gut: true, mpLive: true, text: `单人直觉参考（强化学习网络按当前局面算出，未计入队友协作）：\n${live.text}\n\n${trial.text}` };
+      if (live) return { ...live, duo: true, gut: true, mpLive: true, text: `单人直觉参考（强化学习网络按当前局面算出，未计入队友协作）：\n${live.text}` };
+      return trial;
+    }
     if (!gutOn() || !running) return null;
     const think = thinkOn() && makeIntuition.thinkHere(cfg.intuition, s.state_type, client.raw) ? await trialFor(s, fp, true) : null;
     let g = null;
@@ -494,7 +507,7 @@ module.exports = function makeGame(api) {
 
   // 不用想的步子（用户 2026-11-26：「商店先点开再开始思考」「除非有金币负面的道具，否则捡金币不用思考；有空格的时候捡药剂也是；
   // 捡遗物只检查和其他遗物或卡牌的配合。选牌的时候，先把牌点开，再进行思考」）。做了返回 true
-  const quickOn = () => cfg.mode === 'play' && !client.mp && cfg.quick !== false;
+  const quickOn = () => cfg.mode === 'play' && cfg.quick !== false;
   async function quick(s, fp) {
     const qk = Q.doneKey(s, fp, s.state_type === 'rewards' ? rwOf(s) : null);   // 跳过选牌回来的奖励画面算新的一步
     if (!quickOn() || quickFp === qk) return false;   // 同一个画面只替她做一次：做了画面没变就交给她自己想
@@ -513,7 +526,7 @@ module.exports = function makeGame(api) {
     if (client.backend === 'sts2agent' && av && ['shop', 'fake_merchant'].includes(s.state_type) && s.shop && s.shop.is_open === false && av.includes('open_shop_inventory')) return rawStep({ action: 'open_shop_inventory' }, '先打开货架看看', '货架没打开');
     // 手里没有能出的牌、也没有能喝的药水：只能结束回合，不用想（用户 2026-11-27：「有时候直觉100%的选项她也会愣神几秒」，
     // 真局 HA0PLY9VSNX2 里这种回合她还想了 12 秒）
-    if (client.backend === 'sts2agent' && Q.onlyEndTurn(s, raw)) return rawStep({ action: 'end_turn' }, '没有能出的牌了，结束回合', '结束回合没点成');
+    if (!client.mp && client.backend === 'sts2agent' && Q.onlyEndTurn(s, raw)) return rawStep({ action: 'end_turn' }, '没有能出的牌了，结束回合', '结束回合没点成');
     const q = Q.reward(s, rwOf(s));
     if (!q) return false;
     if (q.think) { rw.asked = q.think; return false; }
@@ -611,8 +624,19 @@ module.exports = function makeGame(api) {
 
   // 选择题交给判断模型：按名字回概率，挑最高的。出错或回答对不上就返回 false，改用语言模型
   async function byJudge(p, s, fp, ch, advise, gut) {
-    const state = [S.brief(s, client.mp), gut ? (gut.duo ? gut.text : `直觉（强化学习网络）的看法：\n${gut.text}`) + (trustOn() && (!gut.duo || gut.gut) ? '\n直觉自己打这个难度能赢六七成：它把握在七成以上的选项，除非眼前局面有它没算到的具体情况，否则就选它；说明和经验同它不一样不算理由。它把握不到五成时照说明和经验来。' : '') : '', (s.player && (s.player.relics || []).length) ? '遗物：' + s.player.relics.map(r => r.name).join('、') : '',
-      L.pick(notes.lessons, L.catsForChoice(ch.type)).length ? '经验：\n' + L.pick(notes.lessons, L.catsForChoice(ch.type)).map(x => '- ' + x).join('\n') : '', HINTS[ch.type] || '', userNote ? '用户说：' + userNote : ''].filter(Boolean).join('\n');
+    const gutBlock = !gut ? ''
+      : gut.mpLive ? `${gut.text}\n以上是单人网络按你自身状态算出的参考（看不到队友手牌、意图和协作），请结合队友情况自行拿主意。`
+        : gut.duo && !gut.gut ? `${gut.text}\n这只是参考，请自行判断。`
+          : (gut.duo ? gut.text : `直觉（强化学习网络）的看法：\n${gut.text}`) + (trustOn() && (!gut.duo || gut.gut) ? '\n直觉自己打这个难度能赢六七成：它把握在七成以上的选项，除非眼前局面有它没算到的具体情况，否则就选它；说明和经验同它不一样不算理由。它把握不到五成时照说明和经验来。' : '');
+    const state = C.buildState(s, client.raw, {
+      mp: client.mp,
+      gutBlock,
+      lessons: L.pick(notes.lessons, L.catsForChoice(ch.type)),
+      hint: (HINTS[ch.type] || '') + altHint(s),
+      toolsHint: cfg.tools ? tools.hint() : '',
+      researchHint: research.hint(),
+      userNote,
+    });
     status = `${p.name}在用判断模型挑…`; busy = true; calling = p.id; phase = 'judge'; push();
     let ans = null;
     try { ans = await p.models.judge(state, { pick: { type: 'choice', instructions: instrOf(ch.type), options: ch.options.map(o => o.label) } }); }
@@ -666,6 +690,7 @@ module.exports = function makeGame(api) {
       done++; actFp = S.fingerprint(s); actAt = Date.now();
       if (a.action === 'skip_card_reward') rwOf(s).skips++;
       if (a.action === 'card_reward_alt') rwOf(s).alt = true;
+      if (a.action === 'discard_potion') rwOf(s).asked = '';
       if (cfg.mode === 'play') ledger.pick(s, describe(a, s), i === 0 ? gutTop : '');
     }
     if (!done) return fail('能做的都跳过了');

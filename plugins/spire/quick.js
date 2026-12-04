@@ -25,24 +25,33 @@ function potionFree(s) {
 //   null  没什么可替她做的（照原来的走）
 function reward(s, mem = {}) {
   if (!s || s.state_type !== 'rewards') return null;
-  const live = ((s.rewards || {}).items || []).filter(it => it && it.claimable !== false);
+  const all = ((s.rewards || {}).items || []).filter(Boolean);
+  const live = all.filter(it => it.claimable !== false);
   const items = live.filter(it => !S.unclaimable(s, it));
   const gold = items.find(it => type(it) === 'gold');
   if (gold) return goldBlocked(s) ? null : { step: step('claim_reward', gold.index), why: 'gold' };
   const pot = items.find(it => type(it) === 'potion');
   if (pot && potionFree(s)) return { step: step('claim_reward', pot.index), why: 'potion' };
+  // 药水栏满了（STS2-Agent 会标 claimable: false，STS2MCP 靠 S.potionsFull 判）或不知道药水栏几格：留给她想（要不要扔一瓶换）
+  const fullPots = all.filter(it => type(it) === 'potion' && (S.potionsFull(s) || (it.claimable !== false && !potionFree(s))));
+  // 遗物等其他奖励（可能影响选牌，先于选牌让她想）
+  const others = live.filter(it => !['gold', 'card', 'potion'].includes(type(it)));
+  const keyOf = list => list.map(it => `${type(it)}${S.unclaimable(s, it) || (type(it) === 'potion' && S.potionsFull(s)) ? '(满)' : ''}:${it.description || ''}`).join('|');
+  if (others.length) {
+    const key = keyOf([...fullPots, ...others]);
+    if (key && mem.asked !== key) return { think: key };
+  }
   const cards = items.filter(it => type(it) === 'card');
-  // 要她想的：遗物这类，还有药水栏满了领不了的药水（要不要扔一瓶换）
-  const others = live.filter(it => !['gold', 'card'].includes(type(it)) && !(type(it) === 'potion' && it === pot));
-  const key = others.map(it => `${type(it)}${S.unclaimable(s, it) ? '(满)' : ''}:${it.description || ''}`).join('|');
-  if (key && mem.asked !== key) return { think: key };
   // 跳过的选牌奖励还留在列表前面：点开下一个没看过的
   // 刚才在选牌画面按了遗物多给的按钮（献祭、重掷）：献祭以后那份奖励就没了，不算跳过；要是它还在（数目没少）就当跳过，免得又点开同一份
   if (mem.alt) { if (mem.n && cards.length >= mem.n) mem.skips = (Number(mem.skips) || 0) + 1; mem.alt = false; }
   const c = cards[Math.max(0, Number(mem.skips) || 0)];
   if (c) { mem.n = cards.length; return { step: step('claim_reward', c.index), why: 'card' }; }
-  // 剩下的都是看过没拿的（跳过的选牌、想过不要的遗物）：往前走
-  if (cards.length || key) return { step: step('proceed'), why: 'done' };
+  // 选牌都看完了，还有满栏药水：单独问她要不要扔一瓶换
+  const potKey = keyOf(fullPots);
+  if (!others.length && potKey && mem.asked !== potKey) return { think: potKey };
+  // 剩下的都是看过没拿的（跳过的选牌、想过不要的遗物 / 满栏药水）：往前走
+  if (cards.length || others.length || potKey) return { step: step('proceed'), why: 'done' };
   return null;
 }
 
