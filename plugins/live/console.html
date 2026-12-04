@@ -90,7 +90,7 @@
 </footer>
 
 <div class="sheet" id="opt" hidden><div>
-  <div class="row"><h2 style="flex:1">直播设置</h2><span class="sub">点外面或按 Esc 保存并关掉</span></div>
+  <div class="row"><h2 style="flex:1">直播设置 <span class="i" tabindex="0" data-tip="点「好」、点外面或按 Esc 都会保存并关掉。">!</span></h2></div>
   <div class="grid">
     <span>谁来播</span><select id="pet"></select>
     <span>弹幕从哪来</span><select id="source"><option value="forward">弹幕姬 / OBS 插件转发过来</option><option value="rehearsal">彩排（自己打弹幕）</option><option value="bili">B 站直播开放平台</option></select>
@@ -125,23 +125,23 @@
   </div>
   <details class="more" id="musicMore"><summary>音乐细节 <span class="i" tabindex="0" data-tip="她说话时音乐压到原来的几成、换歌淡入淡出多久、跟不跟着爬塔换歌单。">!</span></summary>
   <div class="grid" style="margin-top:4px">
-    <span>她说话时</span><div class="row">音乐压到 <input type="number" class="num" id="muDuck" min="0" max="100"> %（100 = 不压）</div>
+    <span>她说话时</span><div class="row">音乐压到 <input type="number" class="num" id="muDuck" min="0" max="100"> % <span class="i" tabindex="0" data-tip="填 100 就不压。">!</span></div>
     <span>换歌</span><div class="row">淡入淡出 <input type="number" class="num" id="muFade" min="0" max="10" step="0.5"> 秒</div>
     <span>顺序</span><select id="muOrder"><option value="shuffle">随机（最近放过的躲开）</option><option value="list">按文件名顺序</option></select>
-    <span></span><label class="check"><input type="checkbox" id="muScene">开着爬塔时跟着画面换歌单（战斗、Boss、商店、篝火）</label>
+    <span></span><label class="check"><input type="checkbox" id="muScene">开着爬塔时跟着画面换歌单 <span class="i" tabindex="0" data-tip="战斗、Boss、商店、篝火各放各的歌单。">!</span></label>
   </div>
   </details>
   <details class="more" id="pickMore"><summary>挑弹幕、暖场、联动和答谢 <span class="i" tabindex="0" data-tip="{name} 换成昵称，{gift} 换成礼物名，{num} 换成数量。想改她的设定、套提示词的弹幕一律不回；她说的每句话都过一遍审核。">!</span></summary>
   <div class="grid" style="margin-top:4px">
     <span>两句之间</span><div class="row">至少隔 <input type="number" class="num" id="minGap" min="0" max="60"> 秒</div>
     <span>每分钟</span><div class="row">最多说 <input type="number" class="num" id="perMinute" min="1" max="30"> 句（答谢不算）</div>
-    <span>花费上限</span><div class="row">一小时 $<input type="number" class="num" id="costCap" min="0" step="0.1">，到了只答谢不聊天（0 = 不限）</div>
-    <span>冷场</span><div class="row"><input type="number" class="num" id="coldSeconds" min="0"> 秒没新弹幕（从上一句说完算起）就自己想个话题（0 = 不找）</div>
+    <span>花费上限</span><div class="row">一小时 $<input type="number" class="num" id="costCap" min="0" step="0.1">，到了只答谢不聊天 <span class="i" tabindex="0" data-tip="填 0 就不限。">!</span></div>
+    <span>冷场</span><div class="row"><input type="number" class="num" id="coldSeconds" min="0"> 秒没新弹幕就自己想个话题 <span class="i" tabindex="0" data-tip="从上一句说完算起。填 0 就不自己找话题。">!</span></div>
     <span>暖场</span><div><label class="check"><input type="checkbox" id="warmup">一开播先打招呼；开播后 <input type="number" class="num" id="warmMinutes" min="0"> 分钟内，<input type="number" class="num" id="warmCold" min="0"> 秒没动静就找话题</label></div>
     <span>暖场话题</span><textarea id="warmTopics" rows="3" placeholder="一行一个，按顺序聊（比如：今天想爬到第几层），聊完了她自己想"></textarea>
-    <span>联动爬塔</span><div><label class="check"><input type="checkbox" id="spireOn">开着「爬塔」时，她知道游戏里的情况（回弹幕时带上）</label><br><label class="check"><input type="checkbox" id="spireSay">她在游戏里说的话也念给观众</label><br><label class="check"><input type="checkbox" id="spireReact">出了大事（Boss 战、打赢精英和 Boss、血量危险、换幕）点评一句</label></div>
-    <span>联动跑团</span><div><label class="check"><input type="checkbox" id="trpgOn">开着「跑团」时，她知道这局的情况（回弹幕时带上）</label><br><label class="check"><input type="checkbox" id="trpgSay">她当 KP 或调查员时说的话念给观众</label><br><label class="check"><input type="checkbox" id="trpgReact">出了大事（开场、大成功、大失败、疯狂、重伤倒下、结局）点评一句</label></div>
-    <span>点评间隔</span><div class="row">游戏大事点评一句以后，至少隔 <input type="number" class="num" id="eventGap" min="0"> 秒才点评下一件（0 = 不点评；点评要用模型，算进每分钟句数和花费上限）<div class="hint" id="gameNow"></div></div>
+    <span>联动爬塔</span><div><label class="check"><input type="checkbox" id="spireOn">开着「爬塔」时，她知道游戏里的情况 <span class="i" tabindex="0" data-tip="回弹幕时会带上。">!</span></label><br><label class="check"><input type="checkbox" id="spireSay">她在游戏里说的话也念给观众</label><br><label class="check"><input type="checkbox" id="spireReact">出了大事点评一句 <span class="i" tabindex="0" data-tip="大事：Boss 战、打赢精英和 Boss、血量危险、换幕。">!</span></label></div>
+    <span>联动跑团</span><div><label class="check"><input type="checkbox" id="trpgOn">开着「跑团」时，她知道这局的情况 <span class="i" tabindex="0" data-tip="回弹幕时会带上。">!</span></label><br><label class="check"><input type="checkbox" id="trpgSay">她当 KP 或调查员时说的话念给观众</label><br><label class="check"><input type="checkbox" id="trpgReact">出了大事点评一句 <span class="i" tabindex="0" data-tip="大事：开场、大成功、大失败、疯狂、重伤倒下、结局。">!</span></label></div>
+    <span>点评间隔</span><div class="row">游戏大事点评一句以后，至少隔 <input type="number" class="num" id="eventGap" min="0"> 秒才点评下一件 <span class="i" tabindex="0" data-tip="填 0 就不点评。点评要用模型，算进每分钟句数和花费上限。">!</span><div class="hint" id="gameNow"></div></div>
     <span>过时</span><div class="row">排队超过 <input type="number" class="num" id="maxAge" min="10"> 秒的弹幕就不回了</div>
     <span></span><label class="check"><input type="checkbox" id="useJudge">弹幕多时让判断模型挑最值得回的</label>
     <span></span><label class="check"><input type="checkbox" id="thanks">礼物、上舰用下面的话答谢（不花模型钱）</label>

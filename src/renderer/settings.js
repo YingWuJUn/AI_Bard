@@ -24,7 +24,7 @@
   }
   function pluginPage(id) {
     const meta = D.pluginPages.find(p => p.id === id), render = pluginRender[id];
-    if (!render) return [h('h1', {}, meta ? meta.title : id), h('p', { class: 'help' }, '正在加载插件页面…')];
+    if (!render) return [h('h1', {}, meta ? meta.title : id), h('p', { class: 'help' }, '正在加载插件页面…')];   // ui-note: status
     // modelPick：和「模型」页一样的选模型控件，连接默认列能聊天的那些；插件页只要给 value、lead、onChange
     const modelPick = opts => ModelPick.create({ conns: D.providers.filter(p => p.kinds.includes('llm')), tags: { ...(D.modelTags || {}), ...tagCache }, showOld: showOld(),
       listModels: id => S.listModels(id).then(r => { Object.assign(tagCache, r.tags || {}); return r; }), ...opts });
@@ -79,8 +79,8 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
       const dlg = h('dialog', { class: 'modal' }); document.body.append(dlg);
       const done = v => { res(v); dlg.close(); };
       dlg.append(h('h2', { style: 'margin-top:0' }, '用主力模型复核吗？'),
-        h('p', { class: 'help' }, `${what}默认用${byName}：${nm(by)}。`),
-        h('p', { class: 'help' }, `换成主力模型（语言模型：${nm('chat')}）更准，漏掉的少，但会多花一些 token。`),
+        h('p', { class: 'help' }, `${what}默认用${byName}：${nm(by)}。`),   // ui-note: status
+        h('p', { class: 'help' }, `换成主力模型（语言模型：${nm('chat')}）更准，漏掉的少，但会多花一些 token。`),   // ui-note: warn
         h('div', { class: 'controls', style: 'margin-top:14px;justify-content:flex-end' },
           btn('quiet', '取消', () => done(null)), btn('secondary', '用' + (by === 'judge' ? '判断模型' : '待机模型'), () => done(false)), btn('primary', '用主力模型', () => done(true))));
       dlg.addEventListener('cancel', () => res(null));
@@ -94,7 +94,7 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
     const strong = await askStrong('导出前检查台词和表情里有没有你的个人信息，');
     if (strong === null) return;
     const dlg = h('dialog', { class: 'modal' }); document.body.append(dlg);
-    dlg.append(h('h2', { style: 'margin-top:0' }, '导出角色包'), h('p', { class: 'help' }, '正在检查她攒的台词和画的表情里有没有你的称呼或生活细节…'));
+    dlg.append(h('h2', { style: 'margin-top:0' }, '导出角色包'), h('p', { class: 'help' }, '正在检查她攒的台词和画的表情里有没有你的称呼或生活细节…'));   // ui-note: status
     dlg.showModal();
     const { items, error } = await S.exportScan(strong);
     // 没检查成的（没接模型、模型出错）当成可能有个人信息：默认不勾，让用户自己看过再勾
@@ -103,11 +103,10 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
     const tag = x => (x.personal ? h('small', { class: 'badge warn' }, '含个人信息') : x.personal == null ? h('small', { class: 'badge' }, '没检查') : null);
     const ver = h('select', { 'aria-label': '性格版本' }, h('option', { value: 'current' }, '成长后的性格（初始性格 + 下面勾选的性格变化）'), h('option', { value: 'initial' }, '初始性格'));
     const out = h('div', { class: 'help', 'aria-live': 'polite' });
-    dlg.replaceChildren(h('h2', { style: 'margin-top:0' }, '导出角色包'),
-      h('p', { class: 'help' }, '会带上：人设、初始性格、记忆规则、原版立绘和台词（只带角色包自己用到的文件）。不会带上任何记忆和聊天记录。下面是她自己攒的内容和相处中的性格变化，标着"含个人信息"和"没检查"的默认不勾选。'),
-      error ? h('p', { class: 'help', style: 'color:var(--warn,#b45309)' }, `${error}，所以下面都没勾。请自己看一遍，确认没有你的称呼和生活细节再勾选。`) : null,
+    dlg.replaceChildren(h('h2', { style: 'margin-top:0' }, '导出角色包', info('会带上：人设、初始性格、记忆规则、原版立绘和台词（只带角色包自己用到的文件）。\n不会带上任何记忆和聊天记录。\n下面是她自己攒的内容和相处中的性格变化，标着"含个人信息"和"没检查"的默认不勾选。')),
+      error ? h('p', { class: 'help', style: 'color:var(--warn,#b45309)' }, `${error}，所以下面都没勾。请自己看一遍，确认没有你的称呼和生活细节再勾选。`) : null,   // ui-note: warn
       field('性格', ver),
-      boxes.length ? h('div', { class: 'export-list' }, boxes.map(({ x, el }) => h('label', { class: 'check' }, el, label(x), tag(x)))) : h('div', { class: 'help' }, '她还没有攒台词、画表情，也没有性格变化。'),
+      boxes.length ? h('div', { class: 'export-list' }, boxes.map(({ x, el }) => h('label', { class: 'check' }, el, label(x), tag(x)))) : h('div', { class: 'help' }, '她还没有攒台词、画表情，也没有性格变化。'),   // ui-note: empty
       h('div', { class: 'controls', style: 'margin-top:14px;justify-content:flex-end' }, btn('secondary', '取消', () => dlg.close()),
         btn('primary', '选择位置并导出', async e => { const b = e.currentTarget; b.disabled = true; out.textContent = '导出中…'; let r = null; try { r = await S.exportRun(boxes.filter(b => b.el.checked).map(b => b.x.id), ver.value); out.textContent = r ? `已导出到 ${r.zip || r.dir}` : '取消了'; } catch (err) { out.textContent = '没导出成：' + String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); } if (r && (D.settings.workshop || {}).submitUrl) out.append(' ', btn('secondary', '投稿到工坊', () => S.workshopSubmit({ kind: 'character', id: D.settings.character, name: (D.characters.find(c => c.id === D.settings.character) || {}).name || D.current.name, file: r.zip || r.dir }), 'export')); b.disabled = false; }, 'export')), out);
     dlg.addEventListener('close', () => dlg.remove());
@@ -178,7 +177,7 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
           btn('quiet', '换一个', () => { k.stored = false; draw(); }),
           btn('quiet danger', '删除', async () => { if (!confirm(`删除这台电脑上保存的 ${k.name}？删除后会改用环境变量里的（如果有）。`)) return; try { D = await S.removeKey(k.name); draw(); } catch (e) { fail(e); } }), msg], null,
           `存的是 ${k.name} 的值，用系统自带的加密（Windows DPAPI / Mac 钥匙串）。不同步到别的电脑、不跟着导出，换电脑要重新填。和环境变量重名时用这里的。`);
-        if (!D.keysAvailable) return field('Key', h('span', { class: 'help', style: 'margin:0' }, '这台电脑上没法加密保存 key，请用环境变量（见上面的说明）。'));
+        if (!D.keysAvailable) return field('Key', h('span', { class: 'help', style: 'margin:0' }, '这台电脑上没法加密保存 key，请用环境变量（见上面的说明）。'));   // ui-note: warn
         const inp = h('input', { type: 'password', autocomplete: 'off', spellcheck: false, placeholder: '粘贴 key（只存在这台电脑，加密保存）', 'aria-label': `${k.name} 的值`, style: 'flex:1;min-width:200px' });
         const save = async () => { if (!inp.value.trim()) return inp.focus(); try { D = await S.setKey(k.name, inp.value); inp.value = ''; draw(); } catch (e) { fail(e); } };
         inp.onkeydown = e => { if (e.key === 'Enter') save(); };
@@ -210,7 +209,7 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
             ? h('select', { 'aria-label': f.label, onchange: async e => { D = await S.updateProvider(p.id, { options: { [f.key]: e.target.value } }); draw(); } }, f.options.map(([v, l]) => h('option', { value: v, selected: v === (val || f.default) }, l)))
             : h('input', { value: val, placeholder: f.placeholder || '', 'aria-label': f.label, style: 'width:100%', onchange: async e => { D = await S.updateProvider(p.id, { options: { [f.key]: e.target.value.trim() } }); draw(); } });
           return field(label, ctl, f.help, f.tip);
-        }), (p.keys || []).map(k => keyRow(k)), !(t.fields || []).length ? h('div', { class: 'help' }, '这种连接没有要填的东西，装好、登录好就能用。') : null,
+        }), (p.keys || []).map(k => keyRow(k)), !(t.fields || []).length ? h('div', { class: 'help' }, '这种连接没有要填的东西，装好、登录好就能用。') : null,   // ui-note: empty
           h('div', { class: 'controls', style: 'margin-top:12px' }, btn('secondary', '测试连接', async e => { const b = e.currentTarget; b.disabled = true; out.style.color = ''; out.textContent = '测试中…（命令行工具第一次可能要十几秒）'; const r = await S.testProvider(p.id); out.textContent = r.text; out.style.color = r.ok ? 'var(--ok)' : 'var(--err)'; b.disabled = false; }, 'play'),
             info('发一句"你好"看能不能收到回答。会消耗一点点额度。判断模型会回答一道是非题。')), out);
         list.append(h('div', { class: 'item' },
@@ -240,7 +239,7 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
       return [h('h1', {}, '自动生成'), h('p', { class: 'lead' }, '她觉得现有的表情或台词对不上情绪时，会自己画新差分、攒新台词。' + (D.scope.isMain ? '' : `这里的开关和次数只管${D.scope.name}自己；台词审核和主角色共用。`)),
         h('div', { class: 'list' },
           h('div', { class: 'item' }, check('autoGen.images', s.autoGen.images, '表情对不上时自己画新差分'),
-            h('div', { class: 'field', style: 'margin-top:10px' }, h('label', { class: 'k' }, '每天最多'), h('div', { class: 'controls' }, num('autoGen.imagesPerDay', s.autoGen.imagesPerDay, { min: 0, max: 50 }), h('span', { class: 'muted' }, `张，今天已画 ${D.imagesToday} 张`))),
+            h('div', { class: 'field', style: 'margin-top:10px' }, h('label', { class: 'k' }, '每天最多'), h('div', { class: 'controls' }, num('autoGen.imagesPerDay', s.autoGen.imagesPerDay, { min: 0, max: 50 }), h('span', { class: 'muted' }, `张，今天已画 ${D.imagesToday} 张`))),   // ui-note: status
             h('div', { style: 'margin-top:10px' }, check('autoGen.reviewImages', s.autoGen.reviewImages, '新图先放进待审核，我点通过才用', '关掉时新图画好就直接能用，觉得不好可以在下面删掉。'))),
           h('div', { class: 'item' }, check('autoGen.lines', s.autoGen.lines, '允许她自己攒新台词')),
           h('div', { class: 'item' }, h('div', { class: 'k muted', style: 'margin-bottom:8px;display:flex;align-items:center;gap:4px' }, '台词审核', info('开启后，AI 说的每句话先让判断模型过一遍，没通过就换个话题。会多一次判断调用。')),
@@ -283,10 +282,9 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
       return [h('h1', {}, '她的图片'), h('p', { class: 'lead' }, `${D.current.name}现在用的所有表情。可以随时换成你自己的图，或者让绘图模型重画（透明背景）。改过的图存在她自己的文件夹里，角色包本身不动，点「恢复原图」就回去了。` + (D.sharedPack && D.sharedPack.length ? `（${D.sharedPack.join('、')}也用这个角色包，这里改了她们也会跟着变。）` : '')),
         msg,
         h('div', { class: 'list' }, h('div', { class: 'gallery', id: 'lookGallery' }, cards)),
-        h('h2', {}, '加一张'),
+        h('h2', {}, '加一张', info('名字就是表情名，她聊天时会按情绪挑。')),
         h('div', { class: 'list' }, h('div', { class: 'item' }, h('div', { class: 'controls' }, newName, btn('secondary', '选一张图', () => run('', () => S.mood.add(newName.value)), 'plus'),
-          btn('quiet', '让她画', e => { if (!newName.value.trim()) return newName.focus(); e.currentTarget.disabled = true; run('画图中，大约一分钟…', () => S.mood.redraw(newName.value)); }, 'spark')),
-          h('div', { class: 'help' }, '名字就是表情名，她聊天时会按情绪挑。'))),
+          btn('quiet', '让她画', e => { if (!newName.value.trim()) return newName.focus(); e.currentTarget.disabled = true; run('画图中，大约一分钟…', () => S.mood.redraw(newName.value)); }, 'spark')))),
         h('h2', {}, '什么时候用哪张'),
         h('div', { class: 'list' }, h('div', { class: 'item' }, states))];
     },
@@ -324,17 +322,17 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
       const revMsg = h('span', { class: 'help', style: 'margin:0', 'aria-live': 'polite' }, M.reviewing ? '正在审视…' : '');
       const diary = h('div', { class: 'item' },
         h('div', { class: 'field' }, h('label', { class: 'k' }, '新日记', info('还没审视过的聊天原文。攒到阈值时她会自动"审视自身"：挑出重要的放进重点记忆，其余的压进压缩记忆，然后把日记移进归档。')),
-          h('div', { class: 'controls' }, h('div', { class: 'meter', role: 'progressbar', 'aria-valuenow': pct, 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('span', { style: `width:${pct}%` })), h('span', { class: 'muted' }, `${k(M.diaryTokens)} / ${k(cfg.reviewAt)} token`))),
+          h('div', { class: 'controls' }, h('div', { class: 'meter', role: 'progressbar', 'aria-valuenow': pct, 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('span', { style: `width:${pct}%` })), h('span', { class: 'muted' }, `${k(M.diaryTokens)} / ${k(cfg.reviewAt)} token`))),   // ui-note: status
         h('div', { class: 'field' }, h('label', { class: 'k' }, '上次审视'), h('div', { class: 'controls' }, h('span', {}, fmtT(M.lastReview)),
           btn('secondary', '现在审视', async e => { const b = e.currentTarget; b.disabled = true; revMsg.textContent = '正在审视，可能要一两分钟…'; const r = await S.memory.review(); revMsg.textContent = r.ok ? `审视完了：新增 ${r.brief.added}、修改 ${r.brief.updated}、删除 ${r.brief.removed}、降级 ${r.brief.demoted}，性格申请 ${r.brief.requests} 条` : '没审视成：' + r.text; b.disabled = false; D = await S.get(); }, 'sprout', { disabled: M.reviewing }), revMsg)),
         h('div', { class: 'field' }, h('label', { class: 'k' }, '审视阈值', info('日记攒到这么多 token 就自动审视一次。数字越大审视越少，但每次读得更多。用 Sonnet 级别的模型，100K 大约花 0.2 美元。聊天改这个要先确认。')),
           h('div', { class: 'controls' }, numK('memory.reviewAt', cfg.reviewAt, { min: 10, step: 10, 'aria-label': '审视阈值（K token）' }), h('span', { class: 'muted' }, 'K token'), check('memory.autoReview', cfg.autoReview, '自动审视'))),
         h('div', { class: 'field' }, h('label', { class: 'k' }, '重点记忆上限', info('重点记忆每次聊天都会发给模型，所以设了上限。快满时她会把不再重要的降级到压缩记忆。')),
-          h('div', { class: 'controls' }, numK('memory.coreCap', cfg.coreCap, { min: 2, step: 1, 'aria-label': '重点记忆上限（K token）' }), h('span', { class: 'muted' }, `K token，现在约 ${k(M.coreTokens)}`))),
+          h('div', { class: 'controls' }, numK('memory.coreCap', cfg.coreCap, { min: 2, step: 1, 'aria-label': '重点记忆上限（K token）' }), h('span', { class: 'muted' }, `K token，现在约 ${k(M.coreTokens)}`))),   // ui-note: status
         h('div', { class: 'field' }, h('label', { class: 'k' }, '压缩记忆大小', info('每次审视时，把不太重要的内容压成大约这么长的一段。也会每次聊天都带上，越大越费。')),
-          h('div', { class: 'controls' }, numK('memory.compressedSize', cfg.compressedSize, { min: 1, step: 1, 'aria-label': '压缩记忆大小（K token）' }), h('span', { class: 'muted' }, `K token，现在约 ${k(M.compressedTokens)}`))),
+          h('div', { class: 'controls' }, numK('memory.compressedSize', cfg.compressedSize, { min: 1, step: 1, 'aria-label': '压缩记忆大小（K token）' }), h('span', { class: 'muted' }, `K token，现在约 ${k(M.compressedTokens)}`))),   // ui-note: status
         h('div', { class: 'field' }, h('label', { class: 'k' }, '旧日记', info('审视过的日记会留在本机归档里，可以翻看和搜索，不会发给模型。填 0 表示永远保留。')),
-          h('div', { class: 'controls' }, '自动删除', num('memory.archiveDays', cfg.archiveDays, { min: 0 }), h('span', { class: 'muted' }, '天以前的（0 = 不删）'))));
+          h('div', { class: 'controls' }, '自动删除', num('memory.archiveDays', cfg.archiveDays, { min: 0 }), h('span', { class: 'muted' }, '天以前的'), info('填 0 就一直留着，不删。'))));
 
       // 眼前的对话：最近的几十条，可以一条条删
       const recentList = h('div', { class: 'archive' });
@@ -374,7 +372,7 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
         h('h2', {}, '重点记忆', info('最重要的事，每次聊天都会带上。她自己记的条目，审视时有 80% 以上把握才会改，改动在「成长」页能看到也能撤销；你写的条目她不会动。')), coreList,
         h('h2', {}, '眼前的对话', info('最近的 40 条，每次聊天都会带上。删掉的句子她就不会再读到（日记里也一起删）。聊天窗里也能「撤回」最后一轮。')), recentBox,
         h('h2', {}, '压缩记忆', info('不太重要但可能用得上的事，压成一段，每次聊天都会带上。下次审视时她会在这个基础上重写；你改过的内容她会接着用。')),
-        h('div', { class: 'list' }, h('div', { class: 'item' }, compBox, h('div', { class: 'help' }, `约 ${k(M.compressedTokens)} token，上限约 ${k(cfg.compressedSize)}`))),
+        h('div', { class: 'list' }, h('div', { class: 'item' }, compBox, h('div', { class: 'help' }, `约 ${k(M.compressedTokens)} token，上限约 ${k(cfg.compressedSize)}`))),   // ui-note: status
         h('h2', {}, '插件记忆', info('她在插件里的经历：爬塔的心得和每局结果、直播日记、跑团的结局等，由各个插件整理好放在她自己的记忆里。聊天时每个插件只带一两句；你提到「爬塔」「直播」「跑团」这些词时，那个插件的整页都会带上。爬塔心得的原本在爬塔窗口里改。')), plugMem,
         h('h2', {}, '日记', info('所有聊过的原话：还没审视的在「新日记」里，审视过的在归档里。可以按日期看、搜索，每一句都能删。')), h('div', { class: 'list' }, diary, arc),
         h('div', { class: 'controls', style: 'margin-top:14px' }, btn('quiet danger', '清空全部记忆', async () => { if (confirm('清空重点记忆、压缩记忆、日记和归档？性格变化保留。清空后不能恢复。')) { D = await S.clearMemory(); draw(); } }, 'trash'))];
@@ -443,7 +441,7 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
         h('details', { class: 'more', style: 'margin-top:20px' }, h('summary', {}, '免打扰和快捷键', info('免打扰时她们全部藏起来，后台也不再主动调用模型（不自言自语、不闲聊、不看应用、不走动、不朗读）。你自己打开的聊天窗和快速提问照常能用。')),
         h('div', { class: 'list' },
           h('div', { class: 'item' }, check('dnd.autoFullscreen', (s.dnd || {}).autoFullscreen, '全屏的时候自动免打扰', '玩全屏游戏、放幻灯片、全屏看视频、投屏时自动藏起来，退出全屏几秒后自己回来。'),
-            D.quiet && D.quiet.on ? h('div', { class: 'help' }, `现在是免打扰（${D.quiet.why === 'fullscreen' ? '全屏中' : '你手动开的'}）。点托盘 / 菜单栏图标，或者再按一次快捷键回来。`) : null),
+            D.quiet && D.quiet.on ? h('div', { class: 'help' }, `现在是免打扰（${D.quiet.why === 'fullscreen' ? '全屏中' : '你手动开的'}）。点托盘 / 菜单栏图标，或者再按一次快捷键回来。`) : null),   // ui-note: status
           h('div', { class: 'item' }, hotkeyField('hide', '藏起来 / 回来', '老板键：按一下全部藏起来并进入免打扰，再按一下回来。'), hotkeyField('quick', '快速提问', '在屏幕上方弹出一个输入框，问完按 Esc 收起。也能把图片、文件拖进去。'),
             h('div', { class: 'help' }, '怎么设快捷键', info('点输入框，按下想用的组合键（要带 Ctrl / Alt / Shift' + (D.mac ? ' / ⌘' : '') + ' 里的至少一个）。按退格键清空就是不用这个快捷键。')))))];
     },
@@ -522,7 +520,7 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
     const pick = async which => { err = ''; try { plan = await window.pet.dataDir.pick(which) || plan; } catch (e) { err = clean(e); } paint(); };
     const paint = () => body.replaceChildren(
       h('p', { class: 'help' }, '现在放在：', h('br'), h('b', { style: 'overflow-wrap:anywhere' }, loc.dir)),
-      loc.env ? h('p', { class: 'help' }, '启动时用 XIAOKE_PET_DATA 指定了数据文件夹，这里不能改。') : null,
+      loc.env ? h('p', { class: 'help' }, '启动时用 XIAOKE_PET_DATA 指定了数据文件夹，这里不能改。') : null,   // ui-note: warn
       plan ? h('p', { class: 'help' }, h('b', {}, plan.mode === 'use' ? '改用：' : '搬到：'), h('span', { style: 'overflow-wrap:anywhere' }, plan.dir), h('br'), plan.note, h('br'), '确定后程序会重新启动一次。搬的时候先完整复制、核对，都对了才删掉原来的。') : null,
       err ? h('p', { class: 'help', style: 'color:var(--err)' }, err) : null,
       h('div', { class: 'controls', style: 'margin-top:14px;justify-content:flex-end' },
@@ -530,7 +528,7 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
         loc.env || !loc.custom ? null : btn('quiet', '改回默认位置', () => pick('default')),
         btn('secondary', '取消', () => dlg.close()),
         plan ? btn('primary', '确定，重新启动', async e => { e.currentTarget.disabled = true; try { await window.pet.dataDir.apply(plan); } catch (x) { err = clean(x); plan = null; paint(); } }) : null));
-    dlg.append(h('h2', { style: 'margin-top:0' }, '数据放在哪'), h('p', { class: 'help' }, '聊天记录、记忆、设置、角色包、插件数据和程序缓存都在这一个文件夹里。'), body);
+    dlg.append(h('h2', { style: 'margin-top:0' }, '数据放在哪', info('聊天记录、记忆、设置、角色包、插件数据和程序缓存都在这一个文件夹里。')), body);
     paint(); document.body.append(dlg); dlg.addEventListener('close', () => dlg.remove()); dlg.showModal();
   }
 

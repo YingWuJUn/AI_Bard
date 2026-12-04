@@ -31,7 +31,7 @@ jobs:
       - name: 装依赖
         run: npm ci --no-audit --no-fund && node node_modules/electron/install.js
       - name: 回归测试（同步、审视、工作室、看应用）
-        run: node scripts/test-sync.js && node scripts/test-sync-host.js && node scripts/test-sync-secure.js && node scripts/test-sync-schema.js && node scripts/test-injection.js && node scripts/test-sandbox.js && node scripts/test-reflect.js && node scripts/test-misc.js && node scripts/test-model-pick.js && node scripts/test-plugin-review.js && node scripts/test-packs.js && node scripts/test-plugin-memory.js && node scripts/test-features.js && node scripts/test-trpg.js && node scripts/test-spire.js && node scripts/test-spire-agent.js && node scripts/test-stardew.js && node scripts/test-live.js && node scripts/test-echo.js && node scripts/test-voice.js
+        run: node scripts/test-sync.js && node scripts/test-sync-host.js && node scripts/test-sync-secure.js && node scripts/test-sync-schema.js && node scripts/test-injection.js && node scripts/test-sandbox.js && node scripts/test-reflect.js && node scripts/test-misc.js && node scripts/test-model-pick.js && node scripts/check-ui-notes.js && node scripts/test-plugin-review.js && node scripts/test-packs.js && node scripts/test-plugin-memory.js && node scripts/test-features.js && node scripts/test-trpg.js && node scripts/test-spire.js && node scripts/test-spire-agent.js && node scripts/test-stardew.js && node scripts/test-live.js && node scripts/test-echo.js && node scripts/test-voice.js
       - name: 读窗口（原生调用）
         run: ELECTRON_RUN_AS_NODE=1 "$(node -p "require('electron')")" scripts/ci-desktop.js
       - name: 读窗口（开一个窗口看能不能读到）

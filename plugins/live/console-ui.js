@@ -46,17 +46,16 @@
     // OBS
     const o = S.overlay;
     $('obs').innerHTML = o.url
-      ? `<div class="sub">OBS 里加「浏览器源」，地址：</div><div class="url" id="url">${esc(o.url)}</div>
+      ? `<div class="sub">浏览器源地址 <span class="i" tabindex="0" data-tip="在 OBS 里加一个「浏览器源」，填这个地址。&#10;地址后面加 ?side=left 立绘放左边，?h=60 立绘高度占六成，?ai=0 去掉角落的「AI 主播」。">!</span></div><div class="url" id="url">${esc(o.url)}</div>
          <div class="row"><button class="secondary" type="button" id="copy">复制地址</button><span class="sub">${o.clients ? `<span class="ok">● 画面连着（${o.clients}）</span>` : '画面还没连上'}</span></div>
-         <div class="sub">地址后面加 <code>?side=left</code> 立绘放左边，<code>?h=60</code> 立绘高度占六成，<code>?ai=0</code> 去掉角落的「AI 主播」。</div>
-         <div class="sub" style="margin-top:8px">整个直播间（背景、标题、爬塔状态、弹幕都在里面） <span class="i" tabindex="0" data-tip="OBS 里先放「游戏采集」，再在它上面加一个 1920×1080 的浏览器源填这个地址。中间的大框是透明的，把游戏画面挪进框里就行（框在 x 48、y 150，大小 1424×801）。">!</span></div><div class="url">${esc(o.room || '')}</div>
+         <div class="sub" style="margin-top:8px">直播间地址 <span class="i" tabindex="0" data-tip="背景、标题、爬塔状态、弹幕都在里面。&#10;OBS 里先放「游戏采集」，再在它上面加一个 1920×1080 的浏览器源填这个地址。中间的大框是透明的，把游戏画面挪进框里就行（框在 x 48、y 150，大小 1424×801）。">!</span></div><div class="url">${esc(o.room || '')}</div>
          <div class="row"><button class="secondary" type="button" id="copyRoom">复制直播间地址</button></div>`
       : `<span class="bad">画面网页没开起来：${esc(o.error || '端口被占了')}</span>`;
     const cp = $('copy'); if (cp) cp.onclick = () => { navigator.clipboard.writeText(o.url).then(() => { cp.textContent = '复制好了'; }).catch(() => {}); };
     const cr = $('copyRoom'); if (cr) cr.onclick = () => { navigator.clipboard.writeText(o.room).then(() => { cr.textContent = '复制好了'; }).catch(() => {}); };
 
     const M = S.music || {};
-    $('music').innerHTML = !M.count && !M.error ? '<span class="sub">没填曲库（设置 → 音乐）</span>'
+    $('music').innerHTML = !M.count && !M.error ? '<span class="sub" data-note="empty">没填曲库（设置 → 音乐）</span>'
       : M.error ? `<span class="bad">${esc(M.error)}</span>`
       : `${M.current ? `<div>♪ ${esc(M.current.title)}${M.current.artist ? ` <span class="sub">— ${esc(M.current.artist)}</span>` : ''}</div><div class="sub">${M.paused ? '暂停了' : '在放'} · 歌单：${esc(M.current.scene)}${M.current.license ? ` · ${esc(M.current.license)}` : ''}</div>`
         : `<span class="sub">${S.onAir ? (M.on ? '没在放' : '「开播就放」没勾') : '开播后放'}（曲库 ${M.count} 首）</span>`}

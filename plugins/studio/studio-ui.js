@@ -40,8 +40,8 @@
       $('team').innerHTML = S.pets.map(p => { const t = c.team[p.id] || {}; return `<div class="member"><div class="av" style="${p.avatar ? `background-image:url('${esc(p.avatar)}')` : ''}"></div>
       <div class="row"><b>${esc(p.name)}</b><input data-id="${esc(p.id)}" data-k="role" value="${esc(t.role || (p.isMain ? '产品经理' : '程序员'))}" aria-label="${esc(p.name)}的工作角色" class="grow"></div>
       <div data-pick="${esc(p.id)}"></div>
-      <span></span><label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="lead" ${t.lead ? 'checked' : ''}> 当指挥者（就是调度者本人，用上面选的工具；也能接任务）</label>
-      ${c.swarm && !t.lead && (t.worker || 'text') !== 'text' ? `<span></span><label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="verifier" ${t.verifier ? 'checked' : ''}> 当验证员（蜂群模式：检查别人的改动、跑测试，也能接任务）</label>` : ''}</div>`; }).join('') || '<div class="muted">桌面上还没有角色</div>';
+      <span></span><label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="lead" ${t.lead ? 'checked' : ''}> 当指挥者 <span class="i" tabindex="0" data-tip="就是调度者本人，用上面选的工具；也能接任务。">!</span></label>
+      ${c.swarm && !t.lead && (t.worker || 'text') !== 'text' ? `<span></span><label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="verifier" ${t.verifier ? 'checked' : ''}> 当验证员 <span class="i" tabindex="0" data-tip="蜂群模式用：检查别人的改动、跑测试，也能接任务。">!</span></label>` : ''}</div>`; }).join('') || '<div class="muted" data-note="empty">桌面上还没有角色</div>';
       for (const box of $('team').querySelectorAll('[data-pick]')) {
         const id = box.dataset.pick, t = c.team[id] || {}, p = S.pets.find(x => x.id === id);
         const pick = ModelPick.create({ conns: tools('（能改文件）'), lead: [['text', '只出文字（用她自己的语言模型）']], label: `${p ? p.name : ''}干活`,

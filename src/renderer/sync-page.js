@@ -10,7 +10,7 @@ window.registerSettingsPage('core-sync:main', async ({ h, btn, field, info, call
   const onoff = h('div', { class: 'item' },
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.enabled, onchange: async e => { const r = await call('enable', { on: e.target.checked }); if (r.error) say(r.error, true); redraw(); } }), '在这台电脑上打开同步', info('打开后这台电脑会在局域网里广播自己（端口 47318、47319）。第一次打开时系统防火墙可能会问要不要允许，选「允许」（只勾专用网络就行）。')),
     field('这台电脑叫', h('input', { value: S.name, 'aria-label': '这台电脑的名字', style: 'width:220px', onchange: async e => { await call('setName', { name: e.target.value }); redraw(); } }), null, '在另一台电脑上看到的名字。'),
-    S.enabled ? h('div', { class: 'help' }, `本机地址：${S.addresses.join('、') || '没联网'}${S.port ? `，端口 ${S.port}` : ''}`) : null,
+    S.enabled ? h('div', { class: 'help' }, `本机地址：${S.addresses.join('、') || '没联网'}${S.port ? `，端口 ${S.port}` : ''}`) : null,   // ui-note: status
     S.lastError ? h('div', { class: 'help', style: 'color:var(--err)' }, S.lastError) : null);
 
   if (!S.enabled) return [h('h1', {}, '同步'), intro, h('div', { class: 'list' }, onoff),
@@ -40,8 +40,8 @@ window.registerSettingsPage('core-sync:main', async ({ h, btn, field, info, call
       setTimeout(redraw, 1500);
     }, 'sync')) : null,
     p.lastError ? h('div', { class: 'help', style: 'color:var(--err)' }, `上次出错：${p.lastError}`) : null,
-    p.old ? h('div', { class: 'help', style: 'color:var(--err)' }, '对方的小克版本比较旧：照常同步，但对方删掉的文件先不跟着删。两台都升级后就正常了。') : null,
-    p.tooBig && p.tooBig.length ? h('div', { class: 'help' }, `这些文件这次没有同步（超过 20 MB，或者等对方升级）：${p.tooBig.join('、')}`) : null))
+    p.old ? h('div', { class: 'help', style: 'color:var(--err)' }, '对方的小克版本比较旧：照常同步，但对方删掉的文件先不跟着删。两台都升级后就正常了。') : null,   // ui-note: warn
+    p.tooBig && p.tooBig.length ? h('div', { class: 'help' }, `这些文件这次没有同步（超过 20 MB，或者等对方升级）：${p.tooBig.join('、')}`) : null))   // ui-note: warn
     : [h('div', { class: 'empty' }, '还没有配对的电脑。')];
 
   // 主机坏了 / 不用了：这台自己当主机（member 才有）
@@ -51,7 +51,7 @@ window.registerSettingsPage('core-sync:main', async ({ h, btn, field, info, call
     if (r.error) return say('没改成：' + r.error, true);
     say('这台现在是主机了，配对码在下面'); redraw();
   }, 'sync'), info('换主机最好用主机上的「让它当主机」（要所有电脑都开着）。主机已经打不开了，才用这个。')) : null;
-  const conflicts = (S.conflicts || []).length ? h('div', { class: 'item' }, h('div', { class: 'help', style: 'margin:0 0 6px' }, '最近有两台电脑同时改了同一个文件，用了后改的那份，另一份另存了（保留 30 天）：'),
+  const conflicts = (S.conflicts || []).length ? h('div', { class: 'item' }, h('div', { class: 'help', style: 'margin:0 0 6px' }, '最近有两台电脑同时改了同一个文件，用了后改的那份，另一份另存了（保留 30 天）：'),   // ui-note: warn
     h('ul', { class: 'lines' }, S.conflicts.slice(0, 5).map(c => h('li', {}, `${c.path}（${c.who}的那份，${ago(c.t)}）`))),
     btn('quiet', '打开另存的文件夹', () => call('openConflicts'), 'folder')) : null;
 
@@ -61,10 +61,9 @@ window.registerSettingsPage('core-sync:main', async ({ h, btn, field, info, call
     info('几台电脑里有一台主机，其他电脑只和主机同步，互相不直接同步。发配对码的那台就是主机，新电脑只能在主机上配对。主机可以交给别的电脑（在主机上点那台电脑旁的「让它当主机」）。主机关着的时候，其他电脑照常用，改动先存着，主机开了再同步。')));
 
   // 让别的电脑来配对（只有主机或还没配对的电脑能发码）
-  const codeBox = S.role === 'member' ? h('div', { class: 'item' }, h('div', { class: 'help', style: 'margin:0' }, `新电脑要在主机「${S.host}」上配对。`)) : h('div', { class: 'item' },
-    h('div', { class: 'help', style: 'margin:0 0 6px' }, '在有她的记忆的那台电脑上点这里，会出现一个 6 位配对码，5 分钟内有效。这台会成为主机。'),
-    S.code ? h('div', { class: 'controls' }, h('b', { style: 'font-size:26px;letter-spacing:6px' }, S.code.code), h('span', { class: 'muted' }, `到 ${new Date(S.code.until).toLocaleTimeString('zh-CN', { hour12: false })} 前在另一台电脑上输入`))
-      : btn('secondary', '让别的电脑来配对', async () => { await call('code'); redraw(); }, 'plus'));
+  const codeBox = S.role === 'member' ? h('div', { class: 'item' }, h('div', { class: 'help', style: 'margin:0' }, `新电脑要在主机「${S.host}」上配对。`)) : h('div', { class: 'item' },   // ui-note: status
+    S.code ? h('div', { class: 'controls' }, h('b', { style: 'font-size:26px;letter-spacing:6px' }, S.code.code), h('span', { class: 'muted' }, `到 ${new Date(S.code.until).toLocaleTimeString('zh-CN', { hour12: false })} 前在另一台电脑上输入`))   // ui-note: status
+      : h('div', { class: 'controls' }, btn('secondary', '让别的电脑来配对', async () => { await call('code'); redraw(); }, 'plus'), info('在有她的记忆的那台电脑上点这里，会出现一个 6 位配对码，5 分钟内有效。\n这台会成为主机。')));
 
   // 去和别的电脑配对
   const pick = h('select', { 'aria-label': '选一台电脑', style: 'width:220px' },
@@ -75,8 +74,7 @@ window.registerSettingsPage('core-sync:main', async ({ h, btn, field, info, call
   const prefer = h('select', { 'aria-label': '第一次同步听谁的' },
     h('option', { value: 'them' }, '用对方的（这台是新装的）'), h('option', { value: 'me' }, '用这台的'));
   const pairBox = S.role ? null : h('div', { class: 'item' },
-    h('div', { class: 'help', style: 'margin:0 0 6px' }, '在另一台电脑上：选中它（或输入它的 IP），填上它显示的配对码。'),
-    field('对方', [pick, ip]),
+    field('对方', [pick, ip], null, '在另一台电脑上点「让别的电脑来配对」，再回到这里：选中它（或输入它的 IP），填上它显示的配对码。'),
     field('配对码', code),
     field('第一次同步时', prefer, null, '两边都有、但内容不一样的文件，第一次听谁的。日记不受影响：两边的日记会合在一起。之后谁后改听谁的。'),
     h('div', { class: 'controls', style: 'margin-top:8px' }, btn('primary', '配对', async e => {

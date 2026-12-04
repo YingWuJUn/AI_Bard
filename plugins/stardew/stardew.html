@@ -154,7 +154,7 @@
 </footer>
 
 <div class="sheet" id="optSheet" hidden><div>
-  <div class="top"><h2>星露谷设置</h2><span class="sub">点外面或按 Esc 保存并关掉</span></div>
+  <div class="top"><h2>星露谷设置</h2><span class="i" tabindex="0" data-tip="点「保存并关掉」、点外面或按 Esc 都会保存。">!</span><button class="quiet" type="button" data-close>保存并关掉</button></div>
   <div class="grid">
     <span class="lab">游戏地址 <span class="i" tabindex="0" data-tip="先装 SMAPI，再把仓库里 mods/StardewAgentBridge 编译好的模组放进游戏的 Mods 文件夹。模组在本机开一个接口（默认 http://127.0.0.1:17850，只有这台电脑能连；端口在模组的 config.json 里改）。">!</span></span>
     <div class="row"><input id="url" aria-label="游戏地址" style="flex:1"><button class="secondary" type="button" id="testBtn">测试连接</button></div>
@@ -179,7 +179,6 @@
 
 <div class="sheet" id="notesSheet" hidden><div>
   <div class="top"><h2>星露谷心得</h2><span class="i" tabindex="0" id="notesInfo" data-tip="">!</span><button class="quiet" type="button" data-close>关掉</button></div>
-  <div class="hint">一行一条。她每次做决定都会看这些；每天结束她自己会改。</div>
   <textarea id="lessons" aria-label="心得"></textarea>
   <div class="acts"><button class="primary" type="button" id="notesSave">保存</button></div>
 </div></div>

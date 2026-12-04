@@ -8,7 +8,7 @@ window.registerSettingsPage('multi-pet:pets', async ({ h, btn, field, info, call
   const askRemove = p => {
     const dlg = h('dialog', { class: 'modal' }), mem = h('input', { type: 'checkbox' });
     dlg.append(h('h2', { style: 'margin-top:0' }, `删除「${p.name}」？`),
-      h('p', { class: 'help' }, '她会从桌面上消失。默认保留她的记忆文件（在数据文件夹的 memory/profiles 里），以后想找回可以手动恢复。'),
+      h('p', { class: 'help' }, '她会从桌面上消失。默认保留她的记忆文件（在数据文件夹的 memory/profiles 里），以后想找回可以手动恢复。'),   // ui-note: warn
       h('label', { class: 'check' }, mem, '连她的记忆一起删除（不能恢复）'),
       h('div', { class: 'controls', style: 'margin-top:14px;justify-content:flex-end' }, btn('secondary', '取消', () => dlg.close()),
         btn('primary danger', '删除', async () => { await call('remove', { id: p.id, deleteMemory: mem.checked }); dlg.close(); redraw(); }, 'trash')));
@@ -35,10 +35,9 @@ window.registerSettingsPage('multi-pet:pets', async ({ h, btn, field, info, call
   const confirmImport = p => {
     const dlg = h('dialog', { class: 'modal' });
     const go = async mode => { dlg.close(); try { const r = await call('packs.import', { token: p.token, mode }); msg.textContent = `导入好了：「${r.name}」（${r.id}）。在上面添加角色时就能选她。`; } catch (e) { msg.textContent = '没导入成：' + errText(e); } redraw(); };
-    dlg.append(h('h2', { style: 'margin-top:0' }, `导入「${p.name}」？`),
+    dlg.append(h('h2', { style: 'margin-top:0' }, `导入「${p.name}」？`, info('角色包里只有文字和图片，不会运行任何程序。\n别人做的角色包，授权以包里的 LICENSE.md 为准。')),
       h('p', { class: 'help' }, [`${p.id}${p.version ? ' · ' + p.version : ''}${p.author ? ' · 作者 ' + p.author : ''} · ${p.licenseName}`, h('br'), `${p.files} 个文件${p.skipped ? `，另有 ${p.skipped} 个角色包用不到的文件会跳过` : ''}。`]),
       p.conflict ? h('p', { class: 'help', style: 'color:var(--warn)' }, p.conflict.builtin ? `已经有一个同名的内置角色包「${p.conflict.name}」，会另存一份（换个文件夹名），不影响内置的。` : `已经有同名的角色包「${p.conflict.name}」。替换的话，旧的文件会被删掉（她的图片里改过的不受影响）。`) : null,
-      h('p', { class: 'help' }, '角色包里只有文字和图片，不会运行任何程序。别人做的角色包，授权以包里的 LICENSE.md 为准。'),
       h('div', { class: 'controls', style: 'margin-top:14px;justify-content:flex-end' }, btn('secondary', '取消', () => dlg.close()),
         p.conflict && !p.conflict.builtin ? btn('secondary', '另存一份', () => go('new')) : null,
         btn('primary', p.conflict && !p.conflict.builtin ? '替换旧的' : '导入', () => go(p.conflict && !p.conflict.builtin ? 'replace' : 'new'), 'plus')));
@@ -86,7 +85,7 @@ window.registerSettingsPage('multi-pet:pets', async ({ h, btn, field, info, call
     h('div', { class: 'help', style: 'margin:0 0 6px' }, `上次：${new Date(S.last.t).toLocaleString('zh-CN', { hour12: false })}，${S.last.between.join(' 和 ')}`),
     S.last.lines.map(l => h('div', { class: 'msg' }, h('span', {}, `${l.who}：${l.text}`)))) : null;
   const talk = h('div', { class: 'list' }, h('div', { class: 'item' },
-    field('多久聊一次', [n('talkEvery', { min: 0, 'aria-label': '多久聊一次（分钟）' }), h('span', { class: 'muted' }, '分钟左右（0 = 不主动聊）')], null, '时间会随机前后浮动三成。每句话调用一次说话那个角色的待机模型。'),
+    field('多久聊一次', [n('talkEvery', { min: 0, 'aria-label': '多久聊一次（分钟）' }), h('span', { class: 'muted' }, '分钟左右')], null, '填 0 就不主动聊。\n时间会随机前后浮动三成。每句话调用一次说话那个角色的待机模型。'),
     field('每次说几句', [n('turns', { min: 2, max: 60, 'aria-label': '每次说几句' }), h('span', { class: 'muted' }, '句，两个人轮流说')]),
     field('每句显示多久', [n('showTime', { min: 0.5, max: 5, step: 0.5, 'aria-label': '每句显示时间的倍数' }), h('span', { class: 'muted' }, '倍')], null, '按字数算：1 倍大约是 2.5 秒加每个字 0.2 秒。默认 2 倍，看不完就调大。下一句要等这一句显示完才说。'),
     h('label', { class: 'check', style: 'margin-top:8px' }, h('input', { type: 'checkbox', checked: cfg.pauseWhenAway, onchange: e => set({ pauseWhenAway: e.target.checked }) }), '我离开电脑 10 分钟以上时不聊', info('没人看的时候就不聊，省点额度。')),
@@ -95,7 +94,7 @@ window.registerSettingsPage('multi-pet:pets', async ({ h, btn, field, info, call
 
   return [h('h1', {}, 'AI大家族'), h('p', { class: 'lead' }, '在桌面上多放几个角色。每个角色有自己的记忆，所以就算用同一个角色包，也是不同的人。右键某个角色 → 设置，可以给她单独选模型。'),
     h('h2', {}, '桌面上的角色'),
-    h('div', { class: 'list' }, main ? h('div', { class: 'item' }, h('div', { class: 'controls' }, h('b', {}, main.name), h('span', { class: 'muted' }, '主角色，设置就是这个窗口'))) : null,
+    h('div', { class: 'list' }, main ? h('div', { class: 'item' }, h('div', { class: 'controls' }, h('b', {}, main.name), h('span', { class: 'muted' }, '主角色，设置就是这个窗口'))) : null,   // ui-note: status
       rows.length ? rows : h('div', { class: 'empty' }, '还没有别的角色。在下面起个名字、选个角色包就能添加。'), add),
     h('h2', {}, '角色包', info('角色包是角色的「底子」：人设、性格、台词和表情图。上面每个角色都选一个角色包。这里可以导入别人分享的 zip、把包导出成 zip，或者拿一个包微调成新角色。')),
     h('div', { class: 'list' }, packRows, drop),

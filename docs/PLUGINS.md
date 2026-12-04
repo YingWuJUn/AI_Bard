@@ -178,6 +178,18 @@ field('摘要用的模型', pick.el);
 
 存下来的值可以直接当 `api.models.llm(role, { use })` 的 `use`。努力度写在模型名里的连接（反重力的 `gemini-4-carbon-high`）界面上照样分成两个框，存的还是完整的模型名、`effort` 为空。其他选项见 `src/renderer/model-pick.js` 开头的说明。
 
+## 界面上的说明文字
+
+界面上不留大段说明。解释性的文字一律收进「!」悬浮提示：
+
+- 设置页：`info('说明')`，或者 `field(label, control, null, '说明')`。
+- 自己的窗口：`<span class="i" tabindex="0" data-tip="说明">!</span>`（页面要加载 `src/renderer/icons.js`；换行写 `&#10;`，脚本里写 `\n`）。
+- 不常用的细节设置放进 `<details class="more">`，默认收起。
+
+可以直接显示的只有三类：**状态**（现在怎么样、进度、结果）、**出错和风险提醒**、**空状态的引导**（还没有内容时告诉人下一步点哪）。这三类要标出来，脚本里在行尾写 `// ui-note: status`（或 `warn`、`empty`），HTML 字符串里给元素加 `data-note="status"`。
+
+`node scripts/check-ui-notes.js` 会扫一遍界面源码，没收进「!」又没标类别的说明会报出来（CI 里也跑）。
+
 ## 加一个 AI 适配器
 
 ```js

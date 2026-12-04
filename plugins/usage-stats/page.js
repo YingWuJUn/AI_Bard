@@ -11,7 +11,7 @@
       ? h('table', { class: 'usage' },
           h('thead', {}, h('tr', {}, ['', '次数', '输入', '输出', '合计', 'API 预估价', ''].map(x => h('th', {}, x)))),
           h('tbody', {}, rows.map(r => h('tr', {}, h('td', {}, r.label), h('td', {}, r.calls), h('td', {}, r.onlyTotal === r.calls ? '—' : k(r.input)), h('td', {}, r.onlyTotal === r.calls ? '—' : k(r.output)), h('td', {}, h('b', {}, k(r.total))), h('td', {}, r.cost || '—'), h('td', { class: 'muted' }, note(r))))))
-      : h('div', { class: 'help', style: 'margin:0' }, '这段时间没有调用。')))];
+      : h('div', { class: 'help', style: 'margin:0' }, '这段时间没有调用。')))];   // ui-note: empty
     const A = S.all, max = Math.max(1, ...S.day.map(d => d.total));
     const bars = S.day.length > 1 ? [h('h2', {}, '每天'), h('div', { class: 'list' }, h('div', { class: 'item' }, h('div', { class: 'bars' }, S.day.map(d => h('div', { class: 'bar', 'data-tip': `${d.label}：${k(d.total)} token，${d.calls} 次` }, h('span', { style: `height:${Math.max(2, Math.round(d.total / max * 100))}%` }), h('small', {}, d.label))))))] : null;
     return [h('style', {}, '.usage{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.usage th{text-align:right;font-weight:500;color:var(--muted,#8a7a6a);font-size:12px;padding:4px 8px}.usage th:first-child,.usage td:first-child{text-align:left}.usage td{text-align:right;padding:6px 8px;border-top:1px solid var(--line,#eadfd2)}.usage td:last-child{text-align:left;font-size:12px}.bars{display:flex;gap:4px;align-items:flex-end;height:120px}.bar{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;min-width:0}.bar span{display:block;width:100%;max-width:28px;background:var(--accent,#c4621f);border-radius:3px 3px 0 0}.bar small{font-size:10px;color:var(--muted,#8a7a6a);margin-top:3px;white-space:nowrap}.stat{display:flex;gap:28px;flex-wrap:wrap}.stat div b{display:block;font-size:22px}.stat div small{color:var(--muted,#8a7a6a)}#priceTable td,#priceTable th{text-align:left}#priceTable td:first-child{white-space:nowrap}'),
@@ -32,7 +32,7 @@
         h('thead', {}, h('tr', {}, ['模型', '输入', '输出', '来源', ''].map(x => h('th', {}, x)))),
         h('tbody', {}, S.priceRows.map(r => { const inp = (i, label) => h('input', { type: 'number', min: '0', step: 'any', value: r.price ? String(r.price[i]) : '', placeholder: '没有', style: 'width:72px', 'aria-label': `${r.model} ${label}单价`, onchange: async e => { const row = e.target.closest('tr').querySelectorAll('input'); const a = +row[0].value, b = +row[1].value; if (row[0].value !== '' && row[1].value !== '' && a >= 0 && b >= 0) { await call('setPrice', { model: r.matched || r.model, price: [a, b] }); redraw(); } } });
           return h('tr', {}, h('td', {}, r.model, r.matched ? h('div', { class: 'muted' }, `按 ${r.matched} 的价`) : null), h('td', {}, inp(0, '输入')), h('td', {}, inp(1, '输出')), h('td', { class: 'muted' }, r.source || '没有公开价，填了才算'), h('td', {}, r.user ? btn('quiet', r.custom ? '删除' : '恢复默认', async () => { await call('setPrice', { model: r.matched || r.model, price: null }); redraw(); }) : null)); })))
-        : h('div', { class: 'help', style: 'margin:0' }, '这段时间没有用到带名字的模型。'),
+        : h('div', { class: 'help', style: 'margin:0' }, '这段时间没有用到带名字的模型。'),   // ui-note: empty
         (() => {
           // 自定义：任意模型名填价（比如 OpenRouter 上的 typesafe/jev-1.14）
           const name = h('input', { id: 'customModel', placeholder: '模型名，比如 typesafe/jev-1.14', 'aria-label': '自定义单价的模型名', style: 'flex:1;min-width:180px' });

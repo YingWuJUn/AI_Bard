@@ -68,9 +68,9 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
   const visionWarn = (() => {
     const role = m.mode === 'chat' ? 'chat' : m.mode === 'idle' ? (data.settings.models.idle.adapter ? 'idle' : 'chat') : null;
     const c = role ? conns.find(x => x.id === data.settings.models[role].adapter) : conn;
-    if (!c) return m.mode === 'custom' && !m.adapter ? null : h('div', { class: 'help', style: 'color:var(--err)' }, '这个模型还没设置，看不了图。');
-    if (!c.vision) return h('div', { class: 'help', style: 'color:var(--err)' }, `「${c.name}」不能看图，换一个支持看图的连接（Claude、OpenAI、Gemini、Ollama 的视觉模型、Codex）。`);
-    if (c.visionViaFile) return h('div', {}, h('div', { class: 'help', style: 'color:var(--warn, var(--err))' }, `「${c.name}」只能从文件看图：截图会先存成临时文件（在数据文件夹的 work 里），看完马上删。不允许的话她就不会用它看。`),
+    if (!c) return m.mode === 'custom' && !m.adapter ? null : h('div', { class: 'help', style: 'color:var(--err)' }, '这个模型还没设置，看不了图。');   // ui-note: warn
+    if (!c.vision) return h('div', { class: 'help', style: 'color:var(--err)' }, `「${c.name}」不能看图，换一个支持看图的连接（Claude、OpenAI、Gemini、Ollama 的视觉模型、Codex）。`);   // ui-note: warn
+    if (c.visionViaFile) return h('div', {}, h('div', { class: 'help', style: 'color:var(--warn, var(--err))' }, `「${c.name}」只能从文件看图：截图会先存成临时文件（在数据文件夹的 work 里），看完马上删。不允许的话她就不会用它看。`),   // ui-note: warn
       check(!!W.allowDisk, '允许把截图临时存成文件', e => setW({ allowDisk: e.target.checked })));
     return null;
   })();
@@ -81,7 +81,7 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
 
   const watch = h('div', { class: 'list' }, h('div', { class: 'item' },
     check(W.enabled, '允许她偶尔看一眼白名单里的程序', e => setW({ enabled: e.target.checked }), '只看白名单里的程序。窗口标题变了、停稳 15 秒后，先用判断模型看标题值不值得看；值得才截这个窗口给看图模型。截图只在内存里，看完就丢，日记里只留一句话（用 Codex 看图例外，见下面的说明）。'),
-    !S.available ? h('div', { class: 'help', style: 'color:var(--err)' }, '这个系统上读不到窗口信息（目前支持 Windows 和 macOS），这部分功能不会生效。') : null,
+    !S.available ? h('div', { class: 'help', style: 'color:var(--err)' }, '这个系统上读不到窗口信息（目前支持 Windows 和 macOS），这部分功能不会生效。') : null,   // ui-note: warn
     // 细节收起来（用户 2026-11-25）；展开状态在重画时保留
     h('details', { class: 'more', style: 'margin-top:10px', open: !!lifeOpen.watch, ontoggle: e => { lifeOpen.watch = e.target.open; } }, h('summary', {}, '白名单和细节', h('small', {}, W.apps.length ? `白名单 ${W.apps.length} 个程序` : '白名单是空的')),
     h('div', { style: W.enabled ? '' : 'opacity:.55' },
@@ -89,7 +89,7 @@ window.registerSettingsPage('lifestyle:life', async ({ h, btn, field, info, call
       field('添加程序', [addSel, addIn, btn('secondary', '', addApp, 'plus', { 'aria-label': '添加到白名单', 'data-tip': '添加到白名单' })]),
       field('标题黑名单', h('textarea', { rows: 2, style: 'width:100%', 'aria-label': '标题黑名单', onchange: e => setW({ blacklist: e.target.value.split(/[,，\n]/).map(s => s.trim()).filter(Boolean) }) }, W.blacklist.join('，')), '窗口标题里有这些词就不看（用逗号分开）。', '默认挡掉密码、银行、支付、登录、无痕窗口。'),
       field('至少隔', [h('input', { type: 'number', class: 'num', min: 1, value: W.cooldown, 'aria-label': '至少隔几分钟', onchange: e => setW({ cooldown: Math.max(1, Number(e.target.value) || 10) }) }), h('span', { class: 'muted' }, '分钟看一次')]),
-      field('每小时最多', [h('input', { type: 'number', class: 'num', min: 1, value: W.perHour, 'aria-label': '每小时最多看几次', onchange: e => setW({ perHour: Math.max(1, Number(e.target.value) || 6) }) }), h('span', { class: 'muted' }, `次（这一小时已看 ${S.looksHour} 次）`)]),
+      field('每小时最多', [h('input', { type: 'number', class: 'num', min: 1, value: W.perHour, 'aria-label': '每小时最多看几次', onchange: e => setW({ perHour: Math.max(1, Number(e.target.value) || 6) }) }), h('span', { class: 'muted' }, `次（这一小时已看 ${S.looksHour} 次）`)]),   // ui-note: status
       field('看图模型', modelRow, null, '默认用待机模型（没设待机模型时用语言模型）。也可以单独选一个连接，比如便宜的视觉模型。'),
       visionWarn,
       field('谁能看', h('div', { class: 'controls', id: 'watchWho' }, S.pets.map(p => check(!(W.exclude || []).includes(p.id), p.name, e => {

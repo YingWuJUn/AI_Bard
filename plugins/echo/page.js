@@ -48,9 +48,9 @@
               check(c.chat, '聊天里让她叫 Echo 办事', '你在聊天里提到 Echo、Alexa 或音箱，并且是要她去办事时，她会多用一次聊天模型判断要做什么，再交给 Echo。关掉后只能在这一页手动试。', v => set({ chat: v })),
               h('div', { style: 'height:6px' }),
               check(c.announce, '说话时用「播报」', '播报（アナウンス）前面会有一声提示音，音量也更稳定；不勾就是直接说。', v => set({ announce: v })),
-              !S.canEncrypt ? h('div', { class: 'help', style: 'color:var(--err)' }, '这台电脑上没法加密保存登录，重启后要重新登录。') : null)
+              !S.canEncrypt ? h('div', { class: 'help', style: 'color:var(--err)' }, '这台电脑上没法加密保存登录，重启后要重新登录。') : null)   // ui-note: warn
             : S.saved
-              ? h('div', { class: 'controls' }, act('primary', '重新连接', 'reconnect', null, () => redraw()), h('span', { class: 'help', style: 'margin:0' }, '连不上的话，退出后重新登录一次。'))
+              ? h('div', { class: 'controls' }, act('primary', '重新连接', 'reconnect', null, () => redraw()), info('连不上的话，退出后重新登录一次。'))
               : loginBox,
           h('div', { class: 'controls', style: 'margin-top:10px;flex-wrap:wrap;gap:6px' }, out)),
         S.loggedIn ? h('div', { class: 'item' },
@@ -63,7 +63,7 @@
               act('secondary', '继续', 'test', { kind: 'media', op: 'play' }),
               act('secondary', '音量 30', 'test', { kind: 'volume', level: 30 }),
               act('secondary', '刷新设备和例程', 'refresh', null, () => redraw())),
-            S.routines.length ? h('div', { class: 'help' }, '她能用的例程：' + S.routines.join('、')) : h('div', { class: 'help' }, '你的 Alexa 里还没有例程（或者还没读到）。在 Alexa 应用里建好例程，她就能按名字执行。'))) : null,
+            S.routines.length ? h('div', { class: 'help' }, '她能用的例程：' + S.routines.join('、')) : h('div', { class: 'help' }, '你的 Alexa 里还没有例程（或者还没读到）。在 Alexa 应用里建好例程，她就能按名字执行。'))) : null,   // ui-note: status
         h('div', { class: 'item' },
           fold('bt', '用 Echo 放她自己的声音', '把 Echo 当电脑的蓝牙音箱。',
             h('ol', { class: 'help', style: 'margin:0;padding-left:18px;line-height:1.7' },

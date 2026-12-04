@@ -10,7 +10,7 @@ window.registerSettingsPage('tts:main', async ({ h, btn, field, info, call, redr
     [['system', '系统自带的语音（免费、不联网）'], ['openai', 'OpenAI 语音接口（要 key，按字数收费）'], ['http', '自己的语音服务（GPT-SoVITS 等）'], ['voicestudio', '本机的 VoiceStudio（克隆音色）']].map(([v, l]) => h('option', { value: v, selected: c.engine === v }, l)));
   const inp = (val, onchange, attrs = {}) => h('input', { value: val || '', style: 'width:100%', onchange: e => onchange(e.target.value.trim()), ...attrs });
   const engineBox = c.engine === 'system'
-    ? [S.voices.length ? null : h('div', { class: 'help' }, '还没读到系统语音列表（第一次打开要等一两秒，点一下「试读」再回来看）。Windows 在「设置 → 时间和语言 → 语音」里能装更多语音。'),
+    ? [S.voices.length ? null : h('div', { class: 'help' }, '还没读到系统语音列表（第一次打开要等一两秒，点一下「试读」再回来看）。Windows 在「设置 → 时间和语言 → 语音」里能装更多语音。'),   // ui-note: empty
        ...S.pets.map(p => field(`${p.name}的声音`, voiceSel(p.id)))]
     : c.engine === 'openai'
       ? [field('接口地址', inp(c.openai.base, v => set({ openai: { base: v } })), null, '用 OpenAI 官方的就不用改；中转站填它给的地址（以 /v1 结尾）。'),

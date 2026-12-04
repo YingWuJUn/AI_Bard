@@ -52,7 +52,7 @@
 
     // 右边
     const side = $('side');
-    if (!g) side.innerHTML = '<h2>调查员</h2><div class="card sub">开团后在这里看大家的卡</div>';
+    if (!g) side.innerHTML = '<h2>调查员</h2><div class="card sub" data-note="empty">开团后在这里看大家的卡</div>';
     else {
       const userKp = g.kp === 'user';
       const pend = !viewing && g.pending ? g.pending.map((x, i) => ({ x, i })).filter(({ x }) => x.who === 'user' || userKp) : [];
@@ -124,18 +124,18 @@
           <span>年龄</span><span>${esc(s.age)}</span><span>性别</span>${inp('gender', s.gender)}
           <span>住地</span>${inp('residence', s.residence)}<span>出生地</span>${inp('birthplace', s.birthplace)}
         </div>${s.ageNotes && s.ageNotes.length ? `<div class="hint" style="margin-top:6px">年龄修正：${esc(s.ageNotes.join('；'))}</div>` : ''}</div>
-        <div><h3>属性</h3><div class="attrs">${ATTR.map(([k, z]) => `<div><span>${z}</span><b>${s.attrs[k]}</b><small>${half(s.attrs[k])}/${fifth(s.attrs[k])}</small></div>`).join('')}</div>
+        <div><h3>属性${mine ? ' <span class="i" tabindex="0" data-tip="属性要改就在聊天框打 .st，比如 .st 力量60（.coc 可以掷几组看看）。">!</span>' : ''}</h3><div class="attrs">${ATTR.map(([k, z]) => `<div><span>${z}</span><b>${s.attrs[k]}</b><small>${half(s.attrs[k])}/${fifth(s.attrs[k])}</small></div>`).join('')}</div>
           <div class="attrs" style="margin-top:6px"><div><span>体力</span><b>${s.hp}/${s.hpMax}</b></div><div><span>魔法</span><b>${s.mp}/${s.mpMax}</b></div><div><span>理智</span><b>${s.san}</b><small>起始 ${s.sanStart ?? ''} 上限 ${s.sanMax}</small></div><div><span>幸运</span><b>${s.luck}</b></div>
           <div><span>移动</span><b>${s.mov}</b></div><div><span>伤害加值</span><b>${esc(s.db)}</b></div><div><span>体格</span><b>${s.build}</b></div><div><span>闪避</span><b>${s.skills.闪避}</b></div></div>
           ${s.status && s.status.length ? `<div class="tags">${s.status.map(x => `<span>${esc(x)}</span>`).join('')}</div>` : ''}
-          ${mine ? '<div class="hint" style="margin-top:6px">属性要改就在聊天框打 .st，比如 .st 力量60（.coc 可以掷几组看看）。</div>' : ''}</div>
+</div>
       </div>
-      <div><h3>技能 <small class="hint">★ 是本职技能；数值后面是困难（一半）/ 极难（五分之一）</small></h3>
+      <div><h3>技能 <span class="i" tabindex="0" data-tip="★ 是本职技能；数值后面是困难（一半）/ 极难（五分之一）。">!</span></h3>
         ${early ? `<div class="pts" id="pts"></div>` : ''}
         <div class="skwrap"><table class="sk"><thead><tr><th>技能</th><th>基础</th>${early ? '<th>本职点</th><th>兴趣点</th>' : ''}<th>数值</th><th>困难/极难</th></tr></thead><tbody>
         ${names.map(k => { const v = s.skills[k]; return `<tr class="${occSet.has(k) ? 'occ' : ''} ${v === base(k) && !occSet.has(k) ? 'zero' : ''}"><td>${esc(k)}${(s.marks || []).includes(k) ? ' <small title="这局成功过，跑完可以做成长检定">✓</small>' : ''}</td><td>${base(k)}</td>${early ? `<td>${occSet.has(k) || k === '信用评级' ? `<input type="number" min="0" data-occ="${esc(k)}" value="${s.alloc.occ[k] || 0}">` : ''}</td><td>${k === '克苏鲁神话' ? '' : `<input type="number" min="0" data-int="${esc(k)}" value="${s.alloc.int[k] || 0}">`}</td>` : ''}<td><b>${v}</b></td><td>${half(v)}/${fifth(v)}</td></tr>`; }).join('')}
         </tbody></table></div>
-        ${early ? `<div class="row" style="margin-top:8px"><button class="primary" type="button" id="saveAlloc">保存分点</button><button class="quiet" type="button" id="reroll">重新车卡（重掷属性）</button><span class="hint">开团第一轮之后就不能再分点了</span></div>` : ''}
+        ${early ? `<div class="row" style="margin-top:8px"><button class="primary" type="button" id="saveAlloc">保存分点</button><button class="quiet" type="button" id="reroll">重新车卡（重掷属性）</button><span class="hint" data-note="warn">开团第一轮之后就不能再分点了</span></div>` : ''}
       </div>
       <div class="two">
         <div><h3>武器</h3><table class="sk"><thead><tr><th>武器</th><th>技能</th><th>成功率</th><th>伤害</th><th>射程</th>${mine ? '<th></th>' : ''}</tr></thead><tbody>
@@ -229,13 +229,13 @@
   function modChanged() {
     modPick = $('modSel').value; const m = S.modules.find(x => x.id === modPick);
     $('theme').hidden = !!m; $('viewMod').hidden = $('delMod').hidden = !m;
-    $('modName').textContent = m ? `${m.title}：${m.chars} 字，${m.sections} 节${m.images.length ? `，资料图 ${m.images.join('、')}` : ''}${m.chars > 24000 ? '。模组很长，KP 每轮按目录翻需要的小节' : ''}${m.notes && m.notes.length ? `。注意：${m.notes.join('；')}` : ''}` : '.zip 里可以放 Word（.docx）、PDF、txt、md、网页和图片（地图、手稿会当资料图），都会转成 Markdown。扫描版 PDF 要先 OCR。';
+    $('modName').textContent = m ? `${m.title}：${m.chars} 字，${m.sections} 节${m.images.length ? `，资料图 ${m.images.join('、')}` : ''}${m.chars > 24000 ? '。模组很长，KP 每轮按目录翻需要的小节' : ''}${m.notes && m.notes.length ? `。注意：${m.notes.join('；')}` : ''}` : '';
   }
   function occInfo() { const o = S.occupations.find(x => x.name === $('userOcc').value); $('occInfo').textContent = o ? `本职技能点 ${o.formula}，信用评级 ${o.cr.join('~')}；本职技能：${o.skills.join('、').replace(/\|/g, '或').replace(/\(\*\)/g, '（任一）').replace(/社交/g, '社交（魅惑/话术/恐吓/说服挑一）').replace(/任意/g, '任意一项')}` : ''; }
   function fillPlayers() {
     const kp = $('kp').value, c = S.cfg, pets = S.pets.filter(p => p.id !== kp);
     const chosen = c.players && c.players.length ? c.players : S.pets.map(p => p.id);
-    $('players').innerHTML = pets.length ? pets.map(p => `<label><input type="checkbox" data-id="${esc(p.id)}" ${chosen.includes(p.id) ? 'checked' : ''}>${esc(p.name)}</label>`).join('') + '<span class="hint" style="flex-basis:100%">几个都行，每个角色用她自己的模型；人越多每轮越慢、越花钱。想要更多调查员就去「AI大家族」多放几个角色。</span>' : '<span class="hint">桌面上没有别的角色（可以在「AI大家族」里加）</span>';
+    $('players').innerHTML = pets.length ? pets.map(p => `<label><input type="checkbox" data-id="${esc(p.id)}" ${chosen.includes(p.id) ? 'checked' : ''}>${esc(p.name)}</label>`).join('') : '<span class="hint" data-note="empty">桌面上没有别的角色（可以在「AI大家族」里加）</span>';
     const userKp = kp === 'user';
     for (const id of ['meRow', 'themeL', 'themeBox']) $(id).hidden = userKp;
     $('meL1').hidden = $('meL2').hidden = $('occL').hidden = $('occInfo').hidden = userKp || !$('userPlays').checked;

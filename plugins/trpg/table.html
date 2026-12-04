@@ -138,7 +138,7 @@
   <h2>新的一局（克苏鲁的呼唤 第七版） <span class="i" tabindex="0" id="newHint" data-tip="骰子全部由程序掷，KP 只讲故事、决定要不要检定。属性是随机掷的，开局后可以用 .st 改。">!</span></h2>
   <div class="grid">
     <span>谁当 KP</span><select id="kp" aria-label="谁当 KP"></select>
-    <span>调查员</span><div class="chips" id="players"></div>
+    <span>调查员 <span class="i" tabindex="0" data-tip="几个都行，每个角色用她自己的模型；人越多每轮越慢、越花钱。想要更多调查员就去「AI大家族」多放几个角色。">!</span></span><div class="chips" id="players"></div>
     <span></span><label class="row" id="meRow"><input type="checkbox" id="userPlays"> 我也当调查员</label>
     <span id="meL1">我的调查员</span><div class="row" id="meL2"><input id="userName" placeholder="名字" aria-label="调查员名字" style="width:8em"><input id="userGender" placeholder="性别" aria-label="性别" style="width:4.5em"><input id="userAge" type="number" min="15" max="89" aria-label="年龄" class="num" data-tip="年龄（15~89，年龄会影响属性）"> 岁<select id="userOcc" aria-label="职业"></select></div>
     <span id="occL"></span><div class="hint" id="occInfo"></div>
@@ -146,8 +146,8 @@
     <span id="themeL">模组</span><div id="themeBox" style="display:grid;gap:6px">
       <select id="modSel" aria-label="用哪个模组"></select>
       <textarea id="theme" placeholder="想跑什么样的故事？比如：雾港小镇的失踪案、大学图书馆里的禁书。不写就让 KP 自由发挥" aria-label="主题"></textarea>
-      <div class="row"><button class="secondary" type="button" id="pickMod">导入模组…</button><button class="quiet" type="button" id="viewMod" hidden>看转好的文字</button><button class="quiet danger" type="button" id="delMod" hidden>删掉这个模组</button></div>
-      <div class="hint" id="modName">.zip 里可以放 Word（.docx）、PDF、txt、md、网页和图片（地图、手稿会当资料图），都会转成 Markdown。扫描版 PDF 要先 OCR。</div>
+      <div class="row"><button class="secondary" type="button" id="pickMod">导入模组…</button><span class="i" tabindex="0" data-tip=".zip 里可以放 Word（.docx）、PDF、txt、md、网页和图片（地图、手稿会当资料图），都会转成 Markdown。&#10;扫描版 PDF 要先 OCR。">!</span><button class="quiet" type="button" id="viewMod" hidden>看转好的文字</button><button class="quiet danger" type="button" id="delMod" hidden>删掉这个模组</button></div>
+      <div class="hint" id="modName"></div>
     </div>
   </div>
   <details class="more"><summary>更多选项 <small>车卡方式、AI 调查员、用哪个模型</small></summary><div class="grid">
@@ -165,7 +165,7 @@
 <div id="zoom" hidden><img id="zoomImg" alt="资料图"></div>
 
 <div class="sheet" id="optSheet" hidden><div>
-  <div class="row"><h2 style="flex:1">跑团设置</h2><span class="hint">点外面或按 Esc 保存并关掉</span></div>
+  <div class="row"><h2 style="flex:1">跑团设置 <span class="i" tabindex="0" data-tip="点「好」、点外面或按 Esc 都会保存并关掉。">!</span></h2></div>
   <div class="grid">
     <span>每分钟最多</span><span><input class="num" type="number" min="1" id="perMinute" aria-label="每分钟最多几次发言"> 次发言</span>
     <span>一局最多</span><span><input class="num" type="number" min="5" id="maxRounds" aria-label="一局最多几轮"> 轮 <span class="i" tabindex="0" data-tip="KP 每说一次算一轮；跑到六成后 KP 可以收尾。">!</span></span>

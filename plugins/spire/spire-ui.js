@@ -78,7 +78,7 @@
     $('hist').innerHTML = S.history.length ? S.history.map(h => `<div class="sub">${new Date(h.t).toLocaleDateString()} · ${esc(h.pet)} · ${esc(h.character)} 第 ${h.act} 幕第 ${h.floor} 层${h.died ? ' · 倒下了' : ''}</div>`).join('') : '<div class="sub">还没打完过一局</div>';
     const N = S.notes;
     $('notesCnt').textContent = N.lessons.length ? `${N.lessons.length} 条` : '';
-    $('notes').innerHTML = `<div style="display:grid;gap:6px"><div>${N.lessons.length ? `${N.lessons.length} 条（${['构筑', '战斗', '路线', '通用'].filter(k => (N.counts || {})[k]).map(k => `${k} ${N.counts[k]}`).join('、')}）· 第 ${N.rev} 版` : '还没有'}${c.jev ? ' · 选择题交给判断模型' : ''}</div>${N.changes ? `<div class="sub">上次：${esc(N.changes)}</div>` : ''}${c.jev && !S.judgeSet ? '<div class="sub bad">她还没设判断模型，现在用待机模型代替（「模型」页里选 Jev）</div>' : ''}<div class="row"><button class="secondary" type="button" id="notesBtn">看心得</button></div></div>`;
+    $('notes').innerHTML = `<div style="display:grid;gap:6px"><div>${N.lessons.length ? `${N.lessons.length} 条（${['构筑', '战斗', '路线', '通用'].filter(k => (N.counts || {})[k]).map(k => `${k} ${N.counts[k]}`).join('、')}）· 第 ${N.rev} 版` : '还没有'}${c.jev ? ' · 选择题交给判断模型' : ''}</div>${N.changes ? `<div class="sub">上次：${esc(N.changes)}</div>` : ''}${c.jev && !S.judgeSet ? '<div class="sub bad" data-note="warn">她还没设判断模型，现在用待机模型代替（「模型」页里选 Jev）</div>' : ''}<div class="row"><button class="secondary" type="button" id="notesBtn">看心得</button></div></div>`;
     $('notesBtn').onclick = openNotes;
     const B = S.bestiary || [];
     $('bestCnt').textContent = B.length ? `${B.length} 种` : '';
@@ -90,7 +90,7 @@
     if ($('toolBtn')) $('toolBtn').onclick = openTools;
     if (!$('toolSheet').hidden) openTools();
     const R = S.research || {};
-    $('research').innerHTML = `${R.conn ? `<div class="sub">用「${esc(R.conn.name)}」联网查</div>` : '<div class="sub bad">还没有能联网搜索的连接 <span class="i" tabindex="0" data-tip="在桌宠设置的「连接」里加一个 Claude Code（或 Gemini API）。">!</span></div>'}
+    $('research').innerHTML = `${R.conn ? `<div class="sub">用「${esc(R.conn.name)}」联网查</div>` : '<div class="sub bad" data-note="warn">还没有能联网搜索的连接 <span class="i" tabindex="0" data-tip="在桌宠设置的「连接」里加一个 Claude Code（或 Gemini API）。">!</span></div>'}
       ${R.running ? `<div>正在查：${esc(R.running)}</div>` : ''}${(R.queue || []).length ? `<div class="sub">排队：${esc(R.queue.join('；'))}</div>` : ''}
       ${(R.recent || []).slice(0, 3).map(x => `<div><b>${esc(x.q)}</b><div class="sub">${esc(x.answer)}</div>${x.merged ? `<div class="sub">心得：${esc(x.merged)}</div>` : ''}${srcs(x.sources)}</div>`).join('')}`;
     $('rgo').disabled = !R.conn;

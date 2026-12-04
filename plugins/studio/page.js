@@ -6,7 +6,7 @@ window.registerSettingsPage('studio:studio', async ({ h, btn, field, info, call,
     const o = O[id] || {}, a = o.args || {};
     const arg = (k, label) => field(label, h('input', { value: a[k] || '', placeholder: '留空用默认', style: 'width:100%', 'aria-label': `${x.name} ${label}`, onchange: e => set({ overrides: { [id]: { args: { [k]: e.target.value.trim() } } } }) }));
     return h('details', { class: 'item' },
-      h('summary', {}, h('b', {}, x.name), ' ', h('span', { class: x.found ? 'badge user' : 'badge' }, x.found ? '找到了' : '没找到'), x.verified ? null : h('span', { class: 'muted' }, ' 参数还没在真机上验证过'), info(`项目规则写在项目文件夹的 ${x.memory} 里，它自己会读。参数里 {prompt} 换成任务说明，{model} 换成模型名。`)),
+      h('summary', {}, h('b', {}, x.name), ' ', h('span', { class: x.found ? 'badge user' : 'badge' }, x.found ? '找到了' : '没找到'), x.verified ? null : h('span', { class: 'muted' }, ' 参数还没在真机上验证过'), info(`项目规则写在项目文件夹的 ${x.memory} 里，它自己会读。参数里 {prompt} 换成任务说明，{model} 换成模型名。`)),   // ui-note: warn
       h('div', { style: 'display:grid;gap:6px;margin-top:8px' },
         field('命令', h('input', { value: o.command || '', placeholder: '留空用默认；装在别处就填完整路径', style: 'width:100%', 'aria-label': `${x.name} 命令`, onchange: e => set({ overrides: { [id]: { command: e.target.value.trim() } } }) })),
         arg('plan', '只出方案时的参数'), arg('edit', '可以改文件时的参数'), arg('auto', '全自动时的参数'),

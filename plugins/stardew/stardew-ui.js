@@ -51,7 +51,7 @@
         <div class="sub">体力 ${g.stamina}/${g.maxStamina} · 血 ${g.health}/${g.maxHealth}</div><div class="bar sta"><i style="width:${sta}%"></i></div>
         ${g.doing ? `<div>在做：${esc(g.doing)}${g.queued ? `（后面还有 ${g.queued} 件）` : ''}</div>` : ''}
         ${g.menu ? `<div class="sub">界面：${esc(g.menu)}</div>` : ''}
-        ${g.skills ? `<div class="sub">耕种 ${g.skills.farming} · 采矿 ${g.skills.mining} · 采集 ${g.skills.foraging} · 钓鱼 ${g.skills.fishing} · 战斗 ${g.skills.combat}</div>` : ''}
+        ${g.skills ? `<div class="sub" data-note="status">耕种 ${g.skills.farming} · 采矿 ${g.skills.mining} · 采集 ${g.skills.foraging} · 钓鱼 ${g.skills.fishing} · 战斗 ${g.skills.combat}</div>` : ''}
         <div class="inv">${(g.inventory || []).map(i => `<span>${esc(i.name)}${i.stack > 1 ? ' ×' + i.stack : ''}</span>`).join('')}</div></div>`;
     }
     $('today').textContent = S.today || '还没定';
@@ -85,7 +85,7 @@
 
   function openNotes() {
     const N = S.notes;
-    $('notesInfo').dataset.tip = N.changes ? `上次改动：${N.changes}${N.t ? `（${new Date(N.t).toLocaleString()}）` : ''}` : '每天结束她会自己回顾，把学到的写在这里。你也可以直接改。';
+    $('notesInfo').dataset.tip = '一行一条。她每次做决定都会看这些；每天结束她会自己回顾、改写，你也可以直接改。' + (N.changes ? `\n上次改动：${N.changes}${N.t ? `（${new Date(N.t).toLocaleString()}）` : ''}` : '');
     $('lessons').value = N.lessons.join('\n');
     $('notesSheet').hidden = false;
   }
