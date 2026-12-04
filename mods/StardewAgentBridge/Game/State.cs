@@ -1,3 +1,4 @@
+using StardewValley.Constants;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -43,8 +44,34 @@ namespace StardewAgentBridge.Game
             s["inventory"] = Inventory();
             s["location"] = Location(P.currentLocation, radius);
             s["event"] = Event();
+            if (SquidFest() is { } squid) s["squidFest"] = squid;
             s["hud"] = Game1.hudMessages.Select(m => R.Get<string>(m, "message")).Where(m => !string.IsNullOrEmpty(m)).TakeLast(5).ToList();
             return s;
+        }
+
+        private static string boothDay;
+        private static Point? booth;
+
+        /// <summary>SquidFest (winter 12–13, a festival on the beach with no event map): today's squid count and Willy's booth, where the rewards are claimed.</summary>
+        private static Dictionary<string, object> SquidFest()
+        {
+            int day = Utility.GetDayOfPassiveFestival("SquidFest");
+            if (day <= 0) return null;
+            string key = $"{Game1.year}-{Game1.currentSeason}-{Game1.dayOfMonth}";
+            if (boothDay != key && Game1.getLocationFromName("Beach") is GameLocation beach)
+            {
+                boothDay = key; booth = null;
+                for (int x = 0; x < Walk.Width(beach) && booth == null; x++)
+                    for (int y = 0; y < Walk.Height(beach); y++)
+                        if (beach.doesTileHaveProperty(x, y, "Action", "Buildings") is string a && a.StartsWith("SquidFestBooth")) { booth = new Point(x, y); break; }
+            }
+            var d = new Dictionary<string, object>
+            {
+                ["day"] = day,
+                ["caught"] = (int)Game1.stats.Get(StatKeys.SquidFestScore(Game1.dayOfMonth, Game1.year)),
+            };
+            if (booth is Point b) d["booth"] = new[] { b.X, b.Y };
+            return d;
         }
 
         private static object Time() => new Dictionary<string, object>

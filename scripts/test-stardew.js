@@ -40,6 +40,7 @@ check('清理：chest_take 按名字拿', (o => o.item === '太阳鱼' && o.inde
   check('局面：能 visit 的地方、地上掉的东西、信', /能 visit 的地方：mailbox（信箱）\(68,16\)/.test(b) && /地上掉的东西（pickup 去捡）：木头×2\(70,21\)/.test(b) && /信箱里有 1 封信/.test(b));
   const ccb = D.brief({ ...s, location: { ...s.location, name: 'CommunityCenter', display: '社区中心', spots: [{ name: 'bundle', tiles: [[14, 23], [44, 13]], rooms: ['工艺室', '鱼缸'] }] } });
   check('局面：社区中心列出开着的房间卷轴', /bundle（社区中心的金色卷轴；开着的房间：工艺室、鱼缸，visit 房间名 去那间房的卷轴）/.test(ccb));
+  check('局面：鱿鱼节写出今天条数和领奖摊位', /鱿鱼节第 2 天：今天钓到 9 条鱿鱼.*对 \(10,20\) interact/.test(D.brief({ ...s, squidFest: { day: 2, caught: 9, booth: [10, 20] } })));
   const mine = D.brief({ ...s, location: { ...s.location, name: 'UndergroundMine5', display: '矿井', mine: { level: 5, lowestReached: 5, monsters: 2, stonesLeft: 30, mustKillAll: false }, npcs: [{ name: 'Green Slime', display: '绿史莱姆', monster: true, x: 10, y: 12, hp: 24, maxHp: 24 }] } });
   check('局面：矿井层数和怪物', /矿井第 5 层（最深到过 5 层），怪 2 只，石头还剩 30/.test(mine) && /怪物（attack 去打）：绿史莱姆\(10,12，血 24\/24\)/.test(mine));
   const cal = D.menuText({ type: 'Billboard', board: 'calendar', today: 5, days: [{ day: 13, events: ['蛋节'] }, { day: 24, events: ['花舞节'] }] });
