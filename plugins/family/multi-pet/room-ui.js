@@ -18,7 +18,11 @@
     const t = viewing || S.topic;
     document.body.style.backgroundImage = S.sceneUrl ? `url("${S.sceneUrl}")` : '';
     $('title').textContent = t ? (t.title || '（主持者在想题目…）') + (viewing ? '（旧话题）' : '') : '聊天室';
-    const n = t ? t.messages.filter(m => m.who !== 'user' && !m.system).length : 0;
+    // 联机：我自己说的话（别人那边记的是 u:我的电脑）照样显示成「你」；别的电脑上的人说的话带名字
+    const meUser = S.lan ? S.lan.me : null, guest = !!S.lan && S.lan.role === 'guest';
+    const human = m => m.who === 'user' || String(m.who).startsWith('u:'), mine = m => m.who === 'user' || m.who === meUser;
+    const n = t ? t.messages.filter(m => !human(m) && !m.system).length : 0;
+    $('lan').hidden = !S.lan; $('lan').textContent = !S.lan ? '' : guest ? `联机 · 在${S.lan.host || '别人'}的房间里` : `联机 · ${S.lan.computers} 台电脑`;
     $('meta').textContent = t ? [`${n} 句`, money(t.usage), t.ended ? '已结束' : S.paused ? '暂停中' : ''].filter(Boolean).join(' · ') : '';
 
     // 左边的话题标签页：现在的话题在最上面，下面是旧话题
@@ -34,8 +38,9 @@
     const side = id => (S.pets.find(p => p.id === id) || {}).side || 'left';
     const log = $('log');
     if (!t) log.innerHTML = '<div class="note glass" data-note="empty">在下面说一句话就开聊了，也可以把鼠标移到最上面点「让主持者出题」。<br>大家不按顺序说话：每个角色隔十几秒看一眼聊天室，想接话才说。你随时能插话。<br>移到最左边能翻以前的话题；最小化聊天室，站在里面的角色也一起藏起来。</div>';
-    else log.innerHTML = t.messages.map(m => m.system ? `<div class="sys glass">${esc(m.text)}</div>` : m.who === 'user'
+    else log.innerHTML = t.messages.map(m => m.system ? `<div class="sys glass">${esc(m.text)}</div>` : mine(m)
       ? `<div class="msg user"><div class="av">你</div><div><div class="who">你</div><div class="bubble">${esc(m.text)}</div></div></div>`
+      : human(m) ? `<div class="msg left guest" data-who="${esc(m.who)}"><div class="av">${esc([...String(m.name || '客')][0])}</div><div><div class="who">${esc(m.name)}</div><div class="bubble glass">${esc(m.text)}</div></div></div>`
       : `<div class="msg ${side(m.who)}" data-who="${esc(m.who)}"><div class="av" style="${m.avatar ? `background-image:url('${esc(m.avatar)}')` : ''}"></div><div><div class="who">${esc(m.name)}</div><div class="bubble glass">${esc(m.text)}</div></div></div>`).join('') +
       (!viewing && S.busy ? `<div class="typing glass">${esc((S.thinking || []).join('、') || '有人')}在想怎么接…</div>` : '') +
       (t.ended && !viewing ? '<div class="note glass" data-note="empty">这个话题聊完了。在下面说句话就开新话题，或者鼠标移到最上面点「让主持者出题」。</div>' : '');
@@ -45,11 +50,14 @@
     $('status').textContent = S.drawing ? '正在画场景图，要等一会儿…' : '';
     $('pause').textContent = S.paused ? '继续' : '暂停';
     const live = S.topic && !S.topic.ended;
-    $('pause').disabled = $('end').disabled = !live || !!viewing;
+    const hostLive = guest ? !!(t && !t.ended) : live;
+    $('pause').disabled = $('end').disabled = !live || !!viewing || guest;
+    $('ask').disabled = $('next').disabled = guest;   // 在别人的房间里：话题由房主那边开和收
+    $('input').placeholder = guest ? (hostLive ? '说点什么，房间里的人都看得到（Enter 发送）' : '说一句话，在房主的聊天室里开个话题') : '说点什么，大家都看得到（Enter 发送，Shift+Enter 换行）';
     $('draw').disabled = !!S.drawing; $('clearScene').disabled = !S.sceneUrl;
     const c = S.cfg;
-    $('who').innerHTML = S.pets.map(p => `<label><input type="checkbox" data-id="${esc(p.id)}" ${c.absent.includes(p.id) ? '' : 'checked'}>${esc(p.name)}</label>`).join('');
-    $('mod').innerHTML = S.pets.map(p => `<option value="${esc(p.id)}" ${p.id === c.moderator ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+    $('who').innerHTML = (S.mine || S.pets).map(p => `<label><input type="checkbox" data-id="${esc(p.id)}" ${c.absent.includes(p.id) ? '' : 'checked'}>${esc(p.name)}</label>`).join('');
+    $('mod').innerHTML = (S.mine || S.pets).map(p => `<option value="${esc(p.id)}" ${p.id === c.moderator ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
     for (const k of ['perMinute', 'maxTurns', 'minTurns', 'scanMin', 'scanMax']) if (document.activeElement !== $(k)) $(k).value = c[k];
     $('model').value = c.model;
   }

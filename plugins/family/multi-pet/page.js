@@ -92,6 +92,49 @@ window.registerSettingsPage('multi-pet:pets', async ({ h, btn, field, info, call
     h('div', { class: 'controls', style: 'margin-top:10px' }, btn('secondary', '现在聊一次', async e => { const b = e.currentTarget; b.disabled = true; out.textContent = '正在聊…'; const r = await call('talkNow'); out.textContent = r.text; b.disabled = false; setTimeout(redraw, 1500); }, 'play'), out),
     last));
 
+  // ---------- 联机：开房间 / 加入别人的房间 ----------
+  const L = await call('lan.state').catch(() => null);
+  const lanMsg = h('div', { class: 'help', id: 'lanMsg', 'aria-live': 'polite', style: 'margin:8px 0 0' }, (L && L.warn) || '');
+  const lanDo = (method, args, busy) => async e => {
+    const b = e && e.currentTarget; if (b) b.disabled = true; lanMsg.textContent = busy || '';
+    try { await call(method, args && args()); redraw(); } catch (err) { lanMsg.textContent = errText(err); if (b) b.disabled = false; }
+  };
+  const lanWho = m => h('div', { class: 'item controls', 'data-member': m.id }, h('span', { style: 'flex:1;min-width:0' }, h('b', {}, m.name), m.me ? '（你）' : '', m.host ? h('span', { class: 'badge', style: 'margin-left:6px' }, '房主') : null,
+    h('span', { class: 'muted', style: 'margin-left:8px' }, m.pets.length ? `带来：${m.pets.map(p => p.name).join('、')}` : '还没带角色进来')),
+    L.role === 'host' && !m.me ? btn('quiet danger', '请出去', lanDo('lan.kick', () => ({ id: m.id })), null, { 'aria-label': `把${m.name}请出去` }) : null);
+  const lanName = h('input', { value: L ? L.name : '', 'aria-label': '我在房间里的名字', maxlength: 40, style: 'width:160px', onchange: e => call('lan.name', { name: e.target.value }) });
+  let lanBox = [];
+  if (L && L.role === 'host') {
+    lanBox = [h('div', { class: 'item' },
+      h('div', { class: 'controls' }, h('b', {}, '房间开着'), h('span', { class: 'muted' }, '房间码'), h('code', { id: 'lanCode', style: 'font-size:20px;letter-spacing:3px' }, L.code),
+        btn('quiet', '换房间码', lanDo('lan.code'), null, { 'data-tip': '换一个新的码，旧的作废。已经在房间里的不受影响' }), btn('secondary', '关闭房间', lanDo('lan.close'))),
+      field('让别人填的地址', h('span', { id: 'lanAddr' }, L.addresses.map(a => (L.port === 47321 ? a : `${a}:${L.port}`)).join('　或　') || '这台电脑现在没有连网'), null,
+        '把地址和房间码告诉要来的人。\n同一个路由器下面：用 192.168 或 10 开头的那个。\n不在一个地方：两边装同一个虚拟局域网（ZeroTier、Tailscale、Radmin VPN、蒲公英这类），用它分给这台电脑的地址。\n第一次开房间，系统防火墙可能会问要不要允许，要点允许。')),
+      ...L.members.map(lanWho)];
+  } else if (L && L.role === 'guest') {
+    lanBox = [h('div', { class: 'item controls' }, h('b', {}, `在${L.host.name}的房间里`), h('span', { class: 'muted' }, L.host.address), btn('secondary', '离开', lanDo('lan.close'))), ...L.members.map(lanWho)];
+  } else if (L) {
+    const addr = h('input', { placeholder: '房主的地址，比如 192.168.1.5', 'aria-label': '房主的地址', style: 'width:220px' });
+    const code = h('input', { placeholder: '6 位房间码', 'aria-label': '房间码', inputmode: 'numeric', maxlength: 6, style: 'width:110px' });
+    const found = h('span', { class: 'controls', id: 'lanFound' });
+    lanBox = [h('div', { class: 'item' },
+      field('我在房间里叫', lanName, null, '别的电脑上显示的名字。'),
+      h('div', { class: 'controls', style: 'margin-top:8px' }, btn('primary', '开一个房间', lanDo('lan.open', null, '正在开房间…'), 'users', { id: 'lanOpen' }),
+        info('这台电脑当房主：开了以后把地址和房间码告诉要来的人。聊天室的话题在你这边，主持者是你这边的角色。'))),
+      h('div', { class: 'item' },
+        h('div', { class: 'controls' }, addr, code, btn('secondary', '加入', lanDo('lan.join', () => ({ address: addr.value, code: code.value }), '正在加入…'), null, { id: 'lanJoin' }),
+          btn('quiet', '搜一下附近的房间', async e => {
+            const b = e.currentTarget; b.disabled = true; lanMsg.textContent = '在找…';
+            try { const list = await call('lan.scan'); lanMsg.textContent = list.length ? '' : '没搜到。虚拟局域网里一般搜不到，直接填房主那边显示的地址。'; found.replaceChildren(...list.map(r => btn('quiet', `${r.name}（${r.address}）`, () => { addr.value = r.port === 47321 ? r.address : `${r.address}:${r.port}`; code.focus(); }))); }
+            catch (err) { lanMsg.textContent = errText(err); }
+            b.disabled = false;
+          }, 'search'),
+          info('进别人开的房间：你桌面上的角色会出现在房主的聊天室里，用的是你自己的模型和额度。\n传过去的只有你起的名字、角色的名字和小头像、聊天室里说的话；记忆、文件、设置、key 都不出这台电脑。')),
+        found)];
+  }
+  const lanSection = L ? [h('h2', {}, '联机', info('同一个局域网（或虚拟局域网）里的几台电脑，各自桌面上的角色进同一个聊天室一起聊。\n一台电脑开房间当房主，别的电脑用房主的地址和 6 位房间码加入，最多 8 台。不经过任何服务器；房间码只管这一次联机，关了房间就作废。\n和「同步」是两回事：同步是你自己的几台电脑共用记忆，联机不碰记忆。')),
+    h('div', { class: 'list' }, lanBox, lanMsg)] : [];
+
   return [h('h1', {}, 'AI大家族'), h('p', { class: 'lead' }, '在桌面上多放几个角色。每个角色有自己的记忆，所以就算用同一个角色包，也是不同的人。右键某个角色 → 设置，可以给她单独选模型。'),
     h('h2', {}, '桌面上的角色'),
     h('div', { class: 'list' }, main ? h('div', { class: 'item' }, h('div', { class: 'controls' }, h('b', {}, main.name), h('span', { class: 'muted' }, '主角色，设置就是这个窗口'))) : null,   // ui-note: status
@@ -100,5 +143,6 @@ window.registerSettingsPage('multi-pet:pets', async ({ h, btn, field, info, call
     h('div', { class: 'list' }, packRows, drop),
     h('h2', {}, '聊天室', info('几个角色围绕一个话题在聊天室窗口里讨论，你可以抛话题、插话；主持者聊够了会收尾。聊的内容记进参加者各自的日记，完整记录可以在窗口里翻。')),
     h('div', { class: 'list' }, h('div', { class: 'item controls' }, btn('primary', '打开聊天室', () => call('room.open'), 'users'), info('右键她 →「打开聊天室」也能打开。默认每分钟最多 10 句、每个话题最多 90 句，用各自的待机模型。'))),
+    ...lanSection,
     h('h2', {}, '角色之间聊天', info('两个角色在桌面上轮流冒气泡聊几句。聊的内容会记进双方各自的日记，审视时一起整理，但不会混进和你的聊天里。聊天室有话题在聊时，这个先停。')), talk];
 });

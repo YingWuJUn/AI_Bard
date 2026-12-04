@@ -1,5 +1,5 @@
 // 给插件用的接口：桌宠句柄、AI大家族管理（api.pets）、插件窗口，以及每个插件拿到的 api 对象。
-const { BrowserWindow, screen, powerMonitor, shell, dialog, Notification, desktopCapturer } = require('electron');
+const { BrowserWindow, screen, powerMonitor, shell, dialog, Notification, desktopCapturer, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -49,6 +49,14 @@ function handleOf(pet) {
     // 按她的人设做一件事、回一段 JSON（跑团插件用，见 Brain.actAs）
     actAs: opts => pet.brain.actAs(opts),
     avatar: () => { try { const c = pet.characters.current; return pet.characters.view().moods[c.states.idle]; } catch { return null; } },
+    // 待机那张图缩成小图（data URL，宽 width 像素）：联机时发给别的电脑当头像用，原图不出这台电脑
+    avatarData: (width = 128) => {
+      try {
+        const c = pet.characters.current, img = nativeImage.createFromPath(c.moods[c.states.idle].file); if (img.isEmpty()) return null;
+        const sz = img.getSize(), w = Math.min(width, sz.width);
+        return 'data:image/png;base64,' + img.resize({ width: w, height: Math.round(sz.height * w / sz.width), quality: 'good' }).toPNG().toString('base64');
+      } catch { return null; }
+    },
     // 转身：'left' / 'right'，停下后也保持这个朝向
     face: dir => send(pet.win, 'pet:face', dir),
     // 在她身上挂一个状态牌（比如爬塔时「思考中」）：{ title, state, text, sub, lights: [{ key, label, on }] }；null 收起来
@@ -152,6 +160,16 @@ function winHandle(key) {
   };
 }
 
+// 联机房间（src/core/lan.js）：整个程序共用一个，用到时才建；退出时关掉
+let lanInst = null;
+const lanShared = () => {
+  if (!lanInst) {
+    const { Lan } = require('../core/lan');
+    lanInst = ctx.lan = new Lan({ file: path.join(ctx.UD(), 'lan.json'), name: (() => { try { return require('os').userInfo().username; } catch { return ''; } })() });
+    app.on('will-quit', () => { try { lanInst.close(); } catch {} });
+  }
+  return lanInst;
+};
 let fxInst = null;
 const fxShared = () => { if (!fxInst) { fxInst = require('../core/fx')(ctx.UD()); fxInst.refresh(); } return fxInst; };
 const prices = () => require('../core/prices');
@@ -234,6 +252,8 @@ function makePluginApi(p, mgr) {
       enabled: () => !!require('../core/workshop').enabled(settings),
       submit: info => { const W = require('../core/workshop'), base = W.enabled(settings); if (!base) return false; shell.openExternal(W.submitLink(base, info)); if (info && info.file) shell.showItemInFolder(String(info.file)); return true; },
     },
+    // 联机房间（要声明 network）：同一个局域网 / 虚拟局域网里几台电脑的 AI 进同一个房间。见 docs/PLUGINS.md「联机」
+    get lan() { return lanShared(); },
     // 要跟着局域网同步的数据放这里（在记忆文件夹里）
     syncDir: name => path.join(ctx.UD(), 'memory', '_' + String(name).replace(/[^\w-]/g, '')),
     // 插件自己的窗口：page 是插件目录里的 html。返回 { send, bounds, focus, close, isOpen }

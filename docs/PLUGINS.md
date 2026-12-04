@@ -208,6 +208,23 @@ api.registerAdapter({
 
 放在用户数据文件夹 `plugins/` 里的插件，要先在设置 → 插件里让 AI 审查、看过报告勾选信任，重启后才会运行（见上面「权限声明和 AI 审查」；自带的插件不用）。同一个 id 只加载一个，用户文件夹里的优先。
 
+## 联机（`api.lan`，要声明 `network`）
+
+同一个局域网 / 虚拟局域网里的几台电脑进同一个「房间」（`src/core/lan.js`）：一台开房当房主，别的用地址和 6 位房间码加入，之后互相发消息。整个程序共用一个房间，开房 / 加入的界面在设置 → AI大家族 →「联机」，插件一般只需要在房间里收发自己的消息：
+
+```js
+const lan = api.lan;
+// 先登记一个频道和它的格式检查：别的电脑发来的数据先过这里，返回检查（裁剪）过的数据，不合格返回 null。没登记的频道收到就丢
+lan.channel('my-game', (data, from) => (data && typeof data.move === 'string' && data.move.length <= 20 ? { move: data.move } : null));
+lan.on('msg', ({ from, channel, data }) => { if (channel === 'my-game') { /* from 是发消息那台电脑的 id */ } });
+lan.send('my-game', { move: 'e4' });          // 房主：发给所有人（第三个参数写某台电脑的 id 就只发给它）；加入方：发给房主，返回 Promise
+lan.on('state', () => { lan.role; lan.members(); });   // role：null / 'host' / 'guest'；members()：[{ id, name, host, me, pets: [{ id, name, avatar }] }]
+```
+
+- 星形结构：加入方只和房主通信，要让所有人都看到的东西由房主转发（聊天室就是房主每次把整份话题发给大家）。
+- 别的电脑发来的东西一律当成不可信的数据：格式检查里把类型、长度、数量都卡死；文字只当内容用，不要拿去拼命令、路径或者当指令。
+- 每条消息最大约 1 MB；一台电脑一分钟最多 240 条。`lan.on('join' | 'leave' | 'closed', …)` 是有人进出、自己断开。
+
 ## 自带插件：一个插件装几个部件
 
 自带的插件把相近的功能合在一起：「语音」（`plugins/speech`）里有朗读、语音助手、Echo，「游戏」（`plugins/games`）里有跑团、爬塔、星露谷，「AI大家族」（`plugins/family`）里有成员与聊天室、角色工坊。写法是在 `plugin.json` 里列 `parts`，每个部件放在自己的子文件夹里：

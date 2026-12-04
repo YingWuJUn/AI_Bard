@@ -20,7 +20,7 @@ const PERMS = {
   fs: '读写插件文件夹和自己数据文件夹以外的文件',
 };
 // 程序能拦住的：没声明就拿不到对应的 api
-const GATES = { models: ['models'], adapters: ['registerAdapter'], pets: ['pets', 'memory'], desktop: ['desktop'], windows: ['openWindow', 'window'], notify: ['notify'], files: ['pickFile', 'openPath'] };
+const GATES = { models: ['models'], adapters: ['registerAdapter'], pets: ['pets', 'memory'], desktop: ['desktop'], windows: ['openWindow', 'window'], notify: ['notify'], files: ['pickFile', 'openPath'], network: ['lan'] };
 const RISKS = ['low', 'medium', 'high'];
 const RISK_NAMES = { low: '低', medium: '中', high: '高' };
 

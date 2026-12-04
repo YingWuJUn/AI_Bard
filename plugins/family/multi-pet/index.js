@@ -91,6 +91,23 @@ module.exports = function activate(api) {
   api.handle('room.cfg', patch => room.setCfg(patch || {}));
   api.handle('room.drawScene', () => room.drawScene());
   api.handle('room.pickScene', async () => { const f = await api.pickFile({ title: '选一张场景图', filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }] }); return f ? room.setCfg({ scene: f }) : room.view(); });
+  // ---------- 联机（src/core/lan.js）：开房间 / 加入别人的房间。进了房间，聊天室就是大家共用的 ----------
+  const lan = api.lan;
+  if (lan) {
+    api.handle('lan.state', () => lan.state());
+    api.handle('lan.open', async () => { await lan.open(); return lan.state(); });
+    api.handle('lan.close', () => { lan.close(); return lan.state(); });
+    api.handle('lan.join', async ({ address, code } = {}) => { await lan.join({ address, code }); return lan.state(); });
+    api.handle('lan.kick', ({ id } = {}) => { lan.kick(String(id)); return lan.state(); });
+    api.handle('lan.code', () => { lan.refreshCode(); return lan.state(); });
+    api.handle('lan.name', ({ name } = {}) => { lan.setName(name); return lan.state(); });
+    api.handle('lan.scan', () => lan.scan());
+    // 有人进出时设置页跟着刷新；有电脑进来时她说一声
+    let t = null; lan.on('state', () => { clearTimeout(t); t = setTimeout(() => api.refreshSettings(), 300); });
+    lan.on('join', ({ name }) => api.say(`${name}进房间了`, undefined, 4000));
+    lan.on('leave', ({ name, why }) => api.say(`${name}${why || '离开了'}`, undefined, 4000));
+    lan.on('closed', ({ why }) => api.say(why || '联机断开了', undefined, 5000));
+  }
   // 聊天室开着的时候，桌面上的随机闲聊先停
   const busyRoom = () => room.active;
 
