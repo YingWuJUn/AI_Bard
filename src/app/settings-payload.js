@@ -26,8 +26,7 @@ function settingsPayload(pet) {
   const providers = [...(settings.get('providers') || [])].sort((x, y) => rankOf(x) - rankOf(y)).map(p => {
     const a = adapters.get(p.type), o = a ? { ...adapters.defaults(a), ...p.options } : {};
     // 模型、努力度这些和插件窗口里的选模型控件用同一份（core/models.js 的 describeConnection）
-    return { ...p, typeName: a ? a.name : p.type + '（类型已不存在）', ...(a ? describeConnection(p, a) : { kinds: [], vision: false, visionViaFile: false, models: [], imageModels: [], efforts: [], effortInName: false }),
-      available: a ? avail(a, o) : false,
+    return { ...p, typeName: a ? a.name : p.type + '（类型已不存在）', ...(a ? describeConnection(p, a, { fresh: true }) : { kinds: [], vision: false, visionViaFile: false, models: [], imageModels: [], efforts: [], effortInName: false, available: false }),
       // 设置里直接填的 key：只告诉界面「这个变量名存过没有」，不把 key 发给页面
       keys: a ? (a.fields || []).filter(f => f.env && o[f.key]).map(f => ({ field: f.key, name: o[f.key], stored: !!(ctx.keys && ctx.keys.has(o[f.key])) })) : [],
       envMissing: a ? (a.fields || []).filter(f => f.env && o[f.key] && !getEnv(o[f.key], o.keyScope)).map(f => o[f.key]) : [] };

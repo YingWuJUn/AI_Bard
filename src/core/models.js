@@ -4,6 +4,10 @@ const { EventEmitter } = require('events');
 const { est } = require('./memory');
 const adapters = require('./adapters');
 const { tags } = require('./model-catalog');
+// 选模型控件里不碰页面的那一半（努力度怎么拆、怎么拼），界面和这里用同一份
+const MP = require('../renderer/model-pick');
+// 全部的努力度档位（各连接只支持其中几档，见 describeConnection 的 efforts）
+const EFFORTS = MP.EFFORTS;
 // 努力度（思考的努力程度）：只传这个连接支持的；不支持或没选就不传，用模型自己的默认
 const effortsOf = (a, o) => (a.effortsFor ? a.effortsFor(o) : a.efforts) || [];
 const effortOf = (a, o, e) => (e && effortsOf(a, o).includes(e) ? e : '');
@@ -109,6 +113,28 @@ class ModelHub extends EventEmitter {
     return (this.settings.get('providers') || []).map(p => ({ p, a: adapters.get(p.type) })).filter(x => x.a && (!filter || filter(x.a)))
       .map(({ p, a }) => describeConnection(p, a));
   }
+  // 一个连接的说明；连接已经不在了是 null
+  connection(id) {
+    const p = (this.settings.get('providers') || []).find(x => x.id === id), a = p && adapters.get(p.type);
+    return a ? describeConnection(p, a) : null;
+  }
+  // 插件窗口里的选模型控件要的另外两样，和设置页一致：哪些模型算旧的、要不要列旧模型
+  pickInfo(conns) {
+    return { tags: tags((conns || this.connections()).flatMap(c => [...(c.models || []), ...(c.imageModels || [])])), showOld: !!this.settings.get('showOldModels') };
+  }
+  // 同一个连接和模型、这件事单独换一档努力度（爬塔、星露谷…）：算出真正发出去的 use。
+  //   from：{ adapter, model } 指定的连接；或者角色名（'chat' / 'idle'，跟她自己的模型）
+  //   连接不支持这一档就不传；努力度写在模型名里的连接（反重力）换名字后面那档，目录里没有这个组合就不动
+  // 角色没设、或者跟她的模型又没单独选努力度：返回 null（调用方照平常的方式调用）
+  effortUse(from, effort) {
+    const c = typeof from === 'string' ? (this.isSet(from) ? this.cfg(from) : null) : from;
+    if (!c || !c.adapter) return null;
+    if (typeof from === 'string' && !effort) return null;
+    const conn = this.connection(c.adapter);
+    if (!conn) return { adapter: c.adapter, model: c.model || '' };   // 连接不在了：照原样交给 llm()，由它报「找不到连接」
+    const r = MP.applyEffort(conn, c.model, effort);
+    return { adapter: c.adapter, model: r.model, ...(r.effort ? { effort: r.effort } : {}) };
+  }
   // 能联网搜索的连接（爬塔「找思路」用）
   searchConnections() { return this.connections(a => a.webSearch && a.chat); }
   // 能聊天的所有连接（插件单独选连接时用，比如爬塔单独用一个模型）
@@ -155,16 +181,30 @@ class ModelHub extends EventEmitter {
   }
 }
 
+// 连接能不能用（命令行工具要到 PATH 里一个个文件夹找）：结果留 20 秒。
+// 游戏窗口每秒推几次状态、每次都带着连接列表，不能每次都去翻一遍磁盘；设置页打开时传 fresh 重新查
+const AVAIL_TTL = 20000, availCache = new Map();
+function availableOf(p, a, o, fresh) {
+  if (!a.available) return true;
+  const key = p.id + '\n' + a.id + '\n' + JSON.stringify(o), hit = availCache.get(key);
+  if (hit && !fresh && Date.now() - hit.t < AVAIL_TTL) return hit.ok;
+  let ok = false; try { ok = !!a.available(o); } catch {}
+  if (availCache.size > 200) availCache.clear();
+  availCache.set(key, { ok, t: Date.now() });
+  return ok;
+}
+
 // 一个连接在界面上要用到的全部信息。available 算不出来（比如找命令时出错）就当还不能用
-function describeConnection(p, a) {
+// effortInName：努力度写在模型名里（反重力）。连接自己的参数模板里单独写了 {effort} 的不算（那是分开传的，努力度照普通连接存）
+function describeConnection(p, a, { fresh = false } = {}) {
   const o = { ...adapters.defaults(a), ...p.options };
-  let available = false; try { available = !a.available || !!a.available(o); } catch {}
+  const efforts = effortsOf(a, o);
   return {
     id: p.id, name: p.name, type: p.type, kinds: a.kinds || [], vision: !!a.vision, visionViaFile: !!a.visionViaFile,
     models: (a.modelsFor ? a.modelsFor(o) : a.models) || [], imageModels: (a.imageModelsFor ? a.imageModelsFor(o) : a.imageModels) || [],
-    efforts: (a.effortsFor ? a.effortsFor(o) : a.efforts) || [], effortInName: !!a.effortInName, available,
+    efforts, effortInName: !!a.effortInName && !efforts.length, available: availableOf(p, a, o, fresh),
   };
 }
 
 const bestChoice = obj => Object.entries(obj || {}).sort((a, b) => b[1] - a[1])[0] || [null, 0];
-module.exports = { ModelHub, parseJSON, bestChoice, effortsOf, describeConnection };
+module.exports = { ModelHub, parseJSON, bestChoice, effortsOf, describeConnection, EFFORTS };

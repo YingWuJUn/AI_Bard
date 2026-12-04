@@ -27,6 +27,7 @@ const makeIntuition = require('./intuition');
 const C = require('./choice');
 const Q = require('./quick');
 const makeResearch = require('./research');
+const PM = require('../play-model');
 const makeBestiary = require('./bestiary');
 const makeTools = require('./tools');
 const L = require('./lessons');
@@ -38,24 +39,9 @@ const DEFAULTS = { backend: 'sts2agent', urls: { sts2agent: A.DEFAULT_URL, sts2m
 
 // 爬塔单独的努力度（用户 2026-11-26「只想爬塔用中档」）：同一个连接和模型，只换努力度；不设就跟「模型」页一样
 // 普通小怪战可以再单设一档（用户 2026-11-26「普通小怪战改用低档」），精英、Boss 和其他画面还用上面那档
-const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // 爬塔单独用的连接和模型（用户 2026-11-27：「把小克爬塔用的模型改成 agycli 的 gemini neon」）：不改她平时聊天的模型。
-// 模型名自带努力度的（反重力的 gemini-4-neon-medium 这种），按爬塔的努力度换掉名字后面的努力度
-const TIER = /-(low|medium|high|xhigh)$/;
-function effortUseOf(cfg, p, room) {
-  const effort = (room === 'monster' && cfg.effortMonster) || cfg.effort;
-  const own = cfg.play && cfg.play.adapter ? cfg.play : null;
-  if (own) {
-    let model = String(own.model || '');
-    if (effort && TIER.test(model) && /^(low|medium|high|xhigh)$/.test(effort)) model = model.replace(TIER, `-${effort}`);
-    return { use: { adapter: own.adapter, model, ...(effort ? { effort } : {}) } };
-  }
-  if (!effort || !p.models) return {};
-  const role = cfg.model === 'idle' ? (p.models.isSet('idle') ? 'idle' : 'chat') : (p.models.isSet('chat') ? 'chat' : 'idle');
-  if (!p.models.isSet(role)) return {};
-  const c = p.models.cfg(role);
-  return { use: { adapter: c.adapter, model: c.model, effort } };
-}
+// 怎么存、调用时怎么算（连接支持哪几档、名字里带努力度的怎么换）和星露谷共用 ../play-model.js
+const effortUseOf = (cfg, p, room) => PM.effortUseOf(cfg, p, room === 'monster' ? cfg.effortMonster : '');
 const LOG_MAX = 300;
 const KEY_TYPES = new Set(['card_reward', 'map', 'shop', 'fake_merchant', 'event', 'rest_site', 'relic_select', 'treasure', 'card_select', 'bundle_select', 'elite', 'boss']);
 const ALL_ACTIONS = [...new Set([...Object.values(S.BY_STATE).flat(), 'undo_end_turn'])];
@@ -208,7 +194,7 @@ module.exports = function makeGame(api) {
   // 直播时不等她把话说完再出手（用户 2026-11-27）：游戏照常玩，说话那边自己一句一句排
 
   const research = makeResearch({
-    models: () => { const p = pet(); return p && p.models && p.models.searchConnections ? p.models : null; }, cfg: () => cfg,
+    models: () => { const p = pet(); return p && p.models && p.models.searchConnections ? p.models : null; }, cfg: () => cfg, saveCfg: () => saveCfg(),
     getNotes: () => notes, saveNotes, withNotes, add, push: () => push(),
     // 查到的东西提到了图鉴里的敌人：第一条思路记进那个敌人的打法笔记
     onFound: item => { for (const n of bestiary.names()) if (n && item.q.includes(n) && item.tips[0] && bestiary.addNote(n, item.tips[0])) add('learn', `图鉴：${n} 记了一条打法`); }, onUsage: n => { usage.searches += n || 0; }, maxLessons: NOTES_MAX,
@@ -251,7 +237,7 @@ module.exports = function makeGame(api) {
       pets: pets().map(x => ({ id: x.id, name: x.name, avatar: x.avatar() })),
       game: cur ? summary(cur) : null, log: log.slice(-150), history: history().slice(-20).reverse(),
       research: research.view(),
-      playConns: (() => { const p = pet(); return p && p.models && p.models.chatConnections ? p.models.chatConnections() : []; })(),
+      ...(() => { const m = p && p.models && p.models.chatConnections ? p.models : null, playConns = m ? m.chatConnections() : []; return { playConns, follow: PM.follows(m), pick: m && m.pickInfo ? m.pickInfo(playConns) : null }; })(),
       bestiary: bestiary.list().slice(0, 60),
       tools: tools.list(),
       notes: { ...notes, counts: L.count(notes.lessons), defaults: C.DEFAULT_INSTR, canUndo: readJson(notesHist, []).length > 0 }, judgeSet: !!(p && p.models && p.models.isSet && p.models.isSet('judge')),
@@ -846,14 +832,14 @@ module.exports = function makeGame(api) {
       cfg.mode = 'play';
       if ('advise' in p) cfg.advise = ['off', 'key', 'all'].includes(p.advise) ? p.advise : 'key';
       if ('model' in p) cfg.model = p.model === 'idle' ? 'idle' : 'chat';
-      if ('effort' in p) cfg.effort = EFFORTS.includes(p.effort) ? p.effort : '';
-      if ('effortMonster' in p) cfg.effortMonster = EFFORTS.includes(p.effortMonster) ? p.effortMonster : '';
+      if ('effort' in p) cfg.effort = PM.cleanEffort(p.effort);
+      if ('effortMonster' in p) cfg.effortMonster = PM.cleanEffort(p.effortMonster);
       if ('perMinute' in p) cfg.perMinute = Math.max(1, Math.min(60, Math.round(Number(p.perMinute) || DEFAULTS.perMinute)));
       if ('delay' in p) cfg.delay = Math.max(0, Math.min(10000, Math.round(Number(p.delay) || 0)));
       if ('toolApproval' in p) cfg.toolApproval = p.toolApproval === 'ask' ? 'ask' : 'auto';
       for (const k of ['bubble', 'keepGoing', 'jev', 'learn', 'tools', 'indicator']) if (k in p) cfg[k] = !!p[k];
-      if ('play' in p) { const x = p.play || {}; cfg.play = { adapter: String(x.adapter || '').slice(0, 80), model: String(x.model || '').trim().slice(0, 80) }; }
-      if ('search' in p) { const x = p.search || {}; cfg.search = { adapter: String(x.adapter || '').slice(0, 80), model: String(x.model || '').trim().slice(0, 80), effort: EFFORTS.includes(x.effort) ? x.effort : '' }; }
+      if ('play' in p) cfg.play = PM.cleanPlay(p.play);
+      if ('search' in p) cfg.search = PM.cleanUse(p.search);
       if ('searchAuto' in p) cfg.searchAuto = !!p.searchAuto;
       if ('searchPerRun' in p) cfg.searchPerRun = Math.max(0, Math.min(10, Math.round(Number(p.searchPerRun) || 0)));
       if ('character' in p) cfg.character = String(p.character || '').trim().slice(0, 40);

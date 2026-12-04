@@ -24,7 +24,7 @@ const HARNESSES = {
   agy: {
     name: '反重力（Antigravity）', command: 'agy', site: 'antigravity.google',
     args: { plan: '--mode plan --model {model} -p {prompt}', edit: '--mode accept-edits --model {model} -p {prompt}', auto: '--mode auto --dangerously-skip-permissions --model {model} -p {prompt}' },   // agy --help 的 --mode 只有 accept-edits / auto / plan
-    models: ['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-neon-high', 'gemini-4-argon-medium', 'gemini-4-hydrogen-medium', 'gemini-3.8-flash-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-medium'], efforts: [], effortInName: true,   // 努力度写在模型名里（-high / -medium / -low）；界面上拆成两个框（src/renderer/model-pick.js）
+    models: ['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low', 'gemini-4-neon-xhigh', 'gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-4-neon-low', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low', 'claude-opus-5-5-high', 'claude-opus-5-5-medium', 'claude-opus-5-5-low', 'claude-sonnet-5-5-high', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-low'], efforts: [], effortInName: true,   // 努力度写在模型名里（-high / -medium / -low）；界面上拆成两个框（src/renderer/model-pick.js）
     memory: 'GEMINI.md', verified: false, priceModel: 'gemini-4-carbon',   // 只确认过 --mode plan -p；改文件那一档的参数没在真机上试过
   },
   cmdcode: {

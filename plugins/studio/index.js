@@ -72,6 +72,7 @@ module.exports = function activate(api) {
   // 找 harness 要扫一遍 PATH，读以前的工作要读一堆文件，都是同步的：存起来，别每次刷新界面都做一遍（不然点按钮会卡一下）
   let detCache = null, detAt = 0, histCache = null;
   const detect = () => { if (!detCache || now() - detAt > 60000) { detCache = H.detect(cfg.overrides); detAt = now(); } return detCache; };
+  const pickInfo = () => { try { return api.models && api.models.pickInfo ? api.models.pickInfo(Object.values(detect())) : null; } catch { return null; } };
   const history = () => histCache || (histCache = fs.readdirSync(path.join(api.dataDir, 'runs')).filter(f => /^\w+\.json$/.test(f)).sort().reverse().slice(0, 30).map(f => { try { const r = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', f), 'utf8')); return { id: r.id, request: short(r.request, 40), phase: r.phase, started: r.started, projectId: r.projectId }; } catch { return null; } }).filter(Boolean));
   const log = text => { if (!R) return; R.log.push({ t: now(), text }); if (R.log.length > 400) R.log.shift(); push(); };
   const member = id => { const p = pets().find(x => x.id === id); const t = cfg.team[id] || {}; return p && { pet: p, role: t.role || (p.isMain ? '产品经理' : '程序员'), worker: t.worker || 'text', model: t.model || '', effort: t.effort || '', verifier: !!t.verifier && !t.lead && !!t.worker && t.worker !== 'text', lead: !!t.lead }; };
@@ -125,6 +126,7 @@ module.exports = function activate(api) {
     return {
       cfg, perms: PERM, notifyKinds: NOTIFY, periods: PERIOD, budget: project() ? budgetInfo(project()) : null, harnesses: detect(), currencies: fx.CURRENCIES, fxInfo: fx.info(),
       pets: pets().map(p => ({ id: p.id, name: p.name, avatar: p.avatar(), isMain: p.isMain })),
+      pick: pickInfo(),   // 选模型控件用：哪些模型算旧的、要不要列旧模型（和设置页一致）
       members: swarmMembers(),
       run: R && { ...R, costText: R.cost.usd != null ? `≈ ${fx.format(R.cost.usd, cfg.currency)}${R.cost.partial ? '+' : ''}` : '', tasks: R.tasks.map(t => ({ ...t, costText: t.usd != null ? fx.format(t.usd, cfg.currency) : '' })) },
       history: history().map(h => ({ ...h, project: (project(h.projectId) || {}).name })),

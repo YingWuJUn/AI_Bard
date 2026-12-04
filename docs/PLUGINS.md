@@ -163,20 +163,30 @@ window.registerSettingsPage('<插件id>:main', async ({ h, btn, field, info, ico
 
 **选模型**一律用同一个控件（连接 + 模型 + 努力度），不要自己拼下拉框：
 
-- 设置页里：回调参数里的 `modelPick(opts)`，连接列表已经填好。
-- 插件自己的窗口里：页面加 `<script src="../../src/renderer/model-pick.js"></script>`，用 `ModelPick.create({ conns, ...opts })`；`conns` 从主进程拿 `api.models.chatConnections()`。
+- 设置页里：回调参数里的 `modelPick(opts)`，连接列表、哪些算旧模型都已经填好。
+- 插件自己的窗口里：先 `await window.pet.loadUi('model-pick')`，再用 `ModelPick.create({ conns, ...pick, ...opts })`。`conns` 和 `pick` 从主进程拿：`const conns = api.models.chatConnections()`、`const pick = api.models.pickInfo(conns)`（哪些算旧模型、要不要列旧模型，和设置页一致），放进你发给窗口的状态里。
+  - 自带插件也可以直接写 `<script src="../../src/renderer/model-pick.js"></script>`（按自己离 `src/` 有几层改路径）。装在用户文件夹里的插件不知道程序装在哪，只能用 `loadUi`。`window.pet.loadUi('icons')` 同理，是「!」悬浮提示。
 
 ```js
+// 设置页。存两样：role（'chat' | 'idle'，跟她的哪个模型）和 use（单独选的连接，没选是 null）
 const pick = modelPick({
   label: '摘要',                                    // 给读屏用的名字
-  value: cfg.use,                                   // { adapter, model, effort }
+  value: cfg.use || { adapter: cfg.role },          // { adapter, model, effort }
   lead: [['chat', '跟她的语言模型'], ['idle', '跟她的待机模型']],   // 排在连接前面的选项（可选）；tail 是排在后面的，比如 [['off', '不用']]
-  onChange: v => call('setConfig', { use: v }),     // v 也是 { adapter, model, effort }
+  // 选的是 lead 里的选项时，adapter 就是那个选项的值（'chat' / 'idle'），它不是连接 id，别原样存进 use
+  onChange: v => call('setConfig', v.adapter === 'chat' || v.adapter === 'idle' ? { role: v.adapter, use: null } : { use: v }),
 });
 field('摘要用的模型', pick.el);
 ```
 
-存下来的值可以直接当 `api.models.llm(role, { use })` 的 `use`。努力度写在模型名里的连接（反重力的 `gemini-4-carbon-high`）界面上照样分成两个框，存的还是完整的模型名、`effort` 为空。其他选项见 `src/renderer/model-pick.js` 开头的说明。
+```js
+// 主进程里调用：单独选了连接就带上 use，没选就按角色用她自己的模型
+const text = await api.models.llm(cfg.role, { ...(cfg.use ? { use: cfg.use } : {}), system, messages });
+```
+
+单独选的连接存下来的 `{ adapter, model, effort }` 可以直接当 `use`。努力度写在模型名里的连接（反重力的 `gemini-4-carbon-high`）界面上照样分成两个框，存的还是完整的模型名、`effort` 为空。
+
+同一个模型、某件事想单独换一档努力度（比如「跟她的语言模型，但这里想得省一点」），调用前用 `api.models.effortUse(来源, 努力度)` 算出 `use`：来源是 `'chat'` / `'idle'` 或 `{ adapter, model }`。它只传这个连接支持的档位，努力度写在名字里的连接会换成名字后面那档。界面上给 `lead` 选项列能选的档位用 `leadEfforts: 选项值 => ModelPick.effortsOfValue(conns, 它实际跟的 { adapter, model })`。其他选项见 `src/renderer/model-pick.js` 开头的说明，完整的例子见 `plugins/games/play-model.js`。
 
 ## 界面上的说明文字
 

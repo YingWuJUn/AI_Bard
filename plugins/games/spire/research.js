@@ -7,6 +7,7 @@
 // 一次只搜一个，排队最多 2 个；自动触发的每局最多 cfg.searchPerRun 次、两次之间至少隔 90 秒（手动点不受这两个限制）。
 
 const L = require('./lessons');
+const PM = require('../play-model');
 const SEARCH_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['answer', 'tips'],
   properties: {
@@ -23,25 +24,30 @@ const MERGE_SCHEMA = {
 };
 const COOLDOWN = 90e3;
 
-module.exports = function makeResearch({ models, cfg, getNotes, saveNotes, withNotes, add, push, onUsage, onFound, maxLessons = 20 }) {
+module.exports = function makeResearch({ models, cfg, saveCfg, getNotes, saveNotes, withNotes, add, push, onUsage, onFound, maxLessons = 20 }) {
   const queue = [];
   let running = null, lastAuto = 0, autoThisRun = 0;
   const recent = [];   // 最近查到的（窗口里看，想的时候也带上）
 
-  const conn = () => {
-    const list = models() ? models().searchConnections() : [];
-    const want = cfg().search || {};
-    if (want.adapter === 'off') return null;
-    // 默认优先 Claude Code（用户 2026-11-14："能不能不用 Gemini API，改用 Claudecode 的内置浏览器"：用它自带的 WebSearch / WebFetch，走 Claude 订阅），其次 Gemini API
-    return list.find(c => c.id === want.adapter) || list.find(c => c.type === 'cli-claude') || list.find(c => c.type === 'gemini-api') || list[0] || null;
+  // 用哪个连接查：设置里明确选了的就用它（它不在了就不查，不悄悄换别的连接）；没选才自动挑。
+  // 自动挑时优先 Claude Code（用户 2026-11-14："能不能不用 Gemini API，改用 Claudecode 的内置浏览器"：用它自带的 WebSearch / WebFetch，走 Claude 订阅），其次 Gemini API
+  const auto = list => list.find(c => c.type === 'cli-claude') || list.find(c => c.type === 'gemini-api') || list[0];
+  const pick = () => {
+    const r = PM.pickConn(models() ? models().searchConnections() : [], cfg().search, auto);
+    const pinned = PM.pinAuto(cfg().search, r.conn);
+    if (pinned) { cfg().search = pinned; if (saveCfg) saveCfg(); }
+    return r;
   };
+  const conn = () => pick().conn;
+  const NO_CONN = '没有能联网搜索的连接：在设置的「连接」里添加一个 Claude Code（或 Gemini API / Claude API）';
+  const GONE = '「找思路」选的那个连接已经不在了：到爬塔的设置里重新选一个';
 
   // auto：她自己想查的 / 输了之后自动查的；manual：用户点的
   function ask(question, context, { auto = true, cooldown = true } = {}) {
     const q = String(question || '').trim().slice(0, 200);
     if (!q) return { ok: false, text: '要查什么？' };
-    const c = conn();
-    if (!c) return { ok: false, text: '没有能联网搜索的连接：在设置的「连接」里添加一个 Claude Code（或 Gemini API / Claude API）' };
+    const { conn: c, gone } = pick();
+    if (!c) return { ok: false, text: gone ? GONE : NO_CONN };
     if (auto) {
       if (!cfg().searchAuto) return { ok: false, text: '自动找思路关着' };
       if (autoThisRun >= cfg().searchPerRun) return { ok: false, text: '这局查够次数了' };
@@ -60,10 +66,12 @@ module.exports = function makeResearch({ models, cfg, getNotes, saveNotes, withN
   async function next() {
     if (running || !queue.length) return;
     running = queue.shift(); push();
-    const job = running, c = conn();
+    const job = running, { conn: c, gone } = pick();
     try {
-      if (!c) throw new Error('能联网搜索的连接不见了');
-      const want = cfg().search || {}, use = { adapter: c.id, model: want.model || '', ...(want.adapter === c.id && want.effort ? { effort: want.effort } : {}) };
+      if (!c) throw new Error(gone ? GONE : '能联网搜索的连接不见了');
+      // 明确选了连接才带上选的模型和努力度；自动挑的连接用它自己的默认模型
+      const want = cfg().search || {}, mine = want.adapter === c.id;
+      const use = (mine && models().effortUse && models().effortUse({ adapter: c.id, model: want.model || '' }, want.effort || '')) || { adapter: c.id, model: mine ? want.model || '' : '' };
       let sources = [], searches = 0;
       const r = await models().llm('chat', {
         use, label: 'spire-search', webSearch: { maxUses: 4 }, onSources: (s, n) => { sources = s || []; searches = n || 0; }, schema: SEARCH_SCHEMA, maxTokens: 1500,
@@ -112,7 +120,7 @@ module.exports = function makeResearch({ models, cfg, getNotes, saveNotes, withN
     newRun: () => { autoThisRun = 0; },
     // 想的时候带上：这局最近查到的两条
     hint: () => recent.slice(-2).filter(x => Date.now() - x.t < 30 * 60e3).map(x => `- 问：${x.q}\n  ${x.answer}${x.tips.length ? '\n  ' + x.tips.join('；') : ''}`).join('\n'),
-    view: () => { const c = conn(); return { conn: c ? { id: c.id, name: c.name } : null, conns: models() ? models().searchConnections() : [], running: running && running.q, queue: queue.map(x => x.q), recent: recent.slice(-6).reverse() }; },
+    view: () => { const { conn: c, gone } = pick(); return { conn: c ? { id: c.id, name: c.name } : null, gone, conns: models() ? models().searchConnections() : [], running: running && running.q, queue: queue.map(x => x.q), recent: recent.slice(-6).reverse() }; },
     get busy() { return !!running; },
   };
 };

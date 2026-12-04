@@ -5,9 +5,47 @@
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const PHASE = { planning: '调度者在拆任务…', review: '任务拆好了，确认后点「开始」', running: '大家在干活…', waiting: '等你确认', reporting: '调度者在检查结果、写报告…', done: '做完了', stopped: '停下了', error: '出错了' };
   const ST = { todo: '等着', doing: '在做', done: '做完了', waiting: '等你确认', skipped: '跳过', failed: '失败了' };
-  let S = null, editing = null, dPick = null, teamSig = '';
+  let S = null, editing = null, dPick = null;
   // 调度者和团队成员用同一个选模型控件：工具（Claude Code、Codex…）当「连接」
   const tools = note => Object.entries(S.harnesses).map(([id, h]) => ({ id, name: h.name, models: h.models, efforts: h.efforts, effortInName: !!h.effortInName, available: !!h.found, note }));
+
+  // 团队：一个成员一行，各画各的。状态一直在推过来，只有内容真的变了的那一行才重画，
+  // 而且正在往里打字的那一行先不动（不然「自己填」模型名打到一半会被清掉），等这一行改完再跟上
+  const rows = new Map();   // 成员 id → { el, sig }
+  const typing = el => { const f = document.activeElement; return !!f && el.contains(f) && f.tagName === 'INPUT' && f.type !== 'checkbox'; };
+  function memberRow(p, t, c) {
+    const el = document.createElement('div'); el.className = 'member'; el.dataset.member = p.id;
+    el.innerHTML = `<div class="av" style="${p.avatar ? `background-image:url('${esc(p.avatar)}')` : ''}"></div>
+      <div class="row"><b>${esc(p.name)}</b><input data-id="${esc(p.id)}" data-k="role" value="${esc(t.role || (p.isMain ? '产品经理' : '程序员'))}" aria-label="${esc(p.name)}的工作角色" class="grow"></div>
+      <div data-pick></div>
+      <span></span><label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="lead" ${t.lead ? 'checked' : ''}> 当指挥者 <span class="i" tabindex="0" data-tip="就是调度者本人，用上面选的工具；也能接任务。">!</span></label>
+      ${c.swarm && !t.lead && (t.worker || 'text') !== 'text' ? `<span></span><label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="verifier" ${t.verifier ? 'checked' : ''}> 当验证员 <span class="i" tabindex="0" data-tip="蜂群模式用：检查别人的改动、跑测试，也能接任务。">!</span></label>` : ''}`;
+    const pick = ModelPick.create({ conns: tools('（能改文件）'), lead: [['text', '只出文字（用她自己的语言模型）']], label: `${p.name}干活`, switchTo: 'default', ...(S.pick || {}),
+      value: { adapter: t.worker || 'text', model: t.model || '', effort: t.effort || '' },
+      onChange: async v => apply(await call('setConfig', { team: { [p.id]: { worker: v.adapter, model: v.model, effort: v.effort } } })) });
+    pick.el.classList.add('mp-narrow'); pick.el.dataset.pick = p.id; el.querySelector('[data-pick]').replaceWith(pick.el);
+    return el;
+  }
+  // 重画前记下焦点在这一行的哪个控件上，画完放回去（下拉框选到一半、键盘操作时别丢焦点）
+  const focusKey = el => { const f = document.activeElement; if (!f || !el.contains(f)) return ''; return f.dataset.k ? `[data-k="${f.dataset.k}"]` : f.className ? '.' + f.className.trim().split(/\s+/).join('.') : ''; };
+  function drawTeam(c) {
+    const box = $('team'), tool = JSON.stringify([Object.entries(S.harnesses).map(([id, h]) => [id, h.found, h.models, h.efforts]), S.pick || null]);
+    if (!S.pets.length) { rows.clear(); box.innerHTML = '<div class="muted" data-note="empty">桌面上还没有角色</div>'; return; }
+    if (!rows.size) box.replaceChildren();
+    for (const [id, r] of rows) if (!S.pets.some(p => p.id === id)) { r.el.remove(); rows.delete(id); }
+    let prev = null;
+    for (const p of S.pets) {
+      const t = c.team[p.id] || {}, sig = JSON.stringify([p.name, p.avatar, p.isMain, t, !!c.swarm, tool]);
+      let r = rows.get(p.id);
+      if (!r || (r.sig !== sig && !typing(r.el))) {
+        const el = memberRow(p, t, c), at = r ? focusKey(r.el) : '';
+        if (r) r.el.replaceWith(el); else box.insertBefore(el, prev ? prev.nextSibling : box.firstChild);
+        r = { el, sig }; rows.set(p.id, r);
+        if (at) { const again = el.querySelector(at); if (again) again.focus(); }
+      }
+      prev = r.el;
+    }
+  }
 
   function render() {
     if (!S) return;
@@ -27,30 +65,12 @@
     // 调度者
     const d = S.harnesses[c.dispatcher.harness], dv = { adapter: c.dispatcher.harness, model: c.dispatcher.model || '', effort: c.dispatcher.effort || '' };
     if (!dPick) {
-      dPick = ModelPick.create({ conns: tools(''), value: dv, label: '调度者', onChange: async v => apply(await call('setConfig', { dispatcher: { harness: v.adapter, model: v.model, effort: v.effort } })) });
+      dPick = ModelPick.create({ conns: tools(''), value: dv, label: '调度者', switchTo: 'default', ...(S.pick || {}), onChange: async v => apply(await call('setConfig', { dispatcher: { harness: v.adapter, model: v.model, effort: v.effort } })) });
       dPick.el.classList.add('mp-narrow'); $('dPick').replaceChildren(dPick.el);
     } else if (!dPick.el.contains(document.activeElement)) dPick.set(dv, tools(''));
     $('dNote').textContent = d.found ? `项目规则写在 ${d.memory} 里，它会自己读。${d.verified ? '' : '这个工具的参数还没在真机上验证过。'}` : '这台电脑上没找到它，先装好、登录好（或者在设置 → 工作室里填路径）。';
     // 团队
-    // 状态一直在推过来：团队这块只在内容真的变了才重画，免得正在选的下拉框被收起来
-    const sig = JSON.stringify([S.pets.map(p => [p.id, p.name, p.avatar, p.isMain]), c.team, !!c.swarm, Object.entries(S.harnesses).map(([id, h]) => [id, h.found])]);
-    if (sig !== teamSig) {
-      teamSig = sig;
-      const f = document.activeElement, fBox = f && f.closest && f.closest('#team [data-pick]'), fAt = fBox && [fBox.dataset.pick, f.className.split(' ')[0]];
-      $('team').innerHTML = S.pets.map(p => { const t = c.team[p.id] || {}; return `<div class="member"><div class="av" style="${p.avatar ? `background-image:url('${esc(p.avatar)}')` : ''}"></div>
-      <div class="row"><b>${esc(p.name)}</b><input data-id="${esc(p.id)}" data-k="role" value="${esc(t.role || (p.isMain ? '产品经理' : '程序员'))}" aria-label="${esc(p.name)}的工作角色" class="grow"></div>
-      <div data-pick="${esc(p.id)}"></div>
-      <span></span><label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="lead" ${t.lead ? 'checked' : ''}> 当指挥者 <span class="i" tabindex="0" data-tip="就是调度者本人，用上面选的工具；也能接任务。">!</span></label>
-      ${c.swarm && !t.lead && (t.worker || 'text') !== 'text' ? `<span></span><label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="verifier" ${t.verifier ? 'checked' : ''}> 当验证员 <span class="i" tabindex="0" data-tip="蜂群模式用：检查别人的改动、跑测试，也能接任务。">!</span></label>` : ''}</div>`; }).join('') || '<div class="muted" data-note="empty">桌面上还没有角色</div>';
-      for (const box of $('team').querySelectorAll('[data-pick]')) {
-        const id = box.dataset.pick, t = c.team[id] || {}, p = S.pets.find(x => x.id === id);
-        const pick = ModelPick.create({ conns: tools('（能改文件）'), lead: [['text', '只出文字（用她自己的语言模型）']], label: `${p ? p.name : ''}干活`,
-          value: { adapter: t.worker || 'text', model: t.model || '', effort: t.effort || '' },
-          onChange: async v => apply(await call('setConfig', { team: { [id]: { worker: v.adapter, model: v.model, effort: v.effort } } })) });
-        pick.el.classList.add('mp-narrow'); pick.el.dataset.pick = id; box.replaceWith(pick.el);
-      }
-      if (fAt) { const again = $('team').querySelector(`[data-pick="${CSS.escape(fAt[0])}"] .${fAt[1]}`); if (again) again.focus(); }
-    }
+    drawTeam(c);
     $('currency').innerHTML = S.currencies.map(x => `<option ${x === c.currency ? 'selected' : ''}>${x}</option>`).join('');
     $('fx').textContent = S.fxInfo; $('persona').checked = !!c.persona;
     $('swarm').checked = !!c.swarm;

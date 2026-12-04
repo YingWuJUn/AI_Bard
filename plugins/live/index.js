@@ -362,7 +362,7 @@ module.exports = function activate(api) {
       persona: (() => { const k = pack(); return { dir: k.dir, files: k.files, chars: k.text.length, voice: !!k.voice, error: k.error }; })(),
       keys: { id: !!getEnv(b.keyEnv), secret: !!getEnv(b.secretEnv) },
       pets: api.pets.list().map(p => ({ id: p.id, name: p.name })),
-      providers: api.models.chatConnections(),   // 选模型控件用：每个连接的模型和努力度
+      ...(() => { const providers = api.models.chatConnections(); return { providers, pick: api.models.pickInfo ? api.models.pickInfo(providers) : null }; })(),   // 选模型控件用：每个连接的模型和努力度；哪些算旧模型、列不列旧模型
       petName: (pet() || {}).name || '',
       samples: rehearsal.SAMPLES.length,
       crowd: crowd.view(),

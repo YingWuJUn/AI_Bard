@@ -14,12 +14,11 @@ const fs = require('fs');
 const path = require('path');
 const { writeAtomic } = require('../../../src/core/safe');
 const D = require('./sdv');
+const PM = require('../play-model');
 
 const DEFAULTS = { url: D.DEFAULT_URL, pet: 'main', model: 'chat', play: { adapter: '', model: '' }, consult: { adapter: '', model: '', effort: '' }, effort: '', perMinute: 8, delay: 600, timeMode: 'auto', mapRadius: 10, bubble: true, learn: true, indicator: true };
 const LOG_MAX = 300;
 const NOTES_MAX = 24;
-const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-const TIER = /-(low|medium|high|xhigh)$/;
 
 const STEP = {
   type: 'object', additionalProperties: false,
@@ -65,19 +64,8 @@ const DAY_SCHEMA = {
   },
 };
 
-function effortUseOf(cfg, p) {
-  const effort = cfg.effort;
-  if (cfg.play && cfg.play.adapter) {
-    let model = String(cfg.play.model || '');
-    if (effort && TIER.test(model) && /^(low|medium|high|xhigh)$/.test(effort)) model = model.replace(TIER, `-${effort}`);
-    return { use: { adapter: cfg.play.adapter, model, ...(effort ? { effort } : {}) } };
-  }
-  if (!effort || !p.models) return {};
-  const role = cfg.model === 'idle' ? (p.models.isSet('idle') ? 'idle' : 'chat') : (p.models.isSet('chat') ? 'chat' : 'idle');
-  if (!p.models.isSet(role)) return {};
-  const c = p.models.cfg(role);
-  return { use: { adapter: c.adapter, model: c.model, effort } };
-}
+// 出手用哪个连接、模型、努力度：怎么存、调用时怎么算和爬塔共用 ../play-model.js
+const effortUseOf = (cfg, p) => PM.effortUseOf(cfg, p);
 
 const CONSULT_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['answer'],
@@ -298,6 +286,7 @@ module.exports = function makeGame(api) {
   }
   function view() {
     const p = pet();
+    if (p) consultPick(p);   // 旧设置里「自动选连接 + 指定模型」的请教，在这里定到实际的连接上，窗口里才看得见、改得了
     return {
       cfg, running, busy, status, phase, conn: { ...conn, url: client.url }, usage, consultUsage, userNote, today, notes, letter,
       shares: shares.slice(-30).reverse(),
@@ -305,7 +294,7 @@ module.exports = function makeGame(api) {
       pet: p ? { id: p.id, name: p.name, avatar: p.avatar() } : null,
       pets: pets().map(x => ({ id: x.id, name: x.name, avatar: x.avatar() })),
       game: summary(cur), log: log.slice(-150), days: days().slice(-20).reverse(),
-      playConns: p && p.models && p.models.chatConnections ? p.models.chatConnections() : [],
+      ...(() => { const m = p && p.models && p.models.chatConnections ? p.models : null, playConns = m ? m.chatConnections() : []; return { playConns, follow: PM.follows(m), pick: m && m.pickInfo ? m.pickInfo(playConns) : null }; })(),
     };
   }
   const push = () => { const w = win(); if (w) w.send('stardew', view()); showIndicator(); };
@@ -488,15 +477,20 @@ module.exports = function makeGame(api) {
   }
 
   // ---- 请教：她睡前好奇的事交给另一个模型（默认反重力 gemini-4-neon），后台写回信，第二天带给她 ----
+  // 明确选了连接的就用它（它不在了就不问，不悄悄换成别的连接）；没选才自动找反重力
+  function consultPick(p) {
+    const hub = p && p.models && p.models.chatConnections ? p.models : null;
+    const r = PM.pickConn(hub ? hub.chatConnections() : [], cfg.consult, list => list.find(x => x.type === 'cli-agy'));
+    const pinned = PM.pinAuto(cfg.consult, r.conn);
+    if (pinned) { cfg.consult = pinned; saveCfg(); }
+    return { ...r, hub };
+  }
   function consultUse(p) {
-    const list = p && p.models && p.models.chatConnections ? p.models.chatConnections() : [];
-    const want = cfg.consult || {};
-    if (want.adapter === 'off') return null;
-    const c = list.find(x => x.id === want.adapter) || list.find(x => x.type === 'cli-agy');
+    const { conn: c, hub } = consultPick(p), want = cfg.consult || {};
     if (!c) return null;
-    const model = want.model || (c.type === 'cli-agy' ? 'gemini-4-neon-medium' : '');
-    const effort = want.adapter === c.id && EFFORTS.includes(want.effort) ? want.effort : '';
-    return { conn: c, use: { adapter: c.id, model, ...(effort ? { effort } : {}) }, from: fromName(c, model) };
+    const mine = want.adapter === c.id, model = (mine && want.model) || (c.type === 'cli-agy' ? 'gemini-4-neon-medium' : '');
+    const use = (hub.effortUse && hub.effortUse({ adapter: c.id, model }, mine ? want.effort || '' : '')) || { adapter: c.id, model };
+    return { conn: c, use, from: fromName(c, use.model) };
   }
   function fromName(c, model) {
     const m = /gemini-\d+(?:\.\d+)?-([a-z]+)/i.exec(model || '');
@@ -505,7 +499,7 @@ module.exports = function makeGame(api) {
   function saveLetter() { try { writeAtomic(letterFile, JSON.stringify(letter, null, 1)); } catch {} }
   async function consult(p, q, date, dayT, context) {
     const u = consultUse(p);
-    if (!u) { add('learn', `好奇的事：${q}（没有能请教的连接：在「星露谷」设置里选一个）`); return; }
+    if (!u) { add('learn', `好奇的事：${q}（${consultPick(p).gone ? '「请教」选的那个连接已经不在了：在「星露谷」设置里重新选一个' : '没有能请教的连接：在「星露谷」设置里选一个'}）`); return; }
     letter = { t: Date.now(), date, q, a: '', from: u.from, pending: true };
     const t0 = Date.now(); consulting = { pet: p.id, provider: u.use.adapter };
     saveLetter(); add('learn', `好奇的事：${q}（去问 ${u.from}）`); push();
@@ -565,12 +559,12 @@ module.exports = function makeGame(api) {
       const p = patch || {};
       for (const k of ['pet', 'model', 'bubble', 'learn', 'indicator']) if (k in p) cfg[k] = p[k];
       if ('url' in p && String(p.url || '').trim()) { cfg.url = String(p.url).trim(); client = D.makeClient(cfg.url); conn = { ok: false, text: '还没连', hello: null }; }
-      if ('effort' in p) cfg.effort = EFFORTS.includes(p.effort) ? p.effort : '';
+      if ('effort' in p) cfg.effort = PM.cleanEffort(p.effort);
       if ('perMinute' in p) cfg.perMinute = Math.max(1, Math.min(30, Number(p.perMinute) || DEFAULTS.perMinute));
       if ('mapRadius' in p) cfg.mapRadius = Math.max(0, Math.min(20, Number(p.mapRadius) || 0));
       if ('timeMode' in p && ['run', 'freeze', 'auto'].includes(p.timeMode)) { cfg.timeMode = p.timeMode; if (running) client.time(cfg.timeMode).catch(() => {}); }
-      if ('play' in p) cfg.play = { adapter: String((p.play || {}).adapter || ''), model: String((p.play || {}).model || '') };
-      if ('consult' in p) cfg.consult = { adapter: String((p.consult || {}).adapter || '').slice(0, 80), model: String((p.consult || {}).model || '').trim().slice(0, 80), effort: EFFORTS.includes((p.consult || {}).effort) ? p.consult.effort : '' };
+      if ('play' in p) cfg.play = PM.cleanPlay(p.play);
+      if ('consult' in p) cfg.consult = PM.cleanUse(p.consult);
       saveCfg(); push(); return view();
     },
     test: async () => { try { const h = await client.health(); conn = { ok: true, text: '连上了', hello: { mod: h.mod, game: h.game, smapi: h.smapi } }; push(); return { ok: true, text: `连上了：星露谷 ${h.game}，SMAPI ${h.smapi}，模组 ${h.mod}${h.ready ? '，在游戏里' : '，在标题画面'}` }; } catch (e) { return { ok: false, text: friendly(e) }; } },
