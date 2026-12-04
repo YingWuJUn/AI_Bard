@@ -71,6 +71,24 @@ const raw = (port, route, body, headers = {}) => new Promise((resolve, reject) =
     const fake = { from: a.me.id, box: seal(require('crypto').randomBytes(32), { channel: 'room', data: { text: '假的' }, n: 9999, ts: Date.now() }) };
     check('不知道密钥的人冒充不了房间里的电脑', (await raw(port, '/msg', fake)).body.error === '请求解不开' && !got.host.some(m => m.data.text === '假的'));
     check('不在房间里的编号、不像样的请求都不理', (await raw(port, '/msg', { from: 'stranger', box: fake.box })).body.gone === true && (await raw(port, '/msg', '[]')).body.error === '请求格式不对' && (await raw(port, '/nothing', { from: 'x' })).body.error === '不认识的请求');
+    // 时间对不上的电脑：加入时就说清楚原因（不然后面每个请求都是「请求过期了」，看不出为什么）
+    {
+      const { pake } = require('../src/core/sync'), crypto = require('crypto'), me = 'skewed01';
+      const x = pake.priv(), X = pake.pub(pake.gen('lan-room:' + host.code), x), r1 = (await raw(port, '/join/start', { from: me, X })).body;
+      const key = Buffer.from(crypto.hkdfSync('sha256', pake.key(pake.parse(r1.Y), x, r1.id, me, X, r1.Y), Buffer.from('xiaoke-lan'), 'room-v1', 32));
+      const r2 = (await raw(port, '/join/finish', { from: me, sid: r1.sid, box: seal(key, { id: me, name: '表慢了', ts: Date.now() - 10 * 60e3 }) })).body;
+      check('两台电脑的时间差太多：加入时直接说要校准时间，没进房间', /时间差了 2 分钟以上/.test(r2.error || '') && !host.guests.has(me), r2);
+    }
+    // 慢慢发请求占位置：没认证的最多占 12 个，已经在房间里的电脑照常收发
+    {
+      const net = require('net'), socks = [];
+      for (let i = 0; i < 12; i++) { const s = net.connect(port, '127.0.0.1'); s.on('error', () => {}); s.write('POST /join/start HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{'); socks.push(s); }
+      await until(() => host.anon === 12);
+      const full = await raw(port, '/join/start', { from: 'late', X: 'a' }).catch(e => ({ status: 0, e: e.message }));
+      check('没认证的请求把位置占满了：再来的直接回「正忙」，房间里的电脑不受影响', host.anon === 12 && full.status === 503 && await a.send('room', { text: '挤得进' }) === true, full);
+      socks.forEach(s => s.destroy());
+      check('占位置的断开以后位置还回来', await until(() => host.anon === 0) && (await raw(port, '/join/start', { from: 'late', X: 'a' })).status === 200);
+    }
     check('没认证的请求只收很小的包', (await raw(port, '/join/start', { from: 'big', X: 'A'.repeat(20000) })).status === 413 && (await raw(port, '/msg', { from: a.me.id, box: { iv: 'a', tag: 'b', ct: 'A'.repeat(20000) } })).status === 413);
   }
 

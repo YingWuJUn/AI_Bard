@@ -251,11 +251,22 @@ module.exports = function makeRoom(api) {
     save();
   }
   // 别的电脑发来的：它那边的人说了一句（user），或者它带来的角色说了一句（say）
+  // 别的电脑上的人说话也有上限：每台电脑一分钟最多 USER_PER_MIN 句、一小时最多开 TOPICS_PER_HOUR 个新话题。
+  // 不然那边写个脚本就能一直开话题让这边的角色聊下去（花的是这边的额度），或者往这边角色的日记里灌东西
+  const USER_PER_MIN = 12, TOPICS_PER_HOUR = 6, farUser = new Map();   // 电脑 id → { said: [时间], topics: [时间] }
+  function allowFar(from, opening) {
+    const now = Date.now(), u = farUser.get(from) || { said: [], topics: [] }; farUser.set(from, u);
+    u.said = u.said.filter(t => now - t < 60e3); u.topics = u.topics.filter(t => now - t < 3600e3);
+    if (u.said.length >= USER_PER_MIN || (opening && u.topics.length >= TOPICS_PER_HOUR)) return false;
+    u.said.push(now); if (opening) u.topics.push(now);
+    return true;
+  }
   function onGuestMsg(from, d) {
     const member = lan.members().find(m => m.id === from); if (!member || member.me) return;
     if (d.t === 'user') {
-      const by = { who: 'u:' + from, name: member.name };
-      if (!topic || topic.ended) { newTopic({ title: d.text, by }); return; }
+      const by = { who: 'u:' + from, name: member.name }, opening = !topic || topic.ended;
+      if (!allowFar(from, opening)) return;
+      if (opening) { newTopic({ title: d.text, by }); return; }
       topic.messages.push({ t: Date.now(), ...by, text: d.text });
       for (const id of topic.participants) { const p = petById(id); if (p) p.noteRoom({ topic: topic.title, name: member.name, content: d.text }); }
       lastSpoke = Date.now(); save(); push(); return;

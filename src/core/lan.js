@@ -30,6 +30,8 @@ const MAX_BODY = 2 * 1024 * 1024;      // 认证过的请求最大多大（带�
 const MAX_AVATAR = 160 * 1024;         // 一个头像（data URL）最多多长
 const MAX_QUEUE = 400, MAX_QUEUE_BYTES = 8 * 1024 * 1024;   // 等着对方来取的消息最多攒多少，超了就当它掉线
 const MAX_INFLIGHT = 32, RATE = 240;   // 同时处理几个请求；一台电脑一分钟最多发多少条消息
+const MAX_ANON = 12;                   // 其中没认证的最多占几个：留着位置给已经在房间里的电脑（它们各有一个长时间挂着的 /poll）
+const SKEW = 120e3, SKEW_MSG = '两台电脑的时间差了 2 分钟以上，联机要求时间大致对得上。把两边的系统时间校准（打开自动对时）再加入';
 const DEFAULTS = { port: PORT, discPort: DISC_PORT, pollMs: 25e3, goneMs: 70e3, retryMs: 1500 };
 const now = () => Date.now();
 const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -98,7 +100,7 @@ class Lan extends EventEmitter {
     this.guests = new Map();     // 房主：加入的电脑
     this.roster = [];            // 加入方：房主发来的名单
     this.warn = '';
-    this.inflight = 0;
+    this.inflight = 0; this.anon = 0;
   }
   save() { if (!this.file) return; try { fs.writeFileSync(this.file, JSON.stringify(this.me, null, 1)); } catch {} }
   setName(name) { const n = cleanName(name); if (!n) return false; this.me.name = n; this.save(); this.announce(); this.emit('state'); return true; }
@@ -123,6 +125,8 @@ class Lan extends EventEmitter {
     if (this.role) throw new Error(this.role === 'host' ? '房间已经开着了' : '你现在在别人的房间里，先离开');
     const server = http.createServer((q, s) => this.onRequest(q, s));
     server.on('clientError', (_e, sock) => { try { sock.destroy(); } catch {} });
+    // 请求头 10 秒、整个请求 20 秒内要发完：不然随便一台机器慢慢发几个请求就能把位置占满（/poll 挂着等的是回复，不算在内）
+    server.headersTimeout = 10e3; server.requestTimeout = 20e3; server.keepAliveTimeout = 5e3; server.maxConnections = 96;
     const listen = port => new Promise((res, rej) => { server.once('error', rej); server.listen(port, () => { server.removeListener('error', rej); res(); }); });
     try { await listen(this.opt.port); } catch (e) { if (e.code !== 'EADDRINUSE') throw new Error('房间没开起来：' + e.message); await listen(0); }
     this.server = server; this.port = server.address().port;
@@ -181,7 +185,7 @@ class Lan extends EventEmitter {
   // 没读内容之前先看请求头：是不是房间里的电脑发的。返回这次请求最多收多大
   limitOf(q) {
     const g = this.guests.get(String(q.headers['x-xk-from'] || '')), [ts, mac] = String(q.headers['x-xk-auth'] || '').split(':'), len = Number(q.headers['content-length']);
-    if (g && mac && Math.abs(Number(ts) - now()) < 120e3 && Number.isFinite(len) && safeEq(mac, headerAuth(g.key, ts, q.url, len))) return MAX_BODY;
+    if (g && mac && Math.abs(Number(ts) - now()) < SKEW && Number.isFinite(len) && safeEq(mac, headerAuth(g.key, ts, q.url, len))) return MAX_BODY;
     return MAX_SMALL;
   }
   onRequest(q, s) {
@@ -190,9 +194,11 @@ class Lan extends EventEmitter {
     const refuse = code => { if (sent) return; sent = true; try { s.writeHead(code, { connection: 'close' }); s.end(); } catch {} q.resume(); };
     if (q.method !== 'POST' || this.role !== 'host') return refuse(404);
     if (this.inflight >= MAX_INFLIGHT) return refuse(503);
-    const max = this.limitOf(q);
+    const max = this.limitOf(q), anon = max !== MAX_BODY;
     if (Number(q.headers['content-length']) > max) return refuse(413);
-    this.inflight++; let done = false; const release = () => { if (!done) { done = true; this.inflight--; } };
+    if (anon && this.anon >= MAX_ANON) return refuse(503);
+    this.inflight++; if (anon) this.anon++;
+    let done = false; const release = () => { if (!done) { done = true; this.inflight--; if (anon) this.anon--; } };
     s.on('close', release); q.on('error', release);
     const chunks = []; let size = 0, over = false;
     q.on('data', c => { if (over) return; size += c.length; if (size > max) { over = true; chunks.length = 0; refuse(413); } else chunks.push(c); });
@@ -230,7 +236,8 @@ class Lan extends EventEmitter {
     if (!p || now() > p.until || p.from !== msg.from || !okBox(msg.box)) return { error: '这次加入已经过期了，再点一次「加入」' };
     this.pairing.delete(msg.sid);   // 一次交换只能用来试一次
     let r; try { r = unseal(p.key, msg.box); } catch { return { error: '房间码不对' }; }
-    if (!isObj(r) || r.id !== p.from || Math.abs(Number(r.ts) - now()) > 120e3) return { error: '请求格式不对' };
+    if (!isObj(r) || r.id !== p.from) return { error: '请求格式不对' };
+    if (!(Math.abs(Number(r.ts) - now()) <= SKEW)) return { error: SKEW_MSG };
     if (this.locked) return { error: '房间码试错太多次，房间先锁上了。让房主换一个新的房间码' };
     if (this.guests.size >= MAX_GUESTS && !this.guests.has(p.from)) return { error: `房间满了（最多 ${MAX_GUESTS} 台电脑）` };
     this.tries = 0; this.warn = '';
@@ -247,7 +254,7 @@ class Lan extends EventEmitter {
     if (!g || !okBox(msg.box)) return reply({ error: '你不在这个房间里（可能掉线了，重新加入一次）', gone: true });
     let r; try { r = unseal(g.key, msg.box); } catch { return reply({ error: '请求解不开' }); }
     const n = isObj(r) ? r.n : null;
-    if (!Number.isSafeInteger(n) || n <= g.nMax - 256 || g.ns.has(n) || Math.abs(Number(r.ts) - now()) > 120e3) return reply({ error: '请求过期了' });
+    if (!Number.isSafeInteger(n) || n <= g.nMax - 256 || g.ns.has(n) || !(Math.abs(Number(r.ts) - now()) <= SKEW)) return reply({ error: '请求过期了' });
     g.ns.add(n); if (n > g.nMax) g.nMax = n; if (g.ns.size > 600) for (const x of g.ns) if (x <= g.nMax - 256) g.ns.delete(x);
     g.seen = now();
     const ok = extra => reply({ box: seal(g.key, { re: n, ...extra }) });

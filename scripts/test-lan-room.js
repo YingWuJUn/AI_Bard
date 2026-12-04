@@ -99,6 +99,12 @@ const talk = text => (o, n) => ({ say: `${text}${n}`, mood: 'happy', next: '' })
   const copy = path.join(G.rooms(), 'L' + H.view().topic.id + '.json');
   check('聊完了加入方那台电脑上也存一份记录（以后能翻），总结记进她的日记', await until(() => fs.existsSync(copy)) && JSON.parse(fs.readFileSync(copy, 'utf8')).messages.some(m => m.who === 'user' && m.text === '灵梦你怎么看') && G.pet('main').notes.some(n => n.summary && n.content === '聊了猫') && G.view().archive.some(a => a.id === 'L' + H.view().topic.id));
 
+  // 别的电脑上的人灌水：一分钟最多收 12 句（话题已经结束，第一句会开一个新话题）
+  for (let i = 0; i < 20; i++) await G.lan.send('room', { t: 'user', text: '灌水' + i });
+  await sleep(200);
+  const flood = H.view().topic.messages.filter(m => /灌水\d/.test(m.text)).length;
+  check('别的电脑上的人一分钟最多说 12 句，多的不收（也不进这边角色的日记）', flood >= 8 && flood <= 12 && /^话题：灌水0$/.test(H.view().topic.messages[0].text) && H.pet('main').notes.filter(n => /灌水/.test(n.content || '')).length <= 12, flood);
+
   G.lan.leave();
   check('离开房间：加入方回到自己的聊天室，房主那边少了他带来的角色', await until(() => H.view().pets.length === 2) && G.view().lan === null && G.view().topic === null && G.view().pets.length === 2);
   G.room.setCfg({ absent: [] });
