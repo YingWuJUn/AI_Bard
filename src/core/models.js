@@ -103,16 +103,16 @@ class ModelHub extends EventEmitter {
     if (!p) return null;
     try { const r = this.resolve(p.id); return r.a.chat && (!r.a.available || r.a.available(r.options)) ? r : null; } catch { return null; }
   }
+  // 给选模型控件（src/renderer/model-pick.js）看的连接列表：每个连接能选哪些模型、哪几档努力度。
+  // 设置页和所有插件窗口都从这里拿，保证各处列出来的一样。filter(适配器) 返回 false 的不列
+  connections(filter) {
+    return (this.settings.get('providers') || []).map(p => ({ p, a: adapters.get(p.type) })).filter(x => x.a && (!filter || filter(x.a)))
+      .map(({ p, a }) => describeConnection(p, a));
+  }
   // 能联网搜索的连接（爬塔「找思路」用）
-  searchConnections() {
-    return (this.settings.get('providers') || []).map(p => ({ p, a: adapters.get(p.type) })).filter(x => x.a && x.a.webSearch && x.a.chat)
-      .map(({ p, a }) => ({ id: p.id, name: p.name, type: p.type, models: a.models || [] }));
-  }
+  searchConnections() { return this.connections(a => a.webSearch && a.chat); }
   // 能聊天的所有连接（插件单独选连接时用，比如爬塔单独用一个模型）
-  chatConnections() {
-    return (this.settings.get('providers') || []).map(p => ({ p, a: adapters.get(p.type) })).filter(x => x.a && x.a.chat)
-      .map(({ p, a }) => ({ id: p.id, name: p.name, type: p.type, models: a.models || [] }));
-  }
+  chatConnections() { return this.connections(a => a.chat); }
   // 没设判断模型时用待机模型代替，待机模型也没设才用语言模型（用户 2026-11-11：判断很频繁，别默认用贵的）
   judgeRole() { return this.isSet('judge') ? 'judge' : this.isSet('idle') ? 'idle' : 'chat'; }
   canJudge() { return this.isSet('judge') || this.isSet('idle') || this.isSet('chat'); }
@@ -155,5 +155,16 @@ class ModelHub extends EventEmitter {
   }
 }
 
+// 一个连接在界面上要用到的全部信息。available 算不出来（比如找命令时出错）就当还不能用
+function describeConnection(p, a) {
+  const o = { ...adapters.defaults(a), ...p.options };
+  let available = false; try { available = !a.available || !!a.available(o); } catch {}
+  return {
+    id: p.id, name: p.name, type: p.type, kinds: a.kinds || [], vision: !!a.vision, visionViaFile: !!a.visionViaFile,
+    models: (a.modelsFor ? a.modelsFor(o) : a.models) || [], imageModels: (a.imageModelsFor ? a.imageModelsFor(o) : a.imageModels) || [],
+    efforts: (a.effortsFor ? a.effortsFor(o) : a.efforts) || [], effortInName: !!a.effortInName, available,
+  };
+}
+
 const bestChoice = obj => Object.entries(obj || {}).sort((a, b) => b[1] - a[1])[0] || [null, 0];
-module.exports = { ModelHub, parseJSON, bestChoice, effortsOf };
+module.exports = { ModelHub, parseJSON, bestChoice, effortsOf, describeConnection };

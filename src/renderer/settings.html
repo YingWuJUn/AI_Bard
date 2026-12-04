@@ -36,9 +36,8 @@
   .check + .check { margin-top: 8px; }
 
   /* 模型 */
-  .role { display: grid; grid-template-columns: 112px minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+  .role { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
   .role .name { font-weight: 600; display: flex; align-items: center; gap: 2px; }
-  .role select, .role input { width: 100%; }
   .info { width: 24px; height: 24px; padding: 0; justify-content: center; background: transparent; color: var(--muted); border-radius: 50%; }
   .info:hover, .info:focus-visible { color: var(--accent); background: var(--accent-weak); }
   .result { grid-column: 2 / -1; font-size: 12.5px; color: var(--muted); white-space: pre-wrap; word-break: break-word; }
@@ -85,9 +84,6 @@
   .preset small { color: var(--muted); }
   .preset .pv { font-size: 12px; color: var(--muted); white-space: pre-wrap; word-break: break-word; }
   .none { grid-column: 2 / -1; display: flex; align-items: center; gap: 10px; }
-  .model-pick { min-width: 0; flex: 1; }
-  .model-eff { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-  .model-pick select, .model-pick input { width: 100%; }
   .adder .info { vertical-align: middle; margin-left: 4px; }
   .empty { padding: 22px 16px; color: var(--muted); }
   .packdrop { border: 2px dashed var(--line-strong); border-radius: 0 0 10px 10px; }
@@ -144,5 +140,6 @@
 </aside>
 <main id="main" tabindex="-1"></main>
 <script src="icons.js"></script>
+<script src="model-pick.js"></script>
 <script src="settings.js"></script>
 </body></html>

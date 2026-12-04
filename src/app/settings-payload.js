@@ -9,6 +9,7 @@ const { est } = require('../core/memory');
 const { PERMS } = require('../core/plugin-review');
 const { plans } = require('../core/presets');
 const modelCatalog = require('../core/model-catalog');
+const { describeConnection } = require('../core/models');
 
 const avail = (a, o) => { try { return !!a.available(o); } catch { return false; } };
 
@@ -24,7 +25,8 @@ function settingsPayload(pet) {
   const rankOf = p => { const a = adapters.get(p.type); return a ? adapters.groupRank(a.group) : 99; };
   const providers = [...(settings.get('providers') || [])].sort((x, y) => rankOf(x) - rankOf(y)).map(p => {
     const a = adapters.get(p.type), o = a ? { ...adapters.defaults(a), ...p.options } : {};
-    return { ...p, typeName: a ? a.name : p.type + '（类型已不存在）', kinds: a ? a.kinds : [], vision: !!(a && a.vision), visionViaFile: !!(a && a.visionViaFile), models: a ? (a.modelsFor ? a.modelsFor(o) : a.models) : [], efforts: a ? (a.effortsFor ? a.effortsFor(o) : a.efforts) || [] : [], imageModels: a ? (a.imageModelsFor ? a.imageModelsFor(o) : a.imageModels || []) : [],
+    // 模型、努力度这些和插件窗口里的选模型控件用同一份（core/models.js 的 describeConnection）
+    return { ...p, typeName: a ? a.name : p.type + '（类型已不存在）', ...(a ? describeConnection(p, a) : { kinds: [], vision: false, visionViaFile: false, models: [], imageModels: [], efforts: [], effortInName: false }),
       available: a ? avail(a, o) : false,
       // 设置里直接填的 key：只告诉界面「这个变量名存过没有」，不把 key 发给页面
       keys: a ? (a.fields || []).filter(f => f.env && o[f.key]).map(f => ({ field: f.key, name: o[f.key], stored: !!(ctx.keys && ctx.keys.has(o[f.key])) })) : [],

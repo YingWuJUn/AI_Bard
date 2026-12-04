@@ -60,45 +60,9 @@
   // ---------- 连接选项（给模型下拉用） ----------
 const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或 '!' + id 表示手动收起）
   const fitConns = kinds => D.providers.filter(p => p.kinds.some(x => kinds.includes(x)));
-  const modelCache = {}, tagCache = {};  // 连接 id → 服务商实时模型列表；模型名 → latest / old / other
-  const CUSTOM = '__custom__';
+  const tagCache = {};  // 模型名 → latest / old / other（服务商实时列表带回来的，补在设置里那份的后面）
   // 旧模型：认得出是哪家、又不是那家最新一代的（core/model-catalog.js）。默认藏起来，「显示旧模型」打开才列
-  const tagOf = m => tagCache[m] || (D.modelTags || {})[m] || 'other';
   const showOld = () => !!D.settings.showOldModels;
-  const visibleModels = ms => (showOld() ? ms : ms.filter(m => tagOf(m) !== 'old'));
-  const firstModel = ms => visibleModels(ms)[0] || ms[0] || '';
-
-  function modelPicker(role, name, cfg, conn) {
-    const wrap = h('div', { class: 'model-pick' });
-    const setModel = v => set({ [`models.${role}.model`]: v });
-    const input = h('input', { value: cfg.model || '', placeholder: '输入模型名，回车保存', 'aria-label': name + '的模型名（自己填）', hidden: true, onchange: e => setModel(e.target.value.trim()) });
-    const sel = h('select', { 'aria-label': name + '的模型', disabled: !conn });
-    const fill = live => {
-      // 绘图模型：列这个连接的画图模型；服务商实时列表里只留名字像画图模型的
-      const isImg = role === 'image' && conn && conn.imageModels && conn.imageModels.length;
-      const allSug = conn ? (isImg ? conn.imageModels : conn.models) : [], allLive = (live || []).filter(m => !allSug.includes(m) && (!isImg || /image|dall-e|imagen/i.test(m)));
-      const sug = visibleModels(allSug), latest = allLive.filter(m => tagOf(m) === 'latest'), other = allLive.filter(m => tagOf(m) === 'other'), old = allLive.filter(m => tagOf(m) === 'old').concat(allSug.filter(m => tagOf(m) === 'old'));
-      const known = [...sug, ...latest, ...other, ...(showOld() ? old.filter(m => !sug.includes(m)) : [])];
-      const opt = m => h('option', { value: m, selected: m === cfg.model }, m);
-      const hiddenOld = showOld() ? 0 : old.filter(m => m !== cfg.model).length;
-      sel.replaceChildren(
-        !conn ? h('option', { value: '' }, '先选左边的连接') : null,
-        conn && !cfg.model ? h('option', { value: '', selected: true }, '默认模型') : null,
-        cfg.model && !known.includes(cfg.model) ? h('option', { value: cfg.model, selected: true }, cfg.model + (tagOf(cfg.model) === 'old' ? '（旧模型）' : '')) : null,
-        sug.length ? h('optgroup', { label: '常用' }, sug.map(opt)) : null,
-        latest.length ? h('optgroup', { label: `服务商提供的 · 各家最新（${latest.length}）` }, latest.map(opt)) : null,
-        other.length ? h('optgroup', { label: `服务商提供的 · 其他（${other.length}）` }, other.map(opt)) : null,
-        showOld() && old.filter(m => !sug.includes(m)).length ? h('optgroup', { label: `旧模型（${old.filter(m => !sug.includes(m)).length}）` }, old.filter(m => !sug.includes(m)).map(opt)) : null,
-        hiddenOld ? h('option', { value: '', disabled: true }, `还有 ${hiddenOld} 个旧模型没列出来（上面打开「显示旧模型」）`) : null,
-        conn ? h('option', { value: CUSTOM }, '自己填…') : null);
-    };
-    sel.onchange = e => { if (e.target.value === CUSTOM) { sel.hidden = true; input.hidden = false; input.value = cfg.model || ''; input.focus(); } else setModel(e.target.value); };
-    input.onkeydown = e => { if (e.key === 'Escape') { input.hidden = true; sel.hidden = false; fill(modelCache[conn.id]); } };
-    fill(conn && modelCache[conn.id]);
-    if (conn && !modelCache[conn.id]) S.listModels(conn.id).then(r => { Object.assign(tagCache, r.tags || {}); modelCache[conn.id] = r.live || []; if (r.live && r.live.length) fill(modelCache[conn.id]); });
-    wrap.append(sel, input);
-    return wrap;
-  }
 
   // 插件安全复核、导出前的隐私检查：判断模型（或代替它的待机模型）不是主力模型时，先问一句用哪个（用户 2026-11-11）。
   // 返回 true 用主力模型、false 用判断模型、null 取消；不用问时直接 false
@@ -159,16 +123,6 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
         h('b', {}, p.label), h('small', {}, p.desc), h('span', { class: 'pv' }, desc(p.models).join('\n'))))));
   }
 
-  // 档位（思考的努力程度）：连接支持才显示。空 = 模型自己的默认（用户 2026-11-11）
-  const EFF = { low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' };
-  function effortPicker(role, name, cfg, conn) {
-    const es = (conn && conn.efforts) || [];
-    if (role === 'image' || !es.length) return null;
-    const cur = es.includes(cfg.effort) ? cfg.effort : '';
-    return h('select', { class: 'effort-pick', 'aria-label': name + '的档位', 'data-tip': '档位越高想得越久、回答越仔细，也越慢、越费 token（想的部分按输出算钱）。「默认」就是模型自己的默认档位。', onchange: e => set({ [`models.${role}.effort`]: e.target.value }) },
-      h('option', { value: '', selected: !cur }, '默认档位'), es.map(x => h('option', { value: x, selected: x === cur }, `${EFF[x] || x}（${x}）`)));
-  }
-
   // 各家最新模型 +「显示旧模型」开关（用户 2026-11-11：OpenCode 这类聚合站一拉几十上百个模型，新旧混在一起）
   function latestBox() {
     const c = D.modelCatalog; if (!c) return null;
@@ -194,12 +148,16 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
           ctl = h('div', { class: 'none' }, h('span', { class: 'muted' }, role === 'judge' ? `没有判断用的连接，现在用${judgeBy}代替` : '还没有能做这件事的连接'),
             btn('secondary', '去添加', () => { page = 'conn'; drawNav(); draw(); }, 'plus'));
         } else {
-          const sel = h('select', { 'aria-label': name + '的连接', onchange: e => { const v = e.target.value; if (v === FOLLOW) return set({ [`models.${role}`]: null }); const o = conns.find(x => x.id === v); set({ [`models.${role}`]: o ? { adapter: o.id, model: firstModel(role === 'image' && o.imageModels && o.imageModels.length ? o.imageModels : o.models) } : { adapter: '', model: '' } }); } },
-            extra ? h('option', { value: FOLLOW, selected: follows }, followLabel) : null,
-            h('option', { value: '', selected: !follows && !conn }, role === 'judge' ? `未选择（用${judgeBy}）` : '未选择'),
-            conns.map(o => h('option', { value: o.id, selected: !follows && o.id === cfg.adapter }, `${o.name}${o.available ? '' : ' · 还不能用'}`)));
+          // 连接、模型、努力度：和插件里一样的控件（model-pick.js）
+          const pick = ModelPick.create({
+            conns, value: follows ? { adapter: FOLLOW } : cfg, label: name, kind: role === 'image' ? 'image' : 'llm',
+            lead: [...(extra ? [[FOLLOW, followLabel]] : []), ['', role === 'judge' ? `未选择（用${judgeBy}）` : '未选择']],
+            tags: { ...(D.modelTags || {}), ...tagCache }, showOld: showOld(),
+            listModels: id => S.listModels(id).then(r => { Object.assign(tagCache, r.tags || {}); return r; }),
+            onChange: v => set({ [`models.${role}`]: v.adapter === FOLLOW ? null : role === 'image' ? { adapter: v.adapter, model: v.model } : v }),
+          });
           const test = btn('secondary', '测试', async e => { const b = e.currentTarget; b.disabled = true; out.className = 'result'; out.textContent = '测试中…'; const r = await S.test(role); out.textContent = r.text; out.className = 'result ' + (r.ok ? 'ok' : 'bad'); b.disabled = false; }, 'play', { disabled: !conn });
-          ctl = [sel, follows ? h('span', { class: 'muted' }, '改成别的连接就能单独选模型') : h('div', { class: 'model-eff' }, modelPicker(role, name, cfg, conn), effortPicker(role, name, cfg, conn)), test];
+          ctl = [pick.el, test];
         }
         list.append(h('div', { class: 'item' }, h('div', { class: 'role' + (conns.length ? '' : ' empty-role') }, h('div', { class: 'name' }, name, info(tip)), ctl, out)));
       }
