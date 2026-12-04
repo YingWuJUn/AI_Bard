@@ -70,4 +70,18 @@ class Store {
   }
 }
 
-module.exports = { parseIntent, Store, localDay, hms, hm, oneLine };
+// 「自动」模式下唤醒后的话交给谁：
+//   echo  提到 Echo / Alexa / 音箱：交给 Echo 插件去办
+//   task  要查资料、动手做事：交给 Claude Code（慢，但能办事）
+//   chat  别的都当聊天：她的聊天模型，几秒就回
+const ECHO_RE = /echo|alexa|アレクサ|エコー|音箱|亚马逊|阿利克萨|爱莉克莎/i;
+const TASK_START = /^(?:你)?(?:帮我|帮忙|给我|替我|麻烦你?|请你?|你去|去)(?!聊|说说|讲讲|讲个|唱)/;
+const TASK_WORD = /查一下|查查|搜一下|搜索|搜搜|找一下|找找|上网|网上|打开|下载|安装|运行|文件|文件夹|网页|代码|仓库|最新|新闻|几号|几点|星期几|天气|汇率|股价|日程|邮件|提醒我|发给|发到/;
+function route(text) {
+  const t = oneLine(text);
+  if (ECHO_RE.test(t)) return 'echo';
+  if (TASK_START.test(t) || TASK_WORD.test(t)) return 'task';
+  return 'chat';
+}
+
+module.exports = { parseIntent, route, Store, localDay, hms, hm, oneLine };

@@ -12,7 +12,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { writeAtomic } = require('../../src/core/safe');
 const proc = require('../../src/core/proc');
-const { parseIntent, Store, localDay, hm, oneLine } = require('./notes');
+const { parseIntent, route, Store, localDay, hm, oneLine } = require('./notes');
 
 const DEFAULTS = {
   wake: false,               // 唤醒词
@@ -25,7 +25,7 @@ const DEFAULTS = {
   mic: '',                   // 麦克风：空 = 系统默认；可以填名字里的一段或编号
   device: 'cuda',            // 转写用显卡还是 CPU
   notesDir: '',              // 灵感本、记录、摘要放哪；空 = 插件数据目录（不同步）
-  handler: 'claude',         // 唤醒后的话交给谁：claude（Claude Code，能动手）/ chat（她的聊天模型，只聊天）
+  handler: 'auto',           // 唤醒后的话交给谁：auto（聊天秒回，查资料做事交给 Claude Code，Echo 的事交给 Echo）/ claude（全交给 Claude Code）/ chat（全交给聊天模型）
   claude: { command: 'claude', cwd: '', mode: 'default', model: '', keepMin: 10 },
   speak: true,               // 回答用朗读插件读出来
   summary: { everyMin: 30, minLines: 6, role: 'chat' },
@@ -91,6 +91,7 @@ module.exports = function activate(api) {
       child = proc.track(spawn(p.python, args, { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' } }));
     } catch (e) { child = null; lastError = '语音进程起不来：' + e.message; badge(); return; }
     const me = child;
+    me.stdin.on('error', () => {});   // 进程退了还在写（EPIPE）不当成主进程的未捕获异常
     let buf = '';
     me.stdout.on('data', d => { buf += d.toString('utf8'); let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line) { try { onEvent(JSON.parse(line)); } catch {} } } });
     me.stderr.on('data', d => { errTail = (errTail + d.toString('utf8')).slice(-2000); });
@@ -154,7 +155,12 @@ module.exports = function activate(api) {
       if (it.kind === 'record-off') { cfg.record = false; save(); sync(); reply('记录停了。'); api.refreshSettings(); return; }
       if (it.kind === 'summary') { const r = await summarizeDay(localDay(), { spoken: true }); reply(r.say || r.error || '今天还没有记录。'); return; }
       phase = 'work'; badge();
-      const ans = cfg.handler === 'chat' ? await askChat(it.text) : await askClaude(it.text);
+      const mode = cfg.handler === 'auto' ? route(it.text) : cfg.handler === 'chat' ? 'chat' : 'task';
+      if (mode === 'echo') {
+        const r = await askEcho(it.text);
+        if (r) { try { store().assistant(it.text, r.say, new Date(), '（交给 Echo）'); } catch {} reply(r.say); return; }
+      }
+      const ans = mode === 'task' ? await askClaude(it.text) : await askChat(it.text);
       try { store().assistant(it.text, ans.full || ans.say, new Date(), ans.extra || ''); } catch {}
       reply(ans.say || '这次没拿到回答。', ans.mood);
     } catch (e) {
@@ -195,12 +201,26 @@ module.exports = function activate(api) {
       return { say: full, full, extra: Number.isFinite(cost) ? `（Claude Code 用时 ${Math.round((r.duration_ms || 0) / 1000)} 秒，约 $${cost.toFixed(3)}）` : '' };
     } finally { claudeBusy = false; }
   }
+  // 聊天：她的聊天模型，带着最近几句（keepMin 分钟内）接着聊
+  let chatHist = [], chatAt = 0;
   async function askChat(text) {
     const pr = persona();
     const sys = `你是「${pr.name}」。\n${pr.text}\n\n${VOICE_RULES}`;
-    const out = await api.models.llm('chat', { system: sys, messages: [{ role: 'user', content: text }], label: '语音助手' });
+    if (Date.now() - chatAt > (Number(cfg.claude.keepMin) || 10) * 60000) chatHist = [];
+    const messages = [...chatHist, { role: 'user', content: text }];
+    const out = await api.models.llm('chat', { system: sys, messages, label: '语音助手' });
     const full = String(out || '').trim();
+    chatHist = [...messages, { role: 'assistant', content: full }].slice(-8); chatAt = Date.now();
     return { say: full, full };
+  }
+  // Echo 的事交给 Echo 插件（它会翻成 Alexa 听得懂的话）。没装 / 没开 Echo 插件时返回 null，当普通聊天
+  function askEcho(text) {
+    return new Promise(resolve => {
+      const d = { text, reply: false, accepted: false, done: r => resolve(r && r.skip === 'none' ? null : r && (r.say || r.text) ? { ok: !!r.ok, say: r.say || r.text } : { ok: !!(r && r.ok), say: r && r.ok ? '交给 Echo 了。' : '这件事 Echo 没办成。' }) };
+      api.emit('echo:ask', d);
+      if (!d.accepted) resolve(null);
+      else setTimeout(() => resolve({ ok: false, say: 'Echo 那边太久没回应。' }), 60000);
+    });
   }
 
   // ---------- 摘要 ----------

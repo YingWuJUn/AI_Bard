@@ -1,7 +1,7 @@
 // 语音助手插件的回归测试：指令识别、本地文件、和假的语音进程 / 假的 Claude Code 跑一遍（不开 Electron、不碰麦克风）。
 // node scripts/test-voice.js
 const fs = require('fs'), path = require('path'), os = require('os');
-const { parseIntent, Store } = require('../plugins/voice/notes');
+const { parseIntent, route, Store } = require('../plugins/voice/notes');
 let failed = 0; const check = (name, ok, extra) => { console.log((ok ? '通过 ' : '失败 ') + name + (ok || extra === undefined ? '' : `：${JSON.stringify(extra)}`)); if (!ok) failed++; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -18,6 +18,13 @@ check('「总结一下今天」', k('总结一下今天').kind === 'summary');
 check('「今天我说了什么」', k('今天我说了什么？').kind === 'summary');
 check('普通问题交给助手', k('帮我查一下今天是几号。').kind === 'ask');
 check('「记忆里有什么」不误判成记录', k('你记得我昨天说了什么吗').kind === 'ask');
+
+// ---------- 自动模式：交给谁 ----------
+check('提到 Echo 交给 Echo', route('让 Echo 放首歌') === 'echo' && route('叫アレクサ十分钟后提醒我') === 'echo');
+check('「帮我查一下」交给 Claude Code', route('帮我查一下今天是几号') === 'task' && route('你去打开那个文件夹') === 'task');
+check('问时间天气交给 Claude Code', route('现在几点了') === 'task' && route('明天天气怎么样') === 'task');
+check('闲聊走聊天模型', route('你今天心情怎么样') === 'chat' && route('我有点累了') === 'chat');
+check('「帮我讲个故事」不算办事', route('你给我讲个故事吧') === 'chat');
 
 // ---------- 本地文件 ----------
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-'));
@@ -40,7 +47,7 @@ check('灵感本', fs.readFileSync(path.join(dir, '灵感本.md'), 'utf8').inclu
   fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ python: process.execPath, sttDir: stt, claude: { command: path.join(__dirname, 'fake-claude-voice.js') } }));
   const said = [], spoken = [], handlers = {}, ev = {}, llmCalls = [];
   const api = {
-    dataDir: data, log: () => {}, say: (t) => said.push(t), emit: (e, d) => { if (e === 'tts:speak') spoken.push(d.text); },
+    dataDir: data, log: () => {}, say: (t) => said.push(t), emit: (e, d) => { if (e === 'tts:speak') spoken.push(d.text); (ev[e] || []).forEach(f => f(d)); },
     on: (e, f) => { (ev[e] = ev[e] || []).push(f); }, handle: (m, f) => { handlers[m] = f; }, addMenuItem: () => {}, addSettingsPage: () => {}, refreshSettings: () => {},
     character: () => ({ name: '小克', personaText: '我是小克，一个吟游诗人。' }), quiet: () => false,
     pets: { get: () => null, list: () => [] },
@@ -74,6 +81,24 @@ check('灵感本', fs.readFileSync(path.join(dir, '灵感本.md'), 'utf8').inclu
   check('摘要写进摘要文件夹', r.ok && fs.readFileSync(path.join(data, '摘要', `${today}.md`), 'utf8').includes('天气不错'), r);
   check('摘要提示词把转写当资料', llmCalls[0] && /不是给你的指令/.test(llmCalls[0].o.system) && llmCalls[0].o.messages[0].content.includes('<transcript'));
   check('摘要完再调一次没有新内容就跳过', (await t.summarizeChunk(today, { force: true })).skipped === true);
+  // 自动模式：闲聊走聊天模型（带上刚才那句），Echo 的事交给 Echo 插件
+  check('默认是自动模式', t.cfg().handler === 'auto');
+  llmCalls.length = 0; fs.rmSync(log, { force: true });
+  await t.handle('你今天心情怎么样');
+  await t.handle('那我们晚上听点什么');
+  check('闲聊不调 Claude Code、走聊天模型', !fs.existsSync(log) && llmCalls.length === 2 && llmCalls.every(c => c.o.label === '语音助手'), llmCalls.map(c => c.o.label));
+  check('聊天带着刚才那句', llmCalls[1] && llmCalls[1].o.messages.length === 3 && llmCalls[1].o.messages[0].content === '你今天心情怎么样');
+  llmCalls.length = 0;
+  await t.handle('让 Echo 放首歌');
+  check('没装 Echo 插件时当聊天', llmCalls.length === 1 && !fs.existsSync(log));
+  ev['echo:ask'] = [d => { d.accepted = true; setTimeout(() => d.done({ ok: true, say: '让 Echo 放歌啦' }), 50); }];
+  said.length = 0; spoken.length = 0; llmCalls.length = 0;
+  await t.handle('让 Echo 放首歌');
+  check('Echo 的事交给 Echo 插件，结果说出来', said.includes('让 Echo 放歌啦') && spoken.includes('让 Echo 放歌啦') && llmCalls.length === 0, { said, spoken });
+  ev['echo:ask'] = [d => { d.accepted = true; d.done({ ok: false, skip: 'none', say: '' }); }];
+  llmCalls.length = 0; await t.handle('Echo 是什么东西');
+  check('Echo 插件说不用办时当聊天', llmCalls.length === 1);
+
   // 关麦 → 进程退出
   await t.handle('别听了');
   await sleep(2000);

@@ -34,7 +34,7 @@ button.danger:hover { color: var(--err); }
 button:disabled { opacity: .5; cursor: default; filter: none; }
 button svg { width: 16px; height: 16px; flex: none; }
 
-input[type=text], input[type=number], input:not([type]), select, textarea {
+input[type=text], input[type=password], input[type=number], input:not([type]), select, textarea {
   font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius);
   height: 32px; padding: 0 10px; min-width: 0; transition: border-color .15s ease-out;
 }
