@@ -518,7 +518,8 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
             h('b', {}, p.name || p.id), h('span', { class: 'muted' }, p.version || ''), p.builtin ? null : h('span', { class: 'badge' }, '外部')),
           h('div', { class: 'help', style: 'margin-left:24px' }, [p.description || '', state(p)].filter(Boolean).join(' · ')),   // ui-note: status
           p.parts ? h('div', { class: 'parts' }, p.parts.map(x => h('span', { class: 'part' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: x.wanted, disabled: !p.wanted, 'aria-label': `${p.name}：${x.name}`, onchange: e => toggle(x, e.target.checked, e.target) }), x.name),
-            info([x.description, state(x)].filter(Boolean).join('\n\n'))))) : null,
+            // 整个插件停用着的时候，里面勾着的部件重启后也不会打开：按「插件和部件都勾着」算
+            info([x.description, state({ ...x, wanted: x.wanted && p.wanted })].filter(Boolean).join('\n\n'))))) : null,
           report(p), reviewBtn(p)))
           : h('div', { class: 'empty' }, '没有插件。')),
         h('div', { class: 'controls', style: 'margin-top:14px' }, btn('secondary', '打开插件文件夹', () => window.pet.openFolder('plugins'), 'folder'),

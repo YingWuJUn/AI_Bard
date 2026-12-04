@@ -23,12 +23,13 @@ function makeActivity({ now = () => Date.now(), nameOf = id => id } = {}) {
       }
       return said;
     },
-    // 番茄钟换段：{ phase: 'focus' | 'rest' | 'long' | 'idle', from, done, minutes }
+    // 番茄钟换段：{ phase: 'focus' | 'rest' | 'long' | 'idle', from, done, minutes, skipped }
     pomodoro(d) {
       if (!d || !d.phase) return '';
       const was = pomo;
       pomo = d.phase === 'idle' ? null : { phase: d.phase, minutes: Number(d.minutes) || 0, done: Number(d.done) || 0, t: now() };
       if (d.phase === 'focus') return `番茄钟开始了一段 ${pomo.minutes} 分钟的专注，你陪着电脑前的人一起专注`;
+      if ((d.phase === 'rest' || d.phase === 'long') && d.skipped) return `番茄钟这段专注跳过了，休息 ${pomo.minutes} 分钟`;
       if (d.phase === 'rest' || d.phase === 'long') return `番茄钟的专注结束了（今天第 ${pomo.done} 个），${d.phase === 'long' ? '长' : ''}休息 ${pomo.minutes} 分钟`;
       return was ? '番茄钟停了' : '';
     },

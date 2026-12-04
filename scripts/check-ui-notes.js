@@ -6,10 +6,12 @@
 //   // ui-note: warn     出错、风险提醒（不看就会出问题的）
 //   // ui-note: empty    空状态的引导（还没有内容时告诉人下一步点哪）
 // HTML 里用属性 data-note="status|warn|empty"。
+// 这是按行找的粗筛，不是完整的解析：没带 help / hint / muted / note / sub 这些样式的普通文字它认不出来，写界面时自己留意。
 const fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '..');
 const NOTE = /\b(help|hint|muted|note|sub)\b/;   // p.lead 和带 data-merge 的，设置窗会自动并进标题旁的「!」（settings.js draw()），不算
 const OK = /ui-note:\s*(status|warn|empty)|data-note="(status|warn|empty)"/;
+const OPEN = /<(?:p|div|span|small)\b[^>]*class="[^"]*\b(?:help|hint|muted|note|sub)\b[^"]*"[^>]*>\s*$/;   // 一行只写了开头的标签，文字在下一行
 const MIN = 8;   // 写死的汉字少于这么多的不算说明（单位、「还没有」这类）
 
 function files() {
@@ -25,15 +27,16 @@ function files() {
 function scanLine(line, isHtml) {
   const found = [];
   // h('p', { class: 'help' ... }, '文字' 或 `文字`
-  for (const m of line.matchAll(/h\('(?:p|div|span|small)',\s*\{([^{}]*)\},\s*(['`])((?:\\.|(?!\2).)*)\2/g)) {
+  // （文字包在 h('strong', …) / h('b', …) 这类里面的也算）
+  for (const m of line.matchAll(/h\('(?:p|div|span|small)',\s*\{([^{}]*)\},\s*(?:h\('(?:strong|b|em|span)',\s*\{[^{}]*\},\s*)?(['`])((?:\\.|(?!\2).)*)\2/g)) {
     const cls = /class:\s*'([^']*)'/.exec(m[1]);
     if (!cls || !NOTE.test(cls[1]) || /aria-live|role:\s*'status'|data-merge/.test(m[1])) continue;
     found.push(m[3]);
   }
-  // <div class="hint">文字</div>（有 id 的是脚本往里填的状态，不算）
+  // <div class="hint">文字</div>（带 id 的也算：脚本往里填的状态开头是空的，写死了一段说明的照样要收进「!」）
   for (const m of line.matchAll(/<(?:p|div|span|small)\b([^>]*)>([^<]+)</g)) {
     const cls = /class="([^"]*)"/.exec(m[1]);
-    if (!cls || !NOTE.test(cls[1]) || /\bid=|aria-live|role="status"/.test(m[1])) continue;
+    if (!cls || !NOTE.test(cls[1]) || /aria-live|role="status"/.test(m[1])) continue;
     found.push(m[2]);
   }
   // 标签文字里的长括号说明：「当指挥者（就是调度者本人，用上面选的工具；也能接任务）」
@@ -53,7 +56,10 @@ function scan() {
   const hits = [];
   for (const f of files()) {
     const lines = fs.readFileSync(f, 'utf8').split('\n');
+    const html = /\.html$/.test(f);
     lines.forEach((line, i) => {
+      // HTML 里标签和文字分两行写的：<p class="help">（换行）说明文字。把下一行的文字接上来一起看
+      if (html && OPEN.test(line) && !OK.test(line) && lines[i + 1] !== undefined && !OK.test(lines[i + 1]) && !/^\s*</.test(lines[i + 1])) line = line.replace(/\s*$/, '') + lines[i + 1].trim();
       if (OK.test(line) || /^\s*\/\//.test(line)) return;
       for (const text of new Set(scanLine(line, /\.html$/.test(f)))) hits.push({ file: path.relative(ROOT, f).replace(/\\/g, '/'), line: i + 1, text });
     });

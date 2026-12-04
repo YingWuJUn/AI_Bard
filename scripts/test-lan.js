@@ -63,9 +63,18 @@ const raw = (port, route, body, headers = {}) => new Promise((resolve, reject) =
   {
     // 抓到一条加入方发的请求，原样再发一遍：不收
     const s = a.session, { seal } = require('../src/core/sync');
-    const body = { from: a.me.id, box: seal(s.key, { channel: 'room', data: { text: '重放' }, n: ++s.n, ts: Date.now() }) };
+    const body = { from: a.me.id, box: seal(s.key, { channel: 'room', data: { text: '重放' }, n: ++s.n, ts: Date.now(), route: '/msg' }) };
+    // 发给 /msg 的密文先被人挪到 /leave 上：不认，人还在房间里，这个编号也没被占掉（原来的请求照样能用）
+    const r0 = await raw(port, '/leave', body);
+    check('发给 /msg 的请求挪到 /leave 上不认，也不占掉它的编号', r0.body.error === '请求过期了' && host.guests.has(a.me.id));
     const r1 = await raw(port, '/msg', body), r2 = await raw(port, '/msg', body);
     check('同一个请求再发一遍不收（防重放）', r1.body.box && r2.body.error === '请求过期了' && got.host.filter(m => m.data.text === '重放').length === 1);
+    // 名单更新带版本号：旧的后到，不盖掉新的
+    const me = v => raw(port, '/msg', { from: a.me.id, box: seal(s.key, { channel: '@me', data: { name: '版本' + v, pets: [], v }, n: ++s.n, ts: Date.now(), route: '/msg' }) });
+    const v0 = host.guests.get(a.me.id).meV, nm = host.guests.get(a.me.id).name, pets0 = host.guests.get(a.me.id).pets;
+    await me(v0 + 5); await me(v0 + 4);
+    check('名单更新：旧版本后到，不盖掉新的', host.guests.get(a.me.id).name === '版本' + (v0 + 5));
+    s.meV = v0 + 5; host.guests.get(a.me.id).name = nm; host.guests.get(a.me.id).pets = pets0;
     const old = { from: a.me.id, box: seal(s.key, { channel: 'room', data: { text: '旧的' }, n: ++s.n, ts: Date.now() - 10 * 60e3 }) };
     check('时间太旧的请求不收', (await raw(port, '/msg', old)).body.error === '请求过期了');
     const fake = { from: a.me.id, box: seal(require('crypto').randomBytes(32), { channel: 'room', data: { text: '假的' }, n: 9999, ts: Date.now() }) };
@@ -134,6 +143,20 @@ const raw = (port, route, body, headers = {}) => new Promise((resolve, reject) =
     await sleep(400); h2.sweep();
     check('很久没动静的电脑算掉线', h2.guests.size === 0);
     h2.close();
+  }
+
+  {
+    // 开房要等端口：等的时候再点一次不会顶掉前一次
+    const h3 = mk('连点开房'), rs = await Promise.allSettled([h3.open(), h3.open()]);
+    check('连着点两次开房：只开出一个，后一次直接说正在开', rs.filter(r => r.status === 'fulfilled').length === 1 && rs.some(r => r.status === 'rejected' && /正在开房间/.test(r.reason.message)) && h3.role === 'host');
+    // 没用密钥封的「你不在房间里」可能是路上别人塞的：一次不算，连着几次都这样才当成断开
+    const g3 = mk('客人3'), s3 = h3.state(); await g3.join({ address: '127.0.0.1', port: s3.port, code: s3.code });
+    let why3 = ''; g3.on('closed', x => { why3 = x.why; });
+    const sess3 = g3.session; h3.guests.delete(g3.me.id);   // 房主那边没了这台电脑的记录（没法再用它的密钥回话）
+    await until(() => sess3.fails >= 1, 3000);
+    check('没封的「你不在房间里」：第一次不当成被请出去', g3.role === 'guest' && sess3.fails >= 1);
+    check('连着几次都这样才断开，原因照房主说的显示', await until(() => g3.role === null, 4000) && /不在这个房间里/.test(why3), why3);
+    h3.close();
   }
 
   const rooms = await mk('找房间的').scan(500);

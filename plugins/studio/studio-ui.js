@@ -28,6 +28,7 @@
   const fresh = (key, value) => { const s = JSON.stringify(value); if (sigs[key] === s) return false; sigs[key] = s; return true; };
   // 现在显示的这一轮：只有它属于选中的那个项目时才显示（别的项目的那一轮在它自己的标签里）
   const run = () => (S && S.run && S.run.projectId === S.cfg.active ? S.run : null);
+  const liveOf = id => (run() && (S.live || {})[id]) || [];   // 实时进度只算现在这个标签自己的那一轮
   const projectOf = id => S.cfg.projects.find(p => p.id === id);
   const nameOf = id => (id === 'dispatcher' ? ((S.crew || [])[0] || {}).name || '调度者' : (S.pets.find(p => p.id === id) || { name: id }).name);
   // 调度者和团队成员用同一个选模型控件：工具（Claude Code、Codex…）当「连接」
@@ -128,7 +129,7 @@
     }
     // 每一列头下面带一句它刚说的话或正在用的工具（只在它干活时）
     for (const m of cols) {
-      const el = $('tasks').querySelector(`[data-peek="${CSS.escape(m.id)}"]`), a = (S.live || {})[m.id] || [], last = a[a.length - 1];
+      const el = $('tasks').querySelector(`[data-peek="${CSS.escape(m.id)}"]`), a = liveOf(m.id), last = a[a.length - 1];
       if (!el) continue;
       const text = m.state === 'active' && last ? (last.kind === 'tool' ? '▸ ' : '') + last.text : '';
       el.hidden = !text; if (el.textContent !== text) el.textContent = text;
@@ -144,7 +145,7 @@
       $('dwAv').outerHTML = face(m).replace('<span ', '<span id="dwAv" '); $('dwName').textContent = m.name;
       $('dwSub').textContent = [subOf(m, c), m.gone ? '' : STATE[m.state] || ''].filter(Boolean).join(' · ');
     }
-    const lines = (S.live || {})[m.id] || [];
+    const lines = liveOf(m.id);
     if (fresh('dwLive', [m.id, lines.length, lines.length ? lines[lines.length - 1].t : 0])) {
       const box = $('liveBox'), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
       box.innerHTML = lines.length
@@ -220,6 +221,8 @@
     } else if (!dPick.el.contains(document.activeElement)) dPick.set(dv, tools(false));
     $('dNote').textContent = d.found ? `项目规则写在 ${d.memory} 里，它会自己读。${d.verified ? '' : '这个工具的参数还没在真机上验证过。'}` : '这台电脑上没找到它，先装好、登录好（或者在设置 → 工作室里填路径）。';
     drawTeam(c);
+    // 这个项目有一轮还没做完：调度者和团队分工先不让改
+    $('teamLock').hidden = !S.locked; for (const x of $('pg-team').querySelectorAll('section')) x.inert = !!S.locked;
     if (fresh('currency', [S.currencies, c.currency])) $('currency').innerHTML = S.currencies.map(x => `<option ${x === c.currency ? 'selected' : ''}>${x}</option>`).join('');
     $('fx').textContent = S.fxInfo; $('persona').checked = !!c.persona;
     drawSheet(c);

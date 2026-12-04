@@ -119,7 +119,7 @@ function registerSettingsIpc() {
   // 在设置里填 key：加密存在本机（core/keystore.js）。key 只进不出，页面上只看得到「存过没有」
   H('keys:set', (pet, { name, value } = {}) => { if (!ctx.keys) throw new Error('还没准备好'); ctx.keys.set(String(name || ''), value); clearEnvCache(); return settingsPayload(pet); });
   H('keys:remove', (pet, name) => { if (ctx.keys) ctx.keys.remove(String(name || '')); clearEnvCache(); return settingsPayload(pet); });
-  H('providers:models', async (pet, id) => { clearEnvCache(); try { return await pet.models.listModels(id); } catch { return { suggested: [], live: [] }; } });
+  H('providers:models', async (pet, id) => { clearEnvCache(); try { return await pet.models.listModels(id); } catch { return { suggested: [], live: [], failed: true }; } });
   H('settings:approve', (pet, name) => { pet.characters.approvePending(name); reloadPack(pet.characters.current.id); return settingsPayload(pet); });
   H('settings:remove-mood', (pet, { name, pending }) => { pet.characters.removeMood(name, { pending }); reloadPack(pet.characters.current.id); return settingsPayload(pet); });
   H('settings:remove-line', (pet, { category, text }) => { pet.characters.removeLine(category, text); reloadPack(pet.characters.current.id); return settingsPayload(pet); });

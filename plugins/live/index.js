@@ -121,6 +121,7 @@ module.exports = function activate(api) {
   // 一句话：先拿语音，交给画面，等画面念完（没有画面连着就按字数等一会儿）
   async function show(line) {
     const p = pet(); const mood = realMood(line.mood || 'talk');
+    if (!director.fresh(line)) return;
     // 没接直播间：话说在桌面上。先让「朗读」读（它记得刚读过这句，紧跟着的气泡不会再读一遍），再冒气泡；按字数等她说完
     if (deskMode) {
       if (cfg.voice !== 'off') api.emit('tts:speak', { text: line.text, pet: p ? p.id : 'main' });
@@ -150,6 +151,7 @@ module.exports = function activate(api) {
         api.emit('tts:speak', { text: line.text, pet: p ? p.id : 'main' });
       }
     }
+    if (!director.fresh(line)) return;   // 等语音的时候停了 / 换了一场：这句不放出去
     if (cfg.bubble && p) try { p.say(line.text, mood); } catch {}
     // 有语音就按它的实际长度等：画面早早报「念完」（没放出来、出错）也至少等够这么久，上一句真说完了下一句才去要语音
     const est = 1500 + [...line.text].length * 230, secs = audio ? wavSeconds(audio) : 0, t0 = Date.now();
@@ -209,15 +211,16 @@ module.exports = function activate(api) {
   if (api.on) {
     api.on('spire:state', d => {
       if (!mine(d)) return;
-      if (cfg.spire.on) music.scene(d.game && d.game.floor ? d.game.type : '');
+      // 只在桌面上解说的那一场：游戏画面、状态、音乐都不往直播画面（OBS）发
+      if (cfg.spire.on && !deskMode) music.scene(d.game && d.game.floor ? d.game.type : '');
       const next = { t: Date.now(), running: !!d.running, mode: d.mode || '', game: d.game || null };
       const evs = spireEvents(game, next, spireMemo);
       game = next;
-      if (cfg.spire.on) overlay.game({ running: game.running, mode: game.mode, game: game.game });
+      if (cfg.spire.on && !deskMode) overlay.game({ running: game.running, mode: game.mode, game: game.game });
       if (cfg.spire.on && d.running) director.touchGame();
       if (cfg.spire.on && cfg.spire.react) for (const e of evs) gameEvent(e, 'spire');
     });
-    api.on('spire:status', d => { if (mine(d) && cfg.spire.on) overlay.status({ running: !!d.running, ind: d.ind || null, gut: d.gut || null }); });
+    api.on('spire:status', d => { if (mine(d) && cfg.spire.on && !deskMode) overlay.status({ running: !!d.running, ind: d.ind || null, gut: d.gut || null }); });
     api.on('spire:say', d => { if (mine(d) && cfg.spire.on && cfg.spire.say && onAir() && !deskMode && d.text) director.ingest({ kind: 'game', text: d.text, mood: d.mood }); });
     api.on('studio-work', d => { const t = activity.studio(d, meId()); if (cfg.narrate.studio) note(t); });
     api.on('pomodoro', d => { const t = activity.pomodoro(d); if (cfg.narrate.pomodoro && !deskMode) note(t); });
@@ -276,19 +279,25 @@ module.exports = function activate(api) {
   let session = null, srcStatus = 'idle', srcText = '', anchor = null, autoTimer = null, startedAt = 0;
   let deskMode = false;   // 这一场是不是「不接直播间，只在桌面上解说」（开始时定下来，中途不变）
   const setStatus = (s, text) => { srcStatus = s; srcText = text && typeof text !== 'object' ? String(text) : ''; if (s === 'live' && text && typeof text === 'object') anchor = text; push(); };
+  let starting = false;   // 正在连直播间（还没算开始）：这期间不重复开始、也不让换来源
   async function goLive() {
-    if (director.view().onAir) return view();
+    if (starting || director.view().onAir) return view();
     const p = pet(); if (!p) return { ok: false, text: '桌面上没有这个角色' };
+    starting = true;
+    try { return await goLive0(); } finally { starting = false; }
+  }
+  async function goLive0() {
     deskMode = cfg.source === 'none';
     if (deskMode) { setStatus('live', null); srcText = '没接直播间，她在桌面上边做边说'; }
     else if (cfg.source === 'bili') {
       const b = cfg.bili;
-      session = new bili.Session({
+      const s = session = new bili.Session({
         appId: b.appId, code: b.code, keyId: getEnv(b.keyEnv), secret: getEnv(b.secretEnv), base: b.base || bili.BASE,
         onEvent: ev => take(ev), onStatus: setStatus, log: api.log,
       });
-      try { const r = await session.start(); anchor = r.anchor; }
-      catch (e) { session = null; setStatus('error', e.message); return { ok: false, text: e.message }; }
+      try { const r = await s.start(); anchor = r.anchor; }
+      catch (e) { if (session === s) { session = null; setStatus('error', e.message); } return { ok: false, text: e.message }; }
+      if (session !== s) { try { await s.stop(); } catch {} return view(); }   // 连的时候点了「停下」：不开始了
     } else if (cfg.source === 'forward') { setStatus('live', null); srcText = cfg.forward.ws ? '在连转发工具…' : '等弹幕姬转发过来'; }
     else { setStatus('live', null); srcText = '彩排中（弹幕是你自己打的）'; }
     hello(); startedAt = Date.now();
@@ -299,13 +308,14 @@ module.exports = function activate(api) {
     return view();
   }
   async function stopLive() {
-    const wasOn = director.view().onAir;
+    const wasOn = director.view().onAir, wasDesk = deskMode;
     director.stop(); overlay.clear(); stopAuto(); closeWs(); music.stop();
     for (const r of waits.values()) r(); waits.clear();
     if (session) { const s = session; session = null; await s.stop(); }
     setStatus('idle', '');
     if (api.setQuiet) api.setQuiet(false);   // 只会关掉直播自己开的
-    if (wasOn && !deskMode) writeDiary().catch(e => api.log('直播日记没写成', e.message));
+    deskMode = false;
+    if (wasOn && !wasDesk) writeDiary().catch(e => api.log('直播日记没写成', e.message));
     return view();
   }
   // 转发进来的弹幕：开着「转发」又在播时才收（没开播时收到的数一下，控制台里能看到工具连通了）
@@ -343,7 +353,7 @@ module.exports = function activate(api) {
   // AI 弹幕：一个便宜的模型扮几个观众
   const crowd = makeCrowd({
     llm: o => { const m = cfg.auto.model || {}; return api.models.llm('idle', { ...o, label: 'live-crowd', ...(m.adapter ? { use: { adapter: m.adapter, model: m.model || '' } } : {}) }); },
-    context: () => ({ game: gameContext(), recent: director.transcript.slice(-12).map(x => `${x.mine ? '主播' : x.who}：${x.text}`).join('\n') }),
+    context: () => ({ game: gameContext(), recent: director.recent(12).map(x => `${x.mine ? '主播' : x.who}：${x.text}`).join('\n') }),
     log: t => api.log(t),
   });
 
@@ -421,7 +431,7 @@ module.exports = function activate(api) {
     take(ev); return view();
   });
   api.handle('cfg', (patch = {}) => {
-    if (director.view().onAir && 'source' in patch && patch.source !== cfg.source) { patch = { ...patch }; delete patch.source; }   // 正在播：不换来源（界面上也拦了）
+    if ((starting || director.view().onAir) && 'source' in patch && patch.source !== cfg.source) { patch = { ...patch }; delete patch.source; }   // 正在播：不换来源（界面上也拦了）
     for (const [k, v] of Object.entries(patch)) {
       if (k === 'director') director.setCfg(v);
       else if (k === 'bili' || k === 'auto' || k === 'forward' || k === 'model' || k === 'persona' || k === 'spire' || k === 'trpg' || k === 'narrate' || k === 'live2d' || k === 'room' || k === 'music') cfg[k] = { ...cfg[k], ...(v || {}) };

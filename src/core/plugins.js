@@ -19,6 +19,15 @@ class Plugins {
   }
   scan() {
     const out = [], seen = new Set();
+    // 自带的插件组（games、speech、family 这种，里面分几个部件）的 id 留给自带的：0.2 之前没有这几个 id，
+    // 用户文件夹里碰巧有个同名的外部插件的话，不能让它把整组自带功能（跑团、爬塔、星露谷…）挤掉。
+    // 部件自己的 id（spire、tts…）还是老规矩：用户文件夹里有同名的，用用户的
+    const groups = new Set();
+    try {
+      for (const name of fs.readdirSync(this.builtinDir)) {
+        try { const m = JSON.parse(fs.readFileSync(path.join(this.builtinDir, name, 'plugin.json'), 'utf8').replace(/^﻿/, '')); if (Array.isArray(m.parts) && m.parts.length) groups.add(m.id || name); } catch {}
+      }
+    } catch {}
     for (const d of this.dirs) {
       try {
         for (const name of fs.readdirSync(d)) {
@@ -26,6 +35,7 @@ class Plugins {
           if (!fs.existsSync(manifest)) continue;
           try {
             const m = JSON.parse(fs.readFileSync(manifest, 'utf8').replace(/^﻿/, '')), id = m.id || name;
+            if (d !== this.builtinDir && groups.has(id)) { console.error('插件 id 和自带的插件组重名，跳过', dir); continue; }
             if (seen.has(id)) { console.error('插件 id 重复，跳过', dir); continue; }  // 同名插件只加载第一个（用户文件夹优先）
             const builtin = d === this.builtinDir, parts = builtin ? this.partsOf(m, dir, seen) : null;
             seen.add(id); out.push({ ...m, id, dir, builtin, parts, permissions: review.declared(parts ? { permissions: [...(m.permissions || []), ...parts.flatMap(x => x.permissions)] } : m) });

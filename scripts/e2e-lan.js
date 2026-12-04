@@ -122,7 +122,8 @@ async function launch(name, who, profiles) {
     await hs.evaluate(() => document.querySelectorAll('[data-member]')[1].querySelector('button').click());
     check('房主点「请出去」：加入方回到没联机，聊天室不再显示别人的话题', await until(async () => (await G.call('lan.state')).role === null && await gr.evaluate(() => document.getElementById('lan').hidden)));
     check('房主的话题里记了一句她离开了，参加者里没有她了', await until(async () => { const v = await H.call('room.state'); return v.topic.participants.every(x => !x.startsWith('r:')) && v.topic.messages.some(m => m.system && /离开了聊天室/.test(m.text)); }));
-    await hs.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent === '关闭房间').click());
+    // 设置页刚重画（请出去之后）：等按钮出来再点
+    await until(() => hs.evaluate(() => { const b = [...document.querySelectorAll('button')].find(x => x.textContent === '关闭房间'); if (b) b.click(); return !!b; }));
     check('关闭房间', await until(async () => (await H.call('lan.state')).role === null));
   } catch (e) { console.log('出错', e); failed++; }
   await H.app.close().catch(() => {}); await G.app.close().catch(() => {});

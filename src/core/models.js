@@ -70,11 +70,12 @@ class ModelHub extends EventEmitter {
   async listModels(id) {
     const { a, options } = this.resolve(id);
     const base = a.modelsFor ? a.modelsFor(options) : (a.models || []);
-    let live = [];
-    if (a.listModels) { try { live = await a.listModels(options); } catch {} }
+    let live = [], failed = false;
+    if (a.listModels) { try { live = await a.listModels(options); } catch { failed = true; } }
     live = live.filter(m => !base.includes(m));
     // tags：每个模型是最新的（latest）、旧的（old）还是认不出是哪家的（other），设置页按「显示旧模型」开关过滤
-    return { suggested: base, live, tags: tags([...base, ...live]) };
+    // failed：实时列表这次没拉到（界面不把它当成「拉到了、是空的」记下来）
+    return { suggested: base, live, tags: tags([...base, ...live]), ...(failed ? { failed: true } : {}) };
   }
   // images: [{ mime, data(base64) }] 附在最后一条用户消息上（看图）；use: { adapter, model } 临时换成指定的连接和模型；label：用量统计里记成什么用途
   // allowDisk：看图时允许连接把图片临时存成文件（Codex 命令行只能这样看图）；默认不允许

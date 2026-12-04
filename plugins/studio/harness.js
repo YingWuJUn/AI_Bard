@@ -164,6 +164,7 @@ function run(id, { prompt, model, effort, permission = 'edit', cwd, overrides = 
     const grow = () => { poke(); if (out.length + err.length > MAX_OUT) kill(`${h.name} 的输出太多，已经停掉`); };
     // onLine 要整行：一行可能分几次到，攒到换行再交出去
     let tail = '';
+    child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');   // 按流解码：一个汉字的字节分两次到也不会变成乱码
     child.stdout.on('data', d => { out += d; grow(); if (!onLine) return; tail += d; const ls = tail.split('\n'); tail = ls.pop(); if (tail.length > 1e6) tail = ''; for (const l of ls) if (l.trim()) { try { onLine(l); } catch {} } });
     child.stderr.on('data', d => { err += d; grow(); });
     const end = () => { clearTimeout(timer); clearTimeout(stall); if (signal) signal.removeEventListener('abort', onAbort); };
@@ -172,6 +173,8 @@ function run(id, { prompt, model, effort, permission = 'edit', cwd, overrides = 
     child.stdin.end();
     child.on('close', code => {
       end();
+      if (onLine && tail.trim()) { try { onLine(tail); } catch {} }   // 最后一行没换行就结束了：也交出去
+      tail = '';
       const r = parseOutput(id, out); r.ms = Date.now() - t0;
       if (stopped || (signal && signal.aborted)) return reject(new Error(stopped || '已停止'));
       if (code !== 0 && !r.text) return reject(new Error(`${h.name} 退出码 ${code}：${(err || out).slice(-400)}`));

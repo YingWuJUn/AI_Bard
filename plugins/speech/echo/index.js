@@ -216,7 +216,7 @@ module.exports = function activate(api) {
   }
 
   // ---------- 菜单、设置页 ----------
-  api.addMenuItem({ label: '让 Echo 停下', mainOnly: true, order: 60, click: async () => { if (!loggedIn && !storedLogin()) { api.say('Echo 还没登录，到设置「语音」里的「Echo」页登录一下～', null, 6000); return; } const r = await act({ kind: 'media', op: 'stop' }); if (!r.ok) api.say(r.text, null, 8000); } });
+  api.addMenuItem({ label: '让 Echo 停下', mainOnly: true, order: 60, click: async () => { if (!loggedIn && !storedLogin()) { api.say('Echo 还没登录，到设置里打开「Echo」页（在「语音」下面）登录一下～', null, 6000); return; } const r = await act({ kind: 'media', op: 'stop' }); if (!r.ok) api.say(r.text, null, 8000); } });
   api.addSettingsPage({ id: 'main', title: 'Echo', icon: 'speaker', script: 'page.js' });
   api.handle('state', () => ({ cfg, loggedIn, saved: !!storedLogin(), canEncrypt: canEncrypt(), devices, routines, domain, lastError, libVersion, running: !!child, python: python() }));
   api.handle('setConfig', patch => {

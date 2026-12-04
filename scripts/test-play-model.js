@@ -48,6 +48,7 @@ check('单独选的普通连接：名字叫 vendor-high 也不拆、不换', eq(
 check('Codex 的 ultra 一路传到调用', eq(use({ play: { adapter: 'cx', model: 'gpt-6.2-sol' }, effort: 'ultra' }), { adapter: 'cx', model: 'gpt-6.2-sol', effort: 'ultra' }) && PM.cleanEffort('ultra') === 'ultra' && PM.cleanUse({ adapter: 'cx', model: ' m ', effort: 'ultra' }).effort === 'ultra' && PM.cleanEffort('turbo') === '');
 check('连接不支持的档位不传', eq(use({ play: { adapter: 'ol', model: 'llama4' }, effort: 'high' }), { adapter: 'ol', model: 'llama4' }) && eq(use({ play: { adapter: 'oa', model: 'm' }, effort: 'ultra' }), { adapter: 'oa', model: 'm' }));
 check('反重力单独的模型 + 小怪战另一档：目录里有这个组合才换', use({ play: { adapter: 'agy', model: 'gemini-4-neon-medium' }, effort: 'medium' }, 'low').model === 'gemini-4-neon-low' && use({ play: { adapter: 'agy', model: 'claude-opus-5-5-high' }, effort: 'high' }, 'xhigh').model === 'claude-opus-5-5-high');
+check('小怪战那档在现在的模型上用不了（设好以后换了模型）：退回平常出手那档，不把它盖掉', eq(use({ model: 'chat', effort: 'low' }, 'xhigh'), { adapter: 'agy', model: 'gemini-4-carbon-low' }) && eq(use({ model: 'chat', effort: 'low' }, 'medium'), { adapter: 'agy', model: 'gemini-4-carbon-medium' }));
 check('旧的反重力连接（{effort} 分开传）：努力度单独传，名字不动', eq(use({ play: { adapter: 'agy-old', model: 'gemini-4-carbon' }, effort: 'high' }), { adapter: 'agy-old', model: 'gemini-4-carbon', effort: 'high' }));
 check('单独选的连接被删了：照原样交出去，由调用那边报「找不到连接」', eq(use({ play: { adapter: 'gone', model: 'm' }, effort: 'low' }), { adapter: 'gone', model: 'm' }));
 check('她自己的模型都没设：照平常调用', eq(PM.effortUseOf({ model: 'chat', effort: 'low' }, { models: new ModelHub({ get: k => ({ providers: [], models: {} })[k] }, os.tmpdir()) }), {}));
@@ -80,14 +81,15 @@ check('她自己的模型都没设：照平常调用', eq(PM.effortUseOf({ model
   check('选了「不用」：不挑', eq(PM.pickConn(list, { adapter: 'off' }, auto), { conn: null, gone: false }));
   check('明确选的连接还在：用它', PM.pickConn(conns, { adapter: 'ol' }, auto).conn.id === 'ol');
   check('明确选的连接不在了：不换别的，说它不在了', eq(PM.pickConn(conns, { adapter: 'deleted', model: 'llama4' }, auto), { conn: null, gone: true }));
-  check('旧设置「自动 + 指定模型」：定到现在自动选中的连接上，模型留着', eq(PM.pinAuto({ adapter: '', model: 'haiku' }, { id: 'cc' }), { adapter: 'cc', model: 'haiku', effort: '' }) && PM.pinAuto({ adapter: '', model: '' }, { id: 'cc' }) === null && PM.pinAuto({ adapter: 'cc', model: 'haiku' }, { id: 'cc' }) === null && PM.pinAuto({ adapter: '', model: 'haiku' }, null) === null);
+  check('旧设置「自动 + 指定模型」：显示时算到现在自动选中的连接上，模型留着', eq(PM.pinAuto({ adapter: '', model: 'haiku' }, { id: 'cc' }), { adapter: 'cc', model: 'haiku', effort: '' }) && PM.pinAuto({ adapter: '', model: '' }, { id: 'cc' }) === null && PM.pinAuto({ adapter: 'cc', model: 'haiku' }, { id: 'cc' }) === null && PM.pinAuto({ adapter: '', model: 'haiku' }, null) === null);
 }
 {
   // 爬塔的找思路：真的走一遍
   const makeResearch = require('../plugins/games/spire/research');
   const mk = search => { const cfg = { search, searchAuto: true, searchPerRun: 3 }; let saved = 0; const r = makeResearch({ models: () => hub, cfg: () => cfg, saveCfg: () => { saved++; }, getNotes: () => ({ lessons: [] }), saveNotes() {}, withNotes: async fn => fn(), add() {}, push() {} }); return { r, cfg, saved: () => saved }; };
   const legacy = mk({ adapter: '', model: 'haiku' });
-  check('找思路：旧的「自动 + haiku」打开就定到 Claude Code 上，存一次', legacy.r.view().conn.id === 'cc' && eq(legacy.cfg.search, { adapter: 'cc', model: 'haiku', effort: '' }) && legacy.saved() === 1 && (legacy.r.view(), legacy.saved() === 1));
+  check('找思路：旧的「自动 + haiku」还是自动（现在挑中 Claude Code），不写死到这个连接上、不存盘', legacy.r.view().conn.id === 'cc' && eq(legacy.cfg.search, { adapter: '', model: 'haiku' }) && legacy.saved() === 0);
+  check('设置窗口里把它显示成现在挑中的连接 + 那个模型（看得见、改得了）', eq(PM.pinAuto(legacy.cfg.search, legacy.r.view().conn), { adapter: 'cc', model: 'haiku', effort: '' }));
   const gone = mk({ adapter: 'deleted', model: 'llama4', effort: '' });
   const v = gone.r.view(), asked = gone.r.ask('怎么打', '', { auto: false });
   check('找思路：选的连接被删了，不换别的连接，提示重新选', v.conn === null && v.gone === true && asked.ok === false && /已经不在了/.test(asked.text), { v, asked });

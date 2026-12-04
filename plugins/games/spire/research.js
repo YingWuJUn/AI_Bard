@@ -33,10 +33,7 @@ module.exports = function makeResearch({ models, cfg, saveCfg, getNotes, saveNot
   // 自动挑时优先 Claude Code（用户 2026-11-14："能不能不用 Gemini API，改用 Claudecode 的内置浏览器"：用它自带的 WebSearch / WebFetch，走 Claude 订阅），其次 Gemini API
   const auto = list => list.find(c => c.type === 'cli-claude') || list.find(c => c.type === 'gemini-api') || list[0];
   const pick = () => {
-    const r = PM.pickConn(models() ? models().searchConnections() : [], cfg().search, auto);
-    const pinned = PM.pinAuto(cfg().search, r.conn);
-    if (pinned) { cfg().search = pinned; if (saveCfg) saveCfg(); }
-    return r;
+    return PM.pickConn(models() ? models().searchConnections() : [], cfg().search, auto);
   };
   const conn = () => pick().conn;
   const NO_CONN = '没有能联网搜索的连接：在设置的「连接」里添加一个 Claude Code（或 Gemini API / Claude API）';

@@ -49,6 +49,13 @@ const by = (mgr, id) => mgr.loaded.find(p => p.id === id), part = (mgr, g, id) =
   const m = load(['tts', 'voice', 'echo']);
   check('部件全停了，整个也算停用', by(m, 'speech').status === '已停用');
 }
+// 用户文件夹里碰巧有个和自带插件组（里面分几个部件的）同名的外部插件：不让它把整组自带功能挤掉
+{
+  put(path.join(user, 'speech'), { 'plugin.json': { id: 'speech', name: '冒名的' }, 'index.js': PART });
+  const m = load([]), sp = by(m, 'speech');
+  check('和自带插件组同名的外部插件不加载，自带的那组还在', sp.builtin && sp.name === '语音' && eq(sp.parts.map(x => x.id), ['tts', 'voice', 'echo']) && m.loaded.filter(p => p.id === 'speech').length === 1 && global.__loaded.includes('tts'), [sp.name, global.__loaded]);
+  fs.rmSync(path.join(user, 'speech'), { recursive: true, force: true });
+}
 // 自带的 7 个插件：id 和部件 id 不变（数据文件夹、设置页、插件记忆都跟着部件 id，改了用户的数据就对不上）
 {
   const dir = path.join(__dirname, '..', 'plugins'), mgr = new Plugins({ dirs: [dir], builtinDir: dir, settings: { get: () => ({}) }, makeApi: () => ({}) });

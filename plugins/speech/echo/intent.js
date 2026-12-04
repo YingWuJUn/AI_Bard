@@ -68,8 +68,8 @@ function normalize(r, { routines = [] } = {}) {
 // 语音进程报的错 → 给人看的话
 function explain(code, raw = '') {
   switch (code) {
-    case 'not-logged-in': case 'no-login-data': return 'Echo 还没登录：到设置「语音」里的「Echo」页登录一次。';
-    case 'auth': return '亚马逊那边没让登录（密码或验证码不对，或者登录过期了）。到设置「语音」里的「Echo」页重新登录一次。';
+    case 'not-logged-in': case 'no-login-data': return 'Echo 还没登录：到设置里打开「Echo」页（在「语音」下面）登录一次。';
+    case 'auth': return '亚马逊那边没让登录（密码或验证码不对，或者登录过期了）。到设置里打开「Echo」页（在「语音」下面）重新登录一次。';
     case 'connect': return '连不上亚马逊，看看网络。';
     case 'no-device': return '没找到在线的 Echo：看看它插着电、连着网吗？';
     case 'no-such-routine': return '没找到这个例程。';

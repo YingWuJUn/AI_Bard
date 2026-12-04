@@ -139,6 +139,17 @@ const packZip = (id, extra = [], prefix = '') => zip.write([
   migrateSettings(s4, pf);
   check('升级只做一次', s4.get('y') === 656 && new Profiles(d4).load().get('p1').y === 556);
   check('自己改过的不再动', s.get('autoGen.imagesPerDay') === 7);
+  // 档案那次没存上（文件被占着）：主设置不记「升级过了」，下次启动整步重来，位置不会挪两次也不会漏挪
+  const d5 = path.join(T, 'gen5'); fs.mkdirSync(d5);
+  fs.writeFileSync(path.join(d5, 'settings.json'), JSON.stringify({ defaultsRev: 2, scale: 1, x: 100, y: 600 }));
+  fs.writeFileSync(path.join(d5, 'profiles.json'), JSON.stringify([{ id: 'p1', name: 'A', character: 'x', models: {}, scale: null, x: 5, y: 500 }]));
+  const s5 = new Settings(d5).load(), pf5 = new Profiles(d5).load(), realSave = pf5.save.bind(pf5);
+  pf5.save = () => false; migrateSettings(s5, pf5);
+  check('档案没存上：主设置先不算升级过', s5.get('defaultsRev') === 2 && s5.get('y') === 600 && new Profiles(d5).load().get('p1').y === 500);
+  const s5b = new Settings(d5).load(), pf5b = new Profiles(d5).load(); migrateSettings(s5b, pf5b);
+  check('下次启动补上，各挪一次', s5b.get('defaultsRev') === 3 && s5b.get('y') === 675 && new Profiles(d5).load().get('p1').y === 575 && new Profiles(d5).load().get('p1').posRev === 3);
+  pf5.save = realSave; pf5.save(); migrateSettings(new Settings(d5).load(), new Profiles(d5).load());
+  check('带着记号的档案重跑也不再挪', new Profiles(d5).load().get('p1').y === 575);
   const P = new Profiles(d).load(), p = P.add({ name: '甲', character: 'xiaoke' }), sc = new ScopedSettings(s, P, p.id);
   sc.apply({ 'autoGen.images': false, 'autoGen.imagesPerDay': 3 });
   check('其他 AI 能单独设自动生成，不影响主角色', sc.get('autoGen.images') === false && sc.get('autoGen.imagesPerDay') === 3 && s.get('autoGen.images') === true && s.get('autoGen.imagesPerDay') === 7);

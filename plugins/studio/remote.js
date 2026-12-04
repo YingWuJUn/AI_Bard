@@ -67,7 +67,8 @@ function create(api, { serving, localNames, changed, joined = () => {} }) {
     for (const m of lan.members()) {
       if (m.me) continue;
       for (const p of m.pets) {
-        let name = p.name; for (let k = 1; used.has(name); k++) name = `${p.name}（${m.name}${k > 1 ? k : ''}）`;
+        // 重名的带上主人的名字；两段都截短（和聊天室里一样，见 room-wire.js 的 farName）
+        let name = p.name; for (let k = 1; used.has(name); k++) name = `${p.name.slice(0, 30)}（${m.name.slice(0, 20)}${k > 1 ? k : ''}）`;
         used.add(name);
         const av = p.avatar || '', o = open.get(m.id), why = !o || !o.on ? 'off' : o.skip.includes(p.id) ? 'cli' : '';
         out.push({ id: rid(m.id, p.id), name, alive: true, isMain: false, remote: true, owner: m.name, ownerId: m.id, petId: p.id, open: !why, why, avatar: () => av, say() {} });
@@ -100,15 +101,19 @@ function create(api, { serving, localNames, changed, joined = () => {} }) {
     if (d.t === 'open') { const o = open.get(from), next = { on: d.on, skip: d.skip }; if (!o || JSON.stringify(o) !== JSON.stringify(next)) { open.set(from, next); changed(); } return; }
     const e = pending.get(d.id); if (!e || e.owner !== from) return;
     if (d.t === 'result') settle(d.id, x => x.resolve(label(x, d.text)));
-    else settle(d.id, x => x.reject(new Error(`${x.name}：${d.text}`)));
+    else settle(d.id, x => x.reject(new Error(`${x.name}（联机成员）那边没做成：${d.text}`)));
   }
 
   // ---------- 加入方这边 ----------
   const busy = new Map();      // 我的角色 id → 正在做的任务 id
-  const dropped = new Set();   // 房主说不用做了的任务
+  // 手上的任务：任务 id → { pet, sess: 接下它时在哪个房间（那一次联机）, off: 不用交了 }。
+  // 交的时候只交给接下它的那个房间：中途离开、换了房间，写出来的东西不能发给新房间的房主
+  const jobs = new Map();
+  let room = null;             // 现在这一次联机（换了就把手上的任务都作废）
+  const drop = (id, j) => { j.off = true; clearTimeout(j.timer); jobs.delete(id); if (busy.get(j.pet) === id) busy.delete(j.pet); };
   const served = [];           // 最近替房主做过的：{ t, pet, name, title, ok }
   let recent = [];             // 最近一小时接的任务的时间
-  const reply = d => { try { const r = lan.send('studio', d); if (r && r.catch) r.catch(() => {}); } catch {} };
+  const reply = (d, sess) => { if (sess !== undefined && lan.session !== sess) return; try { const r = lan.send('studio', d); if (r && r.catch) r.catch(() => {}); } catch {} };
   // 这个角色的语言模型是不是只出文字的（拿不准就当不是）
   const textOnly = pet => { try { return pet.models.textOnly('chat') === true; } catch { return false; } };
   const skipped = () => { const mine = api.pets.list(); return ((lan && lan.pets) || []).map(p => p.id).filter(id => { const pet = mine.find(x => x.id === id); return !pet || !textOnly(pet); }).slice(0, MAX_SKIP); };
@@ -117,7 +122,8 @@ function create(api, { serving, localNames, changed, joined = () => {} }) {
   // 换了语言模型、带进房间的角色变了：房主那边的名单要跟着变
   const retell = () => { if (guesting() && JSON.stringify({ t: 'open', on: !!serving(), skip: skipped() }) !== told) { tellOpen(); changed(); } };
   async function onTask(d) {
-    const fail = why => reply({ t: 'error', id: d.id, text: why });
+    const sess = lan.session;
+    const fail = why => reply({ t: 'error', id: d.id, text: why }, sess);
     if (!serving()) return fail('那台电脑没打开「接联机工作室的活」');
     const pet = api.pets.list().find(p => p.alive && p.id === d.pet);
     if (!pet || !lan.pets.some(p => p.id === d.pet)) return fail('这个角色现在不在');
@@ -126,6 +132,10 @@ function create(api, { serving, localNames, changed, joined = () => {} }) {
     const t0 = now(); recent = recent.filter(t => t0 - t < 3600e3);
     if (recent.length >= PER_HOUR) return fail(`这一小时已经帮了 ${PER_HOUR} 个任务，歇一会儿再来`);
     recent.push(t0); busy.set(d.pet, d.id);
+    // 房主说不用做了、离开了房间、或者太久没写完：这个角色马上空出来（模型那边停不了，写出来的东西丢掉不交）
+    const job = { pet: d.pet, sess, off: false, timer: setTimeout(() => { if (jobs.get(d.id) === job) { drop(d.id, job); changed(); } }, TIMEOUT + 60e3) };
+    if (job.timer.unref) job.timer.unref();
+    jobs.set(d.id, job);
     const host = (lan.host && lan.host.name) || '房主', title = d.title || '一个任务', rec = { t: t0, pet: pet.id, name: pet.name, title, ok: null };
     served.unshift(rec); if (served.length > 20) served.pop();
     api.emit('studio-work', { state: 'start', pets: [pet.id], title });
@@ -133,16 +143,16 @@ function create(api, { serving, localNames, changed, joined = () => {} }) {
     changed();
     try {
       const out = await pet.models.llm('chat', { system: d.system || '你是一个小团队里的成员，认真完成分给你的任务，只输出文字。', messages: [{ role: 'user', content: d.prompt }] });
-      if (dropped.delete(d.id)) { rec.ok = false; return; }
+      if (job.off || lan.session !== sess) { rec.ok = false; return; }
       const body = text(clip(String(out == null ? '' : out), MAX_RESULT), MAX_RESULT);
       if (!body) { rec.ok = false; return fail('模型没写出东西'); }
-      rec.ok = true; reply({ t: 'result', id: d.id, text: body });
-    } catch (e) { rec.ok = false; dropped.delete(d.id); fail(line(e && e.message, MAX_ERR) || '模型出错了'); }
-    finally { if (busy.get(d.pet) === d.id) busy.delete(d.pet); api.emit('studio-work', { state: 'stop', pets: [pet.id] }); changed(); }
+      rec.ok = true; reply({ t: 'result', id: d.id, text: body }, sess);
+    } catch (e) { rec.ok = false; if (!job.off) fail(line(e && e.message, MAX_ERR) || '模型出错了'); }
+    finally { if (jobs.get(d.id) === job) drop(d.id, job); api.emit('studio-work', { state: 'stop', pets: [pet.id] }); changed(); }
   }
   function onHostMsg(d) {
     if (d.t === 'task') return void onTask(d);
-    if (d.t === 'cancel' && [...busy.values()].includes(d.id)) { dropped.add(d.id); if (dropped.size > 50) dropped.delete(dropped.values().next().value); }
+    if (d.t === 'cancel') { const j = jobs.get(d.id); if (j) { drop(d.id, j); changed(); } }
   }
 
   if (lan) {
@@ -152,6 +162,8 @@ function create(api, { serving, localNames, changed, joined = () => {} }) {
     let was = null, watch = null;
     lan.on('state', () => {
       const role = lan.role;
+      // 这一次联机结束了（离开、断开、换了房间）：手上替那个房主做的任务都作废，角色空出来
+      if ((lan.session || null) !== room) { room = lan.session || null; for (const [id, j] of [...jobs]) drop(id, j); }
       if (role !== was) {
         if (was === 'host') { open.clear(); failOwner(null, '联机房间关了'); }
         was = role; told = '';

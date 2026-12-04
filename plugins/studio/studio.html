@@ -115,6 +115,7 @@
   .ln.k-tool span { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--accent); }
   .ln.k-note span { color: var(--muted); }
   @media (max-width: 760px) { body { grid-template: auto auto 1fr / 1fr; height: auto; } header, aside, main { grid-column: 1; } aside { border-right: 0; border-bottom: 1px solid var(--line); max-height: 180px; } }
+  #pg-team section[inert] { opacity: .55; }
 </style></head>
 <body>
 <header>
@@ -193,6 +194,7 @@
       </div>
     </div>
     <div class="sheet-body" id="pg-team" hidden>
+      <div class="muted" id="teamLock" data-note="warn" hidden>这个项目还在干活，调度者和团队分工等这一轮做完（或者先点「停下」）再改。</div>
       <section><h2>调度者 <span class="i" tabindex="0" data-tip="负责看项目、拆任务、检查结果、写报告的那个工具。每个项目可以用不一样的。">!</span></h2>
         <div class="card">
           <div id="dPick"></div>

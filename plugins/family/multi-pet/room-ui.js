@@ -36,12 +36,12 @@
 
     // 对话：头像 + 气泡；角色按站在聊天室哪一边放在左边或右边
     const side = id => (S.pets.find(p => p.id === id) || {}).side || 'left';
-    const log = $('log');
+    const log = $('log'), avs = (t && t.avatars) || [];   // 头像单放一张表，发言里只写第几个
     if (!t) log.innerHTML = '<div class="note glass" data-note="empty">在下面说一句话就开聊了，也可以把鼠标移到最上面点「让主持者出题」。<br>大家不按顺序说话：每个角色隔十几秒看一眼聊天室，想接话才说。你随时能插话。<br>移到最左边能翻以前的话题；最小化聊天室，站在里面的角色也一起藏起来。</div>';
     else log.innerHTML = t.messages.map(m => m.system ? `<div class="sys glass">${esc(m.text)}</div>` : mine(m)
       ? `<div class="msg user"><div class="av">你</div><div><div class="who">你</div><div class="bubble">${esc(m.text)}</div></div></div>`
       : human(m) ? `<div class="msg left guest" data-who="${esc(m.who)}"><div class="av">${esc([...String(m.name || '客')][0])}</div><div><div class="who">${esc(m.name)}</div><div class="bubble glass">${esc(m.text)}</div></div></div>`
-      : `<div class="msg ${side(m.who)}" data-who="${esc(m.who)}"><div class="av" style="${m.avatar ? `background-image:url('${esc(m.avatar)}')` : ''}"></div><div><div class="who">${esc(m.name)}</div><div class="bubble glass">${esc(m.text)}</div></div></div>`).join('') +
+      : `<div class="msg ${side(m.who)}" data-who="${esc(m.who)}"><div class="av" style="${avs[m.av] ? `background-image:url('${esc(avs[m.av])}')` : ''}"></div><div><div class="who">${esc(m.name)}</div><div class="bubble glass">${esc(m.text)}</div></div></div>`).join('') +
       (!viewing && S.busy ? `<div class="typing glass">${esc((S.thinking || []).join('、') || '有人')}在想怎么接…</div>` : '') +
       (t.ended && !viewing ? '<div class="note glass" data-note="empty">这个话题聊完了。在下面说句话就开新话题，或者鼠标移到最上面点「让主持者出题」。</div>' : '');
     if (!viewing) log.scrollTop = log.scrollHeight;

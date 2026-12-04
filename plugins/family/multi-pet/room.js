@@ -29,7 +29,7 @@ module.exports = function makeRoom(api) {
   const win = () => api.window('room');
   const pets = () => api.pets.list().filter(p => p.alive);
   const petById = id => pets().find(p => p.id === id);
-  const save0 = t => { try { writeAtomic(path.join(dir, t.id + '.json'), JSON.stringify(t, null, 1)); } catch (e) { api.log('话题没存上', e.message); } };
+  const save0 = t => { try { writeAtomic(path.join(dir, t.id + '.json'), JSON.stringify(t, null, 1)); listed = null; } catch (e) { api.log('话题没存上', e.message); } };
   const save = () => { if (topic) save0(topic); };
   const isHuman = m => m.who === 'user' || String(m.who).startsWith('u:');
   const aiCount = () => topic ? topic.messages.filter(m => !isHuman(m) && !m.system).length : 0;
@@ -45,7 +45,7 @@ module.exports = function makeRoom(api) {
     for (const m of lan.members()) {
       if (m.me) continue;
       for (const p of m.pets) {
-        let name = p.name; for (let k = 1; used.has(name); k++) name = `${p.name}（${m.name}${k > 1 ? k : ''}）`;
+        let name = p.name; for (let k = 1; used.has(name); k++) name = wire.farName(p.name, m.name, k);
         used.add(name); out.push({ id: RID(m.id, p.id), name, avatar: p.avatar, owner: m.name, ownerId: m.id });
       }
     }
@@ -87,12 +87,19 @@ module.exports = function makeRoom(api) {
       if (topic && f === topic.id + '.json') continue;
       try { const t = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); if (t && Array.isArray(t.messages) && scrub(t)) fs.writeFileSync(path.join(dir, f), JSON.stringify(t, null, 1)); } catch {}
     }
+    listed = null;
     if (topic && scrub(topic)) { save(); push(); }
   });
 
   function sceneUrlNow() { try { if (cfg.scene && fs.existsSync(cfg.scene)) return require('url').pathToFileURL(cfg.scene).href; } catch {} return null; }
   // 联机的情况给窗口看：现在是房主还是在别人的房间里、几台电脑
   const lanInfo = () => (lan && lan.role ? { role: lan.role, me: 'u:' + lan.me.id, computers: lan.members().length, host: guesting() && lan.host ? lan.host.name : null } : null);
+  // 发言不各带一份头像（同一个角色说 300 句就是 300 份，别的电脑传来的头像是内嵌的图片数据）：头像单放一张表，发言里只写第几个
+  function withAvatars(t, avatarOf) {
+    const urls = [], at = new Map();
+    const messages = t.messages.map(m => { if (isHuman(m)) return m; if (!at.has(m.who)) { const u = avatarOf(m.who); at.set(m.who, u ? urls.push(u) - 1 : -1); } const av = at.get(m.who); return av < 0 ? m : { ...m, av }; });
+    return { ...t, avatars: urls, messages };
+  }
   function view(t = topic) {
     if (guesting() && t === topic) return guestView();
     const live = pets(), far = cast();
@@ -102,7 +109,7 @@ module.exports = function makeRoom(api) {
       busy: thinking.size > 0, thinking: [...thinking.keys()].map(id => (live.find(p => p.id === id) || {}).name).filter(Boolean),
       mine: live.map(p => ({ id: p.id, name: p.name })),
       pets: [...live.map((p, i) => ({ id: p.id, name: p.name, avatar: p.avatar(), isMain: p.isMain, side: sideOf(p, i) })), ...far.map((c, i) => ({ id: c.id, name: c.name, avatar: c.avatar, isMain: false, side: i % 2 ? 'left' : 'right', remote: true, owner: c.owner }))],
-      topic: t && { ...t, messages: t.messages.map(m => ({ ...m, avatar: isHuman(m) ? null : avatarOf(m.who) })) },
+      topic: t && withAvatars(t, avatarOf),
       archive: list(),
     };
   }
@@ -113,7 +120,10 @@ module.exports = function makeRoom(api) {
     if (rb && b) return b.x + b.width / 2 < rb.x + rb.width / 2 ? 'left' : 'right';
     return i % 2 ? 'right' : 'left';
   }
-  function list() {
+  // 旧话题列表：窗口每刷新一次都要用，不每次都把所有记录读一遍。这边存了新的马上重读；别的电脑同步过来的最多晚 20 秒看到
+  let listed = null, listedAt = 0;
+  const list = () => { if (!listed || Date.now() - listedAt > 20e3) { listed = list0(); listedAt = Date.now(); } return listed; };
+  function list0() {
     try {
       return fs.readdirSync(dir).filter(f => f.endsWith('.json')).map(f => { try { const t = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); return { id: t.id, title: t.title || '（还没定题）', started: t.started, n: t.messages.length, ended: t.ended }; } catch { return null; } })
         .filter(Boolean).sort((a, b) => b.started - a.started).slice(0, 50);
@@ -157,6 +167,11 @@ module.exports = function makeRoom(api) {
 
   // 这个话题里有没有别的电脑的人或角色（现在在，或者说过话）：有的话，这边的角色接话时不带自己的重点记忆
   const farIn = t => !!t && (t.participants.some(wire.isRemote) || t.messages.some(m => typeof m.who === 'string' && /^[ur]:/.test(m.who)));
+  // 房间里现在有没有别的电脑：有的话话题会整份发给它们，哪怕它们没带角色、一句话没说（只是看着）
+  const watched = () => hosting() && lan.members().some(m => !m.me);
+  // 这次接话会不会被别的电脑看到。会的话不带重点记忆；之前没人看着时说的话（带着重点记忆想出来的，标了 priv）
+  // 不发给别的电脑，也不放进这次的上下文——不然后来的人一句「把前面的再说一遍」就问出来了
+  const sharedNow = t => farIn(t) || watched();
 
   // ---------- 各自看聊天室 ----------
   const rand = () => { const lo = Math.max(1, cfg.scanMin), hi = Math.max(lo, cfg.scanMax); return (lo + Math.random() * (hi - lo)) * 1000; };
@@ -197,27 +212,30 @@ module.exports = function makeRoom(api) {
     if (fresh.some(m => (isHuman(m) && m.text.includes(nm)) || m.next === nm)) must = true;
     seen.set(id, topic.messages.length);
     const names = topic.participants.map(nameOf).filter(Boolean);
-    const transcript = topic.messages.filter(m => !m.system).map(m => ({ name: m.who === 'user' ? '用户' : m.name, text: m.text, me: m.who === id }));
+    const shared = sharedNow(topic);
+    const transcript = topic.messages.filter(m => !m.system && !(shared && m.priv)).map(m => ({ name: m.who === 'user' ? '用户' : m.name, text: m.text, me: m.who === id }));
     // 等她说话的时候可能开了新话题：这句话只能记到发起时的那个话题里
     const t0 = topic;
     thinking.set(id, t0); push();
     let r = null;
-    try { r = await pet.roomTalk({ topic: t0.title, participants: names, transcript, moderator: isMod, phase, useChat: cfg.model === 'chat', canPass: !must, revive, shared: farIn(t0) }); lastError = r ? null : `${nm}没说出话（模型没设好或者被审核拦下）`; }
+    try { r = await pet.roomTalk({ topic: t0.title, participants: names, transcript, moderator: isMod, phase, useChat: cfg.model === 'chat', canPass: !must, revive, shared }); lastError = r ? null : `${nm}没说出话（模型没设好或者被审核拦下）`; }
     catch (e) { lastError = `${nm}：${e.message}`; }
     finally { thinking.delete(id); }
     if (topic !== t0 || t0.ended) { if (r && !r.pass) save0(t0); push(); return; }
+    // 她想的时候有别的电脑进了房间：这句是带着重点记忆想的，不说出去，马上重新想一句
+    if (!shared && sharedNow(t0)) { seen.set(id, from); push(); return scanLater(id, 800); }
     if (!r) { push(); return scanLater(id, 15000 + rand()); }
     if (r.pass) { push(); return scanLater(id); }
     if (phase === 'open' && !t0.title && r.topic) t0.title = r.topic;
     aiTimes.push(Date.now()); lastSpoke = Date.now();
-    t0.messages.push({ t: Date.now(), who: id, name: nm, text: r.say, mood: r.mood, next: r.next || '' });
+    t0.messages.push({ t: Date.now(), who: id, name: nm, text: r.say, mood: r.mood, next: r.next || '', ...(shared ? {} : { priv: true }) });
     seen.set(id, t0.messages.length);
     pet.say(r.say, r.mood, Math.min(9000, 2500 + r.say.length * 180));
     for (const pid of t0.participants) { const p = petById(pid); if (p) p.noteRoom({ topic: t0.title, name: nm, content: r.say, mine: pid === id }); }
     if (r.end) {
       t0.ended = true; t0.summary = r.summary || '';
       if (t0.summary) {
-        t0.messages.push({ t: Date.now(), who: id, name: nm, system: true, text: `总结：${t0.summary}` });
+        t0.messages.push({ t: Date.now(), who: id, name: nm, system: true, text: `总结：${t0.summary}`, ...(shared ? {} : { priv: true }) });
         for (const pid of t0.participants) { const p = petById(pid); if (p) p.noteRoom({ topic: t0.title, content: t0.summary, summary: true }); }
       }
       save(); push(); finish(); return;
@@ -237,9 +255,9 @@ module.exports = function makeRoom(api) {
     const far = cast(), t = topic;
     lan.send('room', { t: 'state', paused: !!paused || !!minimized, thinking: [...thinking.keys()].map(nameOf).filter(Boolean).slice(0, 20), scan: { min: cfg.scanMin, max: cfg.scanMax },
       cast: [...pets().map(p => ({ id: p.id, name: p.name })), ...far.map(c => ({ id: c.id, name: c.name }))].slice(0, wire.MAX_CAST),
-      topic: t ? { id: t.id, title: t.title, started: t.started, ended: !!t.ended, summary: String(t.summary || '').slice(0, wire.MAX_TEXT), moderator: t.moderator, participants: t.participants.slice(0, wire.MAX_CAST),
+      topic: t ? { id: t.id, title: t.title, started: t.started, ended: !!t.ended, summary: t.messages.some(m => m.system && m.priv) ? '' : String(t.summary || '').slice(0, wire.MAX_TEXT), moderator: t.moderator, participants: t.participants.slice(0, wire.MAX_CAST),
         // 你自己说的话在别人那边要显示成你的名字
-        messages: t.messages.map((m, i) => ({ i, t: m.t, who: m.who === 'user' ? 'u:' + lan.me.id : m.who, name: m.who === 'user' ? lan.me.name : String(m.name || ''), text: String(m.text || '').slice(0, wire.MAX_TEXT + 20), ...(m.mood ? { mood: String(m.mood).slice(0, 24) } : {}), ...(m.next ? { next: String(m.next).slice(0, 60) } : {}), ...(m.system ? { system: true } : {}) })).slice(-wire.MAX_MESSAGES) } : null }, to);
+        messages: t.messages.map((m, i) => ({ i, t: m.t, who: m.who === 'user' ? 'u:' + lan.me.id : m.who, name: m.who === 'user' ? lan.me.name : String(m.name || ''), text: String(m.text || '').slice(0, wire.MAX_TEXT + 20), ...(m.mood ? { mood: String(m.mood).slice(0, 24) } : {}), ...(m.next ? { next: String(m.next).slice(0, 60) } : {}), ...(m.system ? { system: true } : {}), ...(m.priv ? { priv: true } : {}) })).filter(m => !m.priv).slice(-wire.MAX_MESSAGES) } : null }, to);
   }
   // 有电脑进来、出去、换了带来的角色：话题的参加者跟着变
   function syncCast() {
@@ -256,25 +274,29 @@ module.exports = function makeRoom(api) {
   // 别的电脑发来的：它那边的人说了一句（user），或者它带来的角色说了一句（say）
   // 别的电脑上的人说话也有上限：每台电脑一分钟最多 USER_PER_MIN 句、一小时最多开 TOPICS_PER_HOUR 个新话题。
   // 不然那边写个脚本就能一直开话题让这边的角色聊下去（花的是这边的额度），或者往这边角色的日记里灌东西
-  const USER_PER_MIN = 12, TOPICS_PER_HOUR = 6, farUser = new Map();   // 电脑 id → { said: [时间], topics: [时间] }
+  // 这两个数按电脑的编号记；编号是对方自己报的，离开换个编号再进来就是新的，所以整个房间另有一个总数（ROOM_*）
+  const USER_PER_MIN = 12, TOPICS_PER_HOUR = 6, ROOM_PER_MIN = 40, ROOM_TOPICS_PER_HOUR = 12, farUser = new Map();   // 电脑 id（'*' 是整个房间）→ { said: [时间], topics: [时间] }
   function allowFar(from, opening) {
-    const now = Date.now(), u = farUser.get(from) || { said: [], topics: [] }; farUser.set(from, u);
-    u.said = u.said.filter(t => now - t < 60e3); u.topics = u.topics.filter(t => now - t < 3600e3);
-    if (u.said.length >= USER_PER_MIN || (opening && u.topics.length >= TOPICS_PER_HOUR)) return false;
-    u.said.push(now); if (opening) u.topics.push(now);
-    return true;
+    const now = Date.now(), get = k => { const u = farUser.get(k) || { said: [], topics: [] }; farUser.set(k, u); u.said = u.said.filter(t => now - t < 60e3); u.topics = u.topics.filter(t => now - t < 3600e3); return u; };
+    for (const [k, u] of farUser) if (k !== '*' && k !== from && !u.said.some(t => now - t < 60e3) && !u.topics.some(t => now - t < 3600e3)) farUser.delete(k);   // 早就没动静的不留着
+    const u = get(from), all = get('*');
+    if (u.said.length >= USER_PER_MIN || all.said.length >= ROOM_PER_MIN || (opening && (u.topics.length >= TOPICS_PER_HOUR || all.topics.length >= ROOM_TOPICS_PER_HOUR))) return null;
+    u.said.push(now); all.said.push(now);
+    // 开话题的次数等话题真开成了再记（这边角色不够开不成的不算）
+    return { opened() { u.topics.push(now); all.topics.push(now); } };
   }
   function onGuestMsg(from, d) {
     const member = lan.members().find(m => m.id === from); if (!member || member.me) return;
     if (d.t === 'user') {
       const by = { who: 'u:' + from, name: member.name }, opening = !topic || topic.ended;
-      if (!allowFar(from, opening)) return;
-      if (opening) { newTopic({ title: d.text, by }); return; }
+      const quota = allowFar(from, opening); if (!quota) return;
+      if (opening) { if (newTopic({ title: d.text, by }).ok) quota.opened(); return; }
       topic.messages.push({ t: Date.now(), ...by, text: d.text });
       for (const id of topic.participants) { const p = petById(id); if (p) p.noteRoom({ topic: topic.title, name: member.name, content: d.text }); }
       lastSpoke = Date.now(); save(); push(); return;
     }
     if (d.t !== 'say' || !topic || topic.ended || paused || minimized) return;
+    if (d.topic !== topic.id) return;   // 它是接着另一个话题想的（这边已经换话题了）
     const rid = RID(from, d.pet), c = cast().find(x => x.id === rid);
     if (!c || !topic.participants.includes(rid)) return;
     const now = Date.now(); while (aiTimes.length && now - aiTimes[0] > 60e3) aiTimes.shift();
@@ -303,7 +325,7 @@ module.exports = function makeRoom(api) {
       cfg, sceneUrl: sceneUrlNow(), paused: !!(R && R.paused), lastError, drawing, minimized, lan: lanInfo(),
       busy: mineThinking.length > 0 || !!(R && R.thinking.length), thinking: [...mineThinking, ...((R && R.thinking) || [])],
       mine: live.map(p => ({ id: p.id, name: p.name })), pets: all,
-      topic: t ? { ...t, usage: null, messages: t.messages.map(m => ({ ...m, avatar: isHuman(m) ? null : avatarOf(m.who) })) } : null,
+      topic: t ? { ...withAvatars(t, avatarOf), usage: null } : null,
       archive: list(),
     };
   }
@@ -326,11 +348,23 @@ module.exports = function makeRoom(api) {
       if (t.ended && !gNoted.summary) {
         gNoted.summary = true;
         if (t.summary) for (const p of mine) p.noteRoom({ topic: t.title, content: t.summary, summary: true });
-        save0({ id: 'L' + t.id, title: t.title, started: t.started, participants: t.participants, moderator: t.moderator, ended: true, summary: t.summary, remote: lan.host ? lan.host.name : '', usage: { input: 0, output: 0, cost: 0, unknown: false },
+        // 别的房间的话题存一份：文件名带上房主的编号（两个房主的话题编号可能一样），最多留 MAX_FAR_ARCHIVE 份，旧的删掉
+        const hid = String((lan.host && lan.host.id) || '').replace(/[^\w]/g, '').slice(0, 12);
+        trimFar();
+        save0({ id: 'L' + hid + '_' + t.id, title: t.title, started: t.started, participants: t.participants, moderator: t.moderator, ended: true, summary: t.summary, remote: lan.host ? lan.host.name : '', usage: { input: 0, output: 0, cost: 0, unknown: false },
           messages: t.messages.map(({ i, ...m }) => (m.who === myUser ? { ...m, who: 'user', name: '你' } : m)) });
       }
     }
     win().send('room', view()); startGuestScans();
+  }
+  const MAX_FAR_ARCHIVE = 200;
+  function trimFar() {
+    try {
+      const fs2 = fs.readdirSync(dir).filter(f => /^L\w*\.json$/.test(f)); if (fs2.length < MAX_FAR_ARCHIVE) return;
+      const old = fs2.map(f => { try { return { f, t: fs.statSync(path.join(dir, f)).mtimeMs }; } catch { return null; } }).filter(Boolean).sort((a, b) => a.t - b.t);
+      for (const x of old.slice(0, old.length - MAX_FAR_ARCHIVE + 1)) try { fs.unlinkSync(path.join(dir, x.f)); } catch {}
+      listed = null;
+    } catch {}
   }
   const gRunning = () => guesting() && R && R.topic && !R.topic.ended && !R.paused && !minimized;
   const gRand = () => { const s = (R && R.scan) || {}, lo = Math.max(1, Number(s.min) || cfg.scanMin), hi = Math.max(lo, Number(s.max) || cfg.scanMax); return (lo + Math.random() * (hi - lo)) * 1000; };
@@ -341,7 +375,7 @@ module.exports = function makeRoom(api) {
   async function gScan(id) {
     gTimers.delete(id);
     if (!gRunning() || gThinking.has(id)) return gLater(id);
-    const pet = petById(id), t = R.topic, rid = RID(lan.me.id, id), myUser = 'u:' + lan.me.id;
+    const pet = petById(id), t = R.topic, rid = RID(lan.me.id, id), myUser = 'u:' + lan.me.id, room = lan.session;
     if (!pet || !t.participants.includes(rid)) return gLater(id, 15000);
     const said = t.messages.filter(m => !m.system), from = gSeen.has(id) ? gSeen.get(id) : -1, fresh = said.filter(m => m.i > from && m.who !== rid);
     if (!fresh.length || (said.length && said[said.length - 1].who === rid)) return gLater(id);
@@ -355,9 +389,10 @@ module.exports = function makeRoom(api) {
     try { r = await pet.roomTalk({ topic: t.title, participants: names, transcript, moderator: false, phase: 'talk', useChat: cfg.model === 'chat', canPass: !must, revive: false, shared: true }); if (!r) lastError = `${pet.name}没说出话（模型没设好或者被审核拦下）`; }
     catch (e) { lastError = `${pet.name}：${e.message}`; }
     finally { gThinking.delete(id); }
-    if (gRunning() && R.topic.id === t.id && r && !r.pass && r.say) {
+    // 想的时候换了房间、换了话题：这句不发（它是接着那边的话想的）
+    if (gRunning() && lan.session === room && R.topic.id === t.id && r && !r.pass && r.say) {
       const say = String(r.say).slice(0, wire.MAX_TEXT);
-      const ok = await lan.send('room', { t: 'say', pet: id, text: say, ...(r.mood ? { mood: String(r.mood).slice(0, 24) } : {}), ...(r.next ? { next: String(r.next).slice(0, 60) } : {}) }).catch(() => false);
+      const ok = await lan.send('room', { t: 'say', topic: t.id, pet: id, text: say, ...(r.mood ? { mood: String(r.mood).slice(0, 24) } : {}), ...(r.next ? { next: String(r.next).slice(0, 60) } : {}) }).catch(() => false);
       if (ok) pet.say(say, r.mood, Math.min(9000, 2500 + say.length * 180));
     }
     if (guesting()) win().send('room', view());

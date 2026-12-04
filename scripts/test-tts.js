@@ -11,6 +11,8 @@ check('按句号问号叹号拆开', eq(sentences('今天写了三个小时代�
 check('两三个字的并到旁边那句', eq(sentences('好呀。那我们现在就出发去看看。'), ['好呀。那我们现在就出发去看看。']) && eq(sentences('那我们现在就出发去看看。好呀。'), ['那我们现在就出发去看看。好呀。']));
 check('一句太长在逗号处断开', sentences('一二三四五六七八九，'.repeat(12)).every(x => x.length <= 60 && /，$/.test(x)), sentences('一二三四五六七八九，'.repeat(12)));
 check('没有标点的长话也断得开', sentences('啊'.repeat(150)).every(x => x.length <= 60) && sentences('啊'.repeat(150)).join('').length === 150);
+{ const { clip } = require('../plugins/speech/tts/engine'), cut = sentences('啊'.repeat(59) + '🙂好');
+  check('断句不会把 emoji 切成两半', cut.every(x => x.isWellFormed() && x.length <= 60) && cut.join('') === '啊'.repeat(59) + '🙂好' && clip('啊'.repeat(399) + '🙂啊', 400) === '啊'.repeat(399), cut); }
 check('空的不出句子', eq(sentences(''), []) && eq(sentences('  \n '), []));
 
 (async () => {
@@ -20,6 +22,7 @@ check('空的不出句子', eq(sentences(''), []) && eq(sentences('  \n '), []))
   const ref = path.join(data, 'ref.wav'); fs.writeFileSync(ref, 'x');
   process.env.XIAOKE_TTS_SIDECAR = path.join(__dirname, 'fake-tts-sidecar.js');
   process.env.FAKE_TTS_LOG = log; process.env.FAKE_TTS_DELAY = '80';
+  process.env.XIAOKE_TTS_LOAD_MS = '1500';
   const Local = require('../plugins/speech/tts/local');
   check('没填 CosyVoice 文件夹会说', Local.problems({}).join().includes('还没填') && Local.problems({ repo: data }).join().includes('不是 CosyVoice') && !Local.problems({ repo }).length);
   fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ enabled: true, engine: 'local', what: 'all', local: { repo, python: process.execPath, ref_audio: ref, instruct: '温柔一点', seed: 42 } }));
@@ -78,6 +81,35 @@ check('空的不出句子', eq(sentences(''), []) && eq(sentences('  \n '), []))
   handlers.setConfig({ enabled: false }); sent.length = 0;
   ev['tts:speak'].forEach(f => f({ text: '语音助手的回答。', pet: 'main' })); await sleep(500);
   check('朗读关着时，语音助手点名要读的照读', eq(sent.map(x => x.text), ['语音助手的回答。']));
+
+  // 等声音的时候进了免打扰：马上放开，晚到的声音不读
+  handlers.setConfig({ enabled: true, waitGen: true, queue: 1 }); sent.length = 0; hush.length = 0;
+  say('这句话生成到一半就进了免打扰。'); await sleep(20);
+  quiet = true; ev.quiet.forEach(f => f({ on: true })); await sleep(10);
+  check('等声音时进了免打扰，马上放开', eq(hush, [true, false]), hush);
+  await sleep(300); quiet = false;
+  check('晚到的声音不读', !sent.length, sent.map(x => x.text));
+  say('之后的话照常读。'); await sleep(500);
+  check('免打扰过后照常读', eq(sent.map(x => x.text), ['之后的话照常读。']), sent.map(x => x.text));
+
+  // 模型进程本身：加载卡住、读失败后的空闲回收、乱写输出
+  const lc = { repo, python: process.execPath };
+  Local.stop(); await sleep(100);
+  process.env.FAKE_TTS_HANG = '1';
+  let t1 = Date.now(), err = await Local.synth(lc, '加载卡住了。').then(() => '', e => e.message);
+  check('加载卡住：到点就停掉那个进程', /加载太久/.test(err) && !Local.status().running && Date.now() - t1 < 3000, { err, st: Local.status() });
+  delete process.env.FAKE_TTS_HANG;
+  check('停掉之后下一句会重新起一个', (await Local.synth(lc, '这次好了。').then(r => r.mime, e => e.message)) === 'audio/wav');
+  Local.stop(); await sleep(100);
+  const idle = { ...lc, idleMinutes: 0.005 };
+  await Local.synth(idle, '先读成一句。'); await Local.synth(idle, '这句会出错。').catch(() => {});
+  check('读失败了也照样数空闲时间', Local.status().running); await sleep(600);
+  check('空闲到点把模型放掉', !Local.status().running, Local.status());
+  process.env.FAKE_TTS_FLOOD = '1'; process.env.FAKE_TTS_HANG = '1';
+  err = await Local.synth(lc, '乱写的进程。').then(() => '', e => e.message);
+  check('进程一直写不换行的东西：停掉它，不无限攒着', /不换行/.test(err) && !Local.status().running, err);
+  delete process.env.FAKE_TTS_FLOOD; delete process.env.FAKE_TTS_HANG;
+  handlers.setConfig({ engine: 'local' }); await sleep(400);
 
   // 换成别的方式：模型进程停掉
   handlers.setConfig({ engine: 'system' }); await sleep(100);

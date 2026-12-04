@@ -8,7 +8,9 @@ const seen = [];
 const note = x => { seen.push(x); if (log) fs.writeFileSync(log, JSON.stringify({ argv: process.argv.slice(2), seen })); };
 if (log) fs.writeFileSync(log, JSON.stringify({ argv: process.argv.slice(2), seen }));
 out({ ev: 'loading', what: 'model' });
-setTimeout(() => out({ ev: 'ready', rate: 24000, model: 'Fake', device: 'cpu', load_s: 0.1 }), 60);
+// FAKE_TTS_HANG：一直不说准备好了（加载卡住）；FAKE_TTS_FLOOD：往外写一大堆不换行的东西
+if (process.env.FAKE_TTS_FLOOD) process.stdout.write('x'.repeat(9 * 1024 * 1024));
+if (!process.env.FAKE_TTS_HANG) setTimeout(() => out({ ev: 'ready', rate: 24000, model: 'Fake', device: 'cpu', load_s: 0.1 }), 60);
 let buf = '', chain = Promise.resolve();
 process.stdin.on('data', d => {
   buf += d; let i;

@@ -115,7 +115,7 @@
     $('topic').value = d.topic || ''; $('voice').value = c.voice; $('bubble').checked = !!c.bubble; $('quietPet').checked = c.quietPet !== false; $('diary').checked = !!c.diary;
     // 回弹幕的模型：和设置里一样的选模型控件（连接 + 模型 + 努力度）
     if (!mPick) { mPick = ModelPick.create({ conns: S.providers, value: c.model, label: '回弹幕', lead: [['', '跟她的语言模型']], ...(S.pick || {}) }); $('mPick').replaceChildren(mPick.el); }
-    else mPick.set(c.model, S.providers);
+    else mPick.set(c.model, S.providers, S.pick || {});
     $('pDir').value = (c.persona && c.persona.dir) || '';
     const l2 = c.live2d || {}, L2 = S.live2d;
     $('l2dModel').value = l2.model || ''; $('l2dCore').value = l2.core || ''; $('l2dScale').value = l2.scale || 1; $('l2dLip').value = l2.lip || 1;

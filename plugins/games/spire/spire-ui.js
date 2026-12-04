@@ -186,7 +186,7 @@
     $('playPick').replaceChildren(playPick.el);
     monsterPick = ModelPick.effortSelect({ efforts: monsterEfforts(), value: c.effortMonster || '', first: '和上面一样', label: '普通小怪战用的努力度' });
     $('monsterPick').replaceChildren(monsterPick.el);
-    searchPick = ModelPick.create({ conns: R.conns || [], value: c.search || {}, label: '找思路', lead: [['', '自动（优先 Claude Code，其次 Gemini API）']], tail: [['off', '不用（不联网查）']], ...pickInfo() });
+    searchPick = ModelPick.create({ conns: R.conns || [], value: PlayModel.pinAuto(c.search, R.conn) || c.search || {}, label: '找思路', lead: [['', '自动（优先 Claude Code，其次 Gemini API）']], tail: [['off', '不用（不联网查）']], ...pickInfo() });
     $('searchPick').replaceChildren(searchPick.el);
     $('toolsOn').checked = c.tools !== false; $('toolAsk').checked = c.toolApproval === 'ask';
     $('searchAuto').checked = !!c.searchAuto; $('searchPerRun').value = c.searchPerRun;

@@ -32,11 +32,17 @@ function migrateSettings(settings, profiles) {
   // 连接名还是当时默认的「反重力（Antigravity）」的，跟着改成 Antigravity（自己起过名字的不动）
   if (rev < 3) {
     const drop = scale => Math.round(SHRINK * (Number(scale) || 1)), p = { defaultsRev: 3 }, scale = settings.get('scale');
+    // 副角色的位置在档案里：挪过的那份自己带着记号（posRev，和位置一起存），重跑也不会挪两次。
+    // 档案这次没存上（文件被占着）的话，主设置先不记「升级过了」，下次启动整步再来一遍
+    if (profiles) {
+      let hit = false;
+      for (const x of profiles.list()) if (!(x.posRev >= 3)) { if (x.y != null) x.y += drop(x.scale == null ? scale : x.scale); x.posRev = 3; hit = true; }
+      if (hit && !profiles.save()) return;
+    }
     if (settings.get('y') != null) p.y = settings.get('y') + drop(scale);
     const list = settings.get('providers') || [];
     if (list.some(x => x.name === '反重力（Antigravity）')) p.providers = list.map(x => (x.name === '反重力（Antigravity）' ? { ...x, name: 'Antigravity' } : x));
     settings.apply(p, { record: false });
-    if (profiles) { let hit = false; for (const x of profiles.list()) if (x.y != null) { x.y += drop(x.scale == null ? scale : x.scale); hit = true; } if (hit) profiles.save(); }
   }
 }
 

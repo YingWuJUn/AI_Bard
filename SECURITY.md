@@ -20,7 +20,13 @@ Security updates and defensive hardening are actively maintained for the latest 
 
 ### Known limits
 
-- Command-line connections other than Claude Code (Codex CLI, Antigravity, Gemini CLI, custom commands) are agents that can read files on their own. When one of them is used as a character's chat model, text written by other people (live-stream comments, dropped files, speech from other computers in a LAN room) reaches it as conversation content. The app runs the built-in ones in read-only or plan mode from a dedicated folder and tells them not to touch files, but that is not a hard boundary; a custom command runs exactly as you configured it. Use an API connection or Claude Code for characters that talk to people you do not fully trust.
+- Command-line connections are agents with their own tools, and what the app can restrict differs per tool. When one of them is used as a character's chat model, text written by other people (live-stream comments, dropped files, speech from other computers in a LAN room) reaches it as conversation content. None of the following is a hard sandbox:
+  - **Claude Code**: started with no tools loaded (`--tools ""`, `--strict-mcp-config`) unless you changed its arguments. This is the only command-line connection treated as "text only" (it may take LAN studio tasks). The check looks at the command's file name and arguments, not at the program's identity: a wrapper script that is itself named `claude` passes it, so do not point this connection at a wrapper you do not trust.
+  - **Codex CLI**: run from a dedicated temporary folder and told in the prompt not to read or write files or run commands. The app passes no extra sandbox flag; Codex's own sandbox and approval settings apply.
+  - **Antigravity (`agy`)**: run from a dedicated temporary folder. The plain command path passes `--mode plan`. The persistent (ACP) path asks for plan mode when the tool offers it and continues without it when it is not offered or the switch fails.
+  - **Gemini CLI**: run from a dedicated temporary folder with only the model and the prompt, and the folder is marked trusted so that non-interactive runs work. No read-only mode is applied.
+  - **Custom commands**: run exactly as you wrote them.
+  Never treated as text-only: Codex CLI, Antigravity, Gemini CLI and custom commands do not take tasks from other computers.
 - A LAN room is meant for people you know. Anyone holding the room code can join, see what is said in the room, and have their characters speak in it.
 
 ## Reporting a Vulnerability

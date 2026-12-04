@@ -38,7 +38,7 @@ module.exports = function activate(api) {
 
   // 放声音的窗口：看不见，第一次要读的时候才开
   const ensurePlayer = () => { if (!player || !player.isOpen) { ready = false; player = api.openWindow({ id: 'player', page: 'player.html', title: '朗读', width: 320, height: 200, minWidth: 200, minHeight: 100, show: false }); } return player; };
-  const clean = t => String(t || '').replace(/[（(][^）)]{0,40}[）)]/g, ' ').replace(/[*_#`>~]/g, '').replace(/\s+/g, ' ').trim().slice(0, MAX_CHARS);
+  const clean = t => engine.clip(String(t || '').replace(/[（(][^）)]{0,40}[）)]/g, ' ').replace(/[*_#`>~]/g, '').replace(/\s+/g, ' ').trim(), MAX_CHARS);
 
   const fetchAudio = text => engine.fetchAudio(cfg, text);
 
@@ -71,9 +71,13 @@ module.exports = function activate(api) {
         try {
           const list = parts(line);
           generating = true; syncHush();
-          let next = fetchAudio(list[0]);
+          // 等声音的时候进了免打扰 / 关掉了朗读：不再等，马上放开（晚到的声音不要了）
+          const my = epoch, gone = new Promise(r => { wake = () => r(GONE); });
+          let next = fetchAudio(list[0]); next.catch(() => {});
           for (let i = 0; i < list.length; i++) {
-            const audio = await next;
+            let audio = await Promise.race([next, gone]);
+            while (audio === GONE && my === epoch && !off()) audio = await Promise.race([next, new Promise(r => { wake = () => r(GONE); })]);
+            if (audio === GONE || my !== epoch) break;
             // 这一句开始读的同时，下一句已经在生成了
             next = i + 1 < list.length ? fetchAudio(list[i + 1]) : null;
             if (next) next.catch(() => {}); else { generating = false; syncHush(); }
@@ -82,10 +86,11 @@ module.exports = function activate(api) {
             if (stopped) { stopped = false; break; }
           }
         } catch (e) { lastError = e.message; api.log('朗读失败', e.message); }
-        generating = false; syncHush();
+        wake = null; generating = false; syncHush();
       }
     } finally { speaking = false; generating = false; syncHush(); }
   }
+  const GONE = Symbol('gone'); let epoch = 0, wake = null;   // epoch：免打扰一开就加一，正在等声音的那段作废；wake：叫醒正在等声音的那一步
   let stopped = false;   // 免打扰把正在读的掐了：这段剩下的几句也不读了
   let pending = null, seq = 0;   // pending：正在读的那一句 { seq, r }；窗口回报时对一下 seq，上一句迟到的回报不算
   const settle = n => { if (pending && (n == null || n === pending.seq)) { const { r } = pending; pending = null; r(); } };
@@ -97,7 +102,7 @@ module.exports = function activate(api) {
   api.on('said', d => { if (cfg.what === 'all' && d && !d.system && !justForced(d.text)) speak(d.text, d.pet); });
   // 别的插件（直播、语音助手）要她用电脑的扬声器读一句：api.emit('tts:speak', { text, pet })
   api.on('tts:speak', d => { if (d && d.text) { forced = { text: String(d.text), at: Date.now() }; speak(d.text, d.pet || 'main', { force: true }); } });
-  api.on('quiet', ({ on }) => { if (on) { queue.length = 0; stopped = speaking; if (player && player.isOpen) player.send('stop', null); syncHush(); } });
+  api.on('quiet', ({ on }) => { if (on) { queue.length = 0; epoch++; if (wake) wake(); stopped = speaking && !generating; if (player && player.isOpen) player.send('stop', null); syncHush(); } });
 
   // 窗口那边调过来的
   api.handle('voices', list => { ready = true; if (Array.isArray(list)) voices = list.filter(v => v && typeof v.name === 'string').slice(0, 300).map(v => ({ name: v.name, lang: String(v.lang || ''), local: !!v.local })); return true; });
@@ -115,7 +120,7 @@ module.exports = function activate(api) {
       if (k === 'openai' || k === 'http' || k === 'voices' || k === 'voicestudio' || k === 'local') cfg[k] = { ...cfg[k], ...(v || {}) };
       else cfg[k] = v;
     }
-    save(); syncHush();
+    save(); if (wake) wake(); syncHush();
     if (cfg.engine !== 'local') Local.stop(); else if ('local' in (patch || {}) || 'engine' in (patch || {})) preload();
     return cfg;
   });

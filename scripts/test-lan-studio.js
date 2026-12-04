@@ -90,6 +90,7 @@ const waitPhase = (C, phases, ms) => until(() => { const r = C.state().run; retu
   check('联机成员正在做', await until(() => !!release) && G.state().lan.busy.join() === 'main');
   H.call('stop');
   check('房主点停下：这一轮停了', H.state().run.phase === 'stopped');
+  check('房主说不用做了：那边的角色马上空出来（不用等模型写完）', await until(() => G.state().lan.busy.length === 0, 3000));
   await sleep(200); release(); await sleep(300);
   check('那边后来写完的东西不再发回来、不会改这一轮的记录', H.state().run.phase === 'stopped' && !/晚到的产出/.test(JSON.stringify(H.state().run.tasks)) && G.state().lan.served[0].ok === false && G.state().lan.busy.length === 0);
 
@@ -139,12 +140,22 @@ const waitPhase = (C, phases, ms) => until(() => { const r = C.state().run; retu
   check('关掉以后不会被分到任务', H.state().run.tasks.every(t => !Remote.isRemote(t.assignee)));
   H.call('stop');
   G.call('setConfig', { serve: true }); await until(() => H.state().pets.some(p => p.remote && p.open));
-  G.pet('main').script = () => new Promise(() => {});   // 一直不交
+  let late = null; G.pet('main').script = () => new Promise(res => { late = () => res('上一个房间的产出'); });   // 先不交
   await H.call('plan', { request: '做个小东西', projectId: 'px' });
   H.call('start');
   await until(() => G.state().lan.busy.length === 1);
   G.lan.leave();
   check('做到一半那台电脑离开了：任务记成没做成，这一轮照样收尾；名单里没有它了', await waitPhase(H, ['done', 'error', 'stopped']) && H.state().run.phase === 'done' && H.state().run.tasks[1].status === 'failed' && /离开了房间/.test(H.state().run.tasks[1].output) && H.state().pets.length === 1 && H.state().run.tasks[1].who === '小克（阿明）', H.state().run.tasks[1]);
+
+  // 做到一半离开、进了另一个房间：上一个房间的任务写完了也不交给新房主
+  check('离开房间：手上的任务作废，角色空出来', G.state().lan === null || G.state().lan.busy === undefined || G.state().lan.busy.length === 0);
+  const got = []; X.lan.on('msg', m => { if (m.channel === 'studio' && m.data.t !== 'open') got.push(m.data); });
+  const sx = await X.lan.open();
+  await G.lan.join({ address: '127.0.0.1', port: sx.port, code: sx.code }); G.share();
+  await until(() => X.lan.members().length === 2);
+  late(); await sleep(400);
+  check('上一个房间的任务后来写完了：不发给新房主', got.length === 0 && G.state().lan.busy.length === 0, got);
+  G.lan.leave(); X.lan.close();
 
   H.lan.close();
   fs.rmSync(ROOT, { recursive: true, force: true });

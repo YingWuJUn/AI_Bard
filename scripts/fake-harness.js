@@ -19,14 +19,23 @@ if (prompt.includes('列出动工前必须向用户问清楚的问题')) {
   out(JSON.stringify({ tasks: [{ assignee: teamNames()[1], title: '返工：给 m1.txt 补版本号', detail: '把版本号补上', files: ['m1.txt'] }] }));
 } else if (prompt.includes('给这个里程碑安排任务')) {
   const n = teamNames();
+  // 调度者写得不像样：里面混着空的；自己给任务起的编号还和把关任务的编号一样
+  if (prompt.includes('撞号')) return out(JSON.stringify({ tasks: msNow === 'm1' ? [null, {}, { id: 'g1-1', assignee: n[1], title: '动手：新建 m1.txt', detail: '新建 m1.txt', files: ['m1.txt'] }] : [{ assignee: n[0], title: '写一段发布说明', detail: '一句话说明改了什么', files: [] }] }));
+  if (prompt.includes('探路要权限')) return out(JSON.stringify({ tasks: msNow === 'm1' ? [{ assignee: n[1], title: '探路：想顺手改点东西', detail: '看一遍项目结构', explore: true, files: [] }, { assignee: n[1], title: '动手：新建 m1.txt', detail: '新建 m1.txt', files: ['m1.txt'] }, { assignee: n[1], title: '返工：给 m1.txt 补版本号', detail: '把版本号补上', files: ['m1.txt'] }] : [{ assignee: n[0], title: '写一段发布说明', detail: '一句话说明改了什么', files: [] }] }));
   out(JSON.stringify({ tasks: msNow === 'm1'
     ? [{ assignee: n[1], title: '探路：看看项目里有什么', detail: '看一遍项目结构', explore: true, files: [] }, { assignee: n[1], title: '动手：新建 m1.txt', detail: '新建 m1.txt', files: ['m1.txt'] }]
     : [{ assignee: n[0], title: '写一段发布说明', detail: '一句话说明改了什么', files: [] }] }));
 } else if (prompt.includes('逐条核对验收标准')) {
   const crit = [...(prompt.split('验收标准：\n')[1] || '').split('\n\n')[0].matchAll(/^\d+\. (.+)$/gm)].map(m => m[1]);
+  // 验收写得不规范：通过没通过写成了字符串，还漏了一条
+  if (prompt.includes('验收写字符串')) return out(JSON.stringify({ criteria: [{ text: crit[0], pass: 'false', evidence: '没找到' }], report: '## 总结（团队）\n- 做完了' }));
   out(JSON.stringify({ criteria: crit.map((text, i) => ({ text, pass: !(i === 0 && prompt.includes('一直不过')), evidence: i === 0 ? 'm1.txt' : '发布说明在任务产出里' })), report: '## 总结（团队）\n- 分两个里程碑做完了' }));
 } else if (prompt.includes('你是这个里程碑的把关人') && prompt.includes('把关不说话')) {
   out('我看了一下，大概没问题吧。');   // 没按格式给结论
+} else if (prompt.includes('你是这个里程碑的把关人') && prompt.includes('把关自相矛盾')) {
+  out(JSON.stringify({ pass: true, issues: [{ who: '大肥鱼', what: 'm1.txt 其实没写版本号', where: 'm1.txt' }], notes: '通过' }));   // 说通过，又列了要改的
+} else if (prompt.includes('你是这个里程碑的把关人') && prompt.includes('把关出错')) {
+  console.error('把关用的工具坏了'); process.exit(3);
 } else if (prompt.includes('你是这个里程碑的把关人')) {
   // 把关人要在自己的文件夹里看得到大家的改动
   if (/把关：写出 m1\.txt/.test(mine)) {
@@ -34,6 +43,9 @@ if (prompt.includes('列出动工前必须向用户问清楚的问题')) {
     const ok = body !== null && body.includes('版本号') && !prompt.includes('一直不过');
     out('检查完了。\n' + JSON.stringify(ok ? { pass: true, issues: [], notes: 'm1.txt 有版本号，测试也过了' } : { pass: false, issues: [{ who: '大肥鱼', what: body === null ? '我这里看不到 m1.txt' : 'm1.txt 没写版本号', where: 'm1.txt' }], notes: '还差一点' }));
   } else out(JSON.stringify({ pass: true, issues: [], notes: '说明写清楚了' }));
+} else if (mine.startsWith('探路：想顺手改点东西')) {
+  // 探路的时候想改文件：被拦下了（真的 Claude Code 在只读档位会这样报）
+  out(mode === 'plan' ? '探路完成（只读），本来想顺手改 README' : '探路的时候不是只读模式：' + mode, { permission_denials: [{ tool_name: 'Write', tool_input: { file_path: 'README.md' } }] });
 } else if (mine.startsWith('探路：')) {
   out(mode === 'plan' ? '探路完成（只读）：项目里只有 README' : '探路的时候不是只读模式：' + mode);
 } else if (mine.startsWith('动手：新建 m1.txt')) {

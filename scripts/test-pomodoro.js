@@ -27,6 +27,23 @@ check('跳过专注：不算做完一个', p.skip() && p.state().done === before
 check('停下：回到没开始，倒计时清掉', p.stop() && p.state().phase === 'idle' && p.state().left === 0 && p.stop() === false);
 // 一个都没做完就跳过专注：进的是短休息，不是长休息
 p.start(); check('第一个专注就跳过：进短休息', p.skip() && p.state().phase === 'rest', p.state().phase); p.stop();
+// 做完 rounds 个、长休息过后跳过下一段专注：进短休息，不再来一次长休息，也不算做完
+{ let t2 = new Date(2026, 11, 4, 9, 0).getTime(); const ev = [];
+  const q = P.create({ cfg: () => ({ focus: 25, rest: 5, long: 15, rounds: 2, auto: true }), now: () => t2, onPhase: e => ev.push(e) });
+  const go = n => { t2 += n * 60e3; return q.tick(); };
+  q.start(); go(25); go(5); go(25);
+  check('连着做完 2 个：长休息', q.state().phase === 'long' && q.state().done === 2);
+  go(15); q.skip();
+  const last = ev[ev.length - 1];
+  check('长休息后跳过专注：短休息，标着是跳过的，个数不变', q.state().phase === 'rest' && last.skipped === true && last.done === 2, JSON.stringify(last));
+  go(5); go(25);
+  check('跳过的不算进「连着做完几个」', q.state().phase === 'rest' && q.state().done === 3, q.state().phase);
+  // 跨过半夜：今天做完的个数从头算，长休息还按连着做完几个来
+  t2 = new Date(2026, 11, 4, 23, 50).getTime(); q.stop(); q.start(); go(25);
+  check('过了半夜做完的算第二天的第 1 个', q.state().done === 1 && ev[ev.length - 1].done === 1 && q.state().total === 4, JSON.stringify(q.state()));
+  go(5); go(25);
+  check('长休息按连着做完的个数算，不受换日影响', q.state().phase === 'long' && q.state().done === 2, q.state().phase);
+}
 // 不自动接着做
 cfg = { focus: 10, rest: 2, long: 15, rounds: 4, auto: false };
 p.start(); min(10);

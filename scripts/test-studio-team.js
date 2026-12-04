@@ -91,6 +91,35 @@ function studio(name, cfg = {}) {
   check('没有安排返工（活儿本身没人说有问题），把关一共做了两次', R.tasks.filter(t => t.kind === 'gate').length === 2 && !R.tasks.some(t => /返工/.test(t.title)) && R.milestones[0].gates.length === 2 && R.milestones[0].gates.every(g => g.broken && !g.pass), R.tasks.map(t => t.title));
   D.call('stop');
 
+  // ---------- 把关结论自相矛盾、把关的工具出错：都算把关没做成（再来一次，还不成问你），不算通过、也不让整轮报错 ----------
+  for (const [name, word, re] of [['e', '把关自相矛盾', /自相矛盾/], ['f', '把关出错', /把关没做成/]]) {
+    const E = studio(name, { mode: 'team', team: { main: { role: '产品经理', worker: 'text' }, p1: { role: '程序员', worker: 'claude' } } });
+    await E.call('plan', { request: `不用问，直接做，${word}`, projectId: 'px' });
+    E.call('start');
+    check(`${word}：停下来等你决定，写明没人检查过这一段`, await E.waitPhase(['done', 'error', 'stopped', 'waiting'], 120000) && E.state().run.phase === 'waiting' && E.state().run.confirm.type === 'gate' && /把关没做成，没人检查过这一段/.test(E.state().run.confirm.denials[0]) && re.test(E.state().run.confirm.denials.join('\n')), E.state().run.error || E.state().run.confirm);
+    R = E.state().run;
+    check(`${word}：把关做了两次，没有白返工，里程碑没算通过`, R.tasks.filter(t => t.kind === 'gate').length === 2 && !R.tasks.some(t => /返工/.test(t.title)) && R.milestones[0].gates.every(g => g.broken && !g.pass) && R.milestones[0].status === 'failed', R.tasks.map(t => `${t.id}:${t.status}`));
+    E.call('stop');
+  }
+
+  // ---------- 调度者写得不像样：空的任务不要；任务编号和把关任务撞了也分得清；验收只认真正的「通过」 ----------
+  const G = studio('g', { mode: 'team', team: { main: { role: '产品经理', worker: 'text' }, p1: { role: '程序员', worker: 'claude' } } });
+  await G.call('plan', { request: '不用问，直接做，撞号，验收写字符串', projectId: 'px' });
+  G.call('start');
+  check('空的任务不要、编号撞了照样做完', await G.waitPhase(['done', 'error', 'stopped', 'waiting'], 120000) && G.state().run.phase === 'done', G.state().run.error || G.state().run.confirm);
+  R = G.state().run;
+  check('调度者写的 [null, {}, 任务]：只留像样的那一个', R.tasks.filter(t => t.mile === 'm1' && t.kind === 'task' && !/返工/.test(t.title)).length === 1 && R.tasks.every(t => t.title && t.title !== '未命名任务'), R.tasks.map(t => t.title));
+  check('把关任务的编号不和别的任务重', new Set(R.tasks.map(t => t.id)).size === R.tasks.length && R.tasks.some(t => t.id === 'g1-1' && t.kind === 'task') && R.tasks.filter(t => t.kind === 'gate' && t.mile === 'm1').every(t => t.id !== 'g1-1'), R.tasks.map(t => t.id));
+  check('验收：写成字符串 "false" 的不算通过，漏掉的那条写明没核对', R.audit.length === 1 && R.audit[0].pass === false && /- ✗ 有 m1\.txt/.test(R.report) && /只核对了 1 条，剩下 1 条没核对/.test(R.report), R.report);
+
+  // ---------- 探路任务一直只读：它想做的事被拦下时不问你（问了你一同意它就拿着全自动重跑了） ----------
+  const X = studio('x', { mode: 'team', team: { main: { role: '产品经理', worker: 'text' }, p1: { role: '程序员', worker: 'claude' } }, projects: [{ id: 'px', name: 'p', type: 'local', path: path.join(ROOT, 'x', 'proj'), permission: 'edit' }] });
+  await X.call('plan', { request: '不用问，直接做，探路要权限', projectId: 'px' });
+  X.call('start');
+  check('探路任务想改文件被拦下：不停下来问，这一轮照样做完', await X.waitPhase(['done', 'error', 'stopped', 'waiting'], 120000) && X.state().run.phase === 'done', X.state().run.error || X.state().run.confirm);
+  R = X.state().run;
+  check('探路任务的产出里写明哪些操作没做，全程只读', /探路完成（只读）/.test(R.tasks[0].output) && /探路任务只读，这些操作没做：Write/.test(R.tasks[0].output) && R.tasks[0].status === 'done', R.tasks[0]);
+
   // ---------- 排队方式不受影响 ----------
   const Q = studio('q');
   await Q.call('plan', { request: '做个小东西', projectId: 'px' });

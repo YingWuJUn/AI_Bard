@@ -31,6 +31,8 @@ const MAX_AVATAR = 160 * 1024;         // 一个头像（data URL）最多多长
 const MAX_QUEUE = 400, MAX_QUEUE_BYTES = 8 * 1024 * 1024;   // 等着对方来取的消息最多攒多少，超了就当它掉线
 const MAX_INFLIGHT = 32, RATE = 240;   // 同时处理几个请求；一台电脑一分钟最多发多少条消息
 const MAX_ANON = 12;                   // 其中没认证的最多占几个：留着位置给已经在房间里的电脑（它们各有一个长时间挂着的 /poll）
+const MAX_PER_GUEST = 12, REQ_RATE = 900;   // 一台已经在房间里的电脑：同时最多几个请求、一分钟最多多少个请求（发消息和取消息都算，在读内容之前就数）
+const MAX_PER_ADDR = 24;               // 同一个地址最多同时连几条（还没发完请求头的也算）：不然一台机器慢慢连就能把位置占满
 const SKEW = 120e3, SKEW_MSG = '两台电脑的时间差了 2 分钟以上，联机要求时间大致对得上。把两边的系统时间校准（打开自动对时）再加入';
 const DEFAULTS = { port: PORT, discPort: DISC_PORT, pollMs: 25e3, goneMs: 70e3, retryMs: 1500 };
 const now = () => Date.now();
@@ -123,12 +125,27 @@ class Lan extends EventEmitter {
   // ---------- 房主 ----------
   async open() {
     if (this.role) throw new Error(this.role === 'host' ? '房间已经开着了' : '你现在在别人的房间里，先离开');
-    const server = http.createServer((q, s) => this.onRequest(q, s));
+    // 开房、加入都要等网络：等的时候不让再点一次（两次都过了上面的检查，后一次会把前一次的服务器和计时器顶掉）
+    if (this.starting) throw new Error('正在开房间或者加入房间，等一下');
+    this.starting = true;
+    try { return await this.open0(); } finally { this.starting = false; }
+  }
+  async open0() {
+    // 每 5 秒查一次有没有超时的连接（Node 默认 30 秒查一次，下面的 10 秒 / 20 秒会拖到 40 秒才生效）
+    const server = http.createServer({ connectionsCheckingInterval: 5e3 }, (q, s) => this.onRequest(q, s));
     server.on('clientError', (_e, sock) => { try { sock.destroy(); } catch {} });
+    const perAddr = new Map();
+    server.on('connection', sock => {
+      const a = String(sock.remoteAddress || ''), n = (perAddr.get(a) || 0) + 1;
+      if (n > MAX_PER_ADDR) { try { sock.destroy(); } catch {} return; }
+      perAddr.set(a, n);
+      sock.once('close', () => { const k = (perAddr.get(a) || 1) - 1; if (k > 0) perAddr.set(a, k); else perAddr.delete(a); });
+    });
     // 请求头 10 秒、整个请求 20 秒内要发完：不然随便一台机器慢慢发几个请求就能把位置占满（/poll 挂着等的是回复，不算在内）
     server.headersTimeout = 10e3; server.requestTimeout = 20e3; server.keepAliveTimeout = 5e3; server.maxConnections = 96;
     const listen = port => new Promise((res, rej) => { server.once('error', rej); server.listen(port, () => { server.removeListener('error', rej); res(); }); });
     try { await listen(this.opt.port); } catch (e) { if (e.code !== 'EADDRINUSE') throw new Error('房间没开起来：' + e.message); await listen(0); }
+    if (this.role) { try { server.close(); } catch {} throw new Error('已经在一个房间里了'); }
     this.server = server; this.port = server.address().port;
     this.role = 'host'; this.code = newCode(); this.tries = 0; this.locked = false; this.pairing = new Map(); this.guests = new Map(); this.warn = '';
     // 让同一个网段里的电脑能搜到这个房间（只回名字和端口，没有任何秘密）
@@ -156,20 +173,27 @@ class Lan extends EventEmitter {
   }
   // 名单变了（有人进出、谁换了带来的角色）：发给所有人
   announce() {
-    if (this.role === 'host') this.send('@roster', { members: this.members().map(({ id, name, host, pets }) => ({ id, name, host, pets })) });
-    else if (this.role === 'guest') this.send('@me', { name: this.me.name, pets: this.pets }).catch(() => {});
+    if (this.role === 'host') {
+      // 头像多了整份名单会超过一条消息的上限：那就发不带头像的（名字和角色照样更新，只是别人那边看不到头像）
+      const roster = avatars => ({ members: this.members().map(({ id, name, host, pets }) => ({ id, name, host, pets: avatars ? pets : pets.map(p => ({ id: p.id, name: p.name, avatar: null })) })) });
+      if (!this.send('@roster', roster(true))) this.send('@roster', roster(false));
+    } else if (this.role === 'guest') this.sendMe();
   }
+  // 加入方：把我的名字和带来的角色告诉房主。带一个只增不减的版本号：两次更新挨得近、旧的后到时，房主不会拿旧的盖掉新的
+  sendMe() { const s = this.session; if (!s) return; s.meV = (s.meV || 0) + 1; this.send('@me', { name: this.me.name, pets: this.pets, v: s.meV }).catch(() => {}); }
   drop(g, why) {
     if (this.guests.get(g.id) !== g) return;
     this.guests.delete(g.id);
-    if (g.wait) { clearTimeout(g.wait.timer); try { g.wait.reply({ error: '你已经不在这个房间里了', gone: true }); } catch {} g.wait = null; }
+    this.bye(g, '你已经不在这个房间里了');
     this.emit('leave', { id: g.id, name: g.name, why });
     this.announce(); this.emit('state');
   }
+  // 告诉正挂着等消息的那台电脑「你不在房间里了」：用它的密钥封好再回，它那边只认这种（没封的可能是路上别人塞的）
+  bye(g, why) { const w = g.wait; if (!w) return; clearTimeout(w.timer); try { w.done({ error: why, gone: true }); } catch {} g.wait = null; }
   kick(id) { const g = this.guests.get(id); if (!g) return false; this.drop(g, '被请出去了'); return true; }
   close() {
     if (this.role === 'host') {
-      for (const g of [...this.guests.values()]) { if (g.wait) { clearTimeout(g.wait.timer); try { g.wait.reply({ error: '房主关了房间', gone: true }); } catch {} } }
+      for (const g of [...this.guests.values()]) this.bye(g, '房主关了房间');
       this.guests.clear(); clearInterval(this.sweeper);
       try { this.server.close(); if (this.server.closeAllConnections) this.server.closeAllConnections(); } catch {}
       try { this.udp && this.udp.close(); } catch {}
@@ -185,8 +209,8 @@ class Lan extends EventEmitter {
   // 没读内容之前先看请求头：是不是房间里的电脑发的。返回这次请求最多收多大
   limitOf(q) {
     const g = this.guests.get(String(q.headers['x-xk-from'] || '')), [ts, mac] = String(q.headers['x-xk-auth'] || '').split(':'), len = Number(q.headers['content-length']);
-    if (g && mac && Math.abs(Number(ts) - now()) < SKEW && Number.isFinite(len) && safeEq(mac, headerAuth(g.key, ts, q.url, len))) return MAX_BODY;
-    return MAX_SMALL;
+    if (g && mac && Math.abs(Number(ts) - now()) < SKEW && Number.isFinite(len) && safeEq(mac, headerAuth(g.key, ts, q.url, len))) return { max: MAX_BODY, g };
+    return { max: MAX_SMALL, g: null };
   }
   onRequest(q, s) {
     let sent = false;
@@ -194,11 +218,17 @@ class Lan extends EventEmitter {
     const refuse = code => { if (sent) return; sent = true; try { s.writeHead(code, { connection: 'close' }); s.end(); } catch {} q.resume(); };
     if (q.method !== 'POST' || this.role !== 'host') return refuse(404);
     if (this.inflight >= MAX_INFLIGHT) return refuse(503);
-    const max = this.limitOf(q), anon = max !== MAX_BODY;
+    const { max, g: authed } = this.limitOf(q), anon = !authed;
     if (Number(q.headers['content-length']) > max) return refuse(413);
     if (anon && this.anon >= MAX_ANON) return refuse(503);
+    if (authed) {
+      // 已经在房间里的电脑：读内容之前先数它的请求（发消息、取消息都算），太多、太密的不读也不解密
+      const t = now(); while (authed.reqs.length && t - authed.reqs[0] > 60e3) authed.reqs.shift();
+      if (authed.reqs.length >= REQ_RATE || authed.inflight >= MAX_PER_GUEST) return refuse(503);
+      authed.reqs.push(t); authed.inflight++;
+    }
     this.inflight++; if (anon) this.anon++;
-    let done = false; const release = () => { if (!done) { done = true; this.inflight--; if (anon) this.anon--; } };
+    let done = false; const release = () => { if (!done) { done = true; this.inflight--; if (anon) this.anon--; else authed.inflight--; } };
     s.on('close', release); q.on('error', release);
     const chunks = []; let size = 0, over = false;
     q.on('data', c => { if (over) return; size += c.length; if (size > max) { over = true; chunks.length = 0; refuse(413); } else chunks.push(c); });
@@ -244,13 +274,14 @@ class Lan extends EventEmitter {
     // 同一个编号重新加入（那边重启了程序）：先当成旧的那次离开了，等着它回话的功能（工作室派出去的任务这类）马上知道，不用干等。
     // 旧的那次还活着、新的却从另一个地址来：不让进，免得房间里别的电脑顶着它的编号冒充它
     const old = this.guests.get(p.from);
-    if (old && old.address !== address && now() - old.seen < this.opt.pollMs + 10e3) return { error: '这个编号的电脑已经在房间里了。如果是你自己换了网络，等一分钟再加入' };
+    // （和「掉线」用同一个时限：还没被当成掉线的，别的地址就顶不掉它）
+    if (old && old.address !== address && now() - old.seen < this.opt.goneMs) return { error: '这个编号的电脑已经在房间里了。如果是你自己换了网络，等一分钟再加入' };
     if (old) {
       this.guests.delete(old.id);
-      if (old.wait) { clearTimeout(old.wait.timer); try { old.wait.reply({ error: '你在别处重新加入了', gone: true }); } catch {} old.wait = null; }
+      this.bye(old, '你在别处重新加入了');
       this.emit('leave', { id: old.id, name: old.name, why: '重新加入' });
     }
-    const g = { id: p.from, name: cleanName(r.name, '客人'), key: p.key, pets: [], address, seen: now(), ns: new Set(), nMax: 0, seq: 0, queue: [], bytes: 0, wait: null, rate: [] };
+    const g = { id: p.from, name: cleanName(r.name, '客人'), key: p.key, pets: [], address, seen: now(), ns: new Set(), nMax: 0, seq: 0, queue: [], bytes: 0, wait: null, rate: [], reqs: [], inflight: 0, meV: 0 };
     this.guests.set(g.id, g);
     this.emit('join', { id: g.id, name: g.name });
     this.announce(); this.emit('state');
@@ -262,6 +293,8 @@ class Lan extends EventEmitter {
     if (!g || !okBox(msg.box)) return reply({ error: '你不在这个房间里（可能掉线了，重新加入一次）', gone: true });
     let r; try { r = unseal(g.key, msg.box); } catch { return reply({ error: '请求解不开' }); }
     const n = isObj(r) ? r.n : null;
+    // 请求里封着它是发给哪个路径的：发给 /msg 的密文被人挪到 /leave 上（或者反过来）不认，也不占掉它的编号
+    if (isObj(r) && r.route !== route) return reply({ error: '请求过期了' });
     if (!Number.isSafeInteger(n) || n <= g.nMax - 256 || g.ns.has(n) || !(Math.abs(Number(r.ts) - now()) <= SKEW)) return reply({ error: '请求过期了' });
     g.ns.add(n); if (n > g.nMax) g.nMax = n; if (g.ns.size > 600) for (const x of g.ns) if (x <= g.nMax - 256) g.ns.delete(x);
     g.seen = now();
@@ -279,13 +312,15 @@ class Lan extends EventEmitter {
     if (g.wait) { clearTimeout(g.wait.timer); g.wait.done({}); }
     const flush = () => { const msgs = []; let size = 0; for (const m of g.queue) { if (msgs.length >= 50 || size + m.size > MAX_BODY / 2) break; msgs.push({ seq: m.seq, channel: m.channel, data: m.data }); size += m.size; } return msgs; };
     if (g.queue.length) return ok({ msgs: flush() });
-    const w = g.wait = { reply, done: extra => { if (g.wait === w) g.wait = null; ok({ msgs: flush(), ...extra }); }, timer: setTimeout(() => w.done({}), this.opt.pollMs) };
+    const w = g.wait = { done: extra => { if (g.wait === w) g.wait = null; ok({ msgs: flush(), ...extra }); }, timer: setTimeout(() => w.done({}), this.opt.pollMs) };
     sock.on('close', () => { if (g.wait === w) { clearTimeout(w.timer); g.wait = null; } });
   }
   dispatch(from, channel, data) {
     if (typeof channel !== 'string' || channel.length > 32) return false;
     if (channel === '@me' && this.role === 'host') {
       const g = this.guests.get(from), pets = isObj(data) ? cleanPets(data.pets) : null; if (!g || !pets) return false;
+      // 带版本号的：比已经收下的旧就不要（两次更新在路上换了先后）
+      if (data.v !== undefined) { if (!Number.isSafeInteger(data.v) || data.v <= g.meV) return true; g.meV = data.v; }
       g.pets = pets; g.name = cleanName(data.name, g.name); this.announce(); this.emit('state'); return true;
     }
     if (channel === '@roster' && this.role === 'guest') {
@@ -321,20 +356,26 @@ class Lan extends EventEmitter {
 
   // ---------- 加入别人的房间 ----------
   call(route, body, s = this.session, timeout = 20000) {
-    const n = ++s.n, payload = { from: this.me.id, box: seal(s.key, { ...body, n, ts: now() }) };
+    const n = ++s.n, payload = { from: this.me.id, box: seal(s.key, { ...body, n, ts: now(), route }) };
     return new Promise((resolve, reject) => {
       const p = post(s.address, s.port, route, payload, { timeout, onReq: req => { if (route === '/poll') s.req = req; }, headers: len => { const ts = now(); return { 'x-xk-from': this.me.id, 'x-xk-auth': `${ts}:${headerAuth(s.key, ts, route, len)}` }; } });
       p.then(r => {
-        if (isObj(r) && r.error) return reject(Object.assign(new Error(String(r.error)), { remote: true, gone: !!r.gone }));
+        // 没用密钥封的「出错了」可能是路上别人塞的：只当这一次没成（连着几次才算断开），不当成「你被请出去了」
+        if (isObj(r) && r.error) return reject(Object.assign(new Error(String(r.error)), { remote: true }));
         let x; try { x = unseal(s.key, r.box); } catch { return reject(new Error('房主的回复解不开')); }
         if (!isObj(x) || x.re !== n) return reject(new Error('房主的回复对不上'));
-        if (x.error) return reject(Object.assign(new Error(String(x.error)), { remote: true }));
+        if (x.error) return reject(Object.assign(new Error(String(x.error)), { remote: true, gone: x.gone === true }));
         resolve(x);
       }, reject);
     });
   }
   async join({ address, port, code } = {}) {
     if (this.role) throw new Error(this.role === 'host' ? '你自己开着房间，先关掉' : '已经在一个房间里了，先离开');
+    if (this.starting) throw new Error('正在开房间或者加入房间，等一下');
+    this.starting = true;
+    try { return await this.join0({ address, port, code }); } finally { this.starting = false; }
+  }
+  async join0({ address, port, code }) {
     address = String(address || '').trim(); code = String(code || '').replace(/\D/g, '');
     // 地址可以写成 192.168.1.5 或 192.168.1.5:47321
     const m = /^(.+?):(\d{1,5})$/.exec(address); if (m && !address.includes('::')) { address = m[1]; port = port || Number(m[2]); }
@@ -358,7 +399,7 @@ class Lan extends EventEmitter {
     this.host = { id: r.id, name: cleanName(r.name, '房主'), address, port };
     this.role = 'guest'; this.roster = []; this.warn = '';
     this.emit('state');
-    this.send('@me', { name: this.me.name, pets: this.pets }).catch(() => {});
+    this.sendMe();
     this.pollLoop(s);
     return this.state();
   }
@@ -374,7 +415,7 @@ class Lan extends EventEmitter {
         }
       } catch (e) {
         if (this.session !== s) return;
-        if (e.gone || ++s.fails >= 4) return this.lost(s, e.gone ? e.message : '和房主断开了（' + e.message + '）');
+        if (e.gone || ++s.fails >= 4) return this.lost(s, e.gone || e.remote ? e.message : '和房主断开了（' + e.message + '）');
         await new Promise(r => setTimeout(r, this.opt.retryMs * s.fails));
       }
     }

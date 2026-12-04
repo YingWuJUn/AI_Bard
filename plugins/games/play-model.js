@@ -26,8 +26,14 @@
   function effortUseOf(cfg, p, extra) {
     const hub = p && p.models;
     if (!hub || !hub.effortUse) return {};
-    const own = cfg.play && cfg.play.adapter ? cfg.play : null;
-    const use = hub.effortUse(own || roleOf(cfg, hub), extra || cfg.effort || '');
+    const own = cfg.play && cfg.play.adapter ? cfg.play : null, from = own || roleOf(cfg, hub);
+    let effort = extra || cfg.effort || '';
+    // 这一步另外指定的那档在现在的模型上用不了（设好以后换了模型）：退回平常那档。不然它用不上、还把平常那档盖掉了
+    if (extra && extra !== cfg.effort && hub.connection && hub.cfg) {
+      const c = own || (hub.isSet(from) ? hub.cfg(from) : null), conn = c && c.adapter ? hub.connection(c.adapter) : null;
+      if (conn && !MP.effortsOfValue([{ ...conn, id: c.adapter }], { adapter: c.adapter, model: c.model || '' }).includes(extra)) effort = cfg.effort || '';
+    }
+    const use = hub.effortUse(from, effort);
     return use ? { use } : {};
   }
   // 「跟她的语言模型 / 待机模型」现在各是哪个连接、哪个模型（设置窗口按它列能选的努力度）
@@ -44,7 +50,8 @@
     return { conn: auto(list || []) || null, gone: false };
   }
   // 旧设置里有「自动选连接、但另外指定了模型」的写法，设置窗口里显示不出来也改不了：
-  // 把它定到现在自动选中的那个连接上（调用的结果和原来一样），以后在窗口里看得见、改得了。返回新的设置，不用改返回 null
+  // 设置窗口显示时把它算到现在自动选中的那个连接上（看得见、改得了、能清掉）。只在窗口里这样显示，存的还是「自动」：
+  // 你在窗口里点了保存才写下来；不然以后加了更优先的连接，自动选还是会跟过去。返回显示用的值，不用换返回 null
   function pinAuto(want, conn) {
     const w = want || {};
     return !w.adapter && w.model && conn ? { adapter: conn.id, model: w.model, effort: cleanEffort(w.effort) } : null;

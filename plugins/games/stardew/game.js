@@ -294,7 +294,7 @@ module.exports = function makeGame(api) {
       pet: p ? { id: p.id, name: p.name, avatar: p.avatar() } : null,
       pets: pets().map(x => ({ id: x.id, name: x.name, avatar: x.avatar() })),
       game: summary(cur), log: log.slice(-150), days: days().slice(-20).reverse(),
-      ...(() => { const m = p && p.models && p.models.chatConnections ? p.models : null, playConns = m ? m.chatConnections() : []; return { playConns, follow: PM.follows(m), pick: m && m.pickInfo ? m.pickInfo(playConns) : null }; })(),
+      ...(() => { const m = p && p.models && p.models.chatConnections ? p.models : null, playConns = m ? m.chatConnections() : []; return { playConns, follow: PM.follows(m), pick: m && m.pickInfo ? m.pickInfo(playConns) : null, consultAuto: (playConns.find(x => x.type === 'cli-agy') || {}).id || '' }; })(),
     };
   }
   const push = () => { const w = win(); if (w) w.send('stardew', view()); showIndicator(); };
@@ -481,8 +481,6 @@ module.exports = function makeGame(api) {
   function consultPick(p) {
     const hub = p && p.models && p.models.chatConnections ? p.models : null;
     const r = PM.pickConn(hub ? hub.chatConnections() : [], cfg.consult, list => list.find(x => x.type === 'cli-agy'));
-    const pinned = PM.pinAuto(cfg.consult, r.conn);
-    if (pinned) { cfg.consult = pinned; saveCfg(); }
     return { ...r, hub };
   }
   function consultUse(p) {

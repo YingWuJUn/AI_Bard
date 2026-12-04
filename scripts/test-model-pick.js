@@ -84,6 +84,8 @@ const wait = () => new Promise(r => setTimeout(r, 5));
     const pick = MP.create({ document: fakeDoc(), conns: [agy, claude], value: { adapter: 'agy', model: 'gemini-4-carbon-medium' } });
     type(pick, 'claude-opus-5-5-high');
     check('控件：反重力手填带后缀的完整名字，按填的那档存，不再多拼一档', pick.get().model === 'claude-opus-5-5-high' && parts(pick).effort.value === 'high', pick.get());
+    type(pick, 'gemini-4-carbon-medium'); type(pick, 'claude-opus-5-5-xhigh');
+    check('控件：反重力手填带着列表里没有的那档（xhigh）：照填的存，不悄悄换成别的档', pick.get().model === 'claude-opus-5-5-xhigh', pick.get());
     type(pick, 'my-model');
     check('控件：反重力手填不带后缀的名字原样存，努力度多一项「不加」', pick.get().model === 'my-model' && efforts(pick)[0] === '' && parts(pick).effort.value === '', { v: pick.get(), e: efforts(pick) });
     choose(parts(pick).effort, 'low');
@@ -110,6 +112,13 @@ const wait = () => new Promise(r => setTimeout(r, 5));
     check('控件：下次再试一次就拿到了，同一个连接的两个控件都列出新模型，而且只问了一次', asked === 2 && has(a) && has(b), { asked, a: has(a), b: has(b) });
     const c = mkPick(); await wait();
     check('控件：之后新建的控件直接用存着的结果', asked === 2 && has(c));
+    {
+      // 主进程把「这次没问到」报成空列表 + failed：也不记下来，重开再问一次
+      let n = 0; const lm = async () => { n++; await wait(); return n === 1 ? { live: [], tags: {}, failed: true } : { live: ['m-new'], tags: {} }; };
+      const p1 = MP.create({ document: fakeDoc(), conns: [{ ...claude, id: 'cc-f' }], value: { adapter: 'cc-f', model: 'opus' }, listModels: lm });
+      await wait(); await wait(); p1.set(p1.get()); await wait(); await wait();
+      check('控件：实时列表这次没问到（空列表 + failed）不当成问到了，重开再问', n === 2 && parts(p1).model.options.some(o => o.value === 'm-new'), n);
+    }
     // 等结果的时候控件已经不在页面上了：不去动它
     const gone = MP.create({ document: fakeDoc(), conns: [{ ...claude, id: 'cc2' }], value: { adapter: 'cc2', model: 'opus' }, listModels: async () => { await wait(); return { live: ['x-live'], tags: {} }; } });
     gone.el.isConnected = false; const before = parts(gone).model.children; await wait(); await wait();

@@ -6,10 +6,18 @@ const path = require('path');
 // 有些 CLI 装在不进 PATH 的固定位置（比如 Windows 上的反重力 agy），这里一并找
 const EXTRA_DIRS = { agy: () => process.platform === 'win32' && process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, 'agy', 'bin')] : [] };
 
+function runnable(p) {
+  try {
+    if (!fs.statSync(p).isFile()) return false;
+    if (process.platform === 'win32') return /\.(exe|cmd|bat|com)$/i.test(p);
+    fs.accessSync(p, fs.constants.X_OK); return true;
+  } catch { return false; }
+}
 function which(cmd) {
   const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
   // 填的是完整路径：直接看这个文件在不在（以前拼到 PATH 的每个文件夹后面去找，永远找不到，连接就一直显示「没装」）
-  if (cmd && path.isAbsolute(cmd)) { for (const ext of ['', ...exts.filter(Boolean)]) { try { if (fs.statSync(cmd + ext).isFile()) return cmd + ext; } catch {} } return null; }
+  // 得是能运行的：Windows 上看扩展名（.exe / .cmd / .bat / .com），别的系统看有没有执行权限。随手填一个普通文件（比如 README.md）不算装了
+  if (cmd && path.isAbsolute(cmd)) { for (const ext of ['', ...exts.filter(Boolean)]) { if (runnable(cmd + ext)) return cmd + ext; } return null; }
   for (const dir of [...(process.env.PATH || '').split(path.delimiter), ...(EXTRA_DIRS[cmd] ? EXTRA_DIRS[cmd]() : [])]) {
     for (const ext of exts) {
       const p = path.join(dir, cmd + ext);

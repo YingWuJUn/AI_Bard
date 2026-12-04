@@ -258,7 +258,8 @@
       if (!e) {
         e = { live: [], tags: {}, pending: null };
         liveCache.set(id, e);
-        e.pending = Promise.resolve().then(() => o.listModels(id)).then(r => { e.live = (r && r.live) || []; e.tags = (r && r.tags) || {}; e.pending = null; }, () => { if (liveCache.get(id) === e) liveCache.delete(id); });
+        // failed：这次没问到（断网之类），和「问到了但是空的」不一样：不记下来，下次打开还会再问
+        e.pending = Promise.resolve().then(() => o.listModels(id)).then(r => { e.live = (r && r.live) || []; e.tags = (r && r.tags) || {}; e.pending = null; if (r && r.failed && liveCache.get(id) === e) liveCache.delete(id); }, () => { if (liveCache.get(id) === e) liveCache.delete(id); });
       }
       if (!e.pending || waiting === e) return;
       waiting = e;
@@ -274,12 +275,13 @@
     // 换模型：努力度尽量留着原来那档。自己填的名字带着努力度后缀（claude-opus-5-5-high）就按填的那档；不带的、列表里也没有的，原样存
     const setModel = (base, typed) => {
       const c = full(conn()), prev = toView(c, v);
-      let effort = prev.effort;
+      let effort = prev.effort, typedEffort = '';
       if (typed && inName(c) && !(c.models || []).includes(base)) {
         const [b, e] = splitEffort(base);
-        if (e) { base = b; effort = e; } else if (!listed(c, base)) effort = '';
+        if (e) { base = b; effort = typedEffort = e; } else if (!listed(c, base)) effort = '';
       }
-      v = toValue(c, v.adapter, base, effort, base === prev.base ? prev.effort : '');
+      // 自己填的名字里带着的那档照填的存（列表里这个模型没有这一档也一样：填的人知道自己要什么，不悄悄换成别的档）
+      v = toValue(c, v.adapter, base, effort, typedEffort || (base === prev.base ? prev.effort : ''));
       drawModel(); drawEffort(); emit();
     };
     selConn.onchange = () => {
@@ -300,7 +302,8 @@
       el: wrap,
       get: () => ({ ...v }),
       // 换一批连接或者换一个值再画一遍（不触发 onChange）
-      set(value, newConns) { if (newConns) conns = prep(newConns); v = { adapter: '', model: '', effort: '', ...(value || {}) }; draw(); loadLive(); },
+      // more：{ tags, showOld } 也跟着换（「显示旧模型」在设置里改了，开着的窗口重画时要用新的）
+      set(value, newConns, more) { if (newConns) conns = prep(newConns); if (more) { if ('showOld' in more) o.showOld = !!more.showOld; if (more.tags) o.tags = more.tags; } v = { adapter: '', model: '', effort: '', ...(value || {}) }; draw(); loadLive(); },
     };
   }
 

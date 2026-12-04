@@ -1,7 +1,7 @@
 // 联机聊天室在电脑之间传的消息：格式检查。别的电脑发来的东西先过这里，不像样的整条不要。
 // 三种消息（频道 'room'）：
 //   加入方 → 房主   { t: 'user', text }                      那台电脑上的人说了一句
-//   加入方 → 房主   { t: 'say', pet, text, mood?, next? }    它带来的角色说了一句
+//   加入方 → 房主   { t: 'say', topic, pet, text, mood?, next? }    它带来的角色说了一句（topic：它是接着哪个话题想的）
 //   房主 → 加入方   { t: 'state', topic, cast, paused, thinking, scan }   现在的话题（整份）
 const MAX_TEXT = 600, MAX_MESSAGES = 300, MAX_CAST = 80;
 const ID = /^[\w-]{1,48}$/, WHO = /^(user|u:[\w-]{1,48}|r:[\w-]{1,48}:[\w-]{1,48}|[\w-]{1,48})$/;
@@ -11,6 +11,8 @@ const text = (s, max = MAX_TEXT) => { if (typeof s !== 'string' || s.length > ma
 const short = (s, max) => (typeof s === 'string' && s.length <= max ? s.replace(/[\u0000-\u001f\u007f]/g, '').trim() : null);
 const rid = (computer, pet) => `r:${computer}:${pet}`;
 const isRemote = id => typeof id === 'string' && id.startsWith('r:');
+// 别的电脑带来的角色和这边的重名了：名字后面带上主人的名字。两段都截短，拼出来不超过名字的上限（60 字），不然对方会因为一个名字太长拒收整份话题
+const farName = (name, owner, k = 1) => `${String(name).slice(0, 30)}（${String(owner).slice(0, 20)}${k > 1 ? k : ''}）`;
 
 // from：这条消息是谁发的，'guest'（我是房主，加入方发来的）或 'host'（我在别人的房间里，房主发来的）
 function check(d, from) {
@@ -18,8 +20,8 @@ function check(d, from) {
   if (from === 'guest') {
     const t = text(d.text); if (!t) return null;
     if (d.t === 'user') return { t: 'user', text: t };
-    if (d.t !== 'say' || typeof d.pet !== 'string' || !ID.test(d.pet)) return null;
-    const out = { t: 'say', pet: d.pet, text: t };
+    if (d.t !== 'say' || typeof d.pet !== 'string' || !ID.test(d.pet) || typeof d.topic !== 'string' || !/^\w{1,24}$/.test(d.topic)) return null;
+    const out = { t: 'say', topic: d.topic, pet: d.pet, text: t };
     if (d.mood !== undefined) { const m = short(d.mood, 24); if (m === null) return null; if (m) out.mood = m; }
     if (d.next !== undefined) { const n = short(d.next, 60); if (n === null) return null; if (n) out.next = n; }
     return out;
@@ -53,4 +55,4 @@ function check(d, from) {
   return out;
 }
 
-module.exports = { check, rid, isRemote, MAX_TEXT, MAX_MESSAGES, MAX_CAST };
+module.exports = { check, rid, isRemote, farName, MAX_TEXT, MAX_MESSAGES, MAX_CAST };

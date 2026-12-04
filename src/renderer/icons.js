@@ -38,7 +38,10 @@ window.ICON = (() => {
 (() => {
   let tip;
   const show = el => {
-    tip = tip || Object.assign(document.body.appendChild(document.createElement('div')), { className: 'tip', role: 'tooltip' });
+    tip = tip || Object.assign(document.createElement('div'), { className: 'tip', role: 'tooltip' });
+    // 弹出的对话框（showModal）盖在整页上面：提示要放进那个对话框里，不然被它挡住
+    const host = (el.closest && el.closest('dialog[open]')) || document.body;
+    if (tip.parentNode !== host) host.appendChild(tip);
     tip.textContent = el.dataset.tip;
     const r = el.getBoundingClientRect(), w = Math.min(280, window.innerWidth - 16);
     tip.style.maxWidth = w + 'px';
@@ -49,6 +52,12 @@ window.ICON = (() => {
     tip.style.left = x + 'px'; tip.style.top = y + 'px';
   };
   const hide = () => tip && tip.classList.remove('show');
+  // 点一下也能看（触屏上没有悬停）：再点一下、或者点别处收起来
+  let tapped = null;
+  document.addEventListener('click', e => {
+    const el = e.target.closest && e.target.closest('[data-tip]');
+    if (el && !(tapped === el && tip && tip.classList.contains('show'))) { tapped = el; show(el); } else { tapped = null; hide(); }
+  });
   document.addEventListener('mouseover', e => { const el = e.target.closest && e.target.closest('[data-tip]'); el ? show(el) : hide(); });
   document.addEventListener('focusin', e => { const el = e.target.closest && e.target.closest('[data-tip]'); el ? show(el) : hide(); });
   document.addEventListener('focusout', hide);

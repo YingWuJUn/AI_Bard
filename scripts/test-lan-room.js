@@ -33,7 +33,7 @@ const talk = text => (o, n) => ({ say: `${text}${n}`, mood: 'happy', next: '' })
 
 (async () => {
   // ---------- 传的消息的格式 ----------
-  check('加入方发来的：只收 user / say，文字去掉控制字符、有长度上限', JSON.stringify(wire.check({ t: 'say', pet: 'main', text: ' 你\u0001好 ', mood: 'happy', next: '', junk: 1 }, 'guest')) === '{"t":"say","pet":"main","text":"你好","mood":"happy"}'
+  check('加入方发来的：只收 user / say，文字去掉控制字符、有长度上限', JSON.stringify(wire.check({ t: 'say', topic: 'abc1', pet: 'main', text: ' 你\u0001好 ', mood: 'happy', next: '', junk: 1 }, 'guest')) === '{"t":"say","topic":"abc1","pet":"main","text":"你好","mood":"happy"}' && wire.check({ t: 'say', pet: 'main', text: '没写是哪个话题的' }, 'guest') === null
     && !wire.check({ t: 'say', pet: '../x', text: 'a' }, 'guest') && !wire.check({ t: 'say', pet: 'main', text: 'x'.repeat(601) }, 'guest') && !wire.check({ t: 'user', text: '   ' }, 'guest') && !wire.check({ t: 'state', cast: [], thinking: [] }, 'guest'));
   const goodState = { t: 'state', paused: false, thinking: [], cast: [{ id: 'main', name: '小克' }], scan: { min: 1, max: 2 }, topic: { id: 'abc', title: 't', started: 1, ended: false, summary: '', moderator: 'main', participants: ['main', 'r:g1:main'], messages: [{ i: 0, t: 1, who: 'u:h1', name: '房主', text: '话题：t' }, { i: 1, t: 2, who: 'r:g1:main', name: '早苗', text: '嗯' }] } };
   check('房主发来的：整份话题逐项检查，编号要递增', !!wire.check(goodState, 'host') && !wire.check(goodState, 'guest') && !wire.check({ ...goodState, topic: { ...goodState.topic, messages: [goodState.topic.messages[1], goodState.topic.messages[0]] } }, 'host')
@@ -64,7 +64,7 @@ const talk = text => (o, n) => ({ say: `${text}${n}`, mood: 'happy', next: '' })
   check('加入方的角色看到的记录里：自己的话标着 me，房主是有名字的人不是「用户」，参加者是房间里的名字', call.participants.join() === '小克,早苗,小克（阿明）,灵梦' && call.transcript[0].name === '房主' && call.moderator === false && call.canPass === true, call);
   check('房主这边的角色把别的电脑的发言记进自己的日记', await until(() => H.pet('p1').notes.some(n => n.name === '小克（阿明）' && /阿明家小克说/.test(n.content))));
   check('加入方的角色把这场聊天记进自己电脑上的日记（自己说的标着 mine）', await until(() => G.pet('main').notes.some(n => n.mine && /阿明家小克说/.test(n.content)) && G.pet('p2').notes.some(n => n.name === '小克' && /小克说/.test(n.content)) && G.pet('p2').notes.some(n => n.name === '房主')));
-  check('加入方窗口里：自己带来的角色靠右，别人的靠左，都有头像', G.view().pets.find(p => p.id === rMain).side === 'right' && G.view().pets.find(p => p.id === 'main').side === 'left' && G.view().topic.messages.find(m => m.who === 'main').avatar === PNG && G.view().lan.host === '房主');
+  check('加入方窗口里：自己带来的角色靠右，别人的靠左，都有头像', G.view().pets.find(p => p.id === rMain).side === 'right' && G.view().pets.find(p => p.id === 'main').side === 'left' && (() => { const t = G.view().topic, m = t.messages.find(x => x.who === 'main'); return t.avatars[m.av] === PNG && !('avatar' in m) && t.avatars.length <= new Set(t.messages.map(x => x.who)).size; })() && G.view().lan.host === '房主');
 
   // 加入方那边的人说话；点到名的一定接
   const before = G.pet('p2').calls.length; G.pet('p2').script = (o) => (o.canPass ? { pass: true } : { say: '灵梦被叫到了', mood: 'happy', next: '早苗' });
@@ -82,10 +82,12 @@ const talk = text => (o, n) => ({ say: `${text}${n}`, mood: 'happy', next: '' })
   for (const p of [...H.pets, ...G.pets]) p.script = () => ({ pass: true });   // 大家先都别说话，下面一句一句手动发
   H.room.pause(false); H.room.userSay('接着聊'); await sleep(100);
   const n1 = H.view().topic.messages.length;
-  await G.lan.send('room', { t: 'say', pet: 'main', text: '第一句' }); await G.lan.send('room', { t: 'say', pet: 'main', text: '自己接自己' });
-  await G.lan.send('room', { t: 'say', pet: 'nobody', text: '不是它带来的角色' }); await sleep(200);
+  const tid = H.view().topic.id;
+  await G.lan.send('room', { t: 'say', topic: 'zzz' + tid.slice(3), pet: 'main', text: '接着别的话题想的' });
+  await G.lan.send('room', { t: 'say', topic: tid, pet: 'main', text: '第一句' }); await G.lan.send('room', { t: 'say', topic: tid, pet: 'main', text: '自己接自己' });
+  await G.lan.send('room', { t: 'say', topic: tid, pet: 'nobody', text: '不是它带来的角色' }); await sleep(200);
   const tail = H.view().topic.messages.slice(n1).map(m => m.text);
-  check('不能连着自己接自己的话；没报过的角色不收', tail.join() === '第一句', tail);
+  check('不能连着自己接自己的话；没报过的角色不收；接着别的话题想的不收', tail.join() === '第一句', tail);
   H.room.setCfg({ perMinute: 1 });
   await G.lan.send('room', { t: 'say', pet: 'p2', text: '超过每分钟上限' }); await sleep(200);
   check('每分钟句数上限对别的电脑一样算', !H.view().topic.messages.some(m => m.text === '超过每分钟上限'));
@@ -97,8 +99,8 @@ const talk = text => (o, n) => ({ say: `${text}${n}`, mood: 'happy', next: '' })
   H.pet('main').script = () => ({ say: '今天就到这', mood: 'happy', end: true, summary: '聊了猫' });
   H.room.end();
   check('主持者收尾：加入方也看到话题结束和总结', await until(() => { const t = G.view().topic; return t && t.ended && t.summary === '聊了猫'; }));
-  const copy = path.join(G.rooms(), 'L' + H.view().topic.id + '.json');
-  check('聊完了加入方那台电脑上也存一份记录（以后能翻），总结记进她的日记', await until(() => fs.existsSync(copy)) && JSON.parse(fs.readFileSync(copy, 'utf8')).messages.some(m => m.who === 'user' && m.text === '灵梦你怎么看') && G.pet('main').notes.some(n => n.summary && n.content === '聊了猫') && G.view().archive.some(a => a.id === 'L' + H.view().topic.id));
+  const copyId = 'L' + H.lan.me.id.replace(/[^\w]/g, '').slice(0, 12) + '_' + H.view().topic.id, copy = path.join(G.rooms(), copyId + '.json');
+  check('聊完了加入方那台电脑上也存一份记录（以后能翻），总结记进她的日记', await until(() => fs.existsSync(copy)) && JSON.parse(fs.readFileSync(copy, 'utf8')).messages.some(m => m.who === 'user' && m.text === '灵梦你怎么看') && G.pet('main').notes.some(n => n.summary && n.content === '聊了猫') && G.view().archive.some(a => a.id === copyId));
 
   // 别的电脑上的人灌水：一分钟最多收 12 句（话题已经结束，第一句会开一个新话题）
   for (let i = 0; i < 20; i++) await G.lan.send('room', { t: 'user', text: '灌水' + i });
@@ -107,6 +109,29 @@ const talk = text => (o, n) => ({ say: `${text}${n}`, mood: 'happy', next: '' })
   check('别的电脑上的人一分钟最多说 12 句，多的不收（也不进这边角色的日记）', flood >= 8 && flood <= 12 && /^话题：灌水0$/.test(H.view().topic.messages[0].text) && H.pet('main').notes.filter(n => /灌水/.test(n.content || '')).length <= 12, flood);
 
   G.lan.leave();
+  await until(() => H.lan.members().length === 1);
+  {
+    // 只是看着的电脑（不带角色、不说话）：房主这边的角色接话时也不带重点记忆；它进来之前说的话不发给它
+    for (const p of [...H.pets]) { p.script = talk(p.name + '私下说'); p.calls.length = 0; }
+    H.room.newTopic({ title: '没人看着的时候' });
+    await until(() => H.view().topic.messages.filter(m => !m.system && m.who !== 'user').length >= 2, 6000);
+    const before = H.view().topic.messages.filter(m => m.priv).map(m => m.text);
+    check('没有别的电脑时：带着重点记忆接话，这些话标成只在这台电脑上', before.length >= 2 && H.pets.some(p => p.calls.some(c => c.shared === false)), before);
+    let slow = null; H.pet('main').script = () => new Promise(r => { slow = () => r({ say: '带着记忆想到一半的话', mood: 'happy', next: '' }); });
+    H.pet('p1').script = () => ({ pass: true });
+    await until(() => !!slow, 6000);
+    const W = computer('旁听', []);
+    await W.lan.join({ address: '127.0.0.1', port: st.port, code: H.lan.code });
+    await until(() => H.lan.members().length === 2 && !!W.view().topic);
+    H.pet('main').calls.length = 0; H.pet('main').script = talk('有人看着时说');
+    slow();
+    check('想到一半有电脑进来：那句带着记忆想的话不说出去，重新想一句（这次不带重点记忆）', await until(() => H.view().topic.messages.some(m => /有人看着时说/.test(m.text)), 6000) && !H.view().topic.messages.some(m => /想到一半/.test(m.text)) && H.pet('main').calls.every(c => c.shared === true), H.pet('main').calls.map(c => c.shared));
+    const call = H.pet('main').calls[0];
+    check('重新想的时候，上下文里没有之前私下说的话', !!call && !call.transcript.some(x => /私下说/.test(x.text)), call && call.transcript);
+    check('旁听的电脑：看得到进来以后说的，看不到进来之前说的', await until(() => (W.view().topic.messages || []).some(m => /有人看着时说/.test(m.text)), 6000) && !W.view().topic.messages.some(m => /私下说|想到一半/.test(m.text)), W.view().topic.messages.map(m => m.text));
+    W.lan.leave(); await until(() => H.lan.members().length === 1);
+    H.room.pause(true);
+  }
   check('离开房间：加入方回到自己的聊天室，房主那边少了他带来的角色', await until(() => H.view().pets.length === 2) && G.view().lan === null && G.view().topic === null && G.view().pets.length === 2);
   G.room.setCfg({ absent: [] });
   check('离开以后可以照常在自己这边开话题', G.room.newTopic({ title: '自己聊' }).ok === true && G.view().topic.participants.join() === 'main,p2' || (console.log(G.view().topic), false));

@@ -75,15 +75,25 @@ async function fetchAudio(cfg, text) {
   return null;   // system：在窗口里直接读
 }
 
+// 按「看得见的一个字」来截（emoji、带声调符号的字不会被切成两半）
+const seg = new Intl.Segmenter('zh', { granularity: 'grapheme' });
+function clip(text, max) {
+  const s = String(text || ''); if (s.length <= max) return s;
+  let out = '';
+  for (const { segment } of seg.segment(s)) { if (out.length + segment.length > max) break; out += segment; }
+  return out;
+}
+
 // 一段话拆成几句，一句一句合成：第一句好了就先读，后面的边读边生成，不用等整段
 function sentences(text, max = 60) {
   const out = [];
   for (const raw of String(text || '').split(/(?<=[。！？!?；;…\n])/)) {
     let s = raw.trim(); if (!s) continue;
     while (s.length > max) {   // 一句太长：在靠后的逗号处断开
-      let cut = -1; for (const m of s.slice(0, max).matchAll(/[，,、：:]/g)) cut = m.index;
-      if (cut < max / 3) cut = max - 1;
-      out.push(s.slice(0, cut + 1)); s = s.slice(cut + 1).trim();
+      const head = clip(s, max) || seg.segment(s)[Symbol.iterator]().next().value.segment;
+      let cut = -1; for (const m of head.matchAll(/[，,、：:]/g)) cut = m.index;
+      const piece = cut < max / 3 ? head : head.slice(0, cut + 1);
+      out.push(piece); s = s.slice(piece.length).trim();
     }
     // 只有两三个字的（「好呀。」）并到上一句后面，免得为它单跑一次
     if (s) { if (out.length && (s.length < 5 || out[out.length - 1].length < 5) && out[out.length - 1].length + s.length <= max) out[out.length - 1] += s; else out.push(s); }
@@ -91,4 +101,4 @@ function sentences(text, max = 60) {
   return out;
 }
 
-module.exports = { fetchAudio, voiceOf, localVoice, sentences };
+module.exports = { fetchAudio, voiceOf, localVoice, sentences, clip };

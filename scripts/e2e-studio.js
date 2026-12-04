@@ -90,6 +90,12 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSO
   // 每人一个分支（DECISIONS #102）：大肥鱼在 项目/大肥鱼 子文件夹（它的分支）里改，项目文件夹本身还没动；子文件夹不算项目的改动
   check('每人一个分支：大肥鱼在自己的子文件夹里干活', fs.existsSync(path.join(PROJ, '.studio', '大肥鱼', 'hello.txt')) && !fs.existsSync(path.join(PROJ, 'hello.txt')) && /studio\/.+\/p1/.test(execFileSync('git', ['branch', '--list', 'studio/*'], { cwd: PROJ }).toString()));
   check('确认框写明只放行这几项', (await w.textContent('#confirm')).includes('只放行'));
+  { const st0 = await state(), p0 = st0.cfg.projects[0];
+    const r1 = await w.evaluate(() => window.pet.plugin.call('studio', 'setConfig', { dispatcher: { harness: 'codex' } }));
+    const r2 = await w.evaluate(p => window.pet.plugin.call('studio', 'saveProject', { ...p, path: p.path + '-other' }), p0);
+    const r3 = await w.evaluate(p => window.pet.plugin.call('studio', 'saveProject', { ...p, name: p.name }), p0);
+    const st1 = await state();
+    check('正在干活的项目：调度者、团队分工、文件夹改不了，别的照常能存', r1 && r1.ok === false && r2 && r2.ok === false && r3 && !!r3.cfg && st0.locked === true && st1.cfg.projects[0].path === p0.path && JSON.stringify(st1.dispatcher) === JSON.stringify(st0.dispatcher), { r1: r1 && r1.text, r2: r2 && r2.text, locked: st0.locked }); }
   { const rm = await w.evaluate(() => window.pet.plugin.call('studio', 'removeProject', { id: 'px' })); check('正在干活的项目删不掉', rm && rm.ok === false && /先点「停下」/.test(rm.text) && (await state()).cfg.projects.length === 1); }
   await w.screenshot({ path: path.join(OUT, 'studio-confirm.png') });
   // 点一个 AI 看它的实时进度
