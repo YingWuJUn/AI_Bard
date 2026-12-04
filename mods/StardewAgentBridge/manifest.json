@@ -1,0 +1,10 @@
+{
+  "Name": "Stardew Agent Bridge",
+  "Author": "YingWuJUn",
+  "Version": "0.1.0",
+  "Description": "Local HTTP API (127.0.0.1) that lets an AI agent read the game state and play: walking with pathfinding, tools, farming, talking, shopping, menus, time freeze while it thinks.",
+  "UniqueID": "YingWuJUn.StardewAgentBridge",
+  "EntryDll": "StardewAgentBridge.dll",
+  "MinimumApiVersion": "4.0.0",
+  "UpdateKeys": []
+}

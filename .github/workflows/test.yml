@@ -2,14 +2,22 @@ name: test
 on:
   push:
     branches: [main]
+    paths-ignore: ['**/*.md', 'docs/**', 'screenshots/**']
   pull_request:
+    paths-ignore: ['**/*.md', 'docs/**', 'screenshots/**']
   workflow_dispatch:
+# 同一个 PR 推了新提交，就停掉还在跑的旧一轮（main 上的不停）
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # PR 每次推送只跑 Windows；合进 main 后、或手动运行时才加跑 macOS
+        # （macOS 每分钟的价钱约是 Linux 的 10 倍、Windows 的 6 倍）
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
@@ -23,7 +31,7 @@ jobs:
       - name: 装依赖
         run: npm ci --no-audit --no-fund && node node_modules/electron/install.js
       - name: 回归测试（同步、审视、工作室、看应用）
-        run: node scripts/test-sync.js && node scripts/test-sync-host.js && node scripts/test-sync-secure.js && node scripts/test-sync-schema.js && node scripts/test-injection.js && node scripts/test-sandbox.js && node scripts/test-reflect.js && node scripts/test-misc.js && node scripts/test-plugin-review.js && node scripts/test-packs.js && node scripts/test-plugin-memory.js && node scripts/test-features.js && node scripts/test-trpg.js && node scripts/test-spire.js && node scripts/test-spire-agent.js && node scripts/test-live.js
+        run: node scripts/test-sync.js && node scripts/test-sync-host.js && node scripts/test-sync-secure.js && node scripts/test-sync-schema.js && node scripts/test-injection.js && node scripts/test-sandbox.js && node scripts/test-reflect.js && node scripts/test-misc.js && node scripts/test-plugin-review.js && node scripts/test-packs.js && node scripts/test-plugin-memory.js && node scripts/test-features.js && node scripts/test-trpg.js && node scripts/test-spire.js && node scripts/test-spire-agent.js && node scripts/test-stardew.js && node scripts/test-live.js && node scripts/test-echo.js && node scripts/test-voice.js
       - name: 读窗口（原生调用）
         run: ELECTRON_RUN_AS_NODE=1 "$(node -p "require('electron')")" scripts/ci-desktop.js
       - name: 读窗口（开一个窗口看能不能读到）

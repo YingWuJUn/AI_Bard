@@ -13,6 +13,7 @@ const DEFAULTS = {
   menuStudio: false,                              // 右键菜单里显示「打开工作室」
   menuTrpg: false,                                // 右键菜单里显示「跑团」
   menuSpire: false,                               // 右键菜单里显示「爬塔」
+  menuStardew: false,                             // 右键菜单里显示「星露谷」
   menuLive: false,                                // 右键菜单里显示「直播」
   studioGather: false,                            // 工作室开着时走到工位旁边（聊天室开着时一直会凑过去，决策 87）
   level: '一般', levels: {}, paused: {}, perched: {},        // levels / paused：按桌宠 id 单独设
@@ -340,7 +341,7 @@ module.exports = function activate(api) {
     observations, lastError, lastSkip, looksHour: looks.filter(t => Date.now() - t < 3600e3).length, watching, night: night(),
   }));
   // 右键菜单里显示哪些（菜单项写 toggle: 'room' / 'studio'）
-  const menus = () => { if (api.setMenuToggles) api.setMenuToggles({ room: !!cfg.menuRoom, studio: !!cfg.menuStudio, trpg: !!cfg.menuTrpg, spire: !!cfg.menuSpire, live: !!cfg.menuLive }); };
+  const menus = () => { if (api.setMenuToggles) api.setMenuToggles({ room: !!cfg.menuRoom, studio: !!cfg.menuStudio, trpg: !!cfg.menuTrpg, spire: !!cfg.menuSpire, stardew: !!cfg.menuStardew, live: !!cfg.menuLive }); };
   menus(); save();
   api.handle('setConfig', patch => {
     patch = { ...(patch || {}) }; delete patch.mode;
@@ -349,7 +350,7 @@ module.exports = function activate(api) {
       if (!patch.studioGather) release(PLACES.studio.label);
       else if (studioWin.bounds) setTimeout(() => gatherAt(studioWin.bounds, PLACES.studio.label).catch(() => {}), 200);
     }
-    for (const k of ['menuRoom', 'menuStudio', 'menuTrpg', 'menuSpire', 'menuLive']) if (k in patch) patch[k] = !!patch[k];
+    for (const k of ['menuRoom', 'menuStudio', 'menuTrpg', 'menuSpire', 'menuStardew', 'menuLive']) if (k in patch) patch[k] = !!patch[k];
     for (const [k, v] of Object.entries(patch || {})) {
       if (k === 'watch') cfg.watch = { ...cfg.watch, ...v, model: { ...cfg.watch.model, ...(v.model || {}) } };
       else if (k === 'levels' || k === 'paused') { cfg[k] = { ...cfg[k], ...v }; for (const [id, x] of Object.entries(v)) if (x == null || x === false) delete cfg[k][id]; }

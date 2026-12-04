@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    SMAPI mod that exposes Stardew Valley state and player control over a local HTTP API
+    (127.0.0.1 only). Build: install SMAPI first, then `dotnet build -c Release`.
+    ModBuildConfig finds the game folder automatically; to point it somewhere else,
+    pass -p:GamePath="E:\SteamLibrary\steamapps\common\Stardew Valley".
+  -->
+  <PropertyGroup>
+    <AssemblyName>StardewAgentBridge</AssemblyName>
+    <RootNamespace>StardewAgentBridge</RootNamespace>
+    <Version>0.1.0</Version>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <EnableHarmony>false</EnableHarmony>
+    <EnableModZip>true</EnableModZip>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Pathoschild.Stardew.ModBuildConfig" Version="4.4.0" />
+  </ItemGroup>
+</Project>

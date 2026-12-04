@@ -5,6 +5,18 @@
   let audio = null;
   const report = () => { try { call('voices', ss ? ss.getVoices().map(v => ({ name: v.name, lang: v.lang, local: v.localService })) : []); } catch {} };
   report(); if (ss) ss.onvoiceschanged = report;   // 没有系统语音也报一次，主进程才知道窗口好了
+  // 声音设备（蓝牙音箱连上 / 断开时列表会变）
+  const md = navigator.mediaDevices;
+  const outputs = async () => { try { return md ? (await md.enumerateDevices()).filter(d => d.kind === 'audiooutput' && d.deviceId !== 'default' && d.deviceId !== 'communications') : []; } catch { return []; } };
+  const reportOutputs = async () => call('outputs', (await outputs()).map(d => d.label).filter(Boolean));
+  reportOutputs(); if (md) md.ondevicechange = reportOutputs;
+  window.pet.on('plugin:outputs', reportOutputs);
+  async function route(el, name) {
+    if (!name || !el.setSinkId) return;
+    const d = (await outputs()).find(x => x.label === name);
+    if (!d) { call('outputMissing', name); return; }
+    try { await el.setSinkId(d.deviceId); } catch { call('outputMissing', name); }
+  }
   function pickVoice(name) {
     const vs = ss.getVoices();
     return vs.find(v => v.name === name) || vs.find(v => /^zh/i.test(v.lang)) || null;
@@ -23,7 +35,8 @@
         audio.volume = Math.min(1, Math.max(0, d.volume ?? 1));
         audio.onended = done;
         audio.onerror = () => fail('放不出声音（音频格式不对？）');
-        audio.play().catch(e => fail(e.message));
+        const el = audio;
+        route(el, d.output).finally(() => { if (audio === el && cur === n) el.play().catch(e => fail(e.message)); });
         return;
       }
       if (!ss) return fail('这台电脑没有系统语音');

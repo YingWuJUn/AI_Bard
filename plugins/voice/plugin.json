@@ -1,0 +1,8 @@
+{
+  "id": "voice",
+  "name": "语音助手",
+  "version": "1.0.0",
+  "description": "喊她的名字唤起她，说一句话让她记进灵感本或交给 Claude Code 去办；也可以打开「实时记录」，把你说的话转成文字存在本机并定时摘要。录音、唤醒词和转写都在本机完成。默认关着，在设置的「语音助手」页打开。",
+  "main": "index.js",
+  "permissions": ["pets", "commands", "fs", "notify"]
+}
