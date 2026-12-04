@@ -18,11 +18,29 @@
   window.registerSettingsPage = (id, render) => { pluginRender[id] = render; if (page === id) draw(); };
   function syncPages() {
     if (!D.scope.isMain) PAGES = ALL_PAGES.filter(([id]) => EXTRA_PAGES.includes(id));
-    else PAGES = [...ALL_PAGES, ...D.pluginPages.map(p => [p.id, p.title, p.icon])];
+    else {
+      // 一个插件里有好几页（比如「语音」里的朗读、语音助手、Echo）：左边只占一项，页面顶上用标签切换
+      const seen = new Set(), extra = [];
+      for (const p of D.pluginPages) {
+        const g = groupOf(p.id);
+        if (!g) extra.push([p.id, p.title, p.icon]);
+        else if (!seen.has(g.id)) { seen.add(g.id); extra.push([p.id, g.name, g.icon, g.id]); }
+      }
+      PAGES = [...ALL_PAGES, ...extra];
+    }
     for (const p of D.pluginPages) if (!loadedScripts.has(p.url)) { loadedScripts.add(p.url); document.body.append(h('script', { src: p.url })); }
-    if (!PAGES.some(([id]) => id === page)) page = 'models';
+    if (!PAGES.some(([id]) => id === page) && !groupOf(page)) page = 'models';
   }
-  function pluginPage(id) {
+  // 这一页属于哪个「多页插件」（只有一页的不算）
+  const lastTab = {};
+  const siblings = id => { const m = D.pluginPages.find(p => p.id === id); return m && m.group ? D.pluginPages.filter(p => p.group && p.group.id === m.group.id) : []; };
+  const groupOf = id => { const sibs = siblings(id); return sibs.length > 1 ? sibs[0].group : null; };
+  const go = id => { const g = groupOf(id); if (g) lastTab[g.id] = id; page = id; drawNav(); draw(); main.scrollTop = 0; };
+  const pluginPage = id => {
+    const g = groupOf(id);
+    return [g ? h('div', { class: 'tabs', role: 'tablist', 'aria-label': g.name }, siblings(id).map(p => h('button', { type: 'button', class: 'secondary', role: 'tab', 'aria-selected': String(p.id === id), onclick: () => go(p.id) }, icon(p.icon), p.title))) : null, pluginBody(id)];
+  };
+  function pluginBody(id) {
     const meta = D.pluginPages.find(p => p.id === id), render = pluginRender[id];
     if (!render) return [h('h1', {}, meta ? meta.title : id), h('p', { class: 'help' }, '正在加载插件页面…')];   // ui-note: status
     // modelPick：和「模型」页一样的选模型控件，连接默认列能聊天的那些；插件页只要给 value、lead、onChange
@@ -484,6 +502,8 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
           D = r.data; draw();
         }, 'search', { style: 'margin:8px 0 0 24px' });
       };
+      // 勾选改了但还没重启：说一声
+      const later = p => (p.wanted !== p.enabled && !/重启/.test(p.status || '') ? `，重启后${p.wanted ? '打开' : '停用'}` : '');
       const canCheck = p => p.builtin || ['reviewed', 'trusted'].includes((p.review || {}).state);
       const ext = !!(D.settings.plugins || {}).allowExternal;
       const WARN = '外部插件和这个程序本身权限一样大：能读写你电脑上的文件、联网、运行命令、读到环境变量里的 API key。\n\n插件声明的权限只管它通过插件接口做的事，程序关不住它直接做别的；AI 审查是帮你读一遍代码，也可能看漏。\n\n只装你信得过的人写的插件。确定打开吗？';
@@ -492,9 +512,11 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
       return [h('h1', {}, '插件'), h('p', { class: 'lead' }, '插件能给她加菜单项、新的 AI 连接和各种小功能。改动重启后生效。'),
         h('div', { class: 'list', style: 'margin-bottom:14px' }, extSwitch),
         h('div', { class: 'list' }, D.plugins.length ? D.plugins.map(p => h('div', { class: 'item' },
-          h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: p.enabled, disabled: !p.enabled && (!canCheck(p) || (!p.builtin && !ext)), onchange: e => toggle(p, e.target.checked, e.target) }),
+          h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: p.wanted, disabled: !p.wanted && (!canCheck(p) || (!p.builtin && !ext)), onchange: e => toggle(p, e.target.checked, e.target) }),
             h('b', {}, p.name || p.id), h('span', { class: 'muted' }, p.version || ''), p.builtin ? null : h('span', { class: 'badge' }, '外部')),
-          h('div', { class: 'help', style: 'margin-left:24px' }, `${p.description || ''} · ${p.status}`),
+          h('div', { class: 'help', style: 'margin-left:24px' }, `${p.description || ''} · ${p.status}${later(p)}`),   // ui-note: status
+          p.parts ? h('div', { class: 'parts' }, p.parts.map(x => h('span', { class: 'part' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: x.wanted, disabled: !p.wanted, 'aria-label': `${p.name}：${x.name}`, onchange: e => toggle(x, e.target.checked, e.target) }), x.name),
+            info(`${x.description}\n\n${x.status}${later(x)}`)))) : null,
           report(p), reviewBtn(p)))
           : h('div', { class: 'empty' }, '没有插件。')),
         h('div', { class: 'controls', style: 'margin-top:14px' }, btn('secondary', '打开插件文件夹', () => window.pet.openFolder('plugins'), 'folder'),
@@ -505,7 +527,8 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
   // ---------- 框架 ----------
   const nav = document.getElementById('nav');
   function drawNav() {
-    nav.replaceChildren(...PAGES.map(([id, label, ic]) => h('button', { type: 'button', 'aria-current': id === page ? 'page' : null, onclick: () => { page = id; drawNav(); draw(); main.scrollTop = 0; } }, icon(ic), label)));
+    const cur = D ? groupOf(page) : null;
+    nav.replaceChildren(...PAGES.map(([id, label, ic, gid]) => h('button', { type: 'button', 'aria-current': id === page || (gid && cur && cur.id === gid) ? 'page' : null, onclick: () => go(gid ? lastTab[gid] || id : id) }, icon(ic), label)));
   }
   document.getElementById('foot').append(
     btn('quiet', '撤销上一次修改', async () => { await S.undo(); }, 'undo'),

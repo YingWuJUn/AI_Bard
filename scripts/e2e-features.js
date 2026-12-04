@@ -119,8 +119,14 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/config.json', JSON.stringify({ t
       await go('角色与记忆');
       check('记忆页有眼前的对话和可以改的压缩记忆', await sw.evaluate(() => /眼前的对话/.test(document.body.innerText) && !!document.querySelector('textarea[aria-label="压缩记忆"]')));
       await sw.screenshot({ path: OUT + '/settings-memory.png', fullPage: true });
-      await go('朗读');
-      check('朗读插件的设置页', await sw.evaluate(() => /朗读她说的话/.test(document.body.innerText)));
+      // 朗读、语音助手、Echo 合成了一个「语音」插件：左边只有一项，页面顶上三个标签
+      await go('语音');
+      check('「语音」页先开朗读，顶上有三个标签', await sw.evaluate(() => /朗读她说的话/.test(document.body.innerText) && JSON.stringify([...document.querySelectorAll('.tabs [role=tab]')].map(b => b.textContent)) === JSON.stringify(['朗读', '语音助手', 'Echo']) && ![...document.querySelectorAll('nav button')].some(b => /朗读|语音助手|Echo/.test(b.textContent))));
+      await sw.evaluate(() => [...document.querySelectorAll('.tabs [role=tab]')].find(b => b.textContent === '语音助手').click()); await sleep(900);
+      check('点标签换到语音助手，左边还停在「语音」', await sw.evaluate(() => document.querySelector('.tabs [aria-selected=true]').textContent === '语音助手' && document.querySelector('nav [aria-current=page]').textContent === '语音' && /唤醒|喊她/.test(document.body.innerText)));
+      await go('桌面'); await go('语音');
+      check('再点「语音」回到上次看的那个标签', await sw.evaluate(() => document.querySelector('.tabs [aria-selected=true]').textContent === '语音助手'));
+      await sw.evaluate(() => [...document.querySelectorAll('.tabs [role=tab]')].find(b => b.textContent === '朗读').click()); await sleep(900);
       await sw.screenshot({ path: OUT + '/settings-tts.png', fullPage: true });
       await go('同步');
       await sw.screenshot({ path: OUT + '/settings-sync.png', fullPage: true });

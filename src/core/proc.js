@@ -113,4 +113,6 @@ function run(cmd, args, { input, cwd, timeout = 180000, env, signal, maxOut = MA
   });
 }
 
-module.exports = { which, run, launchSpec, killTree, escapeCmdArg, track, killAll, running };
+// 打包后的程序在 app.asar 里，外面的程序（Python 等）读不到里面的文件：要交给外部程序的脚本在 package.json 的 asarUnpack 里解包，路径换到 app.asar.unpacked
+const unpacked = p => String(p).replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
+module.exports = { which, run, launchSpec, killTree, escapeCmdArg, track, killAll, running, unpacked };

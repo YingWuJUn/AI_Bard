@@ -1,12 +1,12 @@
-// 爬塔：STS2-Agent 底层（plugins/spire/sts2agent.js）和 AlphaDefect 直觉（plugins/spire/intuition.js、intuition/alphadefect_bridge.py）的测试。
+// 爬塔：STS2-Agent 底层（plugins/games/spire/sts2agent.js）和 AlphaDefect 直觉（plugins/games/spire/intuition.js、intuition/alphadefect_bridge.py）的测试。
 // 不要真游戏、不要 AlphaDefect：用一个假的 STS2-Agent 接口和一个假的直觉进程。
 // node scripts/test-spire-agent.js
 const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
 const { spawn, execFileSync } = require('child_process');
-const A = require('../plugins/spire/sts2agent');
-const S = require('../plugins/spire/sts2');
-const makeIntuition = require('../plugins/spire/intuition');
-const C = require('../plugins/spire/choice');
+const A = require('../plugins/games/spire/sts2agent');
+const S = require('../plugins/games/spire/sts2');
+const makeIntuition = require('../plugins/games/spire/intuition');
+const C = require('../plugins/games/spire/choice');
 let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -75,7 +75,7 @@ check('领不了的奖励直接说为什么', !!act({ action: 'claim_reward', in
   check('选牌的别的按钮：按不了的（灰的）不列', A.toState(alt([{ index: 0, label: '跳过', enabled: true }, { index: 1, label: '重掷', enabled: false }])).card_reward.alts.length === 0);
   const ch = C.build(sn);
   check('选牌的别的按钮：选择题里多一项', ch.options.length === 4 && ch.options[3].step.action === 'card_reward_alt' && ch.options[3].step.index === 1 && /献祭/.test(ch.options[3].label));
-  const I = require('../plugins/spire/intuition');
+  const I = require('../plugins/games/spire/intuition');
   check('选牌的别的按钮：直觉那边是另一种走法，跳过还是跳过', JSON.stringify(I.wantOf(neu, { action: 'skip_reward_cards', option_index: 1 })) === '{"k":"card_alt","key":"SACRIFICE"}' && I.wantOf(neu, { action: 'skip_reward_cards' }).k === 'card_skip' && I.wantOf(old, { action: 'skip_reward_cards', option_index: 1 }).k === 'card_skip');
   const cs = I.candidates(neu).filter(b => b.action === 'skip_reward_cards');
   check('选牌的别的按钮：候选里有跳过和献祭，名字用画面上的', cs.length === 2 && cs[0].option_index === undefined && cs[1].option_index === 1 && I.candLabel(neu, cs[1]) === '按「献祭」' && I.candLabel(neu, cs[0]) === '不拿牌' && I.candidates(old).filter(b => b.action === 'skip_reward_cards').length === 1);
@@ -105,7 +105,7 @@ if (PY) {
   const code = `
 import sys, json
 sys.dont_write_bytecode = True
-sys.path.insert(0, ${JSON.stringify(path.join(__dirname, '..', 'plugins', 'spire', 'intuition'))})
+sys.path.insert(0, ${JSON.stringify(path.join(__dirname, '..', 'plugins', 'games', 'spire', 'intuition'))})
 from alphadefect_bridge import match, _audit_summary
 st = {"in_combat": True, "enemies": [{"id": "LOUSE", "alive": False}, {"id": "LOUSE", "alive": True}, {"id": "CULTIST", "alive": True}]}
 ch = [["play", 0, 1], ["play", 0, 2], ["play", 1, None], ["end_turn"], ["potion", "FIRE_POTION", 2]]
@@ -268,7 +268,7 @@ rl.on('line', l => {
   }
   // 不用想的步子（用户 2026-11-26）：金币、有空位时的药水直接领，选牌奖励先点开，遗物留给她想
   {
-    const Q = require('../plugins/spire/quick');
+    const Q = require('../plugins/games/spire/quick');
     const rs = (items, player = {}) => ({ state_type: 'rewards', player: { potions: [{}], max_potion_slots: 3, relics: [{ name: '金刚杵', description: '每场战斗开始时获得 1 点力量。' }], ...player }, rewards: { items } });
     const all = [{ index: 0, type: 'gold', description: '25 金币' }, { index: 1, type: 'potion', description: '药水' }, { index: 2, type: 'relic', description: '遗物 A' }, { index: 3, type: 'card', description: '选牌' }];
     check('不用想：先领金币', Q.reward(rs(all)).why === 'gold' && Q.reward(rs(all)).step.index === 0);
@@ -298,7 +298,7 @@ rl.on('line', l => {
   }
   // 爬塔单独用一个连接和模型（用户 2026-11-27：换成反重力的 gemini neon），名字里的努力度按爬塔的努力度换
   {
-    const E = require('../plugins/spire/game').effortUseOf;
+    const E = require('../plugins/games/spire/game').effortUseOf;
     const pm = { models: { isSet: () => true, cfg: () => ({ adapter: 'claude', model: 'opus' }) } };
     const own = { play: { adapter: 'agy', model: 'gemini-4-neon-medium' }, effort: '', effortMonster: 'low' };
     check('爬塔单独的模型：选了就用它，努力度换进名字里（小怪战低档）', JSON.stringify(E(own, pm, 'elite')) === '{"use":{"adapter":"agy","model":"gemini-4-neon-medium"}}' && E(own, pm, 'monster').use.model === 'gemini-4-neon-low');

@@ -1,6 +1,6 @@
 # 写插件
 
-插件放在数据文件夹的 `plugins/<插件名>/` 下（设置 → 插件 → 打开插件文件夹）。程序自带的示例在仓库的 `plugins/` 里。
+插件放在数据文件夹的 `plugins/<插件名>/` 下（设置 → 插件 → 打开插件文件夹）。程序自带的插件在仓库的 `plugins/` 里，一个最小的示例在 `docs/examples/fortune`（把它拷进数据文件夹的 `plugins/` 就能试）。
 
 ```
 plugins/
@@ -159,7 +159,7 @@ window.registerSettingsPage('<插件id>:main', async ({ h, btn, field, info, ico
 });
 ```
 
-`h(tag, attrs, ...children)` 建元素，`btn(class, label, onclick, icon?)` 建按钮，`field(label, control, help?, tip?)` 建一行表单，`info(text)` 是带说明的小图标。完整例子见 `plugins/multi-pet/`。
+`h(tag, attrs, ...children)` 建元素，`btn(class, label, onclick, icon?)` 建按钮，`field(label, control, help?, tip?)` 建一行表单，`info(text)` 是带说明的小图标。完整例子见 `plugins/family/multi-pet/`。
 
 **选模型**一律用同一个控件（连接 + 模型 + 努力度），不要自己拼下拉框：
 
@@ -207,6 +207,22 @@ api.registerAdapter({
 ## 安全
 
 放在用户数据文件夹 `plugins/` 里的插件，要先在设置 → 插件里让 AI 审查、看过报告勾选信任，重启后才会运行（见上面「权限声明和 AI 审查」；自带的插件不用）。同一个 id 只加载一个，用户文件夹里的优先。
+
+## 自带插件：一个插件装几个部件
+
+自带的插件把相近的功能合在一起：「语音」（`plugins/speech`）里有朗读、语音助手、Echo，「游戏」（`plugins/games`）里有跑团、爬塔、星露谷，「AI大家族」（`plugins/family`）里有成员与聊天室、角色工坊。写法是在 `plugin.json` 里列 `parts`，每个部件放在自己的子文件夹里：
+
+```json
+{ "id": "speech", "name": "语音", "icon": "mic", "menu": "语音",
+  "parts": [ { "id": "tts", "name": "朗读", "dir": "tts", "description": "…" }, { "id": "voice", "name": "语音助手", "dir": "voice" } ] }
+```
+
+- 每个部件的入口（默认 `index.js`）各拿一个自己的 `api`：`api.id` 是部件 id，`api.dir` 是部件的子文件夹。所以数据文件夹（`plugin-data/<部件id>`）、设置页 id（`<部件id>:<页id>`）、页面调用（`window.pet.plugin.call('<部件id>', …)`）、插件记忆都按部件 id 走。把几个旧插件合成一个时，部件 id 用原来的插件 id，用户的数据就不用搬。**部件 id 定了就不要改。**
+- 设置 → 插件里一个插件占一栏，下面是各个部件的开关：可以整个停用，也可以只停一个部件。合并以前单独停用过的插件，合并后那个部件还是停的。
+- 几个部件都加了设置页时，设置窗口左边只出现一项（插件的名字和 `icon`），页面顶上用标签切换。
+- 写了 `menu` 的，这个插件的菜单项在右键菜单和托盘菜单里收成一个叫这个名字的子菜单（`place: 'top'` 和 `'action'` 的不收；只剩一项时不收）。
+- 一个部件加载出错不影响别的部件。
+- `parts` 只对自带插件有效：外部插件写了也不算数（审查和信任是按整个插件文件夹来的）。
 
 
 插件运行在主进程里，能做程序本身能做的任何事（读写文件、联网、运行命令）。只装你看过代码、信任的插件。

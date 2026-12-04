@@ -1,10 +1,13 @@
 // 插件：放在 <用户数据>/plugins/<名字>/，里面有 plugin.json 和入口 JS。
 // 插件跑在主进程里。自带插件直接信任；外部插件要先经 AI 审查、你看过报告点「信任」才运行（决策 #77），
 // 而且只能用 plugin.json 里 permissions 声明过的接口。插件文件一改就要重新审。
+// 自带插件可以是「一个插件装几个部件」（plugin.json 里写 parts）：比如「语音」里有朗读、语音助手、Echo。
+// 每个部件在自己的子文件夹里，有自己的 id：数据文件夹、设置页、页面调用、插件记忆都按部件 id 走，
+// 所以几个插件合成一个时用户的数据不用搬；可以整个停用，也可以只停其中一个部件。
 const fs = require('fs');
 const path = require('path');
 const review = require('./plugin-review');
-const { safeJoin, hasLink } = require('./safe');
+const { safeId, safeJoin, hasLink } = require('./safe');
 const OFF = '外部插件的总开关没开（在这一页最上面）';
 const STATUS = { none: '新插件：先让 AI 审查', stale: '插件文件改过了，要重新审查', rejected: 'AI 没法审这个插件，不能运行', reviewed: '审查完了，看过报告后勾选信任，重启生效', trusted: '已信任，重启后生效' };
 
@@ -12,6 +15,7 @@ class Plugins {
   constructor({ dirs, settings, makeApi, builtinDir, reviewsFile }) {
     this.dirs = dirs; this.builtinDir = builtinDir; this.settings = settings; this.makeApi = makeApi; this.reviewsFile = reviewsFile;
     this.loaded = []; this.menuItems = []; this.handlers = {}; this.pages = []; this.rpc = {};
+    this.menuGroup = new Map();   // 菜单项 → 它那个插件的菜单分组名（plugin.json 的 menu），右键和托盘菜单里收成一个子菜单
   }
   scan() {
     const out = [], seen = new Set();
@@ -23,10 +27,22 @@ class Plugins {
           try {
             const m = JSON.parse(fs.readFileSync(manifest, 'utf8').replace(/^﻿/, '')), id = m.id || name;
             if (seen.has(id)) { console.error('插件 id 重复，跳过', dir); continue; }  // 同名插件只加载第一个（用户文件夹优先）
-            seen.add(id); out.push({ ...m, id, dir, builtin: d === this.builtinDir, permissions: review.declared(m) });
+            const builtin = d === this.builtinDir, parts = builtin ? this.partsOf(m, dir, seen) : null;
+            seen.add(id); out.push({ ...m, id, dir, builtin, parts, permissions: review.declared(parts ? { permissions: [...(m.permissions || []), ...parts.flatMap(x => x.permissions)] } : m) });
           } catch {}
         }
       } catch {}
+    }
+    return out;
+  }
+  // 部件（只有自带插件能分）：id 像样、文件夹在插件里面、没和别的插件重名的才算
+  partsOf(m, dir, seen) {
+    if (!Array.isArray(m.parts) || !m.parts.length) return null;
+    const out = [];
+    for (const x of m.parts) {
+      const sub = x && safeId(x.id) && typeof x.dir === 'string' ? safeJoin(dir, x.dir) : null;
+      if (!sub || seen.has(x.id) || x.id === m.id) { console.error('插件部件写得不对或 id 重复，跳过', dir, x && x.id); continue; }
+      seen.add(x.id); out.push({ id: x.id, name: String(x.name || x.id), description: String(x.description || ''), dir: sub, main: typeof x.main === 'string' && x.main ? x.main : 'index.js', permissions: review.declared(x) });
     }
     return out;
   }
@@ -60,6 +76,7 @@ class Plugins {
       const trusted = p.builtin || (allowExternal && approved.includes(p.id) && rs.state === 'trusted');
       p.enabled = !disabled.includes(p.id) && trusted;
       if (!p.builtin && !trusted) p.status = !allowExternal && rs.state === 'trusted' ? OFF : STATUS[rs.state];
+      else if (p.parts) this.loadParts(p, disabled);
       else if (p.enabled) {
         try {
           let api = this.makeApi(p, this);
@@ -71,6 +88,19 @@ class Plugins {
       } else if (!p.status) p.status = '已停用';
       this.loaded.push(p);
     }
+  }
+  // 一个插件里的几个部件：各自拿自己的接口（id、文件夹是部件的），一个出错不连累别的
+  loadParts(p, disabled) {
+    for (const x of p.parts) {
+      x.enabled = p.enabled && !disabled.includes(x.id);
+      if (!x.enabled) { x.status = '已停用'; continue; }
+      try {
+        const api = this.makeApi({ id: x.id, name: x.name, dir: x.dir, builtin: true, group: { id: p.id, name: p.name, icon: p.icon || 'puzzle' }, menu: typeof p.menu === 'string' ? p.menu : '' }, this);
+        const mod = require(path.join(x.dir, x.main)); (mod.activate || mod)(api); x.status = '已加载';
+      } catch (e) { x.status = '加载失败：' + e.message; console.error(e); }
+    }
+    const bad = p.parts.filter(x => x.status.startsWith('加载失败'));
+    p.status = !p.enabled ? '已停用' : bad.length ? bad.map(x => `${x.name}${x.status}`).join('；') : p.parts.some(x => x.enabled) ? '已加载' : '已停用';
   }
   // 让 AI 审一个外部插件，存下报告（不自动信任）
   async review(id, models, { strong = false } = {}) {

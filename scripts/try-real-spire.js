@@ -4,7 +4,7 @@
 // 输出：states/<画面>.json（每种画面第一次见到的原始数据）、states/<画面>.md、log.json（插件的记录）、actions.json（发给游戏的动作）
 const fs = require('fs'), path = require('path'), os = require('os');
 const { execFileSync } = require('child_process');
-const S = require('../plugins/spire/sts2');
+const S = require('../plugins/games/spire/sts2');
 const args = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const SECS = Number(args[0]) || 300, OUT = path.resolve(args[1] || path.join(os.tmpdir(), 'spire-real')), WATCH = process.argv.includes('--watch');
 const URL = process.env.STS2_URL || S.DEFAULT_URL;
@@ -34,7 +34,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     },
   };
   const api = { dataDir: path.join(tmp, 'data'), syncDir: n => path.join(tmp, '_' + n), window: () => null, openWindow: () => null, pets: { list: () => [pet] }, on: () => {}, log: (...a) => console.log(...a), costOf: () => 0, quiet: () => false };
-  const game = require('../plugins/spire/game')(api);
+  const game = require('../plugins/games/spire/game')(api);
   game.setCfg({ url: URL, delay: 900, perMinute: 30, learn: false, jev: false, keepGoing: false });
   const t = await game.test(); console.log('测试连接：', t.text);
   game.start();

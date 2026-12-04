@@ -164,7 +164,7 @@ function makePluginApi(p, mgr) {
     id: p.id, dir: p.dir,
     registerAdapter: a => adapters.registerAdapter(a),
     // click 会收到点菜单的那个桌宠的句柄；mainOnly: true 时只在主角色的菜单里出现
-    addMenuItem: item => mgr.menuItems.push(item),
+    addMenuItem: item => { mgr.menuItems.push(item); if (p.menu && mgr.menuGroup) mgr.menuGroup.set(item, p.menu); },
     on: (ev, fn) => mgr.on(ev, fn),
     // 发一个事件给所有插件（插件之间打招呼用，比如 AI大家族聊天时让生活方式别乱走）
     emit: (ev, data) => mgr.emit(ev, data),
@@ -174,7 +174,7 @@ function makePluginApi(p, mgr) {
     character: () => ctx.main().characters.current,
     pets: petsApi,
     // 在主角色的设置窗口里加一页：script 是插件目录里的 JS，里面调用 window.registerSettingsPage(id, render)
-    addSettingsPage: ({ id, title, icon = 'puzzle', script }) => !inside(p.dir, script) ? console.error(`[${p.id}] 设置页脚本必须在插件目录里`) : mgr.pages.push({ plugin: p.id, id: `${p.id}:${id}`, title, icon, url: pathToFileURL(path.join(p.dir, script)).href }),
+    addSettingsPage: ({ id, title, icon = 'puzzle', script }) => !inside(p.dir, script) ? console.error(`[${p.id}] 设置页脚本必须在插件目录里`) : mgr.pages.push({ plugin: p.id, id: `${p.id}:${id}`, title, icon, group: p.group || null, url: pathToFileURL(path.join(p.dir, script)).href }),
     // 设置页里 window.pet.plugin.call(插件id, method, args) 会调到这里
     handle: (method, fn) => { (mgr.rpc[p.id] = mgr.rpc[p.id] || {})[method] = fn; },
     refreshSettings: ctx.refreshAllSettings,

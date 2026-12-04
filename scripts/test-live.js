@@ -413,7 +413,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // VoiceStudio：表单字段、参考音、只连本机
   {
     const fs = require('fs'), path = require('path'), os = require('os');
-    const eng = require('../plugins/tts/engine');
+    const eng = require('../plugins/speech/tts/engine');
     const ref = path.join(os.tmpdir(), 'vs-ref-test.wav'); fs.writeFileSync(ref, 'RIFFfake');
     let got = '';
     const srv = http.createServer((q, s) => { const c = []; q.on('data', d => c.push(d)); q.on('end', () => { got = q.url + '\n' + Buffer.concat(c).toString('utf8'); s.writeHead(200, { 'content-type': 'audio/wav' }); s.end('WAVDATA'); }); });

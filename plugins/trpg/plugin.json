@@ -1,8 +1,0 @@
-{
-  "id": "trpg",
-  "name": "跑团",
-  "version": "1.0.0",
-  "description": "和桌面上的角色一起跑团（克苏鲁的呼唤第七版）：她可以当 KP 带你玩，你也可以当 KP 带她们玩。骰子全部由程序掷，指令和常见骰娘一样（.r .ra .sc .st .coc）。",
-  "main": "index.js",
-  "permissions": ["pets", "windows", "files"]
-}

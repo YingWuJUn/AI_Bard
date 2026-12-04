@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; img-src 'self' file: data:; style-src 'self' file: 'unsafe-inline'; script-src 'self' file:">
+<title>角色工坊</title>
+<link rel="stylesheet" href="../../../src/renderer/common.css">
+<style>
+  [hidden] { display: none !important; }
+  body { margin: 0; min-height: 100vh; display: grid; grid-template-rows: auto auto 1fr; }
+  header { display: flex; align-items: center; gap: 10px; padding: 14px 20px 8px; flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; flex: 1; }
+  ol.steps { list-style: none; display: flex; gap: 4px; margin: 0; padding: 0 20px 10px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+  ol.steps button { height: 28px; font-size: 13px; padding: 0 8px; background: transparent; color: var(--muted); border-color: transparent; }
+  ol.steps button[aria-current=step] { background: var(--accent-weak); color: var(--ink); font-weight: 600; }
+  ol.steps button:disabled { opacity: .45; }
+  main { padding: 16px 20px 28px; display: grid; gap: 14px; align-content: start; max-width: 1080px; width: 100%; box-sizing: border-box; }
+  h2 { font-size: 15px; margin: 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: grid; gap: 10px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .grow { flex: 1; min-width: 0; }
+  .muted, .help { font-size: 12.5px; color: var(--muted); }
+  .err { color: var(--err); font-size: 13px; }
+  .warn { color: var(--warn); font-size: 13px; }
+  .note { font-size: 13px; padding: 10px 14px; border-radius: 10px; background: var(--accent-weak); }
+  textarea { width: 100%; line-height: 1.6; }
+  #srcText { min-height: 220px; }
+  .drop { border: 2px dashed var(--line-strong); border-radius: 12px; padding: 12px; }
+  .drop.over { border-color: var(--accent); background: var(--accent-weak); }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { font-size: 12.5px; padding: 2px 10px; border-radius: 999px; background: var(--side); }
+  .ref { display: flex; gap: 12px; align-items: center; }
+  .ref img { width: 96px; height: 96px; object-fit: contain; background: var(--side); border-radius: 8px; }
+  .qa { display: grid; gap: 8px; }
+  .qa .q { font-weight: 600; }
+  .qa .a { color: var(--muted); padding-left: 1em; }
+  .question { border-color: var(--accent); }
+  .question .q { font-size: 15px; font-weight: 600; }
+  .tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+  .tabs button[aria-selected=true] { background: var(--accent-weak); border-color: var(--accent); }
+  .edit { min-height: 340px; font-family: inherit; }
+  .lines { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+  .lines label { font-size: 12.5px; color: var(--muted); display: grid; gap: 4px; }
+  .lines textarea { min-height: 96px; font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .pic { background: var(--panel); border: 2px solid var(--line); border-radius: 12px; padding: 8px; display: grid; gap: 6px; justify-items: center; text-align: center; }
+  .pic img { width: 100%; height: 170px; object-fit: contain; background: repeating-conic-gradient(var(--side) 0 25%, transparent 0 50%) 0 0 / 16px 16px; border-radius: 8px; }
+  .pic .ph { width: 100%; height: 170px; border-radius: 8px; background: var(--side); display: grid; place-items: center; color: var(--muted); font-size: 13px; }
+  .pic[aria-pressed=true] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-weak); }
+  .pic button { height: 26px; font-size: 12.5px; padding: 0 8px; }
+  button.pic { height: auto; cursor: pointer; font: inherit; color: inherit; white-space: normal; }
+  .num { width: 70px; }
+  .vp { gap: 6px; padding: 10px 12px; }
+  .vp textarea.prompt { min-height: 48px; font-size: 13px; }
+  .busy { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-radius: 10px; background: var(--accent-weak); }
+  .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--accent); border-right-color: transparent; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+</style></head>
+<body>
+<header><h1 id="title">角色工坊</h1><button class="quiet danger" type="button" id="reset">从头再做一个</button></header>
+<ol class="steps" id="steps"></ol>
+<main id="main"></main>
+<script src="../../../src/renderer/icons.js"></script>
+<script src="maker-ui.js"></script>
+</body></html>

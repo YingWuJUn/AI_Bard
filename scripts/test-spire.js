@@ -2,7 +2,7 @@
 // node scripts/test-spire.js
 const fs = require('fs'), os = require('os'), path = require('path');
 const { execFileSync } = require('child_process');
-const S = require('../plugins/spire/sts2');
+const S = require('../plugins/games/spire/sts2');
 const fake = require('./fake-sts2');
 let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -72,7 +72,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
   {
     // 开局设进阶（新编译的模组加了 set_ascension）
     const srv = await fake.start();
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), game = require('../plugins/spire/game')(fakeApi(tmp, [], []));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), game = require('../plugins/games/spire/game')(fakeApi(tmp, [], []));
     game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60, ascension: 7 }); game.start();
     const ok = await runUntil(game, v => v.game && v.game.ascension === 7, 15000);
     game.stop();
@@ -86,7 +86,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     for (const why of ['fullscreen', 'manual']) {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), fa = fakeApi(tmp, [], []);
       let shown = 0; fa.quiet = () => true; fa.quietWhy = () => why; Object.assign(fa.pets.list()[0], { visible: false, show: () => { shown++; } });
-      const game = require('../plugins/spire/game')(fa);
+      const game = require('../plugins/games/spire/game')(fa);
       game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60 }); game.start();
       const moved = await runUntil(game, v => v.log.some(e => e.kind === 'act'), 4000);
       game.stop();
@@ -99,7 +99,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     // 直播时她还有话没说完也照常出手，不等（用户 2026-11-27）
     const srv = await fake.start();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), fa = fakeApi(tmp, [], []);
-    const game = require('../plugins/spire/game')(fa);
+    const game = require('../plugins/games/spire/game')(fa);
     fa._fire('live:backlog', { n: 2, pet: 'main' });
     game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60 }); game.start();
     const ok = await runUntil(game, v => v.log.some(e => e.kind === 'act'), 12000);
@@ -109,7 +109,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
   {
     const srv = await fake.start();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), said = [], notes = [], prompts = [];
-    const game = require('../plugins/spire/game')(fakeApi(tmp, said, notes, { prompts }));
+    const game = require('../plugins/games/spire/game')(fakeApi(tmp, said, notes, { prompts }));
     game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60 });
     const t = await game.test();
     check('测试连接：说清楚连上了、在哪个画面', t.ok && /单人/.test(t.text) && /menu/.test(t.text));
@@ -137,7 +137,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     const srv = await fake.start();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), fa = fakeApi(tmp, [], []), pet = fa.pets.list()[0], real = pet.actAs;
     let calls = 0, sawWait = false; pet.actAs = async o => { if (++calls === 1) throw new Error('failed to start conversation'); return real(o); };
-    const game = require('../plugins/spire/game')(fa);
+    const game = require('../plugins/games/spire/game')(fa);
     game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60 }); game.start();
     const ok = await runUntil(game, v => { if (/秒后再问一次/.test(v.status || '')) sawWait = true; return v.history.length === 1 && !v.running; }, 60000);
     game.stop();
@@ -147,7 +147,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
   {
     // 连着打：结算画面点一次回主菜单没走（STS2-Agent 先要翻过结算动画，画面指纹不变），不交给模型，自己再点，接着开下一局
     const srv = await fake.start({ overTwice: true });
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), prompts = [], game = require('../plugins/spire/game')(fakeApi(tmp, [], [], { prompts }));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), prompts = [], game = require('../plugins/games/spire/game')(fakeApi(tmp, [], [], { prompts }));
     game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60, keepGoing: true }); game.start();
     const ok = await runUntil(game, v => v.history.length >= 2, 120000);
     game.stop();
@@ -158,7 +158,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
   {
     const srv = await fake.start({ mp: true });
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), said = [], notes = [], prompts = [];
-    const game = require('../plugins/spire/game')(fakeApi(tmp, said, notes, { prompts }));
+    const game = require('../plugins/games/spire/game')(fakeApi(tmp, said, notes, { prompts }));
     game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60 });
     game.start();
     const ok = await runUntil(game, v => v.history.length === 1 && !v.running);
@@ -173,7 +173,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     // 选择题交给判断模型 + 打完复盘改心得、调说明
     const srv = await fake.start();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), said = [], notes = [], judge = { calls: [] }, prompts = [];
-    const fa = fakeApi(tmp, said, notes, { judge, prompts }), game = require('../plugins/spire/game')(fa);
+    const fa = fakeApi(tmp, said, notes, { judge, prompts }), game = require('../plugins/games/spire/game')(fa);
     game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60, jev: true, learn: true });
     game.start();
     let ok = await runUntil(game, v => v.history.length === 1 && !v.running);
@@ -194,7 +194,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('第二局：判断模型按类看心得（路线的心得：地图、事件看得到，选牌看不到）', judge.calls.filter(c => /血量不到一半/.test(c.state)).length > 0 && judge.calls.every(c => /血量不到一半/.test(c.state) === !/^\[0\] Uppercut/.test(c.q.pick.options[0] || '')) || (console.log(judge.calls.map(c => [c.q.pick.options[0], /血量不到一半/.test(c.state)])), false));
     check('第二局：语言模型按画面带心得（战斗里不带路线的心得）', prompts.filter(c => /手牌/.test(c)).every(c => !/血量不到一半/.test(c)));
     {
-      const L = require('../plugins/spire/lessons');
+      const L = require('../plugins/games/spire/lessons');
       const ls = ['构筑：前期多拿攻击牌', '战斗：先打会叠力量的', '路线：血少别走精英', '【战斗】：药水留给 Boss', '多看看画面'];
       check('心得分类：按画面挑（战斗 / 地图 / 选牌 / 篝火）', L.pick(ls, L.catsFor({ state_type: 'monster', battle: {} })).join('|') === '战斗：先打会叠力量的|【战斗】：药水留给 Boss|多看看画面' &&
         L.pick(ls, L.catsFor({ state_type: 'map' })).length === 2 && L.pick(ls, L.catsFor({ state_type: 'card_reward' }))[0] === '构筑：前期多拿攻击牌' && L.pick(ls, L.catsFor({ state_type: 'rest_site' })).length === 3);
@@ -235,7 +235,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     // 判断模型坏了：改用语言模型，不卡住
     const srv = await fake.start();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-'));
-    const game = require('../plugins/spire/game')(fakeApi(tmp, [], [], { judge: 'broken' }));
+    const game = require('../plugins/games/spire/game')(fakeApi(tmp, [], [], { judge: 'broken' }));
     game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60, jev: true, learn: false });
     game.start();
     const ok = await runUntil(game, v => v.history.length === 1 && !v.running);
@@ -247,7 +247,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     // 找思路：她拿不准时在后台用 Gemini 查，查到的在后台合并进心得，不挡她玩
     const srv = await fake.start();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), search = { calls: [], started: [], ended: [], delay: 1500, actions: () => srv.actions.length };
-    const game = require('../plugins/spire/game')(fakeApi(tmp, [], [], { search }));
+    const game = require('../plugins/games/spire/game')(fakeApi(tmp, [], [], { search }));
     game.setCfg({ backend: 'sts2mcp', url: srv.url, delay: 0, perMinute: 60, learn: true });
     check('找思路：默认用 Gemini 连接', game.view().research.conn && game.view().research.conn.id === 'g1');
     game.start();
@@ -274,9 +274,9 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
   {
     // 没有能联网的连接：她想查也不会报错卡住
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spire-'));
-    const game = require('../plugins/spire/game')(fakeApi(tmp, [], []));
+    const game = require('../plugins/games/spire/game')(fakeApi(tmp, [], []));
     check('没有能联网的连接：点找思路说清楚', /Claude Code/.test(game.research('怎么打').text || '') && !game.view().research.conn);
-    const g2 = require('../plugins/spire/game')(fakeApi(fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), [], [], { search: { calls: [], started: [], ended: [], claudeCode: true, actions: () => 0 } }));
+    const g2 = require('../plugins/games/spire/game')(fakeApi(fs.mkdtempSync(path.join(os.tmpdir(), 'spire-')), [], [], { search: { calls: [], started: [], ended: [], claudeCode: true, actions: () => 0 } }));
     check('同时有 Claude Code 和 Gemini：默认用 Claude Code', g2.view().research.conn.id === 'cc');
   }
   {
@@ -329,7 +329,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
   }
   {
     // 真游戏读到的画面（2026-11-14 Mac 实测）
-    const R = require('./fixtures/sts2-real-2026-11-14.json'), C = require('../plugins/spire/choice');
+    const R = require('./fixtures/sts2-real-2026-11-14.json'), C = require('../plugins/games/spire/choice');
     check('真画面：选角色能点 IRONCLAD 和 embark', S.menuOptions(R.character_select).includes('IRONCLAD') && S.toRequest({ action: 'menu_select', option: 'embark' }, R.character_select).body);
     check('真画面：开局读到 unknown 时等着', !!S.waiting(R.unknown));
     check('真画面：选牌奖励三张加跳过，中文名带上', C.build(R.card_reward).options.length === 4 && /剑柄打击/.test(C.build(R.card_reward).options[0].label));
@@ -341,7 +341,7 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('真画面：出打击没写目标，默认打第一个敌人', S.toRequest({ action: 'play_card', index: 0, target: '' }, R.monster).body.target === 'CORPSE_SLUG_0');
     check('真画面：目标写错了也改成活着的敌人，写对的不动', S.toRequest({ action: 'play_card', index: 0, target: 'JAW_WORM_0' }, R.monster).body.target === 'CORPSE_SLUG_0' && S.toRequest({ action: 'play_card', index: 0, target: 'CORPSE_SLUG_1' }, R.monster).body.target === 'CORPSE_SLUG_1');
     {
-      const B = require('../plugins/spire/bestiary')(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'best-')), 'b.json'));
+      const B = require('../plugins/games/spire/bestiary')(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'best-')), 'b.json'));
       const m = R.monster, r2 = JSON.parse(JSON.stringify(m)); r2.battle.round = 2; r2.battle.enemies[0].intents = [{ type: 'Attack', title: '攻势', label: '3×2' }];
       B.observe(m, true); B.observe(m, true); B.observe(r2, true); B.observe(R.monster_transition, true); B.observe(R.rewards, false);
       const e = B.list()[0];
@@ -360,13 +360,13 @@ async function runUntil(game, ok, ms = 30000) { const t0 = Date.now(); while (Da
     check('真画面：防御不加目标', !S.toRequest({ action: 'play_card', index: 4, target: '' }, R.monster).body.target);
   }
   // 只有一个能选的不问模型
-  const C = require('../plugins/spire/choice');
+  const C = require('../plugins/games/spire/choice');
   check('事件对话中：直接点过，不问模型', C.build({ state_type: 'event', event: { in_dialogue: true } }).direct.action === 'advance_dialogue');
   check('篝火用过了：直接离开', C.build({ state_type: 'rest_site', rest_site: { options: [], can_proceed: true } }).direct.action === 'proceed');
   check('地图只有一条路：直接走', C.build({ state_type: 'map', map: { next_options: [{ index: 0, type: 'Boss' }] } }).direct.index === 0);
   check('锁住的事件选项不给选', C.build({ state_type: 'event', event: { options: [{ index: 0, title: 'A', is_locked: true }, { index: 1, title: 'B' }, { index: 2, title: 'C' }] } }).options.length === 2);
   {
-    const G = require('../plugins/spire/ledger').makeLedger();
+    const G = require('../plugins/games/spire/ledger').makeLedger();
     const at = (t, f, hp, extra) => ({ state_type: t, run: { act: 1, floor: f }, player: { hp, max_hp: 80 }, ...(extra || {}) });
     G.onState(at('map', 1, 80)); G.onState(at('monster', 2, 80, { battle: { enemies: [{ name: '小史莱姆' }] } })); G.onState(at('monster', 2, 61, { battle: { enemies: [{ name: '小史莱姆' }] } }));
     G.onState(at('card_reward', 2, 61), { run: { deck: [{ name: '打击' }, { name: '打击' }, { name: '痛击', upgraded: true }] } });

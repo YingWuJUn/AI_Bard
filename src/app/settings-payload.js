@@ -38,9 +38,14 @@ function settingsPayload(pet) {
     scope: { petId: pet.id, isMain: pet.isMain, name: pet.name(), mainName: ctx.main().name(), mainModels: settings.get('models'), follows: pet.isMain ? {} : Object.fromEntries(Object.keys(settings.get('models')).map(r => [r, !st.overridden(r)])) },
     characters: characters.list().map(({ id, name }) => ({ id, name })),
     current: { name: pet.name(), avatar: characters.view().moods[c.states.idle] },
-    plugins: plugins.loaded.map(({ id, name, version, description, enabled, status, builtin, permissions, review }) => ({ id, name, version, description, enabled, status, builtin, permissions, review: review && { state: review.state, report: review.report || null } })),
+    // enabled：这次启动时加载了没有；wanted：设置里现在勾没勾（改了要重启才生效，两个可能不一样）
+    plugins: (() => {
+      const pl = settings.get('plugins') || {}, off = new Set(pl.disabled || []), okd = new Set(pl.approved || []);
+      const wanted = p => !off.has(p.id) && (p.builtin || (!!pl.allowExternal && okd.has(p.id) && !!p.review && p.review.state === 'trusted'));
+      return plugins.loaded.map(p => { const { id, name, version, description, enabled, status, builtin, permissions, review, parts } = p; return { id, name, version, description, enabled, wanted: wanted(p), status, builtin, permissions, parts: parts ? parts.map(x => ({ id: x.id, name: x.name, description: x.description, enabled: !!x.enabled, wanted: !off.has(x.id), status: x.status })) : null, review: review && { state: review.state, report: review.report || null } }; });
+    })(),
     permNames: PERMS,
-    pluginPages: pet.isMain ? plugins.pages.map(({ plugin, id, title, icon, url }) => ({ plugin, id, title, icon, url })) : [],
+    pluginPages: pet.isMain ? plugins.pages.map(({ plugin, id, title, icon, url, group }) => ({ plugin, id, title, icon, url, group: group || null })) : [],
     learnedMoods: Object.entries(readJ('moods.json')).map(([name, f]) => ({ name, url: rel(f) })),
     // 「她的图片」：所有表情。kind：pack 角色包原图 / changed 换过的原图 / own 后来加的
     moodGallery: (() => { const v = characters.view(); return Object.entries(c.moods).map(([name, m]) => ({ name, url: v.moods[name], kind: m.builtin ? 'pack' : m.pack ? 'changed' : 'own', states: Object.entries(c.states).filter(([k, n]) => k !== 'idleVariants' && n === name).map(([k]) => k) })); })(),

@@ -43,6 +43,14 @@ const LOADED = path.join(DATA, 'plugin-data', 'hello.loaded');
     if (sw) { await sw.waitForLoadState(); await sleep(800); await sw.screenshot({ path: path.join(OUT, 'plugins-reviewed.png') }); check('设置页显示审查报告', await sw.evaluate(() => /风险/.test(document.body.innerText) && /重新审查/.test(document.body.innerText))); }
     r = await S(() => window.pet.settings.togglePlugin('hello', true));
     check('审过后信任成功', r && r.ok);
+    // 自带插件：相近的合成了一个（语音 = 朗读 + 语音助手 + Echo），里面的部件可以单独停
+    check('自带插件 7 个，「语音」里三个部件都开着', d.plugins.filter(p => p.builtin).length === 7 && JSON.stringify(d.plugins.find(p => p.id === 'speech').parts.map(x => [x.id, x.enabled])) === JSON.stringify([['tts', true], ['voice', true], ['echo', true]]));
+    if (sw) {
+      await sw.evaluate(() => document.querySelector('input[aria-label="语音：Echo 音箱"]').click()); await sleep(1500);
+      const st = await sw.evaluate(async () => ({ box: document.querySelector('input[aria-label="语音：Echo 音箱"]').checked, tip: document.querySelector('input[aria-label="语音：Echo 音箱"]').closest('.part').querySelector('.i').dataset.tip, off: (await window.pet.settings.get()).settings.plugins.disabled }));
+      check('停掉 Echo 这个部件：勾选不会弹回去，写着重启后停用', st.box === false && /重启后停用/.test(st.tip) && st.off.includes('echo') && !st.off.includes('speech'));
+      await sw.screenshot({ path: path.join(OUT, 'plugins-parts.png'), fullPage: true });
+    }
   } catch (e) { console.log('出错', e); failed++; }
   await app.close().catch(() => {});
 
@@ -51,6 +59,8 @@ const LOADED = path.join(DATA, 'plugin-data', 'hello.loaded');
     const d = await S(() => window.pet.settings.get());
     check('重启后插件加载了', hello(d).enabled && /已加载/.test(hello(d).status) && fs.existsSync(LOADED));
     check('没声明 models 的插件拿不到 models', fs.existsSync(LOADED) && JSON.parse(fs.readFileSync(LOADED, 'utf8')).blocked);
+    const sp = d.plugins.find(p => p.id === 'speech');
+    check('重启后 Echo 停了，朗读和语音助手还在，设置页也少了 Echo', sp.enabled && JSON.stringify(sp.parts.map(x => [x.id, x.enabled])) === JSON.stringify([['tts', true], ['voice', true], ['echo', false]]) && JSON.stringify(d.pluginPages.filter(p => p.group && p.group.id === 'speech').map(p => p.id)) === JSON.stringify(['tts:main', 'voice:main']));
   } catch (e) { console.log('出错', e); failed++; }
   await app.close().catch(() => {});
 

@@ -1,0 +1,44 @@
+{
+  "id": "games",
+  "name": "游戏",
+  "version": "1.0.0",
+  "icon": "spark",
+  "menu": "游戏",
+  "description": "让桌面上的角色自己玩游戏，或者和你一起玩：《杀戮尖塔2》《星露谷物语》和跑团。入口在托盘 / 菜单栏图标菜单的「游戏」里。",
+  "parts": [
+    {
+      "id": "trpg",
+      "name": "跑团",
+      "dir": "trpg",
+      "description": "和桌面上的角色一起跑团（克苏鲁的呼唤第七版）：她可以当 KP 带你玩，你也可以当 KP 带她们玩。骰子全部由程序掷，指令和常见骰娘一样（.r .ra .sc .st .coc）。",
+      "permissions": [
+        "pets",
+        "windows",
+        "files"
+      ]
+    },
+    {
+      "id": "spire",
+      "name": "爬塔",
+      "dir": "spire",
+      "description": "让桌面上的角色自己玩《杀戮尖塔2》：独立、直觉、作弊三种玩法。要先在游戏里装 STS2-Agent 模组（本机接口 http://127.0.0.1:8080；也能切回 STS2MCP）。直觉和作弊要另装 AlphaDefect（自己下载、编译）。",
+      "permissions": [
+        "pets",
+        "windows",
+        "network",
+        "commands"
+      ]
+    },
+    {
+      "id": "stardew",
+      "name": "星露谷",
+      "dir": "stardew",
+      "description": "让桌面上的角色自己玩《星露谷物语》：种地、浇水、和村民聊天、买卖、钓鱼、过日子。要先装 SMAPI 和本仓库 mods/StardewAgentBridge 里的模组（本机接口 http://127.0.0.1:17850）。",
+      "permissions": [
+        "pets",
+        "windows",
+        "network"
+      ]
+    }
+  ]
+}
