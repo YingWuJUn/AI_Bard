@@ -3,11 +3,14 @@
 const fs = require('fs');
 const path = require('path');
 const H = require('./harness');
+const Remote = require('./remote');
 const { run: exec } = require('../../src/core/proc');
 
 const DEFAULTS = {
   dispatcher: { harness: 'claude', model: '', effort: '' },
   team: {},                 // 桌宠 id → { role: '程序员', worker: 'text' | 'claude' | 'codex' | 'agy' | 'dsh', model: '', verifier: false（蜂群模式的验证员） }
+                            // 联机房间里别的电脑带来的角色（id 是 r:电脑:角色）只有 { role, off: true（这一轮不让它参加） }
+  serve: false,             // 我在别人的联机房间里时，接不接房主工作室派来的活（remote.js）。默认不接
   currency: 'CNY', persona: false,
   swarm: false,             // 蜂群模式（照 Antigravity /swarm，DECISIONS #101）：不开就是原来的排队方式
   parallel: 3,              // 蜂群模式下最多几个任务同时做
@@ -75,7 +78,10 @@ module.exports = function activate(api) {
   const pickInfo = () => { try { return api.models && api.models.pickInfo ? api.models.pickInfo(Object.values(detect())) : null; } catch { return null; } };
   const history = () => histCache || (histCache = fs.readdirSync(path.join(api.dataDir, 'runs')).filter(f => /^\w+\.json$/.test(f)).sort().reverse().slice(0, 30).map(f => { try { const r = JSON.parse(fs.readFileSync(path.join(api.dataDir, 'runs', f), 'utf8')); return { id: r.id, request: short(r.request, 40), phase: r.phase, started: r.started, projectId: r.projectId }; } catch { return null; } }).filter(Boolean));
   const log = text => { if (!R) return; R.log.push({ t: now(), text }); if (R.log.length > 400) R.log.shift(); push(); };
-  const member = id => { const p = pets().find(x => x.id === id); const t = cfg.team[id] || {}; return p && { pet: p, role: t.role || (p.isMain ? '产品经理' : '程序员'), worker: t.worker || 'text', model: t.model || '', effort: t.effort || '', verifier: !!t.verifier && !t.lead && !!t.worker && t.worker !== 'text', lead: !!t.lead }; };
+  // 联机 · 工作室（remote.js）：开着联机房间时，别的电脑带来的、那边打开了「接活」的、这边没勾掉的角色也算团队成员，只出文字
+  const remote = Remote.create(api, { serving: () => !!cfg.serve, localNames: () => pets().map(p => p.name), changed: () => push(), joined: () => joinedHint() });
+  const team = () => [...pets(), ...remote.members().filter(p => p.open && !(cfg.team[p.id] || {}).off)];
+  const member = id => { const p = team().find(x => x.id === id); const t = cfg.team[id] || {}; if (p && p.remote) return { pet: p, role: t.role || '顾问', worker: 'text', model: '', effort: '', verifier: false, lead: false, remote: true }; return p && { pet: p, role: t.role || (p.isMain ? '产品经理' : '程序员'), worker: t.worker || 'text', model: t.model || '', effort: t.effort || '', verifier: !!t.verifier && !t.lead && !!t.worker && t.worker !== 'text', lead: !!t.lead }; };
   // 指挥者：团队里勾了「当指挥者」的那个角色就是调度者本人（用上面选的调度者工具干活）。指挥者和验证员也能接任务、和大家同时做（用户 2026-11-11 晚）
   const lead = () => pets().find(p => (cfg.team[p.id] || {}).lead);
 
@@ -125,7 +131,8 @@ module.exports = function activate(api) {
   function view() {
     return {
       cfg, perms: PERM, notifyKinds: NOTIFY, periods: PERIOD, budget: project() ? budgetInfo(project()) : null, harnesses: detect(), currencies: fx.CURRENCIES, fxInfo: fx.info(),
-      pets: pets().map(p => ({ id: p.id, name: p.name, avatar: p.avatar(), isMain: p.isMain })),
+      pets: [...pets().map(p => ({ id: p.id, name: p.name, avatar: p.avatar(), isMain: p.isMain })), ...remote.members().map(p => ({ id: p.id, name: p.name, avatar: p.avatar(), remote: true, owner: p.owner, open: p.open }))],
+      lan: remote.info(),   // 联机：我是房主（别的电脑的角色列在 pets 里）还是在别人的房间里（接不接活、最近帮过什么）
       pick: pickInfo(),   // 选模型控件用：哪些模型算旧的、要不要列旧模型（和设置页一致）
       members: swarmMembers(),
       run: R && { ...R, costText: R.cost.usd != null ? `≈ ${fx.format(R.cost.usd, cfg.currency)}${R.cost.partial ? '+' : ''}` : '', tasks: R.tasks.map(t => ({ ...t, costText: t.usd != null ? fx.format(t.usd, cfg.currency) : '' })) },
@@ -137,7 +144,7 @@ module.exports = function activate(api) {
   const push = () => { if (pushT) return; pushT = setTimeout(() => { pushT = null; win().send('studio', view()); }, 50); };
 
   // ---------- 调度者 ----------
-  const teamText = () => pets().filter(p => !member(p.id).lead).map(p => { const m = member(p.id); return `- ${p.name}：工作角色「${m.role}」${R && R.collab === 'swarm' && m.verifier ? '（也是验证员：别人改完文件会自动交给它检查；它也能接普通任务）' : ''}，${m.worker === 'text' ? '只能输出文字（方案、文案、评审意见），不能改文件' : `可以在项目里改文件、写代码（用 ${H.HARNESSES[m.worker].name}）`}`; }).join('\n');
+  const teamText = () => team().filter(p => !member(p.id).lead).map(p => { const m = member(p.id); return `- ${p.name}：工作角色「${m.role}」${R && R.collab === 'swarm' && m.verifier ? '（也是验证员：别人改完文件会自动交给它检查；它也能接普通任务）' : ''}，${m.remote ? '在别的电脑上（联机成员），只能输出文字，看不到这边的项目文件：要它看的内容得写进任务的 detail 里' : m.worker === 'text' ? '只能输出文字（方案、文案、评审意见），不能改文件' : `可以在项目里改文件、写代码（用 ${H.HARNESSES[m.worker].name}）`}`; }).join('\n');
   // 有的 harness（DeepSeek Harness）没法从这里限制权限：用到只读或要确认的档位时明说，别让人以为它一定不会改文件
   const warned = new Set();
   function warnPerm(id, perm) {
@@ -162,7 +169,7 @@ module.exports = function activate(api) {
   const SWARM_RULES = '\n\n这一轮用「蜂群模式」：大家在一块公屏上用 @名字 说话，被 @ 到的人会接着干；每个任务开工时，它的任务书会贴在公屏上。你负责拆活、看结果、汇报，也可以自己接任务（assignee 写「调度者」），但别把活都揽在自己身上；验证员也能接普通任务，不过它还要检查别人的改动，别给它分太多。没有依赖关系（deps）的任务会同时开工，所以：后面的任务要用前面的结果，就写进 deps；会改同一个文件的任务也要用 deps 排先后；每个改文件的任务都在 files 里写清它负责哪些文件，别的文件它不该碰；detail 里写清做到什么算完。';
   // 调度者后来加的任务 id 可能和已有的重复：重名的换个新 id，deps 跟着换
   function toTasks(list, offset = 0) {
-    const byName = new Map(pets().map(p => [p.name, p.id]));
+    const byName = new Map(team().map(p => [p.name, p.id]));
     const L = lead(); if (L) byName.set(L.name, 'dispatcher');   // 分给指挥者的就是调度者自己
     const used = new Set((R && R.tasks || []).map(t => t.id)), rename = new Map();
     const items = (list || []).slice(0, 30).map((t, i) => {
@@ -474,14 +481,14 @@ module.exports = function activate(api) {
     t.status = 'doing'; t.started = now(); push();
     // 每人一个分支：在它自己的子文件夹里干活，开工前把前面任务那些人的分支并进来
     const W = R.wt ? await enterWt(t) : null; live(me);
-    if (W) ctx += W.note;
+    if (W && !Remote.isRemote(t.assignee)) ctx += W.note;   // 联机成员在别的电脑上，这边的文件夹路径对它没用，也不该发过去
     if (t.assignee === 'dispatcher') {
       t.who = nameOf('dispatcher'); log(`${t.who}（调度者）在做：${t.title}`);
       const r = await dispatcher(`你是这个团队的调度者，现在亲自做一个任务。\n\n用户的需求：${R.request}\n\n你的任务：${t.title}\n${t.detail}${ctx}\n\n做完后用几句话说明做了什么、改了哪些文件。${swarm ? SWARM_TALK : ''}`, permOverride || p.permission, allow, W && W.dir);
       if (W) r.text += await commitWt(t, r.text);
       return finishTask(t, r);
     }
-    const m = member(t.assignee); if (!m) throw new Error('这个角色不在桌面上了');
+    const m = member(t.assignee); if (!m) throw new Error(Remote.isRemote(t.assignee) ? `${nameOf(t.assignee)} 那台电脑已经不在房间里，或者那边关掉了「接联机工作室的活」` : '这个角色不在桌面上了');
     t.who = m.pet.name;
     const persona = cfg.persona ? `（你是${m.pet.name}，说话可以带一点自己的性格，但活要干好。）` : '';
     const prompt = swarm && t.kind === 'reply'
@@ -489,8 +496,16 @@ module.exports = function activate(api) {
       : `你是团队里的「${m.role}」${persona}。\n\n用户的需求：${R.request}\n\n你的任务：${t.title}\n${t.detail}${ctx}\n\n做完后用几句话说明你做了什么${m.worker === 'text' ? '，然后给出完整的产出' : '、改了哪些文件'}。${swarm ? SWARM_TALK : ''}`;
     api.emit('studio-work', { state: 'start', pets: [m.pet.id], title: t.title });
     m.pet.say(`在做：${short(t.title, 14)}`, undefined, 4000);
-    log(`${m.pet.name}（${m.role}）在做：${t.title}`);
+    log(`${m.pet.name}（${m.role}${m.remote ? `，在 ${m.pet.owner} 的电脑上，用那边的模型` : ''}）在做：${t.title}`);
     try {
+      if (m.remote) {
+        // 联机成员：任务说明发到它那台电脑，用那边的模型写，花的是那边的额度（这边不记用量）
+        (R.remoteNames = R.remoteNames || {})[m.pet.id] = m.pet.name;
+        const text = await remote.ask(m.pet, { system: `你是一个小团队里的「${m.role}」，认真完成分给你的任务，只输出文字。`, prompt, title: t.title, signal: abort.signal });
+        live(me);
+        const note = W ? await commitWt(t, text, true) : '';
+        return finishTask(t, { text: text + note, usage: { input: 0, output: 0 }, costUsd: 0, denials: [], skipCost: true });
+      }
       if (m.worker === 'text') {
         calling.set(m.pet.id, { task: t, run: R });
         const text = await m.pet.models.llm('chat', { system: `你是一个小团队里的「${m.role}」，认真完成分给你的任务。${persona}`, messages: [{ role: 'user', content: prompt }] });
@@ -505,6 +520,11 @@ module.exports = function activate(api) {
       if (r.error) { t.output = [r.text, r.stderr].filter(Boolean).join('\n\n'); throw new Error(r.error); }
       if (W) r.text += await commitWt(t, r.text);
       return finishTask(t, r);
+    } catch (e) {
+      // 联机成员没交回来（掉线、那边不接、超时）：不拖垮这一轮，记成失败，让调度者看着办
+      if (!m.remote || e.stale || R !== me || e.message === '已停止' || abort.signal.aborted || R.collab === 'swarm') throw e;
+      t.status = 'failed'; t.output = '出错：' + e.message; t.ms = now() - t.started; log(`${m.pet.name} 没交回来：${e.message}`);
+      return true;
     } finally { if ((calling.get(m.pet.id) || {}).task === t) calling.delete(m.pet.id); api.emit('studio-work', { state: 'stop', pets: [m.pet.id] }); }
   }
   function finishTask(t, r) {
@@ -536,7 +556,7 @@ module.exports = function activate(api) {
     const p = project(), me = R;
     while (true) {
       for (const t of R.tasks) {
-        if (t.status === 'done' || t.status === 'skipped') continue;
+        if (t.status === 'done' || t.status === 'skipped' || t.status === 'failed') continue;
         if (abort.signal.aborted) throw new Error('已停止');
         if (budgetStop()) return;
         const ok = await doTask(t, t.allowOnce ? 'auto' : null, t.allow || null); live(me);
@@ -546,7 +566,7 @@ module.exports = function activate(api) {
       // 都做完了：调度者检查，决定再加任务还是收尾
       if (budgetStop()) return;
       R.phase = 'reporting'; push(); log('调度者在检查结果…');
-      let results = R.tasks.map(x => `- ${x.id}（${x.who}）${x.title}：${short(x.output, 1500)}`).join('\n');
+      let results = R.tasks.map(x => `- ${x.id}（${x.who}）${x.title}${x.status === 'failed' ? '【没做成】' : ''}：${short(x.output, 1500)}`).join('\n');
       if (results.length > 24000) results = '…（更早的任务太多，只列后面的）\n' + results.slice(-24000);
       const stats = await branchStats(); live(me);
       const r = await dispatcher(`你是这个团队的调度者。用户的需求：\n${R.request}\n\n这一轮任务都做完了，结果如下：\n${results}${stats}\n\n请检查${R.wt ? '各人子文件夹（各自的分支）' : '项目文件夹'}里的实际改动，判断需求是否完成。\n- 还需要继续做：只输出 JSON {"done":false,"tasks":[...同之前的格式...]}\n- 已经完成，或者需要用户来决定才能继续：只输出 JSON {"done":true,"report":"给用户的总结报告，Markdown 格式：做了什么、改了哪些文件、每个人做了什么、还剩什么问题或需要用户决定的事"}`);
@@ -568,14 +588,16 @@ module.exports = function activate(api) {
   const VERIFIER = '你是验证员：只检查，不改任何文件。看这次的改动（git diff）、运行项目的测试；发现问题就单独一行写「@写代码的人 问题是什么、怎么复现」；全部没问题就写「验证通过」，不要 @ 任何人。';
   const SWARM_TALK = '\n\n你的回复会贴到公屏上。要找别人（问问题、请人返工、交代后续），就单独一行写「@名字 要说的话」，对方会被叫醒；找调度者写 @调度者。没有要找的人就不用 @。';
   const MAX_WAKES = 8;   // 每个人每轮最多被 @ 醒几次，防止两个 AI 互相 @ 停不下来
-  const nameOf = id => id === 'dispatcher' ? ((lead() || {}).name || '调度者') : id === 'user' ? '你' : ((pets().find(p => p.id === id) || {}).name || id);
+  const nameOf = id => id === 'dispatcher' ? ((lead() || {}).name || '调度者') : id === 'user' ? '你' : ((team().find(p => p.id === id) || {}).name || remoteName(id) || id);
+  // 联机成员走了以后，记录里还要叫得出它的名字
+  const remoteName = id => (Remote.isRemote(id) && R && R.remoteNames && R.remoteNames[id]) || '';
   // 名字统一：@指挥者 就是 @调度者
   const canon = nm => { const L = lead(); return L && nm === L.name ? '调度者' : nm; };
-  const idOf = nm => (pets().find(p => p.name === nm) || {}).id;
+  const idOf = nm => (team().find(p => p.name === nm) || {}).id;
   // 一段话里 @ 到的名字（只认团队里的人、调度者和「全体」）
   // anywhere 为假（AI 的产出）：只认行首的 @（可以连着几个），正文里顺带提到的 @某人 不算叫醒（Carbon #12）；你自己说的话哪里写 @ 都算
   const mentions = (text, anywhere) => {
-    const ok = new Set([...pets().map(p => p.name), '调度者', '全体']), NAME = /@([^\s@，,：:。！!？?、]+)/g;
+    const ok = new Set([...team().map(p => p.name), '调度者', '全体']), NAME = /@([^\s@，,：:。！!？?、]+)/g;
     const src = anywhere ? [String(text || '')] : String(text || '').split(/\r?\n/).map(l => (l.match(/^\s*(?:[-*>]\s*)?((?:@[^\s@，,：:。！!？?、]+[\s,，、]*)+)/) || [])[1] || '');
     return [...new Set(src.flatMap(x => [...x.matchAll(NAME)].map(m => m[1])).filter(n => ok.has(n)).map(canon))];
   };
@@ -588,7 +610,7 @@ module.exports = function activate(api) {
     if (R.board.length > 300) R.board.splice(0, R.board.length - 300);
     for (const nm of b.to) {
       // @全体：叫醒团队里所有人（不含发帖的人；指挥者就是调度者，它会在看公屏时看到）
-      const ids = nm === '全体' ? pets().filter(p => { const m = member(p.id); return m && !m.lead; }).map(p => p.id) : [idOf(nm)];
+      const ids = nm === '全体' ? team().filter(p => { const m = member(p.id); return m && !m.lead; }).map(p => p.id) : [idOf(nm)];
       for (const id of ids) if (id && id !== from) wakeMember(id, b);
     }
     wake(); push();
@@ -626,7 +648,8 @@ module.exports = function activate(api) {
   // 做完一个任务：贴到公屏。写了 @ 的发给那些人；没写的：改了文件的交给验证员，验证员的结论和其他的交给调度者
   function swarmDone(t, text) {
     const m = t.assignee !== 'dispatcher' && member(t.assignee);
-    let to = mentions(text);
+    // 联机成员的产出是别的电脑上写的：不让它直接 @ 这边的成员（那等于让别人指挥这边能改文件的工具），一律先给调度者看
+    let to = m && m.remote ? ['调度者'] : mentions(text);
     if (!to.length) {
       // 改了文件的（调度者、验证员自己接的普通任务也算）交给验证员，不交给自己；验证员检查完的结论交给调度者
       const editing = !isReview(t) && (t.assignee === 'dispatcher' || (m && m.worker !== 'text')) && project().permission !== 'plan';
@@ -767,7 +790,7 @@ module.exports = function activate(api) {
     const d = cfg.dispatcher;
     const L = lead();
     return [{ id: 'dispatcher', name: nameOf('dispatcher'), avatar: L ? L.avatar() : '', role: L ? '指挥者' : '总指挥', state: ['planning', 'reporting'].includes(R.phase) || busy.has('dispatcher') ? 'active' : 'waiting', model: `${(H.HARNESSES[d.harness] || {}).name || d.harness}${d.model ? ' · ' + d.model : ''}`, last: last('dispatcher') },
-      ...pets().filter(p => !member(p.id).lead).map(p => { const m = member(p.id); return { id: p.id, name: p.name, avatar: p.avatar(), role: m.verifier ? '验证员' : m.role, state: busy.has(p.id) ? 'active' : 'waiting', model: m.worker === 'text' ? '她自己的语言模型' : `${H.HARNESSES[m.worker].name}${m.model ? ' · ' + m.model : ''}`, last: last(p.id) }; })];
+      ...team().filter(p => !member(p.id).lead).map(p => { const m = member(p.id); return { id: p.id, name: p.name, avatar: p.avatar(), role: m.verifier ? '验证员' : m.role, state: busy.has(p.id) ? 'active' : 'waiting', model: m.remote ? `${p.owner} 电脑上的模型` : m.worker === 'text' ? '她自己的语言模型' : `${H.HARNESSES[m.worker].name}${m.model ? ' · ' + m.model : ''}`, last: last(p.id) }; })];
   }
 
   async function finishRun() {
@@ -910,6 +933,13 @@ module.exports = function activate(api) {
     return '';
   }
 
+  // 进了别人的联机房间、又没打开接活：头几次提醒一句在哪里开（不然房主那边看到的是「那台电脑没打开」，这边的人不知道有这回事）
+  function joinedHint() {
+    if (cfg.serve || (cfg.serveHinted || 0) >= 3) return;
+    cfg.serveHinted = (cfg.serveHinted || 0) + 1; save();
+    const m = api.pets.get('main'); if (m) m.say('想让房主的工作室也能给我们派活的话，在「设置 → 工作室」里打开', undefined, 9000);
+  }
+
   // ---------- 桌面 / 设置 ----------
   const open = () => { api.openWindow({ id: 'main', page: 'studio.html', title: '工作室', width: 980, height: 720, minWidth: 640 }); setTimeout(push, 300); };
   api.addMenuItem({ label: '打开工作室', place: 'quick', order: 3, toggle: 'studio', click: open });   // 「生活方式」页打开「右键显示工作室」才在右键菜单里（用户 2026-11-11）
@@ -940,8 +970,10 @@ module.exports = function activate(api) {
     }
     if (patch.team) for (const [id, v] of Object.entries(patch.team)) {
       if (v.lead) for (const k of Object.keys(cfg.team)) if (k !== id) cfg.team[k] = { ...cfg.team[k], lead: false };   // 指挥者只有一个
+      if (Remote.isRemote(id)) { const o = { ...(cfg.team[id] || {}) }; if ('role' in v) o.role = String(v.role || '').slice(0, 40); if ('off' in v) o.off = !!v.off; cfg.team[id] = { role: o.role || '', off: !!o.off }; continue; }   // 联机成员只有这两样能设
       cfg.team[id] = { ...(cfg.team[id] || {}), ...v };
     }
+    if ('serve' in patch) { cfg.serve = !!patch.serve; remote.tellOpen(); }
     if (patch.currency && fx.CURRENCIES.includes(patch.currency)) cfg.currency = patch.currency;
     if ('persona' in patch) cfg.persona = !!patch.persona;
     if ('swarm' in patch) cfg.swarm = !!patch.swarm;

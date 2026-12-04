@@ -4,7 +4,7 @@
 const { _electron: electron } = require('playwright-core');
 const fs = require('fs'), path = require('path'), os = require('os');
 const APP = path.join(__dirname, '..'), OUT = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'xiaoke-lan'));
-const FAKE = path.join(__dirname, 'fake-llm.js');
+const FAKE = path.join(__dirname, 'fake-llm.js'), FAKE_H = path.join(__dirname, 'fake-harness.js'), PROJ = path.join(OUT, 'proj');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const until = async (fn, ms = 20000) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await fn()) return true; } catch {} await sleep(300); } return false; };
 require('./out-dir').prepare(OUT); fs.mkdirSync(OUT, { recursive: true });
@@ -18,15 +18,21 @@ async function launch(name, who, profiles) {
   fs.writeFileSync(dir + '/lan.json', JSON.stringify({ id: name + '0001', name: who }));
   fs.mkdirSync(dir + '/plugin-data/lifestyle', { recursive: true }); fs.writeFileSync(dir + '/plugin-data/lifestyle/config.json', JSON.stringify({ nightQuiet: false, awaySeconds: 99999 }));
   fs.mkdirSync(dir + '/plugin-data/multi-pet', { recursive: true }); fs.writeFileSync(dir + '/plugin-data/multi-pet/room.json', JSON.stringify({ perMinute: 60, maxTurns: 40, minTurns: 30, scanMin: 1, scanMax: 2 }));
+  // 工作室：调度者用假的 harness，项目只出方案（不动文件）
+  const hargs = m => `"${FAKE_H}" ${m} {prompt}`;
+  fs.mkdirSync(PROJ, { recursive: true }); fs.mkdirSync(dir + '/plugin-data/studio', { recursive: true });
+  fs.writeFileSync(dir + '/plugin-data/studio/config.json', JSON.stringify({ dispatcher: { harness: 'claude', model: '' }, overrides: { claude: { command: process.execPath, args: { plan: hargs('plan'), edit: hargs('edit'), auto: hargs('auto') } } }, projects: [{ id: 'px', name: '测试项目', type: 'local', path: PROJ, permission: 'plan' }], active: 'px' }));
   const app = await electron.launch({ executablePath: require('electron'), args: [APP, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], env: { ...process.env, XIAOKE_PET_DATA: dir }, cwd: APP });
   const log = path.join(OUT, name + '.log');
   app.process().stdout.on('data', d => fs.appendFileSync(log, d)); app.process().stderr.on('data', d => fs.appendFileSync(log, d));
   let win = await app.firstWindow(); await sleep(3500);
   for (const w of app.windows()) { if (!w.url().includes('index.html')) continue; const sc = await w.evaluate(() => window.pet.settings.get().then(d => d.scope)).catch(() => null); if (sc && sc.isMain) win = w; }
   const call = (m, a) => win.evaluate(([m, a]) => window.pet.plugin.call('multi-pet', m, a), [m, a]);
+  const page0 = async id => { await win.evaluate(id => window.pet.openSettings(id), id); await sleep(2500); const sw = app.windows().find(w => /settings\.html/.test(w.url())); await sw.waitForLoadState(); await sleep(800); return sw; };
   const page = async () => { await win.evaluate(() => window.pet.openSettings('multi-pet:pets')); await sleep(2500); const sw = app.windows().find(w => /settings\.html/.test(w.url())); await sw.waitForLoadState(); await sleep(800); return sw; };
   const room = async () => { await call('room.open'); await sleep(2500); return app.windows().find(w => w.url().includes('room.html')); };
-  return { app, win, dir, call, page, room };
+  const studio = async () => { await win.evaluate(() => window.pet.plugin.call('studio', 'open')); await sleep(2500); return app.windows().find(w => w.url().includes('studio.html')); };
+  return { app, win, dir, call, page, page0, room, studio };
 }
 
 (async () => {
@@ -71,6 +77,26 @@ async function launch(name, who, profiles) {
     await hr.screenshot({ path: OUT + '/lan-room-host.png' }); await gr.screenshot({ path: OUT + '/lan-room-guest.png' });
     const diary = d => { const f = path.join(d, 'memory'); let all = ''; const walk = x => { for (const n of fs.readdirSync(x)) { const p = path.join(x, n); if (fs.statSync(p).isDirectory()) walk(p); else if (/\.jsonl$/.test(n)) all += fs.readFileSync(p, 'utf8'); } }; try { walk(f); } catch {} return all; };
     check('各记各的日记：加入方的角色把这场聊天记在自己电脑上', await until(() => /聊聊今天吃什么/.test(diary(G.dir)) && /聊聊今天吃什么/.test(diary(H.dir))));
+
+    // ---------- 联机 · 工作室：别的电脑的角色当只出文字的成员 ----------
+    const hw = await H.studio(), gw = await G.studio();
+    const rrow = '#team .member.remote';
+    check('房主的工作室团队里有阿明带来的小克，标着是谁的电脑、那边还没打开接活', await until(() => hw.evaluate(sel => { const r = document.querySelector(sel); return !!r && /小克（阿明）/.test(r.textContent) && /阿明 的电脑 · 那边还没打开接活/.test(r.textContent) && r.querySelector('input[data-k=role]').disabled && !r.querySelector('input[data-k=off]'); }, rrow)));
+    check('加入方的工作室里有「联机」一栏：在谁的房间里，接活默认没开', await gw.evaluate(() => !document.getElementById('lanCard').hidden && /你在房主电脑的房间里/.test(document.getElementById('lanLine').textContent) && !document.getElementById('serve').checked) && await hw.evaluate(() => document.getElementById('lanCard').hidden));
+    await gw.check('#serve');
+    check('加入方勾上「接联机工作室的活」：房主那边这一行变成能用，可以改工作角色、勾掉不让它参加', await until(() => hw.evaluate(sel => { const r = document.querySelector(sel); return /只出文字，用那边的模型/.test(r.textContent) && !r.querySelector('input[data-k=role]').disabled && r.querySelector('input[data-k=off]').checked; }, rrow)));
+    await hw.fill(`${rrow} input[data-k=role]`, '文案'); await hw.locator(`${rrow} input[data-k=role]`).blur(); await sleep(400);
+    await hw.fill('#req', '请联机成员写一段说明'); await hw.click('#plan');
+    const hstate = () => hw.evaluate(() => window.pet.plugin.call('studio', 'state'));
+    check('调度者把任务分给了联机成员', await until(async () => { const r = (await hstate()).run; return r && r.phase === 'review' && r.tasks.some(t => t.assignee.startsWith('r:')); }, 30000));
+    await hw.click('#start');
+    check('联机成员用自己电脑上的模型写完交回来，这一轮做完', await until(async () => (await hstate()).run.phase === 'done', 60000));
+    const hrun = (await hstate()).run, rt = hrun.tasks.find(t => t.assignee.startsWith('r:'));
+    check('任务表里写着是谁做的，产出标明了是别的电脑上写的', rt.status === 'done' && rt.who === '小克（阿明）' && /^【联机成员 小克（阿明） 在别的电脑上写的/.test(rt.output) && await hw.evaluate(() => /小克（阿明）/.test(document.getElementById('tasks').textContent)));
+    check('加入方的「联机」一栏记下了刚帮过的任务', await until(() => gw.evaluate(() => /小克：.+ · 交了/.test(document.getElementById('served').textContent))));
+    await hw.screenshot({ path: OUT + '/lan-studio-host.png', fullPage: true }); await gw.screenshot({ path: OUT + '/lan-studio-guest.png', fullPage: true });
+    const gset = await G.page0('studio:studio');
+    check('设置 → 工作室里也有这个开关，和工作室窗口里的是同一个', await gset.evaluate(() => document.getElementById('studioServe').checked));
 
     // ---------- 请出去 ----------
     await hs.evaluate(() => document.querySelectorAll('[data-member]')[1].querySelector('button').click());

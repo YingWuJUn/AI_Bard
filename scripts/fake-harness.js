@@ -3,7 +3,11 @@
 const fs = require('fs');
 const [mode, prompt = ''] = process.argv.slice(2);
 const out = (result, extra = {}) => console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result, total_cost_usd: 0.0123, usage: { input_tokens: 1200, output_tokens: 300 }, permission_denials: [], ...extra }));
-if (prompt.includes('拆成几个任务') && !prompt.includes('同时做两件事')) {
+if (prompt.includes('拆成几个任务') && prompt.includes('请联机成员')) {
+  // 联机：把活分给在别的电脑上的成员（没有就自己做）
+  const remote = [...prompt.matchAll(/^- ([^：]+)：工作角色[^\n]*在别的电脑上/gm)].map(m => m[1]);
+  out(JSON.stringify({ tasks: [{ id: 't1', assignee: remote[0] || '调度者', title: '写一段说明', detail: '用三句话说明这个项目', deps: [] }], notes: '交给联机成员' }));
+} else if (prompt.includes('拆成几个任务') && !prompt.includes('同时做两件事')) {
   const names = [...prompt.matchAll(/^- ([^：]+)：工作角色/gm)].map(m => m[1]);
   out('看过项目了，计划如下。\n' + JSON.stringify({ tasks: [
     { id: 't1', assignee: names[0] || '调度者', title: '写一段需求说明', detail: '用三句话说明要做的东西', deps: [] },

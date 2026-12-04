@@ -15,6 +15,15 @@
   const typing = el => { const f = document.activeElement; return !!f && el.contains(f) && f.tagName === 'INPUT' && f.type !== 'checkbox'; };
   function memberRow(p, t, c) {
     const el = document.createElement('div'); el.className = 'member'; el.dataset.member = p.id;
+    // 联机房间里别的电脑带来的角色：只出文字，用那台电脑上的模型；只能设工作角色和参不参加
+    if (p.remote) {
+      el.classList.add('remote');
+      el.innerHTML = `<div class="av" style="${p.avatar ? `background-image:url('${esc(p.avatar)}')` : ''}"></div>
+        <div class="row"><b>${esc(p.name)}</b><input data-id="${esc(p.id)}" data-k="role" value="${esc(t.role || '顾问')}" aria-label="${esc(p.name)}的工作角色" class="grow" ${p.open ? '' : 'disabled'}></div>
+        <div class="muted" data-note="status">${esc(p.owner)} 的电脑 · ${p.open ? '只出文字，用那边的模型' : '那边还没打开接活'}</div>
+        ${p.open ? `<label class="small"><input type="checkbox" data-id="${esc(p.id)}" data-k="off" ${t.off ? '' : 'checked'}> 让它参加 <span class="i" tabindex="0" data-tip="分给它的任务说明（连同前面任务的产出）会发到那台电脑，由那边的模型写完发回来，花的是那边的额度。它看不到这边的项目文件；发回来的文字只当资料用。">!</span></label>` : ''}`;
+      return el;
+    }
     el.innerHTML = `<div class="av" style="${p.avatar ? `background-image:url('${esc(p.avatar)}')` : ''}"></div>
       <div class="row"><b>${esc(p.name)}</b><input data-id="${esc(p.id)}" data-k="role" value="${esc(t.role || (p.isMain ? '产品经理' : '程序员'))}" aria-label="${esc(p.name)}的工作角色" class="grow"></div>
       <div data-pick></div>
@@ -35,7 +44,7 @@
     for (const [id, r] of rows) if (!S.pets.some(p => p.id === id)) { r.el.remove(); rows.delete(id); }
     let prev = null;
     for (const p of S.pets) {
-      const t = c.team[p.id] || {}, sig = JSON.stringify([p.name, p.avatar, p.isMain, t, !!c.swarm, tool]);
+      const t = c.team[p.id] || {}, sig = JSON.stringify([p.name, p.avatar, p.isMain, t, !!c.swarm, p.remote ? [p.owner, p.open] : tool]);
       let r = rows.get(p.id);
       if (!r || (r.sig !== sig && !typing(r.el))) {
         const el = memberRow(p, t, c), at = r ? focusKey(r.el) : '';
@@ -71,6 +80,14 @@
     $('dNote').textContent = d.found ? `项目规则写在 ${d.memory} 里，它会自己读。${d.verified ? '' : '这个工具的参数还没在真机上验证过。'}` : '这台电脑上没找到它，先装好、登录好（或者在设置 → 工作室里填路径）。';
     // 团队
     drawTeam(c);
+    // 联机：在别人的房间里时，接不接房主工作室派来的活
+    const L = S.lan, guest = !!L && L.role === 'guest';
+    $('lanCard').hidden = !guest;
+    if (guest) {
+      $('serve').checked = !!L.serving;
+      $('lanLine').textContent = `你在${L.host}的房间里` + (L.busy.length ? `，${L.busy.map(id => (S.pets.find(p => p.id === id) || { name: id }).name).join('、')}正在帮那边做事` : '');
+      $('served').innerHTML = L.served.map(x => `<div>${new Date(x.t).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })} ${esc(x.name)}：${esc(x.title)} · ${x.ok === null ? '在做' : x.ok ? '交了' : '没做成'}</div>`).join('');
+    }
     $('currency').innerHTML = S.currencies.map(x => `<option ${x === c.currency ? 'selected' : ''}>${x}</option>`).join('');
     $('fx').textContent = S.fxInfo; $('persona').checked = !!c.persona;
     $('swarm').checked = !!c.swarm;
@@ -151,7 +168,8 @@
   };
   $('delProject').onclick = async () => { const p = S.cfg.projects.find(x => x.id === S.cfg.active); if (p && confirm(`从工作室里删掉「${p.name}」？项目文件不会动。`)) apply(await call('removeProject', { id: p.id })); };
   // 调度者 / 团队 / 其他
-  $('team').onchange = async e => { const x = e.target; if (!x.dataset.id) return; apply(await call('setConfig', { team: { [x.dataset.id]: { [x.dataset.k]: x.type === 'checkbox' ? x.checked : x.value.trim() } } })); };
+  $('team').onchange = async e => { const x = e.target; if (!x.dataset.id) return; apply(await call('setConfig', { team: { [x.dataset.id]: { [x.dataset.k]: x.dataset.k === 'off' ? !x.checked : x.type === 'checkbox' ? x.checked : x.value.trim() } } })); };
+  $('serve').onchange = async e => apply(await call('setConfig', { serve: e.target.checked }));
   $('currency').onchange = async e => apply(await call('setConfig', { currency: e.target.value }));
   $('persona').onchange = async e => apply(await call('setConfig', { persona: e.target.checked }));
   $('swarm').onchange = async e => apply(await call('setConfig', { swarm: e.target.checked }));
