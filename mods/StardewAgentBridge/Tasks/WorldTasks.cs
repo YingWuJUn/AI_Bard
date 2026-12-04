@@ -645,14 +645,17 @@ namespace StardewAgentBridge.Tasks
             : $"甩了 {cast} 竿，没钓到" + (lost > 0 ? $"（跑了 {lost} 条）" : "")) + LegendNote();
 
         // the five legendary fish bite only once per save: say so when she fishes where one lives and already has it
-        private static readonly Dictionary<string, string> Legends = new()
+        // location → (legendary, the season it bites in; null = any)
+        private static readonly Dictionary<string, (string id, string season)> Legends = new()
         {
-            ["Forest"] = "(O)775", ["Mountain"] = "(O)163", ["Beach"] = "(O)159", ["Town"] = "(O)160", ["Sewer"] = "(O)682",
+            ["Forest"] = ("(O)775", "winter"), ["Mountain"] = ("(O)163", "spring"), ["Beach"] = ("(O)159", "summer"), ["Town"] = ("(O)160", "fall"), ["Sewer"] = ("(O)682", null),
         };
 
         private static string LegendNote()
         {
-            if (P.currentLocation == null || !Legends.TryGetValue(P.currentLocation.Name, out string id)) return "";
+            if (P.currentLocation == null || !Legends.TryGetValue(P.currentLocation.Name, out var legend)) return "";
+            (string id, string season) = legend;
+            if (season != null && Game1.currentSeason != season) return "";   // out of season it wouldn't bite anyway: no need to say
             if (!P.fishCaught.ContainsKey(id)) return "";
             return $"（这里的传说鱼 {ItemRegistry.GetDataOrErrorItem(id).DisplayName} 你已经钓到过了，传说鱼每种只能钓一条，不会再上钩）";
         }
