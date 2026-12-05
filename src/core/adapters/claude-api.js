@@ -25,6 +25,7 @@ function sourcesOf(blocks) {
 
 module.exports = {
   id: 'claude-api',
+  textOnly: true,   // 只出文字：别人写的提示词交给它，碰不到这台电脑上的文件
   name: 'Claude API',
   group: 'API（要 key）',
   description: 'Anthropic 官方 API，按用量计费。',
@@ -35,7 +36,7 @@ module.exports = {
     { key: 'workspaceId', label: '工作区 ID', placeholder: '一般留空', tip: '只有"个人 key / 服务账号 key"在创建时没有限定工作区，才需要填。\n在 Console 的 Workspaces 页面 ID 一列能看到，形如 wrkspc_…。\n不填时调用报"must include the anthropic-workspace-id header"就是要填这个。' },
     { key: 'baseUrl', label: '接口地址', default: 'https://api.anthropic.com', tip: '一般不用改。用了中转服务时才填中转商给的地址。' }],
   available: o => !!getEnv(o.apiKeyEnv, o.keyScope),
-  // 档位：output_config.effort（不选就是模型自己的默认，一般是 medium）。高档位会先想一会儿，想的部分也算输出 token
+  // 努力度：output_config.effort（不选就是模型自己的默认，一般是 medium）。高努力度会先想一会儿，想的部分也算输出 token
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
 
   // 联网搜索（Anthropic 的 web_search 服务端工具）：每搜一次另收费（约 1 美分），搜到的网页按普通输入 token 计
@@ -43,7 +44,7 @@ module.exports = {
 
   async chat({ system, messages, schema, images, maxTokens, model, effort, options: o, onUsage, webSearch, onSources }) {
     const key = getEnv(o.apiKeyEnv, o.keyScope);
-    if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
+    if (!key) throw new Error(`还没有 key：在设置「模型」页的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     const sys = schema ? `${system}\n\n只输出一个 JSON 对象，符合这个 JSON Schema，不要任何其他文字：\n${JSON.stringify(schema)}` : system;
     if (images && images.length) { messages = [...messages]; const i = messages.map(m => m.role).lastIndexOf('user'); if (i >= 0) messages[i] = { role: 'user', content: [...images.map(x => ({ type: 'image', source: { type: 'base64', media_type: x.mime, data: x.data } })), { type: 'text', text: messages[i].content }] }; }
     model = model || this.models[0];
@@ -56,7 +57,7 @@ module.exports = {
       const res = await fetchT(`${o.baseUrl.replace(/\/$/, '')}/v1/messages`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', ...(o.workspaceId ? { 'anthropic-workspace-id': o.workspaceId } : {}) },
-        // 选了档位时把输出上限放宽：先想的部分也占输出上限，不放宽的话高档位容易想到一半就被截断（只按实际用的收费）
+        // 选了努力度时把输出上限放宽：先想的部分也占输出上限，不放宽的话高努力度容易想到一半就被截断（只按实际用的收费）
         // 提示缓存（2026-11-26 查出来爬塔 400 多次调用一次都没读到缓存）：人设和说明那段单独标一个断点，
         // 再标在「这次新问的那条」前面一条消息上：下一次调用会把这次的问答接在后面，前面这段就按十分之一的价钱读。
         // 不标在最后一条上：爬塔每次新发的局面很长、下一次又会换成简版，写进缓存（1.25 倍价）也读不到。中转不认就去掉重发

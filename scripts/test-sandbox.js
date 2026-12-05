@@ -16,7 +16,7 @@ const { pathToFileURL } = require('url');
 (async () => {
   // ---------- 1. 窗口消息 ----------
   const ctx = require('../src/app/ctx');
-  const page = path.join(ROOT, 'src', 'renderer', 'chat.html'), plugPage = path.join(ROOT, 'plugins', 'spire', 'spire.html');
+  const page = path.join(ROOT, 'src', 'renderer', 'chat.html'), plugPage = path.join(ROOT, 'plugins', 'games', 'spire', 'spire.html');
   const win = id => ({ webContents: { id }, on() {} });
   ctx.register(win(1), { kind: 'core', file: page });
   ctx.register(win(2), { kind: 'plugin', plugin: 'spire', file: plugPage });
@@ -95,7 +95,7 @@ const { pathToFileURL } = require('url');
   for (let i = 0; i < 20; i++) { try { fs.rmSync(tmp, { recursive: true, force: true }); break; } catch (e) { if (e.code !== 'EBUSY' && e.code !== 'EPERM') throw e; await new Promise(r => setTimeout(r, 500)); } }
 
   // ---------- 4. 她自己写的工具 ----------
-  const makeTools = require('../plugins/spire/tools.js');
+  const makeTools = require('../plugins/games/spire/tools.js');
   const T = makeTools({ file: path.join(os.tmpdir(), 'xk-tools-none.json'), cfg: () => ({ toolApproval: 'auto' }) });
   const P = 'pro' + 'cess', C = "['con'+'structor']";
   const escapes = {

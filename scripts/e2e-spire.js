@@ -40,7 +40,7 @@ for (const [id, c] of [['lifestyle', { nightQuiet: false, awaySeconds: 99999 }],
   await t.click('#testBtn'); await sleep(800);
   check('测试连接：说清楚连上了', (await t.textContent('#testOut')).includes('Hello from STS2 MCP'));
   check('设置里有「选择题交给判断模型」和「复盘」（复盘默认开）', !(await t.isChecked('#jev')) && await t.isChecked('#learn'));
-  check('设置里能选找思路用哪个连接（Gemini）、自动查默认开', (await t.$eval('#searchConn', s => [...s.options].map(o => o.textContent).join())).includes('Gemini') && await t.isChecked('#searchAuto'));
+  check('设置里能选找思路用哪个连接（Gemini）、自动查默认开', (await t.$eval('#searchPick .mp-conn', s => [...s.options].map(o => o.textContent).join())).includes('Gemini') && await t.isChecked('#searchAuto'));
   await t.check('#jev');
   await t.screenshot({ path: OUT + '/spire-settings.png' });
   await t.mouse.click(5, 5); await sleep(300);

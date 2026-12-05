@@ -2,7 +2,7 @@
   "id": "studio",
   "name": "工作室",
   "version": "0.1.0",
-  "description": "选一个 Claude Code / Codex / 反重力 / DeepSeek Harness 当调度者，把你的需求拆成任务分给各个角色，在项目里协同干活。用的是这些工具自己的记忆和工具。",
+  "description": "选一个 Claude Code / Codex / Antigravity / DeepSeek Harness 当调度者，把你的需求拆成任务分给各个角色，在项目里协同干活。用的是这些工具自己的记忆和工具。",
   "main": "index.js",
   "permissions": ["pets", "windows", "notify", "files", "commands", "network"]
 }

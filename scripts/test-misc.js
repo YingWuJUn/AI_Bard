@@ -127,7 +127,7 @@ async function t4() {
   check('#4 连接信息里标出了「只能从文件看图」', adapters.get('codex-cli').visionViaFile === true && !adapters.get('claude-api').visionViaFile);
 }
 
-// 档位：各连接把选的档位传给模型；不支持的档位不传（用户 2026-11-11）
+// 努力度：各连接把选的努力度传给模型；不支持的努力度不传（用户 2026-11-11）
 async function tEffort() {
   const adapters = require('../src/core/adapters'), { ModelHub } = require('../src/core/models');
   // Claude API：output_config.effort，输出上限放宽
@@ -140,17 +140,17 @@ async function tEffort() {
   await hub.llm('chat', { system: 's', messages: [{ role: 'user', content: 'hi' }] });
   await hub.llm('idle', { system: 's', messages: [{ role: 'user', content: 'hi' }] });
   srv.close();
-  check('档位：Claude API 传 output_config.effort，放宽输出上限', bodies[0].output_config && bodies[0].output_config.effort === 'high' && bodies[0].max_tokens > 1024);
-  check('档位：不支持的档位不传', !bodies[1].output_config && bodies[1].max_tokens === 1024);
-  // 自定义命令：参数里写了 {effort} 才有档位；Claude Code 旧模板自动加 --effort
+  check('努力度：Claude API 传 output_config.effort，放宽输出上限', bodies[0].output_config && bodies[0].output_config.effort === 'high' && bodies[0].max_tokens > 1024);
+  check('努力度：不支持的努力度不传', !bodies[1].output_config && bodies[1].max_tokens === 1024);
+  // 自定义命令：参数里写了 {effort} 才有努力度；Claude Code 旧模板自动加 --effort
   const echo = path.join(ROOT, 'echo.js'); fs.writeFileSync(echo, 'process.stdout.write(JSON.stringify(process.argv.slice(2)))');
   const cmd = adapters.get('command');
-  check('档位：自定义命令没写 {effort} 时没有档位', cmd.effortsFor({ args: '{prompt}' }).length === 0 && cmd.effortsFor({ args: '--e {effort} {prompt}' }).includes('high'));
+  check('努力度：自定义命令没写 {effort} 时没有努力度', cmd.effortsFor({ args: '{prompt}' }).length === 0 && cmd.effortsFor({ args: '--e {effort} {prompt}' }).includes('high'));
   const out = JSON.parse(await cmd.chat({ system: 's', messages: [], model: '', effort: 'low', options: { command: process.execPath, args: `"${echo}" --model {model} --e {effort}`, promptVia: 'stdin' } }));
-  check('档位：{effort} 换成选的档位，没选模型时 --model 去掉', JSON.stringify(out) === JSON.stringify(['--e', 'low']) || (console.log(out), false));
+  check('努力度：{effort} 换成选的努力度，没选模型时 --model 去掉', JSON.stringify(out) === JSON.stringify(['--e', 'low']) || (console.log(out), false));
   const cc = adapters.get('cli-claude');
   const out2 = JSON.parse(await cc.chat({ system: 's', messages: [], model: 'opus', effort: 'max', options: { command: process.execPath, args: `"${echo}" --model {model}` } }));
-  check('档位：Claude Code 旧模板自动加 --effort', JSON.stringify(out2.slice(0, 4)) === JSON.stringify(['--model', 'opus', '--effort', 'max']) && out2.includes('--strict-mcp-config') || (console.log(out2), false));
+  check('努力度：Claude Code 旧模板自动加 --effort', JSON.stringify(out2.slice(0, 4)) === JSON.stringify(['--model', 'opus', '--effort', 'max']) && out2.includes('--strict-mcp-config') || (console.log(out2), false));
   // 精简模式：要 JSON 结果拿真实用量（含缓存）；有 session 时接着同一段对话（--resume），只发最后一句；接不上就开新的
   const fakeCC = path.join(ROOT, 'fake-cc.js');
   fs.writeFileSync(fakeCC, `const a = process.argv.slice(2), i = a.indexOf('--resume'), sid = i >= 0 ? a[i + 1] : '';
@@ -197,6 +197,22 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: J
     check('不填就不带开关', !H.buildArgs(c, 'P', '', '').some(a => a === '--model' || a === '--effort'));
     check('Codex 努力度用 -c model_reasoning_effort', j(H.buildArgs(x, 'P', '', 'xhigh')).includes('"-c","model_reasoning_effort=xhigh"') && !H.buildArgs(x, 'P', '', '').includes('-c'));
     check('各家列出了可选模型', H.detect({}).claude.models.length >= 3 && H.detect({}).codex.efforts.includes('high') && !H.detect({}).agy.efforts.length);
+  }
+  { // 填了完整路径的命令：得是能运行的文件才算找到（文件夹、没有执行权限的文件、Windows 上不是程序的文件都不算）
+    const { which } = require('../src/core/proc'), win = process.platform === 'win32';
+    const good = path.join(ROOT, win ? 'tool-ok.exe' : 'tool-ok'), bad = path.join(ROOT, win ? 'tool-bad.txt' : 'tool-bad'), dir = path.join(ROOT, 'tool-dir');
+    fs.writeFileSync(good, '', { mode: 0o755 }); fs.writeFileSync(bad, '', { mode: 0o644 }); fs.mkdirSync(dir, { recursive: true });
+    check('完整路径的命令：能运行的才算找到', which(good) === good && which(bad) === null && which(dir) === null && which(path.join(ROOT, 'no-such-tool')) === null, [which(good), which(bad), which(dir)]);
+  }
+  { // 联机工作室接活前要看：语言模型是不是「只出文字」的（别的电脑写的提示词交给它，碰不碰得到这台电脑的文件）
+    const { ModelHub } = require('../src/core/models');
+    const provs = [{ id: 'api', type: 'claude-api' }, { id: 'ds', type: 'deepseek-api' }, { id: 'oa', type: 'openai-api' }, { id: 'gm', type: 'gemini-api' }, { id: 'ol', type: 'ollama' }, { id: 'cc', type: 'cli-claude' },
+      { id: 'cc2', type: 'cli-claude', options: { args: '-p {prompt} --model {model} --tools Read' } }, { id: 'cc3', type: 'cli-claude', options: { command: 'my-wrapper' } }, { id: 'cc4', type: 'cli-claude', options: { command: 'C:\\Tools\\Claude.EXE' } }, { id: 'cx', type: 'codex-cli' }, { id: 'agy', type: 'cli-agy' }, { id: 'gc', type: 'cli-gemini' }, { id: 'cmd', type: 'command', options: { command: 'x' } }];
+    const only = (id, list = provs, extra = {}) => new ModelHub({ get: k => (k === 'providers' ? list : k === 'models' ? { chat: { adapter: id } } : extra[k]) }, ROOT).textOnly('chat');
+    check('只出文字的连接：各家 API、Ollama、不加载工具的 Claude Code', ['api', 'ds', 'oa', 'gm', 'ol', 'cc', 'cc4'].every(id => only(id) === true), ['api', 'ds', 'oa', 'gm', 'ol', 'cc', 'cc4'].map(id => only(id)));
+    check('不算只出文字：Codex、反重力、Gemini CLI、自定义命令、自己改过参数或把命令换成别的程序的 Claude Code、没设模型、连接不在了', ['cx', 'agy', 'gc', 'cmd', 'cc2', 'cc3', '', 'gone'].every(id => only(id) === false), ['cx', 'agy', 'gc', 'cmd', 'cc2', 'cc3', '', 'gone'].map(id => only(id)));
+    check('Claude API 额度用完会换成 Claude Code：那个连接改过参数（会加载工具）的话也不算', (() => { const fake = path.join(ROOT, process.platform === 'win32' ? 'claude.exe' : 'claude'); fs.writeFileSync(fake, '', { mode: 0o755 }); const node = o => ({ ...o, options: { ...o.options, command: fake } });   // 命令指到一个一定在的文件，测试机上不一定装了 claude
+      return only('api', [provs[0], node(provs[6])]) === false && only('api', [provs[0], node(provs[6])], { quotaFallback: false }) === true && only('api', [provs[0], node(provs[5])]) === true; })());
   }
   { // 0.1.5：判断模型没设时用待机模型，待机也没设才用语言模型；一键套用预设（用户 2026-11-11）
     const { ModelHub } = require('../src/core/models');

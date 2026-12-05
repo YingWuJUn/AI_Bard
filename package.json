@@ -1,6 +1,6 @@
 {
   "name": "xiaoke-pet",
-  "version": "0.1.6-beta",
+  "version": "0.2.0-beta",
   "description": "AI Bard：Fantastic Journey（小克的奇幻之旅）：吟游诗人小克的桌宠",
   "main": "src/main.js",
   "private": true,
@@ -17,7 +17,7 @@
   "build": {
     "appId": "local.xiaoke.pet",
     "productName": "AI Bard：Fantastic Journey",
-    "asarUnpack": ["plugins/spire/intuition/**"],
+    "asarUnpack": ["plugins/games/spire/intuition/**", "plugins/speech/voice/sidecar/**", "plugins/speech/echo/sidecar/**", "plugins/speech/tts/sidecar/**"],
     "files": [
       "src/**/*",
       "assets/**/*",

@@ -1,8 +1,0 @@
-{
-  "id": "echo",
-  "name": "Echo",
-  "version": "1.0.0",
-  "description": "让她指挥家里的 Amazon Echo（Alexa）：聊天里说一声，她把意思翻成日语交给 Alexa 去播报、放音乐、定时、调音量、执行例程。用本机的 Python 和 aioamazondevices 连亚马逊（非官方接口）。默认没登录，在设置的「Echo」页登录。",
-  "main": "index.js",
-  "permissions": ["pets", "commands", "network"]
-}

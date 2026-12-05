@@ -71,7 +71,7 @@
     t.value = ''; grow(); add('me', [text, ...sending.map(Attach.label)].filter(Boolean).join('\n'));
     await waitFor(() => window.pet.chat.send(text || '看看这个', sending));
   }
-  // 撤回：她最后那句回答和你那句话一起删掉（眼前的对话和日记里都删）；重新生成：换一个回答
+  // 撤回：她最后那句回答和你那句话一起删掉（对话记录和日记里都删）；重新生成：换一个回答
   $('undo').onclick = async () => {
     if (busy) return;
     const r = await window.pet.chat.undo();

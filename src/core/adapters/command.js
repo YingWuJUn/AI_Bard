@@ -1,5 +1,5 @@
 // 命令行工具适配器：Claude Code、Gemini CLI、opencode、Command Code，以及完全自定义的命令。
-// args 用空格分隔，{prompt}、{model}、{effort} 会被替换；模型或档位为空时，它和前面的开关一起去掉。
+// args 用空格分隔，{prompt}、{model}、{effort} 会被替换；模型或努力度为空时，它和前面的开关一起去掉。
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -45,23 +45,30 @@ function buildArgs(template, prompt, model, promptVia, effort = '') {
 }
 
 const CMD_TIP = '终端里启动这个工具时敲的名字。一般不用改；装在别处时可以填完整路径，比如 C:\\tools\\claude.exe。';
-const ARGS_TIP = '启动时跟在命令后面的参数，用空格隔开。\n{prompt} 会换成发给模型的话，{model} 会换成「模型」页选的模型名，{effort} 会换成「模型」页选的档位（写了它，「模型」页才有档位可选）。\n一般不用改。';
-// 档位（思考的努力程度）：从低到高
+const ARGS_TIP = '启动时跟在命令后面的参数，用空格隔开。\n{prompt} 会换成发给模型的话，{model} 会换成「模型」页选的模型名，{effort} 会换成「模型」页选的努力度（写了它，「模型」页才有努力度可选）。\n一般不用改。';
+// 努力度（思考的努力程度）：从低到高
 const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-// efforts：这个工具支持的档位；effortArgs：参数模板里没写 {effort} 时，怎么把档位加到命令后面（以前添加的连接存的是旧模板）
+// efforts：这个工具支持的努力度；effortArgs：参数模板里没写 {effort} 时，怎么把努力度加到命令后面（以前添加的连接存的是旧模板）
 // webSearchArgs：联网搜索时加在命令后面的参数（Claude Code 打开它自带的 WebSearch / WebFetch 工具）；有它才算能联网搜
 // lean：精简模式（只有 Claude Code）。它每次默认带上自己的整套系统提示、所有工具说明、你装的 MCP 服务和 ~/.claude 里的记忆，
 //   回一个字也要 4 万 token（用户 2026-11-14 在 Mac 上实测：爬塔一步 32K）。精简后用我们自己的系统提示（--system-prompt），
 //   不加载工具（--tools ""，联网时只加载 WebSearch、WebFetch）和 MCP 服务（--strict-mcp-config），在临时文件夹里跑（不读项目里的 CLAUDE.md），同样的话只要几百 token。
 // acpCmd：这个工具有常驻的 ACP 服务（反重力的 agy acp）。参数没改过时，进程一直开着、每次新开一段对话问，省掉每次启动的几秒；
 //   ACP 出错就退回每次启动一遍命令行，5 分钟后再试 ACP
-function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', models = [], env, imageModels, generateImage, efforts = [], effortArgs, webSearchArgs, lean, acpCmd }) {
+// effortInName：努力度写在模型名里（反重力的 gemini-4-carbon-high）。界面上拆成「模型」和「努力度」两个框，存的还是完整的模型名（src/renderer/model-pick.js）
+function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', models = [], env, imageModels, generateImage, efforts = [], effortArgs, webSearchArgs, lean, acpCmd, effortInName = false, listArgs }) {
   let acpOffUntil = 0;
   return {
     id, name, description, setup, group: '命令行工具（用账号登录）', kinds: generateImage ? ['llm', 'image'] : ['llm'], models,
     ...(generateImage ? { imageModels, generateImage } : {}),
     ...(webSearchArgs ? { webSearch: true } : {}),
+    ...(effortInName ? { effortInName: true } : {}),
+    // 只出文字：精简模式下不加载任何工具，别人写的提示词交给它也碰不到这台电脑。别的命令行工具自己能读文件，不算
+    // 命令被换成别的程序（包了一层的脚本之类）就不算：那个程序拿到提示词后会做什么，这里保证不了
+    ...(lean ? { textOnly: o => { const cmd = String((o && o.command) || command); return cmd.split(/[\\/]/).pop().replace(/\.(exe|cmd|bat)$/i, '').toLowerCase() === command && !/--system-prompt|--tools\b/.test((o && o.args) || args); } } : {}),
+    // listArgs：这个工具能自己报出账号可用的模型（agy models）：每行开头是模型名。选模型时列在「服务商提供的」里，自带的列表过时了也能选到新模型
+    ...(listArgs ? { async listModels(o) { const r = await run(o.command || command, listArgs, { timeout: 20000 }); return [...new Set(String(r.out || '').split(/\r?\n/).map(l => l.split(/\s/)[0]).filter(m => /^[a-z][\w.-]{2,79}$/i.test(m)))]; } } : {}),
     fields: [{ key: 'command', label: '命令', default: command, tip: CMD_TIP }, { key: 'args', label: '参数', default: args, tip: ARGS_TIP }],
     available: o => !!which(o.command || command),
     effortsFor: o => (efforts.length ? efforts : String(o.args || args || '').includes('{effort}') ? ALL_EFFORTS : []),
@@ -129,8 +136,8 @@ const presets = [
     webSearchArgs: ['--allowedTools', 'WebSearch,WebFetch'], models: ['sonnet', 'haiku', 'opus'],
     efforts: ALL_EFFORTS, effortArgs: e => ['--effort', e],
     lean: ({ system, web }) => [...(system ? ['--system-prompt', system] : []), '--tools', web ? 'WebSearch,WebFetch' : '', '--strict-mcp-config'] }),
-  makeCli({ id: 'cli-gemini', name: 'Gemini CLI', description: 'Google 的 gemini 命令行。免费个人账号已经不能用（要 Gemini API key 或付费账号），也还不支持 Gemini 4 Argon；想用 Gemini 4 请添加「反重力（Antigravity）」连接。',
-    setup: ['安装：终端运行 npm install -g @google/gemini-cli', '免费的个人 Google 账号登录已经停用（会报 IneligibleTierError / free-tier）。去 aistudio.google.com 创建 API key，存成环境变量 GEMINI_API_KEY，它会自动使用', '其实有了 key，直接添加"Gemini API"连接更简单，效果一样；想用 Gemini 4 Argon 请改用「反重力（Antigravity）」连接', '回到这里点"测试连接"'],
+  makeCli({ id: 'cli-gemini', name: 'Gemini CLI', description: 'Google 的 gemini 命令行。免费个人账号已经不能用（要 Gemini API key 或付费账号）；想用 Google 账号登录、不填 key，请添加「Antigravity」连接。',
+    setup: ['安装：终端运行 npm install -g @google/gemini-cli', '免费的个人 Google 账号登录已经停用（会报 IneligibleTierError / free-tier）。去 aistudio.google.com 创建 API key，存成环境变量 GEMINI_API_KEY，它会自动使用', '其实有了 key，直接添加"Gemini API"连接更简单，效果一样；想用 Google 账号登录、不填 key，请改用「Antigravity」连接', '回到这里点"测试连接"'],
     // 2026-11-09 按 gemini-cli 仓库 packages/core/src/config/models.ts 核对；auto / pro / flash / flash-lite 是它自己的别名
     command: 'gemini', args: '-m {model} -p {prompt}', models: ['auto', 'pro', 'flash', 'flash-lite', 'gemini-4-carbon', 'gemini-3.1-pro-preview', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'],   // 2026-11-25：gemini-2.5-pro 已弃用（12-01 起转到 3.8 Flash）
     env: { GEMINI_CLI_TRUST_WORKSPACE: 'true' },   // 不然非交互运行会报 "not running in a trusted directory"
@@ -148,14 +155,15 @@ const presets = [
       saveAsPng(img, outPath); try { fs.rmSync(img, { force: true }); } catch {}
       return outPath;
     } }),
-  makeCli({ id: 'cli-agy', name: '反重力（Antigravity）', description: 'Google 的反重力命令行 agy，用 Google 账号（含免费和 Google One）登录，不需要 API key。能用 Gemini 4 Carbon、Neon、Argon、Hydrogen。',
-    setup: ['安装反重力（antigravity.google），装好后命令行工具是 agy（Windows 在 %LOCALAPPDATA%\\agy\\bin，会自动找到）', '登录：终端运行 agy，按提示用 Google 账号登录', '终端运行 agy models 可以看你的账号能用哪些模型', '回到这里点"测试连接"'],
+  makeCli({ id: 'cli-agy', name: 'Antigravity', description: 'Google 的 Antigravity 命令行 agy，用 Google 账号（含免费和 Google One）登录，不需要 API key。能用 Gemini 4 Carbon、Neon、Hydrogen，也能用 Claude Opus / Sonnet。',
+    setup: ['安装 Antigravity（antigravity.google），装好后命令行工具是 agy（Windows 在 %LOCALAPPDATA%\\agy\\bin，会自动找到）', '登录：终端运行 agy，按提示用 Google 账号登录', '终端运行 agy models 可以看你的账号能用哪些模型', '回到这里点"测试连接"'],
     // --mode plan 只回答、不改文件
-    command: 'agy', args: '--mode plan --model {model} -p {prompt}', acpCmd: true, models: ['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low', 'gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-4-argon-medium', 'gemini-4-hydrogen-medium', 'gemini-3.8-flash-medium'],   // 2026-11-25 用户电脑上 agy models 的结果
+    command: 'agy', args: '--mode plan --model {model} -p {prompt}', acpCmd: true, effortInName: true, listArgs: ['models'],
+    models: ['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low', 'gemini-4-neon-xhigh', 'gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-4-neon-low', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low', 'claude-opus-5-5-high', 'claude-opus-5-5-medium', 'claude-opus-5-5-low', 'claude-sonnet-5-5-high', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-low'],   // 2026-12-04 用户电脑上 agy 1.5.23 的 agy models 结果（另有三个不分努力度的 gemini-pro-orchestrator*，不常用，实时列表里能选到）
     // 画图：agy 自带 generate_image 工具（交给 image-generator 子代理）。图存在 ~/.gemini/antigravity-cli/brain/<对话 id>/ 里，
     // 从 stream-json 里拿对话 id 去那里取。--mode auto --sandbox：不用确认、终端受限；提示词里让它别跑命令。2026-11-09 在 Windows 上试画成功。
     // 「模型」选的是调度画图的模型（画图本身由反重力决定用哪个），用便宜快的就行。
-    imageModels: ['gemini-3.8-flash-low', 'gemini-4-hydrogen-low'],
+    imageModels: ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium'],
     async generateImage({ prompt, refImages = [], outPath, model, options: o = {}, workDir }) {
       fs.mkdirSync(workDir, { recursive: true });
       const since = Date.now() - 1000;
@@ -170,7 +178,7 @@ const presets = [
       const dirs = [...ids.map(id => path.join(brain, id)), workDir];
       let img = null;
       for (let i = 0; i < 60 && !img; i++) { img = newImages(dirs, since)[0]; if (!img) await sleep(3000); }   // 子代理可能比主对话晚一点写完
-      if (!img) throw new Error('反重力没有生成图片' + (/denied|permission/i.test(r.out || '') ? '（被权限拦下了）' : ''));
+      if (!img) throw new Error('Antigravity 没有生成图片' + (/denied|permission/i.test(r.out || '') ? '（被权限拦下了）' : ''));
       return saveAsPng(img, outPath);
     } }),
 ];

@@ -413,7 +413,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // VoiceStudio：表单字段、参考音、只连本机
   {
     const fs = require('fs'), path = require('path'), os = require('os');
-    const eng = require('../plugins/tts/engine');
+    const eng = require('../plugins/speech/tts/engine');
     const ref = path.join(os.tmpdir(), 'vs-ref-test.wav'); fs.writeFileSync(ref, 'RIFFfake');
     let got = '';
     const srv = http.createServer((q, s) => { const c = []; q.on('data', d => c.push(d)); q.on('end', () => { got = q.url + '\n' + Buffer.concat(c).toString('utf8'); s.writeHead(200, { 'content-type': 'audio/wav' }); s.end('WAVDATA'); }); });
@@ -528,6 +528,40 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check('音乐：换歌广播给画面', g.some(x => x.type === 'music' && x.play === cur.play + 1));
     ctl.abort(); ov.close(); mu.stop();
     fs.rmSync(d, { recursive: true, force: true });
+  }
+
+  // ---------- 场次：上一场（只在桌面上解说）的话不带进下一场（接了直播间） ----------
+  {
+    let deskOn = true, release = null; const out = [], seen = [];
+    const slow = { id: 'main', name: '小克', actAs: o => { seen.push(o); return new Promise(r => { release = () => r({ say: '私有项目做到第三步了', mood: 'talk' }); }); } };
+    const dr = makeDirector({ pet: () => slow, now: Date.now, show: async l => { if (dr.fresh(l)) out.push(l.text); }, desk: () => deskOn, context: () => '', tick: false }, { warmup: false, minGap: 0, useJudge: false, eventGap: 0.001 });
+    dr.start();
+    dr.ingest({ kind: 'event', text: '工作室里接了任务「私有项目」', game: 'activity' });
+    const st = dr.step(); await sleep(20);
+    dr.stop(); deskOn = false; dr.start();          // 模型还没回来：停下，改成接直播间再开始
+    release(); await st; await sleep(20);
+    check('上一场迟到的回复不在新的一场里说', out.length === 0 && !dr.transcript.some(x => x.text.includes('私有项目')));
+    // 上一场说过的话：不进新一场的提示词
+    deskOn = true; dr.stop(); dr.start();
+    dr.ingest({ kind: 'event', text: '番茄钟开始了', game: 'activity' });
+    const st2 = dr.step(); await sleep(20); release(); await st2; await sleep(20);
+    check('桌面上那一场说出来了', out.includes('私有项目做到第三步了'));
+    dr.stop(); deskOn = false; dr.start(); seen.length = 0;
+    dr.ingest(dm('观众', '在干嘛呀？'));
+    const st3 = dr.step(); await sleep(20);
+    check('新一场的提示词里没有上一场说过的话', seen.length === 1 && !seen[0].content.includes('私有项目') && seen[0].content.includes('在干嘛呀'));
+    check('这一场最近说的话只算这一场的', dr.recent(8).every(x => !x.text.includes('私有项目')) && dr.transcript.some(x => x.text.includes('私有项目')));
+    release(); await st3; dr.stop();
+    // 游戏大事和手头的事各排各的：两条工作动态挤不掉游戏大事，游戏大事先说
+    const d2 = makeDirector({ pet: () => slow, now, show: async () => {}, tick: false }, { warmup: false, minGap: 0, useJudge: false, eventGap: 0.001 });
+    d2.start(); clock += 10;
+    d2.ingest({ kind: 'event', text: '打败了第一个 Boss', game: 'spire' }); clock += 10;
+    d2.ingest({ kind: 'event', text: '工作室接了任务甲', game: 'activity' }); clock += 10;
+    d2.ingest({ kind: 'event', text: '番茄钟换段了', game: 'activity' }); clock += 10;
+    d2.ingest({ kind: 'event', text: '工作室接了任务乙', game: 'activity' });
+    const ev2 = d2.view().queue.filter(x => x.kind === 'event');
+    check('手头的事挤不掉游戏大事，游戏大事排在前面', ev2.length === 3 && ev2[0].text === '打败了第一个 Boss' && !ev2.some(x => x.text === '工作室接了任务甲'));
+    d2.stop();
   }
 
   console.log(failed ? `\n${failed} 项失败` : '\n全部通过');

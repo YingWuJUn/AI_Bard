@@ -23,12 +23,12 @@ function make({ id, name, description, setup, preset, fixed }) {
        ...keyFields('').map(f => f.key === 'apiKeyEnv' ? { ...f, default: undefined, placeholder: '选了服务商可以留空' } : f),
        { key: 'imageModel', label: '画图模型', placeholder: '不画图就留空', tip: '只有支持画图的服务商要填，比如 OpenAI 填 gpt-image-2。填了以后这个连接也能当绘图模型。' }];
   return {
-    id, name, description, setup, group: 'API（要 key）',
+    id, name, description, setup, group: 'API（要 key）', textOnly: true,
     kinds: fixed ? ['llm'] : ['llm', 'image'], vision: id !== 'deepseek-api', models: fixed ? fixed.models : [], fields, PRESETS: fixed ? null : PRESETS,
     modelsFor: o => resolve(o).models || [],
     imageModelsFor: o => { const r = resolve(o); return r.imageModels || (r.imageModel ? [r.imageModel] : []); },
     available: o => !!getEnv(resolve(o).apiKeyEnv, o.keyScope),
-    // 档位：reasoning_effort。中转站转给不支持的模型时会报错，那样就去掉档位再发一次
+    // 努力度：reasoning_effort。中转站转给不支持的模型时会报错，那样就去掉努力度再发一次
     efforts: ['low', 'medium', 'high', 'xhigh'],
     // 从服务商的 GET /models 拉模型列表（拉不到就用内置列表）
     async listModels(options) {
@@ -42,7 +42,7 @@ function make({ id, name, description, setup, preset, fixed }) {
 
     async chat({ system, messages, schema, images, model, effort, options, onUsage }) {
       const o = resolve(options), key = getEnv(o.apiKeyEnv, o.keyScope);
-      if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv || '（变量名没填）'}`);
+      if (!key) throw new Error(`还没有 key：在设置「模型」页的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv || '（变量名没填）'}`);
       if (!o.baseUrl) throw new Error('接口地址没填');
       const body = { model: model || (o.models || [])[0], messages: [{ role: 'system', content: system }, ...messages] };
       if (!body.model) throw new Error('模型名没填');
@@ -58,7 +58,7 @@ function make({ id, name, description, setup, preset, fixed }) {
 
     async generateImage({ prompt, refImages = [], outPath, model, options }) {
       const o = resolve(options), key = getEnv(o.apiKeyEnv, o.keyScope);
-      if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
+      if (!key) throw new Error(`还没有 key：在设置「模型」页的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
       // 「模型」页给绘图模型选的模型优先；以前存的是聊天模型名（比如 gpt-6.1-sol）时不算，用连接里的「画图模型」
       const im = model && /image|dall-e/i.test(model) ? model : o.imageModel;
       if (!im) throw new Error('这个连接没有填画图模型');

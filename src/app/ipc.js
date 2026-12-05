@@ -21,7 +21,7 @@ const H = (ch, fn) => ctx.handle(ch, P(fn));
 const O = (ch, fn) => ctx.on(ch, P(fn));
 
 function registerPetIpc() {
-  H('init', pet => ({ character: pet.characters.view(), settings: pet.settings.get(), isMain: pet.isMain, name: pet.name() }));
+  H('init', pet => ({ character: pet.characters.view(), settings: pet.settings.get(), isMain: pet.isMain, name: pet.name(), hushed: !!(ctx.hush && ctx.hush.size) }));
   O('set-ignore', (pet, v) => pet.win && !pet.win.isDestroyed() && pet.win.setIgnoreMouseEvents(v, { forward: true }));
   O('pet-state', (pet, st) => { pet.rendererState = st; });
   O('drag', (pet, { dx, dy }) => { cancelMove(pet); ctx.plugins.emit('dragged', { pet: pet.id }); const w = pet.win; if (!w || w.isDestroyed()) return; const [x, y] = w.getPosition(); w.setPosition(x + dx, y + dy); });
@@ -111,7 +111,7 @@ function registerSettingsIpc() {
     try {
       const { a, options } = pet.models.resolve(id);
       if (a.judge) { const r = await a.judge({ state: '用户说：早上好', questions: { greet: { type: 'noul', instructions: '这是问候吗？' } }, options }); return { ok: true, text: `能用。"早上好"是问候的概率：${Math.round(Number(r.greet) * 100)}%` }; }
-      if (!a.chat) return { ok: true, text: '这个连接只能画图，画图会消耗额度，请从「自动生成」里手动生成一张来测试' };
+      if (!a.chat) return { ok: true, text: '这个连接只能画图，画图会消耗额度，请到「表情与台词」里让她画一张来测试' };
       const model = (a.modelsFor ? a.modelsFor(options) : a.models)[0];
       return { ok: true, text: await a.chat({ system: '用一句很短的中文打个招呼。', messages: [{ role: 'user', content: '你好' }], model, options, workDir: path.join(ctx.UD(), 'work', 'test') }) };
     } catch (e) { return { ok: false, text: e.message }; }
@@ -119,12 +119,12 @@ function registerSettingsIpc() {
   // 在设置里填 key：加密存在本机（core/keystore.js）。key 只进不出，页面上只看得到「存过没有」
   H('keys:set', (pet, { name, value } = {}) => { if (!ctx.keys) throw new Error('还没准备好'); ctx.keys.set(String(name || ''), value); clearEnvCache(); return settingsPayload(pet); });
   H('keys:remove', (pet, name) => { if (ctx.keys) ctx.keys.remove(String(name || '')); clearEnvCache(); return settingsPayload(pet); });
-  H('providers:models', async (pet, id) => { clearEnvCache(); try { return await pet.models.listModels(id); } catch { return { suggested: [], live: [] }; } });
+  H('providers:models', async (pet, id) => { clearEnvCache(); try { return await pet.models.listModels(id); } catch { return { suggested: [], live: [], failed: true }; } });
   H('settings:approve', (pet, name) => { pet.characters.approvePending(name); reloadPack(pet.characters.current.id); return settingsPayload(pet); });
   H('settings:remove-mood', (pet, { name, pending }) => { pet.characters.removeMood(name, { pending }); reloadPack(pet.characters.current.id); return settingsPayload(pet); });
   H('settings:remove-line', (pet, { category, text }) => { pet.characters.removeLine(category, text); reloadPack(pet.characters.current.id); return settingsPayload(pet); });
   H('settings:gen-mood', async (pet, { name, desc }) => pet.brain.generateMood(name, desc, { manual: true }));
-  // 「她的图片」：换图、加图、重画、恢复原图、改状态用哪张。改动都存在 learned 里，角色包本身不动
+  // 「表情与台词」：换图、加图、重画、恢复原图、改状态用哪张。改动都存在 learned 里，角色包本身不动
   const pickImage = async (pet, title) => { const r = await dialog.showOpenDialog(pet.settingsWin, { title, properties: ['openFile'], filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] }); return r.canceled ? null : r.filePaths[0]; };
   const useImage = (pet, name, src) => {
     const c = pet.characters.current, slug = Date.now().toString(36), tmp = path.join(c.learnedDir, 'sprites', `${slug}-in${path.extname(src).toLowerCase() || '.png'}`), out = path.join(c.learnedDir, 'sprites', `${slug}.png`);
@@ -166,7 +166,6 @@ function registerSettingsIpc() {
 function registerMemoryIpc() {
   H('memory:clear', pet => { pet.memory.clear(); return settingsPayload(pet); });
   H('memory:core-add', (pet, { section, text }) => { pet.memory.addCore(section, text, { by: 'user' }); return settingsPayload(pet); });
-  H('memory:core-edit', (pet, { id, text, section }) => { pet.memory.updateCore(id, text, { by: 'user', section }); return settingsPayload(pet); });
   H('memory:core-remove', (pet, id) => { pet.memory.removeCore(id, { by: 'user' }); return settingsPayload(pet); });
   H('memory:undo', (pet, id) => { pet.memory.undoChange(id); return settingsPayload(pet); });
   H('memory:entry-remove', (pet, e) => { pet.memory.removeEntry({ t: Number(e && e.t), content: String((e && e.content) ?? '') }); send(pet.chatWin, 'chat:changed', null); return settingsPayload(pet); });

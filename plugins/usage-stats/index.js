@@ -44,7 +44,7 @@ module.exports = function activate(api) {
     const all = { calls: 0, failed: 0, input: 0, output: 0, total: 0, estimated: 0, onlyTotal: 0, usd: 0, unpriced: 0 };
     for (const r of rows) {
       add(groups.provider, r.provider, r.providerName || r.provider, r);
-      add(groups.model, `${r.provider}|${r.model}`, `${r.model || '默认模型'}（${r.providerName || r.provider}）`, r); groups.model[`${r.provider}|${r.model}`].model = r.model || '';
+      add(groups.model, `${r.provider}|${r.model}`, `${r.model || '默认模型'}（${r.providerName || r.provider}）`, r); Object.assign(groups.model[`${r.provider}|${r.model}`], { model: r.model || '', providerName: r.providerName || r.provider });
       add(groups.role, r.role, ROLE[r.role] || r.role, r);
       add(groups.pet, r.pet, r.petName || r.pet, r);
       const d = new Date(r.t), day = `${d.getMonth() + 1}/${d.getDate()}`; add(groups.day, new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), day, r);
@@ -55,10 +55,10 @@ module.exports = function activate(api) {
     const cur = cfg.currency, money = o => { o.cost = o.calls > o.unpriced ? api.fx.format(o.usd, cur) + (o.unpriced ? '+' : '') : ''; return o; };
     for (const g of Object.values(groups)) Object.values(g).forEach(money); money(all);
     const prices = api.prices.list(), used = [...new Set(Object.values(groups.model).map(m => m.model).filter(Boolean))];
-    const priceRows = used.map(m => { const n = api.prices.norm(m), p = prices.filter(x => n === x.model || n.startsWith(x.model)).sort((a, b) => b.model.length - a.model.length)[0]; return { model: m, price: p ? p.price : null, matched: p && p.model !== n ? p.model : '', source: p ? p.source : '', user: !!(p && p.user) }; });
+    const priceRows = used.map(m => { const n = api.prices.norm(m), p = prices.filter(x => n === x.model || n.startsWith(x.model)).sort((a, b) => b.model.length - a.model.length)[0]; return { model: m, price: p ? p.price : null, matched: p && p.model !== n ? p.model : '', vendor: (p && p.vendor) || api.prices.vendorOf(m), checked: p && !p.user ? p.checked : '', source: !p ? '' : !p.user ? p.source : p.builtin ? '你填的（覆盖了内置价）' : '你自己加的', user: !!(p && p.user), custom: !!(p && p.user && !p.builtin) }; });
     // 你自己加的单价（这段时间没用到的也列出来，方便改和删）
     const shown = new Set(priceRows.map(r => r.matched || api.prices.norm(r.model)));
-    for (const p of prices) if (p.user && !shown.has(p.model)) priceRows.push({ model: p.model, price: p.price, matched: '', source: p.builtin ? '你填的（覆盖了内置价）' : '你自己加的', user: true, custom: !p.builtin });
+    for (const p of prices) if (p.user && !shown.has(p.model)) priceRows.push({ model: p.model, price: p.price, matched: '', vendor: p.vendor || '', checked: '', source: p.builtin ? '你填的（覆盖了内置价）' : '你自己加的', user: true, custom: !p.builtin });
     return { period, currency: cur, currencies: api.fx.CURRENCIES, fxInfo: api.fx.info(), priceRows, prices, all, provider: sorted(groups.provider), model: sorted(groups.model), role: sorted(groups.role), pet: sorted(groups.pet), day: Object.values(groups.day).sort((a, b) => a.key - b.key), months: files().length };
   });
   api.handle('setCurrency', ({ currency }) => { if (api.fx.CURRENCIES.includes(currency)) { cfg.currency = currency; fs.writeFileSync(cfgFile, JSON.stringify(cfg)); } return true; });

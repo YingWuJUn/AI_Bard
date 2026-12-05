@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; img-src 'self' file: data:; style-src 'self' file: 'unsafe-inline'; script-src 'self' file:">
-<title>直播</title>
+<title>主播</title>
 <link rel="stylesheet" href="../../src/renderer/common.css">
 <style>
   [hidden] { display: none !important; }
@@ -30,7 +30,7 @@
   .empty ol { padding-left: 1.3em; margin: 6px 0; }
   aside { border-left: 1px solid var(--line); background: var(--side); overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
   aside h2 { font-size: 13px; margin: 4px 2px 0; color: var(--muted); font-weight: 600; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13px; display: grid; gap: 6px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .sub { color: var(--muted); font-size: 12px; line-height: 1.6; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .url { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11.5px; word-break: break-all; background: var(--side); border-radius: 6px; padding: 4px 6px; user-select: all; }
@@ -56,7 +56,7 @@
 </style></head>
 <body>
 <header>
-  <h1>直播</h1><span class="meta" id="meta"></span>
+  <h1>主播</h1><span class="meta" id="meta"></span>
   <button class="primary" type="button" id="go">开始</button>
   <button class="secondary" type="button" id="pause">暂停</button>
   <button class="danger" type="button" id="panic" data-tip="清空要说的话、撤掉画面上的字，她先不说话">急停</button>
@@ -65,13 +65,13 @@
 <main>
   <div id="log" aria-live="polite"></div>
   <aside>
-    <h2>OBS 画面</h2>
-    <div class="card" id="obs"></div>
+    <div id="obsSide"><h2>OBS 画面</h2>
+    <div class="card" id="obs"></div></div>
     <h2>正在说</h2>
     <div class="card now" id="now"><span class="sub">没在说话</span></div>
-    <h2>音乐 <span class="i" tabindex="0" data-tip="开播后在直播间画面（OBS 里那个浏览器源）里放，她说话时自动压低。曲库、音量在「设置」里。">!</span></h2>
-    <div class="card" id="music"></div>
-    <h2>排队的弹幕</h2>
+    <div id="musicSide"><h2>音乐 <span class="i" tabindex="0" data-tip="开播后在直播间画面（OBS 里那个浏览器源）里放，她说话时自动压低。曲库、音量在「设置」里。">!</span></h2>
+    <div class="card" id="music"></div></div>
+    <h2 id="queueTitle">排队的弹幕</h2>
     <div class="card" id="queue"></div>
     <h2>这场</h2>
     <div class="card"><div class="stats" id="stats"></div></div>
@@ -90,20 +90,22 @@
 </footer>
 
 <div class="sheet" id="opt" hidden><div>
-  <div class="row"><h2 style="flex:1">直播设置</h2><span class="sub">点外面或按 Esc 保存并关掉</span></div>
+  <div class="row"><h2 style="flex:1">主播设置 <span class="i" tabindex="0" data-tip="点「好」、点外面或按 Esc 都会保存并关掉。">!</span></h2></div>
   <div class="grid">
     <span>谁来播</span><select id="pet"></select>
-    <span>弹幕从哪来</span><select id="source"><option value="forward">弹幕姬 / OBS 插件转发过来</option><option value="rehearsal">彩排（自己打弹幕）</option><option value="bili">B 站直播开放平台</option></select>
+    <span>接不接直播 <span class="i" tabindex="0" data-tip="不接直播：她的话说在桌面上（气泡 + 「朗读」的声音），手头有事才说，没事就安静待着。&#10;接直播：选弹幕从哪来，她读弹幕挑着回，画面和声音给 OBS。开播、关播还是你自己在直播姬或 OBS 里点。">!</span></span><select id="source"><option value="none">不接直播，只在桌面上解说</option><option value="forward">接直播：弹幕姬 / OBS 插件转发过来</option><option value="rehearsal">彩排（自己打弹幕）</option><option value="bili">接直播：B 站直播开放平台</option></select>
+    <span>解说 <span class="i" tabindex="0" data-tip="她边做事边说自己在干什么：在工作室接了任务、交了任务，番茄钟换段，开始玩星露谷的时候说一句；手头有事、又有一阵没说话，就说说做到哪了。&#10;爬塔、跑团在下面「挑弹幕、暖场、联动和答谢」里各有各的开关。&#10;番茄钟专注时（开着「专注时不搭话」）、朗读还在生成上一句时，她先不说。">!</span></span><div><label class="check"><input type="checkbox" id="narOn">说自己手头在干什么</label>　<label class="check"><input type="checkbox" id="narStudio">工作室</label> <label class="check"><input type="checkbox" id="narPomo">番茄钟</label> <label class="check"><input type="checkbox" id="narStardew">星露谷</label>
+      <div class="row" style="margin-top:4px">手头有事时每隔 <input type="number" class="num" id="narEvery" min="0"> 秒说说做到哪了 <span class="i" tabindex="0" data-tip="不接直播时用这个间隔；接了直播按「冷场」的秒数。填 0 就只在有新动静时说。">!</span></div></div>
     <span>这场在干什么</span><input type="text" id="topic" placeholder="比如：陪聊、听歌、爬塔">
-    <span>回弹幕的模型</span><div class="row"><select id="mAdapter" style="flex:1"></select><input type="text" id="mModel" placeholder="模型名，比如 gpt-6.2-sol" style="flex:1"><select id="mEffort"><option value="">默认档位</option><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option><option>ultra</option></select></div>
+    <span>说话用的模型</span><div class="row" id="mPick"></div>
     <span>人设文件夹</span><div><input type="text" id="pDir" placeholder="空 = 用角色包里的人设；填自己的设定文件夹（里面要有 desk-pet.json）" style="width:100%"><div class="hint" id="pDirOk"></div></div>
-    <span>Live2D</span><div><input type="text" id="l2dModel" placeholder="空 = 用立绘；填模型的 .model3.json 文件位置" style="width:100%"><input type="text" id="l2dCore" placeholder="Cubism Core：live2dcubismcore.min.js 的位置（Live2D 官网的 Cubism SDK for Web 里有）" style="width:100%;margin-top:4px"><div class="row" style="margin-top:4px">大小 <input type="number" class="num" id="l2dScale" min="0.2" max="3" step="0.1"> 倍　嘴型灵敏度 <input type="number" class="num" id="l2dLip" min="0.2" max="3" step="0.1"></div><div class="hint" id="l2dOk"></div></div>
-    <span>直播间 <span class="i" tabindex="0" data-tip="OBS 浏览器源填控制台里的「直播间地址」时用：正上方的标题、下面一行小字、背景图（png / jpg / webp，1920×1080 最好；空 = 深色木纹底）。白天、夜晚各填一张就按时间自动换；只填一张就一直用那张。">!</span></span><div><div class="row"><input type="text" id="roomTitle" placeholder="标题" style="flex:1"><input type="text" id="roomSub" placeholder="标题下面一行小字" style="flex:1"></div><input type="text" id="roomBg" placeholder="夜晚背景图的位置，比如 E:\AI\xiaoke\obs\tavern-night-1920.png" style="width:100%;margin-top:4px"><input type="text" id="roomBgDay" placeholder="白天背景图的位置（空 = 一直用夜晚那张）" style="width:100%;margin-top:4px"><div class="row" style="margin-top:4px">夜晚从 <input type="time" id="roomNight"> 白天从 <input type="time" id="roomDay">　她的样子 <select id="roomPose"><option value="bust">放大的半身像</option><option value="stage">全身站在舞台上</option></select></div></div>
-    <span>音乐 <span class="i" tabindex="0" data-tip="填一个放音乐的文件夹（mp3 / ogg / m4a / wav / flac）。开播后在直播间画面里放，她说话时自动压低。&#10;子文件夹「战斗」「Boss」「商店」「篝火」里的曲子在爬塔到了那种画面时放，没有就接着放平时的。&#10;曲名、作者：文件夹里的 曲目.json，或者 mp3 里的标签，或者文件名「作者 - 曲名.mp3」。&#10;B 站直播放商业歌曲可能被警告或切断，最好用免版权、CC 授权或自己有授权的曲子。">!</span></span><div><input type="text" id="muDir" placeholder="空 = 不放音乐；填音乐文件夹，比如 E:\AI\xiaoke\obs\music" style="width:100%"><div class="row" style="margin-top:4px"><label class="check"><input type="checkbox" id="muOn">开播就放</label>　音量 <input type="number" class="num" id="muVol" min="0" max="100"> %</div><div class="hint" id="muOk"></div></div>
-    <span>声音</span><select id="voice"><option value="tts">用「朗读」里选的语音</option><option value="pack">人设文件夹里的音色（VoiceStudio）</option><option value="off">不出声，只出字幕</option></select>
-    <span></span><label class="check"><input type="checkbox" id="quietPet">开播时桌面上的角色先藏起来 <span class="i" tabindex="0" data-tip="朗读和她自己的闲聊都停，下播恢复。">!</span></label>
-    <span></span><label class="check"><input type="checkbox" id="bubble">桌面上的她也冒气泡</label>
-    <span></span><label class="check"><input type="checkbox" id="diary">下播后写一篇直播日记（彩排不写）</label>
+    <span data-so>Live2D</span><div data-so><input type="text" id="l2dModel" placeholder="空 = 用立绘；填模型的 .model3.json 文件位置" style="width:100%"><input type="text" id="l2dCore" placeholder="Cubism Core：live2dcubismcore.min.js 的位置（Live2D 官网的 Cubism SDK for Web 里有）" style="width:100%;margin-top:4px"><div class="row" style="margin-top:4px">大小 <input type="number" class="num" id="l2dScale" min="0.2" max="3" step="0.1"> 倍　嘴型灵敏度 <input type="number" class="num" id="l2dLip" min="0.2" max="3" step="0.1"></div><div class="hint" id="l2dOk"></div></div>
+ <span data-so>直播间 <span class="i" tabindex="0" data-tip="OBS 浏览器源填控制台里的「直播间地址」时用：正上方的标题、下面一行小字、背景图（png / jpg / webp，1920×1080 最好；空 = 深色木纹底）。白天、夜晚各填一张就按时间自动换；只填一张就一直用那张。">!</span></span><div data-so><div class="row"><input type="text" id="roomTitle" placeholder="标题" style="flex:1"><input type="text" id="roomSub" placeholder="标题下面一行小字" style="flex:1"></div><input type="text" id="roomBg" placeholder="夜晚背景图的位置，比如 E:\AI\xiaoke\obs\tavern-night-1920.png" style="width:100%;margin-top:4px"><input type="text" id="roomBgDay" placeholder="白天背景图的位置（空 = 一直用夜晚那张）" style="width:100%;margin-top:4px"><div class="row" style="margin-top:4px">夜晚从 <input type="time" id="roomNight"> 白天从 <input type="time" id="roomDay">　她的样子 <select id="roomPose"><option value="bust">放大的半身像</option><option value="stage">全身站在舞台上</option></select></div></div>
+    <span data-so>音乐 <span class="i" tabindex="0" data-tip="填一个放音乐的文件夹（mp3 / ogg / m4a / wav / flac）。开播后在直播间画面里放，她说话时自动压低。&#10;子文件夹「战斗」「Boss」「商店」「篝火」里的曲子在爬塔到了那种画面时放，没有就接着放平时的。&#10;曲名、作者：文件夹里的 曲目.json，或者 mp3 里的标签，或者文件名「作者 - 曲名.mp3」。&#10;B 站直播放商业歌曲可能被警告或切断，最好用免版权、CC 授权或自己有授权的曲子。">!</span></span><div data-so><input type="text" id="muDir" placeholder="空 = 不放音乐；填音乐文件夹，比如 E:\AI\xiaoke\obs\music" style="width:100%"><div class="row" style="margin-top:4px"><label class="check"><input type="checkbox" id="muOn">开播就放</label>　音量 <input type="number" class="num" id="muVol" min="0" max="100"> %</div><div class="hint" id="muOk"></div></div>
+    <span>声音</span><select id="voice"><option value="tts">用「朗读」里选的语音</option><option value="pack">人设文件夹里的音色</option><option value="off">不出声，只出字</option></select>
+    <span data-so></span><label class="check" data-so><input type="checkbox" id="quietPet">开播时桌面上的角色先藏起来 <span class="i" tabindex="0" data-tip="朗读和她自己的闲聊都停，下播恢复。">!</span></label>
+    <span data-so></span><label class="check" data-so><input type="checkbox" id="bubble">桌面上的她也冒气泡</label>
+    <span data-so></span><label class="check" data-so><input type="checkbox" id="diary">下播后写一篇直播日记（彩排不写）</label>
   </div>
   <div id="fwdBox">
     <h3>弹幕姬 / OBS 插件转发 <span class="i" tabindex="0" data-tip="读弹幕交给你开着的弹幕工具，插件只收它转发过来的。两种接法任选一种：&#10;1. 工具能把弹幕 POST 到一个地址：填下面这个地址（每条一个 JSON，或者一串）。&#10;2. 工具自己开了 WebSocket：把它的地址填进「转发地址」，她去连。&#10;B 站网页版的 DANMU_MSG、SEND_GIFT、SUPER_CHAT_MESSAGE、GUARD_BUY 和开放平台的格式都认。">!</span></h3>
@@ -123,25 +125,25 @@
       <span></span><div class="row"><button class="secondary" type="button" id="testBtn">试试连上</button><span class="sub" id="testOut"></span></div>
     </div>
   </div>
-  <details class="more" id="musicMore"><summary>音乐细节 <span class="i" tabindex="0" data-tip="她说话时音乐压到原来的几成、换歌淡入淡出多久、跟不跟着爬塔换歌单。">!</span></summary>
+  <details class="more" id="musicMore" data-so><summary>音乐细节 <span class="i" tabindex="0" data-tip="她说话时音乐压到原来的几成、换歌淡入淡出多久、跟不跟着爬塔换歌单。">!</span></summary>
   <div class="grid" style="margin-top:4px">
-    <span>她说话时</span><div class="row">音乐压到 <input type="number" class="num" id="muDuck" min="0" max="100"> %（100 = 不压）</div>
+    <span>她说话时</span><div class="row">音乐压到 <input type="number" class="num" id="muDuck" min="0" max="100"> % <span class="i" tabindex="0" data-tip="填 100 就不压。">!</span></div>
     <span>换歌</span><div class="row">淡入淡出 <input type="number" class="num" id="muFade" min="0" max="10" step="0.5"> 秒</div>
     <span>顺序</span><select id="muOrder"><option value="shuffle">随机（最近放过的躲开）</option><option value="list">按文件名顺序</option></select>
-    <span></span><label class="check"><input type="checkbox" id="muScene">开着爬塔时跟着画面换歌单（战斗、Boss、商店、篝火）</label>
+    <span></span><label class="check"><input type="checkbox" id="muScene">开着爬塔时跟着画面换歌单 <span class="i" tabindex="0" data-tip="战斗、Boss、商店、篝火各放各的歌单。">!</span></label>
   </div>
   </details>
   <details class="more" id="pickMore"><summary>挑弹幕、暖场、联动和答谢 <span class="i" tabindex="0" data-tip="{name} 换成昵称，{gift} 换成礼物名，{num} 换成数量。想改她的设定、套提示词的弹幕一律不回；她说的每句话都过一遍审核。">!</span></summary>
   <div class="grid" style="margin-top:4px">
     <span>两句之间</span><div class="row">至少隔 <input type="number" class="num" id="minGap" min="0" max="60"> 秒</div>
     <span>每分钟</span><div class="row">最多说 <input type="number" class="num" id="perMinute" min="1" max="30"> 句（答谢不算）</div>
-    <span>花费上限</span><div class="row">一小时 $<input type="number" class="num" id="costCap" min="0" step="0.1">，到了只答谢不聊天（0 = 不限）</div>
-    <span>冷场</span><div class="row"><input type="number" class="num" id="coldSeconds" min="0"> 秒没新弹幕（从上一句说完算起）就自己想个话题（0 = 不找）</div>
+    <span>花费上限</span><div class="row">一小时 $<input type="number" class="num" id="costCap" min="0" step="0.1">，到了只答谢不聊天 <span class="i" tabindex="0" data-tip="填 0 就不限。">!</span></div>
+    <span>冷场</span><div class="row"><input type="number" class="num" id="coldSeconds" min="0"> 秒没新弹幕就自己想个话题 <span class="i" tabindex="0" data-tip="从上一句说完算起。填 0 就不自己找话题。">!</span></div>
     <span>暖场</span><div><label class="check"><input type="checkbox" id="warmup">一开播先打招呼；开播后 <input type="number" class="num" id="warmMinutes" min="0"> 分钟内，<input type="number" class="num" id="warmCold" min="0"> 秒没动静就找话题</label></div>
     <span>暖场话题</span><textarea id="warmTopics" rows="3" placeholder="一行一个，按顺序聊（比如：今天想爬到第几层），聊完了她自己想"></textarea>
-    <span>联动爬塔</span><div><label class="check"><input type="checkbox" id="spireOn">开着「爬塔」时，她知道游戏里的情况（回弹幕时带上）</label><br><label class="check"><input type="checkbox" id="spireSay">她在游戏里说的话也念给观众</label><br><label class="check"><input type="checkbox" id="spireReact">出了大事（Boss 战、打赢精英和 Boss、血量危险、换幕）点评一句</label></div>
-    <span>联动跑团</span><div><label class="check"><input type="checkbox" id="trpgOn">开着「跑团」时，她知道这局的情况（回弹幕时带上）</label><br><label class="check"><input type="checkbox" id="trpgSay">她当 KP 或调查员时说的话念给观众</label><br><label class="check"><input type="checkbox" id="trpgReact">出了大事（开场、大成功、大失败、疯狂、重伤倒下、结局）点评一句</label></div>
-    <span>点评间隔</span><div class="row">游戏大事点评一句以后，至少隔 <input type="number" class="num" id="eventGap" min="0"> 秒才点评下一件（0 = 不点评；点评要用模型，算进每分钟句数和花费上限）<div class="hint" id="gameNow"></div></div>
+    <span>联动爬塔</span><div><label class="check"><input type="checkbox" id="spireOn">开着「爬塔」时，她知道游戏里的情况 <span class="i" tabindex="0" data-tip="回弹幕时会带上。">!</span></label><br><label class="check"><input type="checkbox" id="spireSay">她在游戏里说的话也念给观众</label><br><label class="check"><input type="checkbox" id="spireReact">出了大事点评一句 <span class="i" tabindex="0" data-tip="大事：Boss 战、打赢精英和 Boss、血量危险、换幕。">!</span></label></div>
+    <span>联动跑团</span><div><label class="check"><input type="checkbox" id="trpgOn">开着「跑团」时，她知道这局的情况 <span class="i" tabindex="0" data-tip="回弹幕时会带上。">!</span></label><br><label class="check"><input type="checkbox" id="trpgSay">她当 KP 或调查员时说的话念给观众</label><br><label class="check"><input type="checkbox" id="trpgReact">出了大事点评一句 <span class="i" tabindex="0" data-tip="大事：开场、大成功、大失败、疯狂、重伤倒下、结局。">!</span></label></div>
+    <span>点评间隔</span><div class="row">游戏大事点评一句以后，至少隔 <input type="number" class="num" id="eventGap" min="0"> 秒才点评下一件 <span class="i" tabindex="0" data-tip="填 0 就不点评。点评要用模型，算进每分钟句数和花费上限。">!</span><div class="hint" id="gameNow"></div></div>
     <span>过时</span><div class="row">排队超过 <input type="number" class="num" id="maxAge" min="10"> 秒的弹幕就不回了</div>
     <span></span><label class="check"><input type="checkbox" id="useJudge">弹幕多时让判断模型挑最值得回的</label>
     <span></span><label class="check"><input type="checkbox" id="thanks">礼物、上舰用下面的话答谢（不花模型钱）</label>
@@ -155,5 +157,6 @@
   <div class="acts"><button class="primary" type="button" id="optOk">好</button></div>
 </div></div>
 <script src="../../src/renderer/icons.js"></script>
+<script src="../../src/renderer/model-pick.js"></script>
 <script src="console-ui.js"></script>
 </body></html>

@@ -147,7 +147,7 @@ class Session {
   async start() {
     if (!this.appId) throw new Error('还没填 app_id（开放平台里「我的项目」那一串数字）');
     if (!this.code) throw new Error('还没填身份码（直播姬或直播间的「互动玩法」里复制）');
-    if (!this.auth.keyId || !this.auth.secret) throw new Error('没找到 access key / secret：在「连接」页填，或者设环境变量');
+    if (!this.auth.keyId || !this.auth.secret) throw new Error('没找到 access key / secret：在设置「模型」页的连接里填，或者设环境变量');
     if (!this.WS) throw new Error('这个版本的程序里没有 WebSocket');
     this.stopped = false; this.onStatus('connecting');
     const d = await call('/v2/app/start', { code: this.code, app_id: this.appId }, this.auth);

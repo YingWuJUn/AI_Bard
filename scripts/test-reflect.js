@@ -34,7 +34,7 @@ function fakeModels(hooks = {}) {
 }
 
 (async () => {
-  // #7：降级 + 压缩失败 → 重点记忆、压缩记忆都不能丢，日记还在；重试成功后降级条目进了压缩记忆、不重复
+  // #7：降级 + 压缩失败 → 重点记忆、模糊记忆都不能丢，日记还在；重试成功后降级条目进了模糊记忆、不重复
   {
     const m = new Memory(path.join(ROOT, 'i7')).load('A');
     m.addCore('关于你', '旧的重点：喜欢猫');
@@ -48,7 +48,7 @@ function fakeModels(hooks = {}) {
     fail = false;
     await r.run();
     const m3 = new Memory(path.join(ROOT, 'i7')).load('A');
-    check('#7 重试成功：降级的条目进了压缩记忆，重点记忆里没了', m3.data.compressed.includes('旧的重点：喜欢猫') && !m3.data.core.some(c => c.text === '旧的重点：喜欢猫'));
+    check('#7 重试成功：降级的条目进了模糊记忆，重点记忆里没了', m3.data.compressed.includes('旧的重点：喜欢猫') && !m3.data.core.some(c => c.text === '旧的重点：喜欢猫'));
     check('#7 重试成功：新增条目只加了一次', m3.data.core.filter(c => c.text === '新增条目').length === 1 && m3.diaryDays().length === 0);
   }
   // #2：A 审视到一半换成 B → B 的记忆不被写入，B 的日记不被归档；A 的日记留着下次审
@@ -92,7 +92,7 @@ function fakeModels(hooks = {}) {
     check('#12 审视途中清空：旧内容没回来', !!(err && err.cancelled) && !A.data.compressed && A.data.core.length === 0);
     check('#12 审视途中清空：新日记还在待审视', A.diaryDays().length === 1 && A.readDiary(A.diaryDays()[0]).some(x => x.content === '清空后的新日记'));
   }
-  // #14：上限 2000，新加一条 1700 个汉字的条目 → 进压缩记忆，重点记忆不超上限
+  // #14：上限 2000，新加一条 1700 个汉字的条目 → 进模糊记忆，重点记忆不超上限
   {
     CAP = 2000;
     const m = new Memory(path.join(ROOT, 'i14')).load('A'); m.add('user', '说了很长的一件事');

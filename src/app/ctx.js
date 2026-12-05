@@ -1,12 +1,12 @@
 // 主进程里各模块共用的状态和小工具。启动时 main.js 把 settings、profiles、plugins、sync 填进来。
 const { app, ipcMain } = require('electron');
 const path = require('path');
-const { fileURLToPath } = require('url');
+const { fileURLToPath, pathToFileURL } = require('url');
 
 const ctx = {
   ROOT: path.join(__dirname, '..', '..'),
   SRC: path.join(__dirname, '..'),
-  BASE_W: 240, BASE_H: 320,
+  BASE_W: 240, BASE_H: 245,   // 和 renderer/style.css 的 #stage 一致
   SCALES: { '小': 0.75, '中': 1, '大': 1.35 },
   settings: null, profiles: null, plugins: null, tray: null, sync: null,
   pets: new Map(),   // 桌宠 id（主角色是 main，其他是档案 id）→ 桌宠
@@ -23,7 +23,7 @@ ctx.register = (w, info) => { const id = w.webContents.id; ctx.wins.set(id, info
 // 程序自己的窗口（桌宠、聊天、设置、向导）：file 是它加载的页面
 ctx.track = (pet, w, file) => { const id = w.webContents.id; ctx.byWC.set(id, pet); w.on('closed', () => ctx.byWC.delete(id)); ctx.register(w, { kind: 'core', file }); };
 // kind 也告诉 preload：插件窗口只拿到调用自己插件的接口
-ctx.preload = (kind = 'core') => ({ preload: path.join(ctx.SRC, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false, additionalArguments: [`--xk-window=${kind}`] });
+ctx.preload = (kind = 'core') => ({ preload: path.join(ctx.SRC, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false, additionalArguments: [`--xk-window=${kind}`, `--xk-ui=${pathToFileURL(path.join(ctx.SRC, 'renderer')).href}/`] });
 
 // 窗口消息的统一检查：
 //   1. 发消息的必须是登记过的窗口，而且是它的主页面（不是嵌进去的子页面）

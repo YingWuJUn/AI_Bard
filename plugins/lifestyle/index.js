@@ -3,6 +3,7 @@
 const fs = require('fs');
 const { writeAtomic } = require('../../src/core/safe');
 const path = require('path');
+const Pomo = require('./pomodoro');
 
 const LEVELS = { 好动: [25, 60], 一般: [60, 150], 安静: [180, 420], 不动: null };  // 两次行动之间隔几秒（随机）
 const BLACKLIST = ['密码', 'password', '银行', 'bank', '支付', '登录', 'login', 'sign in', '无痕', 'incognito', 'inprivate', 'private',
@@ -14,14 +15,14 @@ const DEFAULTS = {
   menuTrpg: false,                                // 右键菜单里显示「跑团」
   menuSpire: false,                               // 右键菜单里显示「爬塔」
   menuStardew: false,                             // 右键菜单里显示「星露谷」
-  menuLive: false,                                // 右键菜单里显示「直播」
+  menuLive: false,                                // 右键菜单里显示「主播」
   studioGather: false,                            // 工作室开着时走到工位旁边（聊天室开着时一直会凑过去，决策 87）
   level: '一般', levels: {}, paused: {}, perched: {},        // levels / paused：按桌宠 id 单独设
   style: 'auto',                                  // auto：角色包有行走帧就走，没有就蹦跳；hop / walk 固定
   climb: true, dodge: true, nightQuiet: true, awaySeconds: 120,
   watch: {
     enabled: false, apps: [], blacklist: BLACKLIST, cooldown: 10, perHour: 6, speak: true, exclude: [], allowDisk: false,  // exclude：不让看的角色 id（默认所有角色都能看）
-    model: { mode: 'idle', adapter: '', model: '' },  // idle 待机模型 / chat 语言模型 / custom 自己选
+    model: { mode: 'idle', adapter: '', model: '', effort: '' },  // idle 待机模型 / chat 语言模型 / custom 自己选（连接、模型、努力度）
   },
 };
 const FOOT = 0.03;  // 站在窗口顶上时往下沉一点，脚踩在边框上
@@ -275,7 +276,7 @@ module.exports = function activate(api) {
   const useOf = pet => {
     const m = W().model;
     if (m.mode === 'chat') return pet.models.cfg('chat');
-    if (m.mode === 'custom' && m.adapter) return { adapter: m.adapter, model: m.model };
+    if (m.mode === 'custom' && m.adapter) return { adapter: m.adapter, model: m.model, effort: m.effort || '' };
     return undefined;  // 待机模型（没设时用语言模型）
   };
 
@@ -332,6 +333,35 @@ module.exports = function activate(api) {
     look(f, pet).then(r => api.log('看应用', r.ok === false ? '没看：' + r.text : r.text ? `看完了（${String(r.text).length} 个字）` : '看完了，没什么要说的'));
   }, 5000);
 
+  // ---------- 番茄钟（pomodoro.js 管计时，这里管说话、状态牌和菜单） ----------
+  cfg.pomodoro = Pomo.normalize(cfg.pomodoro);
+  let pomoPet = 'main';
+  const pomoHandle = () => api.pets.get(pomoPet) || api.pets.get('main');
+  // 倒计时挂在她脚边的状态牌上（和爬塔的状态牌是同一个位置）
+  const pomoBadge = () => {
+    const s = pomo.state(), pet = pomoHandle(); if (!pet) return;
+    pet.activity(s.phase === 'idle' ? null : { state: s.paused ? 'wait' : s.phase === 'focus' ? 'act' : 'idle', text: s.name + (s.paused ? '（暂停）' : ''), place: s.clock, tags: s.phase === 'focus' ? [`第 ${s.done + 1} 个`] : [] });
+  };
+  // 专注的时候她不主动搭话、角色之间也不闲聊（设置里能关）；暂停着、关了这个选项就马上放开。你找她聊天照常
+  const pomoHush = () => { if (!api.setHush) return; const s = pomo.state(); api.setHush(s.phase === 'focus' && !s.paused && cfg.pomodoro.hush !== false); };
+  const pomo = Pomo.create({ cfg: () => cfg.pomodoro, onPhase: ({ phase, from, done, skipped }) => {
+    const pet = pomoHandle(), c = Pomo.normalize(cfg.pomodoro), rest = phase === 'rest' || phase === 'long';
+    pomoHush();
+    // 别的插件想知道番茄钟换段了（主播插件接了直播间时会跟观众说一句）
+    try { api.emit('pomodoro', { phase, from, done, skipped: !!skipped, minutes: phase === 'idle' ? 0 : c[phase], pet: pomoPet }); } catch {}
+    if (pet) {
+      if (phase === 'focus') pet.say(from === 'idle' ? `开始专注 ${c.focus} 分钟，我先不吵你` : `休息好了，接着专注 ${c.focus} 分钟`, undefined, 5000);
+      else if (rest) pet.say(skipped ? `这段专注先跳过，休息 ${c[phase]} 分钟` : from === 'focus' ? `第 ${done} 个番茄做完了，${phase === 'long' ? '这次多歇会儿，' : ''}休息 ${c[phase]} 分钟` : `休息 ${c[phase]} 分钟`, undefined, 8000);
+      else pet.say(from === 'focus' ? '番茄钟停了' : '休息好了，番茄钟先停在这儿', undefined, 4000);
+    }
+    // 人可能没在看桌宠：换段的时候再发一条系统通知
+    if (api.notify && from !== 'idle' && phase !== 'idle') api.notify({ title: '番茄钟', body: rest ? `${skipped ? '跳过了这段专注' : '专注结束'}，休息 ${c[phase]} 分钟` : `休息结束，开始专注 ${c.focus} 分钟` });
+    pomoBadge(); api.refreshSettings();
+  } });
+  setInterval(() => { if (pomo.state().phase === 'idle') return; pomo.tick(); pomoBadge(); }, 1000);
+  api.addMenuItem({ label: '番茄钟：开始 / 停下', place: 'action', click: pet => { if (pomo.state().phase === 'idle') { pomoPet = pet.id; pomo.start(); } else pomo.stop(); } });
+  api.handle('pomodoro', ({ op } = {}) => { if (['start', 'stop', 'skip', 'pause', 'resume'].includes(op)) { pomo[op](); pomoBadge(); pomoHush(); } return pomo.state(); });
+
   // ---------- 设置页 ----------
   api.addSettingsPage({ id: 'life', title: '生活方式', icon: 'walk', script: 'page.js' });
   api.handle('state', () => ({
@@ -339,6 +369,7 @@ module.exports = function activate(api) {
     pets: api.pets.list().map(p => ({ id: p.id, name: p.name, isMain: p.isMain, perched: !!(S.get(p.id) || {}).perch, why: why(p) })),
     seen: [...seen.values()].sort((a, b) => b.t - a.t).map(s => s.process),
     observations, lastError, lastSkip, looksHour: looks.filter(t => Date.now() - t < 3600e3).length, watching, night: night(),
+    pomodoro: pomo.state(),
   }));
   // 右键菜单里显示哪些（菜单项写 toggle: 'room' / 'studio'）
   const menus = () => { if (api.setMenuToggles) api.setMenuToggles({ room: !!cfg.menuRoom, studio: !!cfg.menuStudio, trpg: !!cfg.menuTrpg, spire: !!cfg.menuSpire, stardew: !!cfg.menuStardew, live: !!cfg.menuLive }); };
@@ -352,11 +383,13 @@ module.exports = function activate(api) {
     }
     for (const k of ['menuRoom', 'menuStudio', 'menuTrpg', 'menuSpire', 'menuStardew', 'menuLive']) if (k in patch) patch[k] = !!patch[k];
     for (const [k, v] of Object.entries(patch || {})) {
-      if (k === 'watch') cfg.watch = { ...cfg.watch, ...v, model: { ...cfg.watch.model, ...(v.model || {}) } };
+      if (k === 'pomodoro') cfg.pomodoro = Pomo.normalize({ ...cfg.pomodoro, ...(v || {}) });
+      else if (k === 'watch') cfg.watch = { ...cfg.watch, ...v, model: { ...cfg.watch.model, ...(v.model || {}) } };
       else if (k === 'levels' || k === 'paused') { cfg[k] = { ...cfg[k], ...v }; for (const [id, x] of Object.entries(v)) if (x == null || x === false) delete cfg[k][id]; }
       else cfg[k] = v;
     }
     save(); menus(); for (const p of api.pets.list()) schedule(p);
+    if ('pomodoro' in patch) pomoHush();
     return cfg;
   });
   // 设置页的"现在看一眼"：3 秒后看当时的窗口（给你时间切过去），不经过判断、不受冷却限制，但白名单和黑名单照样生效

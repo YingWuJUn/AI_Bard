@@ -17,7 +17,7 @@ const DEFAULTS = {
   workshop: { submitUrl: '' },  // 工坊投稿页地址（决策 #82）；空着就不显示投稿按钮  // 用户补充的模型单价：{ 模型名: [输入, 输出] }（美元/百万 token）
   models: {
     // adapter 填「连接」里添加的连接 id。默认都为空，用户自己添加连接后再选。
-    // effort：档位（思考的努力程度 low / medium / high / xhigh / max），空 = 模型自己的默认；连接不支持的档位不会传
+    // effort：努力度（思考的努力程度 low / medium / high / xhigh / max），空 = 模型自己的默认；连接不支持的努力度不会传
     idle:  { adapter: '', model: '', effort: '' },  // 待机模型：自言自语、打招呼
     chat:  { adapter: '', model: '', effort: '' },  // 语言模型：认真聊天
     judge: { adapter: '', model: '', effort: '' },  // 判断模型：要不要说话、表情对不对得上（没设时用待机模型代替）
@@ -28,7 +28,7 @@ const DEFAULTS = {
   defaultsRev: 0,  // 默认值调整过几次（旧用户还停在旧默认值的，升级时跟着调，见 app/migrate.js）
   moderation: { politics: false, r18: false },
   proactive: { enabled: true, minMinutes: 8, maxMinutes: 15, useModel: true },
-  // 记忆：日记攒到 reviewAt token 审视自身；重点记忆上限 coreCap；压缩记忆约 compressedSize；归档 archiveDays 天后删除（0 不删）
+  // 记忆：日记攒到 reviewAt token 审视自身；重点记忆上限 coreCap；模糊记忆约 compressedSize；归档 archiveDays 天后删除（0 不删）
   memory: { reviewAt: 100000, autoReview: true, coreCap: 20000, compressedSize: 10000, archiveDays: 0 },
   // approved：用户确认过信任的外部插件。allowExternal：总开关，默认关。外部插件和程序本身权限一样大（能读写文件、联网、
   // 运行命令、读到环境变量里的 key），程序没有沙箱能关住它，所以要用户自己明确打开（只属于这台电脑，不同步）

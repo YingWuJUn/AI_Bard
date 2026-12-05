@@ -1,0 +1,33 @@
+{
+  "id": "family",
+  "name": "AI大家族",
+  "version": "1.0.0",
+  "icon": "users",
+  "description": "在桌面上同时放好几个角色，让她们在聊天室里聊天；还能在角色工坊里做新角色。",
+  "parts": [
+    {
+      "id": "multi-pet",
+      "name": "成员与聊天室",
+      "dir": "multi-pet",
+      "description": "在桌面上同时放好几个角色。每个角色是一份档案，有自己的记忆和模型，同一个角色包也能开成不同的人；角色之间会隔一阵聊几句。",
+      "permissions": [
+        "pets",
+        "desktop",
+        "windows",
+        "files"
+      ]
+    },
+    {
+      "id": "character-maker",
+      "name": "角色工坊",
+      "dir": "character-maker",
+      "description": "做新角色：给一段性格初稿或人物小志（或一张参考图），AI 问几个问题把模糊的地方问清楚，再写好人设、性格、台词，画主图和整套表情，存成角色包。",
+      "permissions": [
+        "models",
+        "pets",
+        "windows",
+        "files"
+      ]
+    }
+  ]
+}

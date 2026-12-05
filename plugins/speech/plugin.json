@@ -1,0 +1,44 @@
+{
+  "id": "speech",
+  "name": "语音",
+  "version": "1.0.0",
+  "icon": "mic",
+  "menu": "语音",
+  "description": "和声音有关的三样：把她说的话读出来、喊她的名字用语音吩咐她、让她指挥家里的 Echo 音箱。各有各的开关，在设置的「语音」页里。",
+  "parts": [
+    {
+      "id": "tts",
+      "name": "朗读",
+      "dir": "tts",
+      "description": "把她说的话读出来：系统自带的语音（免费、不联网），或者 OpenAI 的语音接口、本机的 GPT-SoVITS 这类服务。默认关着。",
+      "permissions": [
+        "windows",
+        "network",
+        "pets"
+      ]
+    },
+    {
+      "id": "voice",
+      "name": "语音助手",
+      "dir": "voice",
+      "description": "喊她的名字唤起她，说一句话让她记进灵感本或交给 Claude Code 去办；也可以打开「实时记录」，把你说的话转成文字存在本机并定时摘要。录音、唤醒词和转写都在本机完成。默认关着。",
+      "permissions": [
+        "pets",
+        "commands",
+        "fs",
+        "notify"
+      ]
+    },
+    {
+      "id": "echo",
+      "name": "Echo 音箱",
+      "dir": "echo",
+      "description": "让她指挥家里的 Amazon Echo（Alexa）：聊天里说一声，她把意思翻成日语交给 Alexa 去播报、放音乐、定时、调音量、执行例程。用本机的 Python 和 aioamazondevices 连亚马逊（非官方接口）。默认没登录。",
+      "permissions": [
+        "pets",
+        "commands",
+        "network"
+      ]
+    }
+  ]
+}

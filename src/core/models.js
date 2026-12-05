@@ -4,7 +4,11 @@ const { EventEmitter } = require('events');
 const { est } = require('./memory');
 const adapters = require('./adapters');
 const { tags } = require('./model-catalog');
-// 档位（思考的努力程度）：只传这个连接支持的；不支持或没选就不传，用模型自己的默认
+// 选模型控件里不碰页面的那一半（努力度怎么拆、怎么拼），界面和这里用同一份
+const MP = require('../renderer/model-pick');
+// 全部的努力度档位（各连接只支持其中几档，见 describeConnection 的 efforts）
+const EFFORTS = MP.EFFORTS;
+// 努力度（思考的努力程度）：只传这个连接支持的；不支持或没选就不传，用模型自己的默认
 const effortsOf = (a, o) => (a.effortsFor ? a.effortsFor(o) : a.efforts) || [];
 const effortOf = (a, o, e) => (e && effortsOf(a, o).includes(e) ? e : '');
 const QUOTA_RETRY_MS = 60 * 60 * 1000;
@@ -47,6 +51,16 @@ class ModelHub extends EventEmitter {
     if (!a) throw new Error(`连接「${p.name}」的类型 ${p.type} 已经不存在了`);
     return { a, options: { ...adapters.defaults(a), ...p.options }, provider: p };
   }
+  // 这个用途现在用的连接是不是「只出文字」的：API 连接、Ollama、不加载工具的 Claude Code。
+  // Codex、反重力、自定义命令这类自己能读这台电脑上的文件，别的电脑写的提示词不能直接交给它们（联机工作室接活前要看这个）。
+  // Claude API 额度用完会换成 Claude Code 连接，那个连接也要是只出文字的才算
+  textOnly(role) {
+    try {
+      const { a, options } = this.adapter(role), ok = (x, o) => (typeof x.textOnly === 'function' ? x.textOnly(o) === true : x.textOnly === true);
+      if (!ok(a, options)) return false;
+      const sub = this.subFor(a); return !sub || ok(sub.a, sub.options);
+    } catch { return false; }
+  }
   adapter(role) {
     const c = this.cfg(role);
     if (!this.isSet(role)) throw Object.assign(new Error(`还没设置${ROLE_NAMES[role] || role}`), { code: 'unset', role });
@@ -56,11 +70,12 @@ class ModelHub extends EventEmitter {
   async listModels(id) {
     const { a, options } = this.resolve(id);
     const base = a.modelsFor ? a.modelsFor(options) : (a.models || []);
-    let live = [];
-    if (a.listModels) { try { live = await a.listModels(options); } catch {} }
+    let live = [], failed = false;
+    if (a.listModels) { try { live = await a.listModels(options); } catch { failed = true; } }
     live = live.filter(m => !base.includes(m));
     // tags：每个模型是最新的（latest）、旧的（old）还是认不出是哪家的（other），设置页按「显示旧模型」开关过滤
-    return { suggested: base, live, tags: tags([...base, ...live]) };
+    // failed：实时列表这次没拉到（界面不把它当成「拉到了、是空的」记下来）
+    return { suggested: base, live, tags: tags([...base, ...live]), ...(failed ? { failed: true } : {}) };
   }
   // images: [{ mime, data(base64) }] 附在最后一条用户消息上（看图）；use: { adapter, model } 临时换成指定的连接和模型；label：用量统计里记成什么用途
   // allowDisk：看图时允许连接把图片临时存成文件（Codex 命令行只能这样看图）；默认不允许
@@ -103,16 +118,38 @@ class ModelHub extends EventEmitter {
     if (!p) return null;
     try { const r = this.resolve(p.id); return r.a.chat && (!r.a.available || r.a.available(r.options)) ? r : null; } catch { return null; }
   }
+  // 给选模型控件（src/renderer/model-pick.js）看的连接列表：每个连接能选哪些模型、哪几档努力度。
+  // 设置页和所有插件窗口都从这里拿，保证各处列出来的一样。filter(适配器) 返回 false 的不列
+  connections(filter) {
+    return (this.settings.get('providers') || []).map(p => ({ p, a: adapters.get(p.type) })).filter(x => x.a && (!filter || filter(x.a)))
+      .map(({ p, a }) => describeConnection(p, a));
+  }
+  // 一个连接的说明；连接已经不在了是 null
+  connection(id) {
+    const p = (this.settings.get('providers') || []).find(x => x.id === id), a = p && adapters.get(p.type);
+    return a ? describeConnection(p, a) : null;
+  }
+  // 插件窗口里的选模型控件要的另外两样，和设置页一致：哪些模型算旧的、要不要列旧模型
+  pickInfo(conns) {
+    return { tags: tags((conns || this.connections()).flatMap(c => [...(c.models || []), ...(c.imageModels || [])])), showOld: !!this.settings.get('showOldModels') };
+  }
+  // 同一个连接和模型、这件事单独换一档努力度（爬塔、星露谷…）：算出真正发出去的 use。
+  //   from：{ adapter, model } 指定的连接；或者角色名（'chat' / 'idle'，跟她自己的模型）
+  //   连接不支持这一档就不传；努力度写在模型名里的连接（反重力）换名字后面那档，目录里没有这个组合就不动
+  // 角色没设、或者跟她的模型又没单独选努力度：返回 null（调用方照平常的方式调用）
+  effortUse(from, effort) {
+    const c = typeof from === 'string' ? (this.isSet(from) ? this.cfg(from) : null) : from;
+    if (!c || !c.adapter) return null;
+    if (typeof from === 'string' && !effort) return null;
+    const conn = this.connection(c.adapter);
+    if (!conn) return { adapter: c.adapter, model: c.model || '' };   // 连接不在了：照原样交给 llm()，由它报「找不到连接」
+    const r = MP.applyEffort(conn, c.model, effort);
+    return { adapter: c.adapter, model: r.model, ...(r.effort ? { effort: r.effort } : {}) };
+  }
   // 能联网搜索的连接（爬塔「找思路」用）
-  searchConnections() {
-    return (this.settings.get('providers') || []).map(p => ({ p, a: adapters.get(p.type) })).filter(x => x.a && x.a.webSearch && x.a.chat)
-      .map(({ p, a }) => ({ id: p.id, name: p.name, type: p.type, models: a.models || [] }));
-  }
+  searchConnections() { return this.connections(a => a.webSearch && a.chat); }
   // 能聊天的所有连接（插件单独选连接时用，比如爬塔单独用一个模型）
-  chatConnections() {
-    return (this.settings.get('providers') || []).map(p => ({ p, a: adapters.get(p.type) })).filter(x => x.a && x.a.chat)
-      .map(({ p, a }) => ({ id: p.id, name: p.name, type: p.type, models: a.models || [] }));
-  }
+  chatConnections() { return this.connections(a => a.chat); }
   // 没设判断模型时用待机模型代替，待机模型也没设才用语言模型（用户 2026-11-11：判断很频繁，别默认用贵的）
   judgeRole() { return this.isSet('judge') ? 'judge' : this.isSet('idle') ? 'idle' : 'chat'; }
   canJudge() { return this.isSet('judge') || this.isSet('idle') || this.isSet('chat'); }
@@ -155,5 +192,31 @@ class ModelHub extends EventEmitter {
   }
 }
 
+// 连接能不能用（命令行工具要到 PATH 里一个个文件夹找）：结果留 20 秒。
+// 游戏窗口每秒推几次状态、每次都带着连接列表，不能每次都去翻一遍磁盘；设置页打开时传 fresh 重新查
+const AVAIL_TTL = 20000, availCache = new Map();
+function availableOf(p, a, o, fresh) {
+  if (!a.available) return true;
+  const key = p.id + '\n' + a.id + '\n' + JSON.stringify(o), hit = availCache.get(key);
+  if (hit && !fresh && Date.now() - hit.t < AVAIL_TTL) return hit.ok;
+  let ok = false; try { ok = !!a.available(o); } catch {}
+  if (availCache.size > 200) availCache.clear();
+  availCache.set(key, { ok, t: Date.now() });
+  return ok;
+}
+
+// 一个连接在界面上要用到的全部信息。available 算不出来（比如找命令时出错）就当还不能用
+// effortInName：努力度写在模型名里（反重力）。连接自己的参数模板里单独写了 {effort} 的不算（那是分开传的，努力度照普通连接存）
+function describeConnection(p, a, { fresh = false } = {}) {
+  const o = { ...adapters.defaults(a), ...p.options };
+  const efforts = effortsOf(a, o);
+  return {
+    id: p.id, name: p.name, type: p.type, kinds: a.kinds || [], vision: !!a.vision, visionViaFile: !!a.visionViaFile,
+    models: (a.modelsFor ? a.modelsFor(o) : a.models) || [], imageModels: (a.imageModelsFor ? a.imageModelsFor(o) : a.imageModels) || [],
+    efforts, effortInName: !!a.effortInName && !efforts.length, available: availableOf(p, a, o, fresh),
+    modelNames: require('./model-catalog').aliasNames((a.modelsFor ? a.modelsFor(o) : a.models) || []),
+  };
+}
+
 const bestChoice = obj => Object.entries(obj || {}).sort((a, b) => b[1] - a[1])[0] || [null, 0];
-module.exports = { ModelHub, parseJSON, bestChoice, effortsOf };
+module.exports = { ModelHub, parseJSON, bestChoice, effortsOf, describeConnection, EFFORTS };

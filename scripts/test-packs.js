@@ -116,7 +116,7 @@ const packZip = (id, extra = [], prefix = '') => zip.write([
   const d = path.join(T, 'gen'); fs.mkdirSync(d);
   fs.writeFileSync(path.join(d, 'settings.json'), JSON.stringify({ autoGen: { lines: true, images: true, imagesPerDay: 5, reviewImages: false } }));
   const s = new Settings(d).load(); migrateSettings(s);
-  check('旧设置升级到 0.1.5 默认：5 张、先审核，开关不动', s.get('autoGen.imagesPerDay') === 5 && s.get('autoGen.reviewImages') === true && s.get('autoGen.images') === true && s.get('defaultsRev') === 2);
+  check('旧设置升级到 0.1.5 默认：5 张、先审核，开关不动', s.get('autoGen.imagesPerDay') === 5 && s.get('autoGen.reviewImages') === true && s.get('autoGen.images') === true && s.get('defaultsRev') === 3);
   const d1 = path.join(T, 'gen1'); fs.mkdirSync(d1);
   fs.writeFileSync(path.join(d1, 'settings.json'), JSON.stringify({ defaultsRev: 1, autoGen: { lines: true, images: true, imagesPerDay: 10, reviewImages: false } }));
   const s1 = new Settings(d1).load(); migrateSettings(s1);
@@ -126,10 +126,30 @@ const packZip = (id, extra = [], prefix = '') => zip.write([
   const d3 = path.join(T, 'gen3'); fs.mkdirSync(d3);
   fs.writeFileSync(path.join(d3, 'settings.json'), JSON.stringify({ autoGen: { lines: true, images: true, imagesPerDay: 10, reviewImages: false } }));
   const s3 = new Settings(d3).load(); migrateSettings(s3);
-  check('0.1.1 以前自己改成 10 张的不动', s3.get('autoGen.imagesPerDay') === 10 && s3.get('defaultsRev') === 2);
+  check('0.1.1 以前自己改成 10 张的不动', s3.get('autoGen.imagesPerDay') === 10 && s3.get('defaultsRev') === 3);
   check('新装默认：不自动画、5 张、先审核', s2.get('autoGen.images') === false && s2.get('autoGen.imagesPerDay') === 5 && s2.get('autoGen.reviewImages') === true);
   s.apply({ 'autoGen.imagesPerDay': 7 }); migrateSettings(s);
+  // 0.2：窗口矮了 75（乘上大小），存着的位置往下挪；默认名字的 Antigravity 连接改名，自己起的名字不动；只做一次
+  const d4 = path.join(T, 'gen4'); fs.mkdirSync(d4);
+  fs.writeFileSync(path.join(d4, 'settings.json'), JSON.stringify({ defaultsRev: 2, scale: 0.75, x: 100, y: 600, providers: [{ id: 'a1', type: 'cli-agy', name: '反重力（Antigravity）', options: {} }, { id: 'a2', type: 'cli-agy', name: '我的反重力', options: {} }] }));
+  fs.writeFileSync(path.join(d4, 'profiles.json'), JSON.stringify([{ id: 'p1', name: 'A', character: 'x', models: {}, scale: null, x: 5, y: 500 }, { id: 'p2', name: 'B', character: 'x', models: {}, scale: 1.35, x: 5, y: null }]));
+  const s4 = new Settings(d4).load(), pf = new Profiles(d4).load(); migrateSettings(s4, pf);
+  check('升级到 0.2：位置往下挪、连接改名', s4.get('y') === 656 && s4.get('x') === 100 && s4.get('providers')[0].name === 'Antigravity' && s4.get('providers')[1].name === '我的反重力' && s4.get('defaultsRev') === 3, JSON.stringify([s4.get('y'), s4.get('providers').map(x => x.name)]));
+  check('升级到 0.2：别的角色的位置也挪，没存过位置的不动', new Profiles(d4).load().get('p1').y === 556 && new Profiles(d4).load().get('p2').y === null);
+  migrateSettings(s4, pf);
+  check('升级只做一次', s4.get('y') === 656 && new Profiles(d4).load().get('p1').y === 556);
   check('自己改过的不再动', s.get('autoGen.imagesPerDay') === 7);
+  // 档案那次没存上（文件被占着）：主设置不记「升级过了」，下次启动整步重来，位置不会挪两次也不会漏挪
+  const d5 = path.join(T, 'gen5'); fs.mkdirSync(d5);
+  fs.writeFileSync(path.join(d5, 'settings.json'), JSON.stringify({ defaultsRev: 2, scale: 1, x: 100, y: 600 }));
+  fs.writeFileSync(path.join(d5, 'profiles.json'), JSON.stringify([{ id: 'p1', name: 'A', character: 'x', models: {}, scale: null, x: 5, y: 500 }]));
+  const s5 = new Settings(d5).load(), pf5 = new Profiles(d5).load(), realSave = pf5.save.bind(pf5);
+  pf5.save = () => false; migrateSettings(s5, pf5);
+  check('档案没存上：主设置先不算升级过', s5.get('defaultsRev') === 2 && s5.get('y') === 600 && new Profiles(d5).load().get('p1').y === 500);
+  const s5b = new Settings(d5).load(), pf5b = new Profiles(d5).load(); migrateSettings(s5b, pf5b);
+  check('下次启动补上，各挪一次', s5b.get('defaultsRev') === 3 && s5b.get('y') === 675 && new Profiles(d5).load().get('p1').y === 575 && new Profiles(d5).load().get('p1').posRev === 3);
+  pf5.save = realSave; pf5.save(); migrateSettings(new Settings(d5).load(), new Profiles(d5).load());
+  check('带着记号的档案重跑也不再挪', new Profiles(d5).load().get('p1').y === 575);
   const P = new Profiles(d).load(), p = P.add({ name: '甲', character: 'xiaoke' }), sc = new ScopedSettings(s, P, p.id);
   sc.apply({ 'autoGen.images': false, 'autoGen.imagesPerDay': 3 });
   check('其他 AI 能单独设自动生成，不影响主角色', sc.get('autoGen.images') === false && sc.get('autoGen.imagesPerDay') === 3 && s.get('autoGen.images') === true && s.get('autoGen.imagesPerDay') === 7);

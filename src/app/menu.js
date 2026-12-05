@@ -13,9 +13,20 @@ function loginArgs() { return app.isPackaged ? [] : [ctx.ROOT]; }
 // 不写的只出现在完整菜单里；order 小的排前面。
 // toggle：右键菜单里显不显示看这个开关（「生活方式」页的「右键显示聊天室 / 工作室」）；完整菜单里一直都有
 const inMode = m => !m.toggle || !ctx.menuToggles || ctx.menuToggles[m.toggle] !== false;
-const pluginItems = (pet, filter, { full = false } = {}) => ctx.plugins.menuItems.filter(m => (!m.mainOnly || pet.isMain) && (full || inMode(m)) && filter(m))
-  .map((m, i) => [m, i]).sort(([a, i], [b, j]) => (a.order ?? 100) - (b.order ?? 100) || i - j).map(([m]) => m)
-  .map(m => ({ label: m.label, click: () => { try { m.click(handleOf(pet)); } catch (e) { console.error(e); } } }));
+// 同一个插件里的几项（plugin.json 写了 menu，比如「游戏」里的爬塔、星露谷、跑团）收成一个子菜单；只剩一项时不收
+function pluginItems(pet, filter, { full = false } = {}) {
+  const G = ctx.plugins.menuGroup, out = [], subs = new Map();
+  const items = ctx.plugins.menuItems.filter(m => (!m.mainOnly || pet.isMain) && (full || inMode(m)) && filter(m))
+    .map((m, i) => [m, i]).sort(([a, i], [b, j]) => (a.order ?? 100) - (b.order ?? 100) || i - j).map(([m]) => m);
+  for (const m of items) {
+    const it = { label: m.label, click: () => { try { m.click(handleOf(pet)); } catch (e) { console.error(e); } } };
+    const g = G && m.place !== 'top' && m.place !== 'action' ? G.get(m) : '';
+    if (!g) { out.push(it); continue; }
+    if (!subs.has(g)) { subs.set(g, { label: g, submenu: [] }); out.push(subs.get(g)); }
+    subs.get(g).submenu.push(it);
+  }
+  return out.map(x => (x.submenu && x.submenu.length === 1 ? x.submenu[0] : x));
+}
 const group = arr => (arr.length ? [{ type: 'separator' }, ...arr] : []);
 
 // 共用的几项：大小、总在最前、设置、其他角色

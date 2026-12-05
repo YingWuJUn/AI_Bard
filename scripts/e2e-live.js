@@ -23,7 +23,7 @@ const until = async (fn, ms = 20000) => { const t0 = Date.now(); while (Date.now
   await pet.evaluate(() => window.pet.plugin.call('live', 'open'));
   await sleep(2500);
   const t = app.windows().find(w => w.url().includes('console.html'));
-  check('直播控制台打开了', !!t);
+  check('主播控制台打开了', !!t && await t.title() === '主播');
   await t.setViewportSize({ width: 1040, height: 760 }).catch(() => {});
   check('第一次打开：写着怎么在 OBS 里加浏览器源', (await t.textContent('#log')).includes('浏览器源'));
   const url = (await t.textContent('#url')).trim();
@@ -59,6 +59,29 @@ const until = async (fn, ms = 20000) => { const t0 = Date.now(); while (Date.now
   const sessions = fs.readdirSync(path.join(DATA, 'plugin-data', 'live', 'sessions'));
   check('这场的记录存在本机（彩排）', sessions.some(f => f.includes('彩排')));
 
+  // 主播模式、不接直播（用户 2026-12-04）：话说在桌面上，她边做事边说自己在干什么
+  {
+    const st = () => t.evaluate(() => window.pet.plugin.call('live', 'state'));
+    await t.click('#optBtn'); await sleep(300);
+    check('设置里能选「不接直播」，解说默认开着', await t.locator('#source option[value=none]').count() === 1 && await t.isChecked('#narOn') && await t.isChecked('#narStudio') && await t.inputValue('#narEvery') === '60');
+    await t.selectOption('#source', 'none'); await sleep(200);
+    check('选了不接直播：直播间、音乐、Live2D 这些设置收起来', await t.isHidden('#roomTitle') && await t.isHidden('#muDir') && await t.isHidden('#l2dModel') && await t.isHidden('#quietPet') && await t.isHidden('#fwdBox') && await t.isVisible('#narOn') && await t.isVisible('#voice'));
+    await t.screenshot({ path: OUT + '/live-desk-settings.png' });
+    await t.click('#optOk'); await sleep(600);
+    check('控制台：OBS、音乐、彩排弹幕收起来，写着只在桌面上解说', await t.isHidden('#obsSide') && await t.isHidden('#musicSide') && await t.isHidden('#inject') && /只在桌面上解说/.test(await t.textContent('#meta')) && (await t.textContent('#queueTitle')) === '排着要说的');
+    await t.click('#go');
+    check('开始：她在桌面上说了开场白（角色没藏起来）', await until(async () => { const v = await st(); return v.onAir && v.desk && v.log.some(l => l.kind === 'say'); }) && await petShown());
+    // 工作室里她接了个任务：说一句
+    const n0 = (await st()).log.filter(l => l.kind === 'say').length;
+    await app.evaluate(() => { process.mainModule.require('./src/app/ctx').plugins.emit('studio-work', { state: 'start', pets: ['main'], title: '写一段发布说明' }); });
+    check('工作室里接了任务：记下这件新动静，她解说一句', await until(async () => (await st()).log.filter(l => l.kind === 'say').length > n0) && (await st()).log.some(l => l.kind === 'game' && /接了个任务「写一段发布说明」/.test(l.text)));
+    check('手头的事显示在设置里的「现在」', /工作室里做任务「写一段发布说明」/.test((await st()).game));
+    await t.screenshot({ path: OUT + '/live-desk.png' });
+    await app.evaluate(() => { process.mainModule.require('./src/app/ctx').plugins.emit('studio-work', { state: 'stop', pets: ['main'] }); });
+    await t.click('#go'); await sleep(600);
+    check('停下：没有写直播日记和场次记录', !(await st()).onAir && fs.readdirSync(path.join(DATA, 'plugin-data', 'live', 'sessions')).length === sessions.length);
+  }
+
   // 换成弹幕姬转发
   await t.click('#optBtn');
   await t.selectOption('#source', 'forward');
@@ -91,8 +114,8 @@ const until = async (fn, ms = 20000) => { const t0 = Date.now(); while (Date.now
   // 右键菜单：默认没有直播，生活方式页打开开关才有
   await app.evaluate(({ Menu }) => { Menu.prototype.popup = function () { global.__top = this.items.map(i => i.label); }; });
   const menuWith = async patch => { await pet.evaluate(p => window.pet.plugin.call('lifestyle', 'setConfig', p), patch); await pet.evaluate(() => window.pet.menu()); await sleep(200); return app.evaluate(() => global.__top); };
-  check('默认右键没有直播（简洁菜单）', !(await menuWith({})).includes('直播'));
-  check('开「右键显示直播」：右键有直播', (await menuWith({ menuLive: true })).includes('直播'));
+  check('默认右键没有主播（简洁菜单）', !(await menuWith({})).includes('主播'));
+  check('开「右键显示主播」：右键有主播', (await menuWith({ menuLive: true })).includes('主播'));
   await app.close();
 
   // 单独打开（start-live.bat 带 --open=live）：只开直播控制台，桌宠藏着；关掉控制台程序就退出

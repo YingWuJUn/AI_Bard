@@ -53,7 +53,7 @@ const official = {
   },
   async judge({ state, questions, model, options: o = {}, onUsage }) {
     const key = getEnv(o.apiKeyEnv, o.keyScope);
-    if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
+    if (!key) throw new Error(`还没有 key：在设置「模型」页的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     return post('https://api.typesafe.ai/v1/systemone', key, { model: model || 'jev-latest', state, questions: toQuestions(questions) }, onUsage);
   },
 };
@@ -87,7 +87,7 @@ const viaCommandCode = {
       return fromAnswers(res.answers);
     }
     const key = getEnv(o.apiKeyEnv, o.keyScope);
-    if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
+    if (!key) throw new Error(`还没有 key：在设置「模型」页的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     return post('https://api.commandcode.ai/provider/v1/systemone', key, { model: model || 'typesafe/jev', ...body }, onUsage);
   },
 };

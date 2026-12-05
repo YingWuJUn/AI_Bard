@@ -46,11 +46,21 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'usage-stats', `usage-${m}.jsonl
   await sw.fill('#customModel', 'typesafe/jev-9'); await sw.fill('#customIn', '0.05'); await sw.fill('#customOut', '0');
   await sw.click('text=添加'); await sleep(800);
   check('自定义单价：任意模型名都能加', JSON.parse(fs.readFileSync(path.join(DATA, 'settings.json'), 'utf8')).prices['jev-9'].join() === '0.05,0');
-  check('自己加的单价列在表里，可以删除', (await sw.textContent('#priceTable')).includes('jev-9') && (await sw.textContent('#priceTable')).includes('删除'));
+  check('自己加的单价列在表里，可以删除', (await sw.textContent('#priceTable')).includes('Jev 9') && (await sw.textContent('#priceTable')).includes('删除'));
+  {
+    const text = sel => sw.evaluate(q => { const t = document.querySelector(q).cloneNode(true); t.querySelectorAll('.i').forEach(x => x.remove()); return t.textContent; }, sel);
+    await sw.evaluate(() => { document.querySelector('#allPrices').closest('details').open = true; });
+    const t = await text('#priceTable'), all = await text('#allPrices');
+    const heads = await sw.$$eval('#allPrices tr.grp th', xs => xs.map(x => x.childNodes[0].textContent));
+    check('单价按厂商分组，每组只写核对日期', ['Anthropic', 'OpenAI', 'Google', 'DeepSeek', 'TypeSafe'].join() === heads.join() && /Anthropic\d{4}-\d{2}-\d{2} 核对/.test(all) && !/platform\.claude\.com|官方/.test(all + t), heads);
+    check('模型名不写带横杠的代号', /Opus 5\.5/.test(all) && /GPT-6\.2 Sol/.test(all) && /DeepSeek V4\.1 Flash/.test(t) && !/claude-|gpt-6|gemini-4|deepseek-v4/.test(all + t), t);
+    check('价格表不会比外框宽', await sw.evaluate(() => [...document.querySelectorAll('table.prices')].every(x => x.scrollWidth <= x.closest('.item').clientWidth)));
+  }
   await sw.selectOption('select[aria-label="币种"]', 'USD'); await sleep(800);
   const S3 = await pet.evaluate(() => window.pet.plugin.call('usage-stats', 'summary', { period: 'today' }));
   check('换成美元显示', S3.all.cost.startsWith('$'));
   await sw.screenshot({ path: path.join(OUT, 'usage-cost.png'), fullPage: true });
+  await (await sw.evaluateHandle(() => document.querySelector('#priceTable').closest('.item'))).screenshot({ path: path.join(OUT, 'usage-prices.png') });
   await app.close();
   console.log(failed ? `有 ${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0);
 })().catch(e => { console.error('出错', e); process.exit(1); });

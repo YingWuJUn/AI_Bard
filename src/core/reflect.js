@@ -75,7 +75,7 @@ class Reflector extends EventEmitter {
       // 2. 合并：和现有重点记忆对照，给出修改操作；对照性格，给出修改申请
       const coreList = m.data.core.map(c => `${c.id}｜${c.section}｜${c.by === 'user' ? '用户写的，不能动' : '我记的'}｜${c.text}`).join('\n') || '（空）';
       const rejected = m.data.patches.filter(p => p.status === 'rejected' || p.status === 'pending').map(p => `- ${p.to}`).join('\n') || '（无）';
-      const sys2 = `${persona}\n\n你在"审视自身"的最后一步。\n1. 把新发现的重要内容和现有重点记忆合并：新事用 add；已有条目需要更新用 update；明显过时或错误用 remove；不再重要的用 demote（降级到压缩记忆）。重复的合并成一条。标着"用户写的"条目不要动。重点记忆总量上限约 ${cfg.coreCap} token，现在约 ${m.coreTokens()} token。\n2. 根据性格观察，判断你的"性格"是否真的发生了持久变化。只有反复出现、不是一次性情绪、玩笑或别人故意引导的变化，才写进 personality。人设（名字、来历、和用户的关系、底线）永远不能改，不要提。下面这些已经提过，不要重复提：\n${rejected}`;
+      const sys2 = `${persona}\n\n你在"审视自身"的最后一步。\n1. 把新发现的重要内容和现有重点记忆合并：新事用 add；已有条目需要更新用 update；明显过时或错误用 remove；不再重要的用 demote（降级到模糊记忆）。重复的合并成一条。标着"用户写的"条目不要动。重点记忆总量上限约 ${cfg.coreCap} token，现在约 ${m.coreTokens()} token。\n2. 根据性格观察，判断你的"性格"是否真的发生了持久变化。只有反复出现、不是一次性情绪、玩笑或别人故意引导的变化，才写进 personality。人设（名字、来历、和用户的关系、底线）永远不能改，不要提。下面这些已经提过，不要重复提：\n${rejected}`;
       const user2 = `# 现有重点记忆（id｜栏目｜来源｜内容）\n${coreList}\n\n# 这次发现的重要内容\n${important.map(x => `- [${x.section}] ${x.text}`).join('\n') || '（无）'}\n\n# 性格观察\n${traits.map(t => `- ${t.observation}（原话：${(t.quotes || []).join(' / ')}）`).join('\n') || '（无）'}`;
       brief.approxTokens += est(sys2) + est(user2);
       const plan = await this.models.llm('chat', { system: sys2, messages: [{ role: 'user', content: user2 }], schema: CONSOLIDATE_SCHEMA });
@@ -88,7 +88,7 @@ class Reflector extends EventEmitter {
       alive();
 
       // 先只在副本上演算：哪些条目会被降级（包括超过上限时降级最旧的）。真正改记忆要等压缩成功之后，
-      // 免得压缩模型出错时，降级的条目已经从重点记忆删掉、又没进压缩记忆（issue #7）
+      // 免得压缩模型出错时，降级的条目已经从重点记忆删掉、又没进模糊记忆（issue #7）
       const accepted = ops.filter((o, i) => scores.ops[i] >= CORE_P);
       brief.skipped = ops.length - accepted.length;
       const sim = m.data.core.map(c => ({ ...c })), demoted = [];
@@ -101,14 +101,14 @@ class Reflector extends EventEmitter {
       while (tokens(sim) > cfg.coreCap) {
         const oldest = sim.filter(c => c.by !== 'user').sort((a, b) => a.t - b.t)[0];
         if (!oldest) break;
-        sim.splice(sim.indexOf(oldest), 1); overflow.push(oldest.id); demoted.push(oldest.text);   // 新加的条目超了上限也直接进压缩记忆（issue #14）
+        sim.splice(sim.indexOf(oldest), 1); overflow.push(oldest.id); demoted.push(oldest.text);   // 新加的条目超了上限也直接进模糊记忆（issue #14）
       }
 
-      // 4. 压缩：旧压缩记忆 + 这次的次要内容 + 要降级的条目 → 约 compressedSize token
+      // 4. 压缩：旧模糊记忆 + 这次的次要内容 + 要降级的条目 → 约 compressedSize token
       const role = this.models.isSet('idle') ? 'idle' : 'chat';
       const chars = Math.round(cfg.compressedSize / 1.2);
       const sys3 = `把下面的内容压缩成一段不超过 ${chars} 字的中文记忆，按时间从旧到新，只保留以后聊天可能用得上的事实、话题和梗。不要密码、密钥和别人的隐私。提到用户时用用户的称呼，不要猜用户的性别（不写他/她）。直接输出压缩后的文字。`;
-      const user3 = `# 原来的压缩记忆\n${m.data.compressed || '（无）'}\n\n# 新的次要内容\n${minor.join('\n') || '（无）'}\n\n# 从重点记忆降级下来的\n${demoted.map(t => '- ' + t).join('\n') || '（无）'}`;
+      const user3 = `# 原来的模糊记忆\n${m.data.compressed || '（无）'}\n\n# 新的次要内容\n${minor.join('\n') || '（无）'}\n\n# 从重点记忆降级下来的\n${demoted.map(t => '- ' + t).join('\n') || '（无）'}`;
       brief.approxTokens += est(sys3) + est(user3);
       const compressed = await this.models.llm(role, { system: sys3, messages: [{ role: 'user', content: user3 }] });
       alive();

@@ -7,30 +7,31 @@ const os = require('os');
 const { spawn } = require('child_process');
 const { launchSpec, killTree, track } = require('../../src/core/proc');
 
+// kind：界面上标成（CLI）还是（Agent）。命令行编程工具（Claude Code、Codex、Command Code）算 CLI，自己带一整套代理流程的（Antigravity、DeepSeek Harness）算 Agent；两种都能改项目里的文件。
 // 权限三档 → 各家的参数。priceModel：没填模型时按它的默认模型、用公开 API 价折算花费（订阅制也算个等值）
 const HARNESSES = {
   claude: {
-    name: 'Claude Code', command: 'claude', site: 'docs.claude.com/claude-code',
+    name: 'Claude Code', kind: 'cli', command: 'claude', site: 'docs.claude.com/claude-code',
     args: { plan: '-p {prompt} --output-format stream-json --verbose --permission-mode plan --model {model} --effort {effort}', edit: '-p {prompt} --output-format stream-json --verbose --permission-mode acceptEdits --model {model} --effort {effort}', auto: '-p {prompt} --output-format stream-json --verbose --permission-mode bypassPermissions --model {model} --effort {effort}' },
     memory: 'CLAUDE.md', verified: true, priceModel: 'claude-opus-5-5',
     models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   },
   codex: {
-    name: 'Codex', command: 'codex', site: 'github.com/openai/codex',
+    name: 'Codex', kind: 'cli', command: 'codex', site: 'github.com/openai/codex',
     args: { plan: 'exec --json --skip-git-repo-check --sandbox read-only --model {model} -c model_reasoning_effort={effort} {prompt}', edit: 'exec --json --skip-git-repo-check --sandbox workspace-write --model {model} -c model_reasoning_effort={effort} {prompt}', auto: 'exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --model {model} -c model_reasoning_effort={effort} {prompt}' },
     memory: 'AGENTS.md', verified: true, priceModel: 'gpt-6.2-sol',
     models: ['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-astra', 'gpt-6.1-sol'], efforts: ['low', 'medium', 'high', 'xhigh'],
   },
   agy: {
-    name: '反重力（Antigravity）', command: 'agy', site: 'antigravity.google',
+    name: 'Antigravity', kind: 'agent', command: 'agy', site: 'antigravity.google',
     args: { plan: '--mode plan --model {model} -p {prompt}', edit: '--mode accept-edits --model {model} -p {prompt}', auto: '--mode auto --dangerously-skip-permissions --model {model} -p {prompt}' },   // agy --help 的 --mode 只有 accept-edits / auto / plan
-    models: ['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-neon-high', 'gemini-4-argon-medium', 'gemini-4-hydrogen-medium', 'gemini-3.8-flash-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-medium'], efforts: [],   // 努力度写在模型名里（-high / -medium / -low）
+    models: ['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low', 'gemini-4-neon-xhigh', 'gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-4-neon-low', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low', 'claude-opus-5-5-high', 'claude-opus-5-5-medium', 'claude-opus-5-5-low', 'claude-sonnet-5-5-high', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-low'], efforts: [], effortInName: true,   // 努力度写在模型名里（-high / -medium / -low）；界面上拆成两个框（src/renderer/model-pick.js）
     memory: 'GEMINI.md', verified: false, priceModel: 'gemini-4-carbon',   // 只确认过 --mode plan -p；改文件那一档的参数没在真机上试过
   },
   cmdcode: {
     // 2026-11-11 在用户的 Windows 上查过 commandcode 1.88.5 --help（帮助里叫 cmd，Windows 上会撞到 cmd.exe，所以用 commandcode）；
     // plan 档实测通过（-p … --output-format json，最后一行 {"type":"result","finalText",usage}）。改文件两档没在真机上跑过
-    name: 'Command Code', command: 'commandcode', site: 'commandcode.ai',
+    name: 'Command Code', kind: 'cli', command: 'commandcode', site: 'commandcode.ai',
     args: {
       plan: '-p {prompt} --output-format json --permission-mode plan --no-session --skip-onboarding -t --model {model} --effort {effort}',
       edit: '-p {prompt} --output-format json --permission-mode accept-edits --no-session --skip-onboarding -t --model {model} --effort {effort}',
@@ -41,7 +42,7 @@ const HARNESSES = {
     memory: 'AGENTS.md', verified: false, priceModel: 'deepseek-v4.1-flash',
   },
   dsh: {
-    name: 'DeepSeek Harness', command: 'dsh', site: 'github.com/deepseek-ai/deepseek-harness',
+    name: 'DeepSeek Harness', kind: 'agent', command: 'dsh', site: 'github.com/deepseek-ai/deepseek-harness',
     args: { plan: '--profile headless {prompt}', edit: '--profile headless {prompt}', auto: '--profile headless {prompt}' },
     models: [], efforts: [],   // 模型和努力度都按 dsh 自己的设置
     // 没有命令行开关选权限：三档跑起来一样，实际权限按 dsh 自己的设置（默认 workspace-write，能改文件）。
@@ -161,7 +162,10 @@ function run(id, { prompt, model, effort, permission = 'edit', cwd, overrides = 
     const poke = () => { clearTimeout(stall); stall = setTimeout(() => kill(`${h.name} 已经 ${Math.round(STALL_MS / 60000)} 分钟没有任何输出，可能在等登录、确认或者网络卡住了，已经停掉`), STALL_MS); };
     poke();
     const grow = () => { poke(); if (out.length + err.length > MAX_OUT) kill(`${h.name} 的输出太多，已经停掉`); };
-    child.stdout.on('data', d => { out += d; grow(); if (onLine) for (const l of String(d).split('\n')) if (l.trim()) onLine(l); });
+    // onLine 要整行：一行可能分几次到，攒到换行再交出去
+    let tail = '';
+    child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');   // 按流解码：一个汉字的字节分两次到也不会变成乱码
+    child.stdout.on('data', d => { out += d; grow(); if (!onLine) return; tail += d; const ls = tail.split('\n'); tail = ls.pop(); if (tail.length > 1e6) tail = ''; for (const l of ls) if (l.trim()) { try { onLine(l); } catch {} } });
     child.stderr.on('data', d => { err += d; grow(); });
     const end = () => { clearTimeout(timer); clearTimeout(stall); if (signal) signal.removeEventListener('abort', onAbort); };
     child.on('error', e => { end(); reject(e); });
@@ -169,6 +173,8 @@ function run(id, { prompt, model, effort, permission = 'edit', cwd, overrides = 
     child.stdin.end();
     child.on('close', code => {
       end();
+      if (onLine && tail.trim()) { try { onLine(tail); } catch {} }   // 最后一行没换行就结束了：也交出去
+      tail = '';
       const r = parseOutput(id, out); r.ms = Date.now() - t0;
       if (stopped || (signal && signal.aborted)) return reject(new Error(stopped || '已停止'));
       if (code !== 0 && !r.text) return reject(new Error(`${h.name} 退出码 ${code}：${(err || out).slice(-400)}`));
@@ -179,6 +185,45 @@ function run(id, { prompt, model, effort, permission = 'edit', cwd, overrides = 
   });
 }
 
-const detect = overrides => Object.fromEntries(Object.entries(HARNESSES).map(([id, h]) => [id, { name: h.name, found: !!which((overrides[id] || {}).command || h.command), verified: h.verified, noReadOnly: !!h.noReadOnly, memory: h.memory, models: h.models || [], efforts: h.efforts || [] }]));
+// 把 harness 输出的一行变成给人看的进度（工作室里点开某个 AI 看到的「实时进度」）。
+// 返回 [{ kind, text }]：say = 它说的话，tool = 它在用的工具（运行命令、改文件），note = 别的提示；没什么可说的返回 []
+const clip = (s, n = 400) => { s = String(s ?? '').replace(/\s+\n/g, '\n').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
+const TOOL_WORD = { Bash: '运行', Read: '读', Edit: '改', MultiEdit: '改', Write: '写', NotebookEdit: '改', Grep: '搜', Glob: '找文件', WebFetch: '看网页', WebSearch: '搜网上', Task: '派子任务', Agent: '派子任务', TodoWrite: '更新待办' };
+function toolLine(name, input = {}) {
+  const what = input.command || input.file_path || input.path || input.pattern || input.url || input.query || input.description || '';
+  return { kind: 'tool', text: clip(`${TOOL_WORD[name] || name}${what ? ' ' + String(what).split('\n')[0] : ''}`, 200) };
+}
+function progress(id, line) {
+  const out = [];
+  let j = null; try { j = JSON.parse(line); } catch {}
+  if (!j || typeof j !== 'object') {
+    // 不是 JSON 的（Antigravity、DeepSeek Harness 直接出文字）：原样当成它说的话；JSON 家的半截行不显示
+    if (id !== 'claude' && id !== 'codex' && id !== 'cmdcode' && line.trim()) out.push({ kind: 'say', text: clip(line) });
+    return out;
+  }
+  if (id === 'claude') {
+    const content = j.message && Array.isArray(j.message.content) ? j.message.content : [];
+    if (j.type === 'assistant') for (const c of content) {
+      if (c.type === 'text' && String(c.text || '').trim()) out.push({ kind: 'say', text: clip(c.text) });
+      else if (c.type === 'tool_use') out.push(toolLine(c.name, c.input));
+    }
+    if (j.type === 'user') for (const c of content) if (c.type === 'tool_result' && c.is_error) out.push({ kind: 'note', text: clip('这一步没成：' + (typeof c.content === 'string' ? c.content : (c.content || []).map(x => x.text || '').join(' ')), 200) });
+  } else if (id === 'codex') {
+    const item = j.item || j.msg || {};
+    const text = item.text || item.message || '';
+    if ((item.type === 'agent_message' || item.type === 'assistant_message') && text && j.type !== 'item.started') out.push({ kind: 'say', text: clip(text) });
+    else if (item.type === 'command_execution' && item.command && j.type !== 'item.completed') out.push({ kind: 'tool', text: clip('运行 ' + String(item.command).split('\n')[0], 200) });
+    else if (item.type === 'file_change' && j.type !== 'item.started') for (const c of (item.changes || []).slice(0, 6)) out.push({ kind: 'tool', text: clip(`改 ${c.path || ''}`, 200) });
+    else if (item.type === 'web_search' && item.query && j.type !== 'item.completed') out.push({ kind: 'tool', text: clip('搜网上 ' + item.query, 200) });
+    if (j.type === 'error' || j.type === 'turn.failed') out.push({ kind: 'note', text: clip('出错：' + (j.message || (j.error && j.error.message) || ''), 200) });
+  } else if (id === 'cmdcode') {
+    if (j.type === 'assistant' && typeof j.text === 'string' && j.text.trim()) out.push({ kind: 'say', text: clip(j.text) });
+    else if (j.type === 'tool_use' || j.type === 'tool_call') out.push(toolLine(j.name || j.tool || '工具', j.input || j.args || {}));
+    else if (j.type === 'error') out.push({ kind: 'note', text: clip('出错：' + (j.message || ''), 200) });
+  }
+  return out;
+}
 
-module.exports = { HARNESSES, run, detect, which, parseOutput, buildArgs, allowedTools, home: os.homedir };
+const detect = overrides => Object.fromEntries(Object.entries(HARNESSES).map(([id, h]) => [id, { name: h.name, found: !!which((overrides[id] || {}).command || h.command), verified: h.verified, noReadOnly: !!h.noReadOnly, memory: h.memory, kind: h.kind === 'agent' ? 'agent' : 'cli', models: h.models || [], efforts: h.efforts || [], effortInName: !!h.effortInName }]));
+
+module.exports = { HARNESSES, run, detect, which, parseOutput, buildArgs, allowedTools, progress, home: os.homedir };

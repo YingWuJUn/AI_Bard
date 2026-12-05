@@ -41,7 +41,7 @@ app.whenReady().then(async () => {
     const { Reflector } = require('../src/core/reflect');
     const r = new Reflector({ settings, models, memory, brain });
     await t('审视自身', () => r.run({ manual: true }));
-    log('审视后重点记忆', memory.coreText()); log('压缩记忆', memory.data.compressed); log('性格申请', JSON.stringify(memory.data.patches));
+    log('审视后重点记忆', memory.coreText()); log('模糊记忆', memory.data.compressed); log('性格申请', JSON.stringify(memory.data.patches));
   }
   if (process.argv.includes('--gen')) await t('画差分', () => brain.generateMood('吃西瓜', 'happily eating a slice of watermelon, holding it with both hands, lute on her back'));
   log('数据目录', UD);

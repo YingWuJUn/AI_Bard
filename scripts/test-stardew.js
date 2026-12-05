@@ -1,7 +1,7 @@
-// 星露谷插件（plugins/stardew）的测试：用假的模组接口（scripts/fake-stardew.js）和假的模型，不要真游戏。
+// 星露谷插件（plugins/games/stardew）的测试：用假的模组接口（scripts/fake-stardew.js）和假的模型，不要真游戏。
 // node scripts/test-stardew.js
 const fs = require('fs'), os = require('os'), path = require('path');
-const D = require('../plugins/stardew/sdv');
+const D = require('../plugins/games/stardew/sdv');
 const fake = require('./fake-stardew');
 let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失败 ') + name); if (!ok) failed++; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -93,7 +93,7 @@ check('清理：chest_take 按名字拿', (o => o.item === '太阳鱼' && o.inde
       on: () => {}, log: () => {}, costOf: () => 0, quiet: () => false,
       memory: { note: (p, n) => notes.push({ pet: p.id, n }), log: (p, sec, line) => { logs.push({ pet: p.id, sec, line }); (api.mem = api.mem || []).push(line); } },
     };
-    const game = require('../plugins/stardew/game')(api);
+    const game = require('../plugins/games/stardew/game')(api);
     game.setCfg({ url: srv2.url, perMinute: 60 });
     game.start();
     const t0 = Date.now();

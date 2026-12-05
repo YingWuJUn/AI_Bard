@@ -1,7 +1,7 @@
 // 跑团插件的回归测试：骰子和 COC7 规则（固定骰子），再用假的桌宠句柄跑完一局（不开 Electron）。
 // node scripts/test-trpg.js
 const fs = require('fs'), path = require('path'), os = require('os');
-const C = require('../plugins/trpg/coc7');
+const C = require('../plugins/games/trpg/coc7');
 let failed = 0; const check = (name, ok, extra) => { console.log((ok ? '通过 ' : '失败 ') + name + (ok || extra === undefined ? '' : `：${JSON.stringify(extra)}`)); if (!ok) failed++; };
 const seq = arr => { let i = 0; return () => arr[i++ % arr.length]; };
 
@@ -109,7 +109,7 @@ check('一次伤害 ≥ 最大体力一半算重伤', s.status.includes('重伤'
 C.damage(s, 99); check('伤害超过最大体力：死亡', s.status.includes('死亡'));
 
 // ---------- 导入模组 ----------
-const I = require('../plugins/trpg/importer');
+const I = require('../plugins/games/trpg/importer');
 const FIX = path.join(__dirname, 'fixtures', 'trpg', 'module.zip');
 const importTests = async () => {
   const m = await I.importModule(FIX);
@@ -195,7 +195,7 @@ const api = {
   pets: { list: () => pets }, on: (ev, fn) => { (handlers[ev] = handlers[ev] || []).push(fn); }, emit: (ev, d) => emitted.push([ev, d]),
   log: () => {}, costOf: () => 0.001, quiet: () => false,
 };
-const table = require('../plugins/trpg/table')(api);
+const table = require('../plugins/games/trpg/table')(api);
 table.setCfg({ perMinute: 60 });
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const until = async (f, ms = 20000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (f()) return true; await wait(50); } return false; };
@@ -410,7 +410,7 @@ const lastKp = () => seen['小克'].at(-1);
   table.newGame({ kp: 'main', players: ['p1'], userPlays: false });
   const id = table._game().id;
   await until(() => table._game().scenario);
-  const t2 = require('../plugins/trpg/table')(api);
+  const t2 = require('../plugins/games/trpg/table')(api);
   check('重开程序后接着上次没跑完的那局（先暂停）', t2._game() && t2._game().id === id && t2.view().paused);
   table.end(); t2.pause(true);
   global.setTimeout = realSet;

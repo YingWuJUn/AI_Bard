@@ -1,7 +1,7 @@
 // 语音助手插件的回归测试：指令识别、本地文件、和假的语音进程 / 假的 Claude Code 跑一遍（不开 Electron、不碰麦克风）。
 // node scripts/test-voice.js
 const fs = require('fs'), path = require('path'), os = require('os');
-const { parseIntent, route, Store } = require('../plugins/voice/notes');
+const { parseIntent, route, Store } = require('../plugins/speech/voice/notes');
 let failed = 0; const check = (name, ok, extra) => { console.log((ok ? '通过 ' : '失败 ') + name + (ok || extra === undefined ? '' : `：${JSON.stringify(extra)}`)); if (!ok) failed++; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -53,12 +53,12 @@ check('灵感本', fs.readFileSync(path.join(dir, '灵感本.md'), 'utf8').inclu
     pets: { get: () => null, list: () => [] },
     models: { llm: async (role, o) => { llmCalls.push({ role, o }); return '### 要点\n- 天气不错'; } },
   };
-  const t = require('../plugins/voice/index.js')(api)._test;
+  const t = require('../plugins/speech/voice/index.js')(api)._test;
   check('两个开关都关着时不起语音进程', !t.child);
   await handlers.setConfig({ record: true, wake: true });
   await sleep(500);
   check('打开后起了语音进程', !!t.child);
-  const today = require('../plugins/voice/notes').localDay();
+  const today = require('../plugins/speech/voice/notes').localDay();
   const rec = () => { try { return fs.readFileSync(path.join(data, '记录', `${today}.md`), 'utf8'); } catch { return ''; } };
   check('实时记录写进了今天的文件', rec().includes('今天天气不错'), rec());
   await handlers.listen(); await sleep(1500);

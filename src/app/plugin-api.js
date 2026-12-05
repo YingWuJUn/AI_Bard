@@ -1,5 +1,5 @@
 // 给插件用的接口：桌宠句柄、AI大家族管理（api.pets）、插件窗口，以及每个插件拿到的 api 对象。
-const { BrowserWindow, screen, powerMonitor, shell, dialog, Notification, desktopCapturer } = require('electron');
+const { BrowserWindow, screen, powerMonitor, shell, dialog, Notification, desktopCapturer, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -49,6 +49,14 @@ function handleOf(pet) {
     // 按她的人设做一件事、回一段 JSON（跑团插件用，见 Brain.actAs）
     actAs: opts => pet.brain.actAs(opts),
     avatar: () => { try { const c = pet.characters.current; return pet.characters.view().moods[c.states.idle]; } catch { return null; } },
+    // 待机那张图缩成小图（data URL，宽 width 像素）：联机时发给别的电脑当头像用，原图不出这台电脑
+    avatarData: (width = 128) => {
+      try {
+        const c = pet.characters.current, img = nativeImage.createFromPath(c.moods[c.states.idle].file); if (img.isEmpty()) return null;
+        const sz = img.getSize(), w = Math.min(width, sz.width);
+        return 'data:image/png;base64,' + img.resize({ width: w, height: Math.round(sz.height * w / sz.width), quality: 'good' }).toPNG().toString('base64');
+      } catch { return null; }
+    },
     // 转身：'left' / 'right'，停下后也保持这个朝向
     face: dir => send(pet.win, 'pet:face', dir),
     // 在她身上挂一个状态牌（比如爬塔时「思考中」）：{ title, state, text, sub, lights: [{ key, label, on }] }；null 收起来
@@ -113,7 +121,7 @@ const petsApi = {
       packs.remove(packDirs().userDir, id); ctx.refreshAllSettings(); return true;
     },
     openFolder: id => { const x = packs.list(packDirs()).find(p => p.id === id); if (x) shell.openPath(x.dir); return !!x; },
-    // 一个包的全部内容（立绘含「她的图片」里换过的），给角色工坊拿来改成新角色包
+    // 一个包的全部内容（立绘含「表情与台词」里换过的），给角色工坊拿来改成新角色包
     read: id => {
       const { builtinDir, userDir } = packDirs(), c = new Characters(builtinDir, userDir, path.join(ctx.UD(), 'learned'));
       const cur = c.load(id); if (cur.id !== id && path.basename(cur.dir) !== id) throw new Error('没有这个角色包');
@@ -152,6 +160,16 @@ function winHandle(key) {
   };
 }
 
+// 联机房间（src/core/lan.js）：整个程序共用一个，用到时才建；退出时关掉
+let lanInst = null;
+const lanShared = () => {
+  if (!lanInst) {
+    const { Lan } = require('../core/lan');
+    lanInst = ctx.lan = new Lan({ file: path.join(ctx.UD(), 'lan.json'), name: (() => { try { return require('os').userInfo().username; } catch { return ''; } })() });
+    app.on('will-quit', () => { try { lanInst.close(); } catch {} });
+  }
+  return lanInst;
+};
 let fxInst = null;
 const fxShared = () => { if (!fxInst) { fxInst = require('../core/fx')(ctx.UD()); fxInst.refresh(); } return fxInst; };
 const prices = () => require('../core/prices');
@@ -164,7 +182,7 @@ function makePluginApi(p, mgr) {
     id: p.id, dir: p.dir,
     registerAdapter: a => adapters.registerAdapter(a),
     // click 会收到点菜单的那个桌宠的句柄；mainOnly: true 时只在主角色的菜单里出现
-    addMenuItem: item => mgr.menuItems.push(item),
+    addMenuItem: item => { mgr.menuItems.push(item); if (p.menu && mgr.menuGroup) mgr.menuGroup.set(item, p.menu); },
     on: (ev, fn) => mgr.on(ev, fn),
     // 发一个事件给所有插件（插件之间打招呼用，比如 AI大家族聊天时让生活方式别乱走）
     emit: (ev, data) => mgr.emit(ev, data),
@@ -174,7 +192,7 @@ function makePluginApi(p, mgr) {
     character: () => ctx.main().characters.current,
     pets: petsApi,
     // 在主角色的设置窗口里加一页：script 是插件目录里的 JS，里面调用 window.registerSettingsPage(id, render)
-    addSettingsPage: ({ id, title, icon = 'puzzle', script }) => !inside(p.dir, script) ? console.error(`[${p.id}] 设置页脚本必须在插件目录里`) : mgr.pages.push({ plugin: p.id, id: `${p.id}:${id}`, title, icon, url: pathToFileURL(path.join(p.dir, script)).href }),
+    addSettingsPage: ({ id, title, icon = 'puzzle', script }) => !inside(p.dir, script) ? console.error(`[${p.id}] 设置页脚本必须在插件目录里`) : mgr.pages.push({ plugin: p.id, id: `${p.id}:${id}`, title, icon, group: p.group || null, url: pathToFileURL(path.join(p.dir, script)).href }),
     // 设置页里 window.pet.plugin.call(插件id, method, args) 会调到这里
     handle: (method, fn) => { (mgr.rpc[p.id] = mgr.rpc[p.id] || {})[method] = fn; },
     refreshSettings: ctx.refreshAllSettings,
@@ -190,6 +208,16 @@ function makePluginApi(p, mgr) {
       if (on) { if (!cur) q.setQuiet(true, why); return true; }
       if (cur === why) q.setQuiet(false); return true;
     },
+    // 先别主动说话（番茄钟专注时、朗读还在生成上一句时）：桌宠不藏，只是不自己找话说、角色之间不闲聊；你找她聊天照常回。
+    // 每个插件各管各的：几个插件都开着时，全关掉才恢复。切换时所有插件会收到 'hush' 事件 { on }
+    setHush: on => {
+      const set = ctx.hush || (ctx.hush = new Set()), was = set.size > 0;
+      if (on) set.add(p.id); else set.delete(p.id);
+      const now = set.size > 0;
+      if (now !== was) { for (const x of ctx.pets.values()) send(x.win, 'pet:hush', now); mgr.emit('hush', { on: now }); }
+      return now;
+    },
+    hushed: () => !!(ctx.hush && ctx.hush.size),
     // 右键菜单开关（生活方式插件设置）：菜单项写 toggle: 'room'，开关是 false 时不在右键菜单里显示（完整菜单里一直有）
     setMenuToggles: t => { ctx.menuToggles = t && typeof t === 'object' ? { ...t } : null; },
     menuToggles: () => ({ ...(ctx.menuToggles || {}) }),
@@ -216,7 +244,7 @@ function makePluginApi(p, mgr) {
     },
     dataDir: path.join(ctx.UD(), 'plugin-data', p.id),
     // 插件记忆：把她在这个插件里的经历（心得、复盘、日记、结局）写进她自己的记忆文件夹 memory/…/plugins/<插件id>.json。
-    //   设置「角色与记忆」→「插件记忆」里能看能删；聊天时每次带上 brief（没写就带第一栏最新一条），用户提到 title 或 keywords 时整页带上。
+    //   设置「角色与成长」→「插件记忆」里能看能删；聊天时每次带上 brief（没写就带第一栏最新一条），用户提到 title 或 keywords 时整页带上。
     //   pet：桌宠 id 或 api.pets 给的句柄。note(pet, { brief, keywords, sections: [{ title, items }] }) 按栏目替换；
     //   log(pet, 栏目, 一句话, { max }) 往这一栏最前面加一条；read(pet) 读回来。找不到这个桌宠返回 null
     memory: (() => {
@@ -234,6 +262,8 @@ function makePluginApi(p, mgr) {
       enabled: () => !!require('../core/workshop').enabled(settings),
       submit: info => { const W = require('../core/workshop'), base = W.enabled(settings); if (!base) return false; shell.openExternal(W.submitLink(base, info)); if (info && info.file) shell.showItemInFolder(String(info.file)); return true; },
     },
+    // 联机房间（要声明 network）：同一个局域网 / 虚拟局域网里几台电脑的 AI 进同一个房间。见 docs/PLUGINS.md「联机」
+    get lan() { return lanShared(); },
     // 要跟着局域网同步的数据放这里（在记忆文件夹里）
     syncDir: name => path.join(ctx.UD(), 'memory', '_' + String(name).replace(/[^\w-]/g, '')),
     // 插件自己的窗口：page 是插件目录里的 html。返回 { send, bounds, focus, close, isOpen }
@@ -271,6 +301,7 @@ function makePluginApi(p, mgr) {
     prices: {
       list: () => prices().list(settings.get('prices') || {}),
       norm: m => prices().norm(m),
+      vendorOf: m => prices().vendorOf(m),
       set: (model, price) => { const P = prices(), m = P.norm(model); if (!m) return false; const cur = { ...(settings.get('prices') || {}) }; if (price == null) delete cur[m]; else if (P.valid(price)) cur[m] = price; else return false; settings.apply({ prices: cur }); return true; },
     },
     // 汇率（美元 → 人民币 / 欧元 / 日元），每天取一次：format(美元, 'CNY') → "¥1.23"

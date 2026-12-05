@@ -1,7 +1,7 @@
 // Echo 插件的回归测试：意图检查、和假的 Python 进程把登录 / 聊天里办事 / 退出跑一遍（不开 Electron、不连亚马逊）。
 // node scripts/test-echo.js（要有 python3 / python）
 const fs = require('fs'), path = require('path'), os = require('os');
-const intent = require('../plugins/echo/intent');
+const intent = require('../plugins/speech/echo/intent');
 let failed = 0; const check = (name, ok, extra) => { console.log((ok ? '通过 ' : '失败 ') + name + (ok || extra === undefined ? '' : `：${JSON.stringify(extra)}`)); if (!ok) failed++; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -41,7 +41,7 @@ check('提示词列出例程、把用户的话当资料', /「おやすみ」/.t
     models: { llm: async (role, o) => { llmCalls.push({ role, o }); return llmAnswer; } },
   };
   const fire = (e, d) => (ev[e] || []).forEach(f => f(d));
-  const t = require('../plugins/echo/index.js')(api)._test;
+  const t = require('../plugins/speech/echo/index.js')(api)._test;
   fire('ready');
   check('没登录时不起 Python 进程', !t.child);
   // 缺库：报出用的是哪个 Python；装好后不用重启就能起来
@@ -96,7 +96,7 @@ check('提示词列出例程、把用户的话当资料', /「おやすみ」/.t
   // 重启：用存下的登录数据恢复
   t.stop(); await sleep(1800);
   check('进程停了', !t.child);
-  const t2 = require('../plugins/echo/index.js')({ ...api, on: (e, f) => { (ev[e + '2'] = ev[e + '2'] || []).push(f); } })._test;
+  const t2 = require('../plugins/speech/echo/index.js')({ ...api, on: (e, f) => { (ev[e + '2'] = ev[e + '2'] || []).push(f); } })._test;
   (ev.ready2 || []).forEach(f => f()); await sleep(1200);
   check('重启后用存下的登录恢复', t2.loggedIn && calls().some(c => c.cmd === 'restore' && c.data && c.data.token === 't1'));
 

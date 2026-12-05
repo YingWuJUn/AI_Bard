@@ -4,7 +4,9 @@
   const pick = a => (a && a.length ? a[Math.floor(Math.random() * a.length)] : '');
   const rand = (a, b) => a + Math.random() * (b - a);
 
-  let { character: C, settings, isMain } = await window.pet.init();
+  let { character: C, settings, isMain, hushed } = await window.pet.init();
+  // 先别主动说话（番茄钟专注时、朗读还在生成上一句时）：不自己找话说，久坐提醒也先不说；你点她、找她聊天照常
+  window.pet.on('pet:hush', v => { hushed = !!v; });
   const L = () => C.lines;
   window.pet.on('settings', s => (settings = s));
   window.pet.on('character', c => { C = c; render(); });
@@ -214,8 +216,8 @@
       lastHour = now.getHours();
       if (isMain && settings.hourlyChime && lastHour >= 8) say(L().hourly.replace('{h}', lastHour), { ms: 5000 });
     }
-    if (isMain && settings.sitReminder && Date.now() - sitSince > 45 * 60e3) { sitSince = Date.now(); say(pick(L().sit), { ms: 8000 }); }
-    if (p().enabled && !askingIdle && state === 'idle' && Date.now() > nextIdleTalk && sysIdle < 120) {
+    if (isMain && settings.sitReminder && !hushed && Date.now() - sitSince > 45 * 60e3) { sitSince = Date.now(); say(pick(L().sit), { ms: 8000 }); }
+    if (p().enabled && !hushed && !askingIdle && state === 'idle' && Date.now() > nextIdleTalk && sysIdle < 120) {
       askingIdle = true; nextIdleTalk = Date.now() + rand(p().minMinutes, p().maxMinutes) * 60e3;
       try { const r = await window.pet.idleTalk({ sysIdle, minutesSinceTalk: (Date.now() - lastTalk) / 60e3 }); if (r && state === 'idle') say(r.say, r); } finally { askingIdle = false; }
     }

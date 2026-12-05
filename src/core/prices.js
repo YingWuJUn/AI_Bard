@@ -1,14 +1,14 @@
 // 模型单价：按各家公开的 API 报价（美元 / 百万 token，输入 / 输出）。
 // 用来给每次调用估一个"如果按 API 付费要多少钱"——用订阅制工具（Codex、反重力、Claude Code 订阅）时也按这个折算。
 // 只按标准价算：不含缓存命中、批量、夜间等折扣，所以一般会偏高一点。
-// 价格会变：每条都写了来源和核对日期；有计划中的调价就写成多段，按调用时间选。
+// 价格会变：每家都写了来源和核对日期（界面上只写厂商和核对日期，来源放在「!」里）；有计划中的调价就写成多段，按调用时间选。
 // 用户可以在设置里补充或改（settings.prices：{ 模型名: [输入, 输出] }），用户填的优先。
 const SOURCES = {
-  anthropic: { name: 'Anthropic 官方模型文档（platform.claude.com/docs/en/models/overview）', checked: '2026-11-25' },
-  openai: { name: 'OpenAI 官方 API 价格页（developers.openai.com/api/docs/pricing，272K 以内的标准价）', checked: '2026-11-25' },
-  google: { name: 'Google 官方 Gemini API 价格页（aistudio.google.com/docs/pricing，标准付费价）', checked: '2026-11-25' },
-  deepseek: { name: 'DeepSeek 官方价格页（api-docs.deepseek.com，高峰时段价；闲时半价）', checked: '2026-11-25' },
-  typesafe: { name: 'TypeSafe 官方模型页 / OpenRouter 上 Jev 1.14 的报价（只收输入，输出免费）', checked: '2026-11-25' },
+  anthropic: { vendor: 'Anthropic', name: 'Anthropic 官方模型文档（platform.claude.com/docs/en/models/overview）', checked: '2026-12-04' },
+  openai: { vendor: 'OpenAI', name: 'OpenAI 官方 API 价格页（developers.openai.com/api/docs/pricing，272K 以内的标准价）', checked: '2026-12-04' },
+  google: { vendor: 'Google', name: 'Google 官方 Gemini API 价格页（aistudio.google.com/docs/pricing，标准付费价）', checked: '2026-12-04' },
+  deepseek: { vendor: 'DeepSeek', name: 'DeepSeek 官方价格页（api-docs.deepseek.com，高峰时段价；闲时半价）', checked: '2026-12-04' },
+  typesafe: { vendor: 'TypeSafe', name: 'TypeSafe 官方模型页 / OpenRouter 上 Jev 1.14 的报价（只收输入，输出免费）', checked: '2026-11-25' },
 };
 // [输入, 输出]，或者 [[生效日期, 输入, 输出], …]（按日期从早到晚）
 const BUILTIN = {
@@ -21,11 +21,11 @@ const BUILTIN = {
   // OpenAI
   'gpt-6.2-astra': [8, 40], 'gpt-6.2-sol': [2, 10],
   'gpt-6-astra': [10, 50], 'gpt-6.1-sol': [2, 10], 'gpt-6-sol': [2, 10], 'gpt-6.1-terra': [1, 5], 'gpt-6-luna': [0.1, 0.5],
-  'gpt-5.6-sol': [4, 20], 'gpt-5.6-terra': [2, 12], 'gpt-5.6-luna': [0.2, 1.2],
+  'gpt-5.6-sol': [5, 30], 'gpt-5.6-terra': [2, 12], 'gpt-5.6-luna': [0.2, 1.2],
   'gpt-5.5': [5, 30], 'gpt-5.4': [2.5, 15], 'gpt-5.4-mini': [0.75, 4.5], 'gpt-5.4-nano': [0.2, 1.25],
   // Google
   'gemini-4-carbon': [['2000-01-01', 2, 10], ['2026-12-01', 4, 20]],
-  'gemini-4-argon': [['2000-01-01', 2, 10], ['2026-12-01', 4, 20]],
+  'gemini-4-argon': [['2000-01-01', 2, 10], ['2026-12-01', 4, 20]],   // 2026-12-04：已弃用，请求转给 Carbon、按 Carbon 的价钱算（两个价钱一样）
   'gemini-4-neon': [3, 15], 'gemini-4-hydrogen': [1.5, 7.5],
   'gemini-3.8-flash': [['2000-01-01', 0.75, 3.75], ['2027-01-01', 1.5, 7.5]],
   'gemini-3.7-flash': [['2000-01-01', 0.75, 3.75], ['2027-01-01', 1.5, 7.5]],   // 3.7 是指向 3.8 的旧别名
@@ -59,12 +59,14 @@ function costOf(model, input = 0, output = 0, extra, t) {
 }
 // 给设置页看：每个模型现在的价格、来源、计划中的调价；用户改过的标出来
 function list(extra = {}, t = Date.now()) {
-  const out = Object.keys(BUILTIN).map(k => { const s = SOURCES[sourceOf(k)], v = BUILTIN[k]; return { model: k, price: at(v, t), source: s ? `${s.name}，${s.checked} 核对` : '', next: Array.isArray(v[0]) ? v.find(x => new Date(x[0]).getTime() > t) || null : null }; });
+  const out = Object.keys(BUILTIN).map(k => { const s = SOURCES[sourceOf(k)], v = BUILTIN[k]; return { model: k, price: at(v, t), vendor: s ? s.vendor : '', checked: s ? s.checked : '', source: s ? s.name : '', next: Array.isArray(v[0]) ? v.find(x => new Date(x[0]).getTime() > t) || null : null }; });
   for (const [k, v] of Object.entries(extra || {})) {
     if (!valid(v)) continue;
-    const i = out.findIndex(x => x.model === norm(k)), row = { model: norm(k), price: v, source: '你填的', user: true };
+    const i = out.findIndex(x => x.model === norm(k)), s = SOURCES[sourceOf(norm(k))], row = { model: norm(k), price: v, vendor: s ? s.vendor : '', source: '你填的', user: true };
     if (i >= 0) out[i] = { ...out[i], ...row, builtin: out[i].price }; else out.push(row);
   }
   return out;
 }
-module.exports = { priceOf, costOf, list, norm, valid, BUILTIN, SOURCES };
+// 哪一家的模型（界面上按厂商分组用）；认不出的返回 ''
+const vendorOf = model => { const s = SOURCES[sourceOf(norm(model))]; return s ? s.vendor : ''; };
+module.exports = { priceOf, costOf, list, norm, valid, vendorOf, BUILTIN, SOURCES };

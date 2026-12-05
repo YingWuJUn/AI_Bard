@@ -14,11 +14,11 @@ class Profiles {
   constructor(dir) { this.file = path.join(dir, 'profiles.json'); this.items = []; }
   // 档案 id 会拼进记忆文件夹的路径，只认安全的名字
   load() { const d = readJSON(this.file, [], { what: 'AI大家族档案' }); this.items = (Array.isArray(d) ? d : []).filter(p => p && safeId(p.id)); return this; }
-  save() { try { writeAtomic(this.file, JSON.stringify(this.items, null, 2)); } catch (e) { console.error('[档案] 没存上：', e.message); } }
+  save() { try { writeAtomic(this.file, JSON.stringify(this.items, null, 2)); return true; } catch (e) { console.error('[档案] 没存上：', e.message); return false; } }
   list() { return this.items; }
   get(id) { return this.items.find(p => p.id === id); }
   add({ name, character }) {
-    const p = { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: String(name || '').trim() || '新角色', character, models: {}, scale: null, x: null, y: null, created: Date.now() };
+    const p = { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: String(name || '').trim() || '新角色', character, models: {}, scale: null, x: null, y: null, posRev: 3, created: Date.now() };   // posRev：位置是按哪一版的窗口大小记的（app/migrate.js）
     this.items.push(p); this.save(); return p;
   }
   remove(id) { this.items = this.items.filter(p => p.id !== id); this.save(); }

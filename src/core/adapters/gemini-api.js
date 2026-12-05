@@ -22,19 +22,20 @@ function sourcesOf(meta) {
 
 module.exports = {
   id: 'gemini-api',
+  textOnly: true,   // 只出文字：别人写的提示词交给它，碰不到这台电脑上的文件
   name: 'Gemini API',
   group: 'API（要 key）',
   description: 'Google AI Studio 的 Gemini 接口。聊天和画图都能用，有免费额度。',
   setup: ['打开 aistudio.google.com，点 Get API key 创建 key', '把 key 粘贴到下面的「Key」里（加密存在这台电脑；也可以存成环境变量 GEMINI_API_KEY）', '回到这里点"测试连接"'],
   kinds: ['llm', 'image'], vision: true,
   imageModels: ['gemini-3.1-flash-image', 'gemini-3-pro-image', 'gemini-nano-banana-2.1'],   // Nano Banana 2 / Nano Banana Pro / Nano Banana 2.1（2026-11-25：-preview 版已停用）
-  models: ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-argon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'],   // 常用；能联网时会列出 key 能用的全部模型
+  models: ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'],   // 常用；能联网时会列出 key 能用的全部模型
   fields: [
     ...keyFields('GEMINI_API_KEY'),
     { key: 'imageModel', label: '画图模型', default: 'gemini-3.1-flash-image', tip: '当绘图模型时用的模型名。不画图可以不管。' },
   ],
   available: o => !!getEnv(o.apiKeyEnv, o.keyScope),
-  // 档位：thinkingConfig.thinkingLevel（Gemini 3 以后的模型）。旧模型不认的话去掉再发一次
+  // 努力度：thinkingConfig.thinkingLevel（Gemini 3 以后的模型）。旧模型不认的话去掉再发一次
   efforts: ['low', 'medium', 'high'],
 
   async listModels(o) {
@@ -47,7 +48,7 @@ module.exports = {
   webSearch: true,
 
   async chat({ system, messages, schema, images, model, effort, options: o, onUsage, webSearch, onSources }) {
-    const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
+    const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`还没有 key：在设置「模型」页的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     const body = {
       systemInstruction: { parts: [{ text: system }] },
       contents: (messages.length ? messages : [{ role: 'user', content: '（开始）' }]).map(m => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.content }] })),
@@ -67,7 +68,7 @@ module.exports = {
   },
 
   async generateImage({ prompt, refImages = [], outPath, model, options: o }) {
-    const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
+    const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`还没有 key：在设置「模型」页的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     const parts = [...refImages.map(r => ({ inlineData: { mimeType: 'image/png', data: fs.readFileSync(r).toString('base64') } })), { text: prompt }];
     // 2026-11-25：gemini-3.1-flash-image-preview / gemini-3-pro-image-preview 已停用，以前存的名字换成正式版
     const im = String((model && /image/i.test(model) ? model : o.imageModel) || 'gemini-3.1-flash-image').replace(/^(gemini-3(?:\.1)?-(?:flash|pro)-image)-preview$/, '$1');

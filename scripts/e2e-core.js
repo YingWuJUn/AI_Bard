@@ -37,13 +37,16 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
     await app.evaluate(({ Menu, Tray }) => {
       const labels = m => m.items.filter(i => i.type !== 'separator').map(i => i.label);
       Menu.prototype.popup = function () { global.__quick = labels(this); const a = this.items.find(i => i.label === '动作'); global.__act = a && a.submenu ? labels(a.submenu) : null; };
-      Tray.prototype.popUpContextMenu = function (m) { global.__full = labels(m); };
+      Tray.prototype.popUpContextMenu = function (m) { global.__full = labels(m); const sub = l => { const a = m.items.find(i => i.label === l); return a && a.submenu ? labels(a.submenu) : null; }; global.__games = sub('游戏'); global.__speech = sub('语音'); };
     });
     await P(() => window.pet.menu()); await sleep(400);
-    const menus = await app.evaluate(() => { const ctx = process.mainModule.require(Object.keys(process.mainModule.constructor._cache).find(k => /[\\/]src[\\/]app[\\/]ctx\.js$/.test(k))); ctx.tray.emit('right-click'); return { quick: global.__quick, full: global.__full, act: global.__act }; });
-    check('右键菜单只有常用的几项（简洁模式不显示聊天室、工作室）', JSON.stringify(menus.quick) === JSON.stringify(['聊天…', '让大家聊几句', '动作', '做新角色（角色工坊）', '今日运势', '大小', '总在最前', '设置…']) || (console.log(menus.quick), false));
-    check('「动作」子菜单有说句话、睡觉、别乱跑、回到屏幕中间、藏起来、免打扰、快速提问、退出程序', JSON.stringify(menus.act) === JSON.stringify(['说句话', '睡觉 / 醒来', '别乱跑 / 可以走动了', '回到屏幕中间', '藏起来', '免打扰（全部藏起来、暂停后台）', '快速提问…', '退出程序']) || (console.log(menus.act), false));
+    const menus = await app.evaluate(() => { const ctx = process.mainModule.require(Object.keys(process.mainModule.constructor._cache).find(k => /[\\/]src[\\/]app[\\/]ctx\.js$/.test(k))); ctx.tray.emit('right-click'); return { quick: global.__quick, full: global.__full, act: global.__act, games: global.__games, speech: global.__speech }; });
+    check('右键菜单只有常用的几项（简洁模式不显示聊天室、工作室）', JSON.stringify(menus.quick) === JSON.stringify(['聊天…', '让大家聊几句', '动作', '做新角色（角色工坊）', '大小', '总在最前', '设置…']) || (console.log(menus.quick), false));
+    check('「动作」子菜单有说句话、睡觉、别乱跑、番茄钟、回到屏幕中间、藏起来、免打扰、快速提问、退出程序', JSON.stringify(menus.act) === JSON.stringify(['说句话', '睡觉 / 醒来', '别乱跑 / 可以走动了', '番茄钟：开始 / 停下', '回到屏幕中间', '藏起来', '免打扰（全部藏起来、暂停后台）', '快速提问…', '退出程序']) || (console.log(menus.act), false));
     check('完整菜单在托盘 / 菜单栏图标里', ['说句话', '过来', '开机自启', '退出', '打开聊天室'].every(l => (menus.full || []).includes(l)) || (console.log(menus.full), false));
+    // 一个插件里的几项收成一个子菜单（「游戏」里三个游戏、「语音」里语音助手和 Echo），外面不再一项一项摆
+    check('完整菜单里三个游戏收在「游戏」里', JSON.stringify(menus.games) === JSON.stringify(['跑团', '爬塔', '星露谷']) && !menus.full.includes('爬塔') || (console.log(menus.games, menus.full), false));
+    check('完整菜单里语音的几项收在「语音」里', JSON.stringify(menus.speech) === JSON.stringify(['对她说一句（语音）', '语音助手：关麦', '让 Echo 停下']) || (console.log(menus.speech), false));
     // 程序名改成 AI Bard：Fantastic Journey，数据文件夹默认还是 xiaoke-pet（用户 2026-11-11）
     const nm = await app.evaluate(({ app }) => { const ctx = process.mainModule.require(Object.keys(process.mainModule.constructor._cache).find(k => /[\\/]src[\\/]app[\\/]ctx\.js$/.test(k))); return { name: app.getName(), def: ctx.dataLoc.default }; });
     check('程序名是 AI Bard：Fantastic Journey，默认数据文件夹还是 xiaoke-pet', nm.name === 'AI Bard：Fantastic Journey' && /[\\/]xiaoke-pet$/.test(nm.def) || (console.log(nm), false));
@@ -66,7 +69,7 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
       const m = (await P(() => window.pet.settings.get())).settings.models;
       check('套用「均衡」', m.chat.model === 'claude-opus-5-5' && m.idle.model === 'claude-haiku-5-5' && m.judge.model === 'claude-haiku-5-5' || (console.log(m), false));
       // 导出前先问用不用主力模型复核（判断模型不是语言模型时）；取消就不导出
-      await sw.evaluate(() => { [...document.querySelectorAll('nav button')].find(b => /角色与记忆/.test(b.textContent)).click(); }); await sleep(600);
+      await sw.evaluate(() => { [...document.querySelectorAll('nav button')].find(b => /角色与成长/.test(b.textContent)).click(); }); await sleep(600);
       await sw.evaluate(() => { [...document.querySelectorAll('button')].find(b => /导出角色包/.test(b.textContent)).click(); }); await sleep(500);
       await sw.screenshot({ path: path.join(OUT, 'settings-ask-strong.png') });
       const ask = await sw.evaluate(() => { const d = document.querySelector('dialog[open]'); return d ? d.textContent : ''; });
@@ -83,15 +86,15 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
       });
       check('聊天时带上插件记忆的摘要，提到爬塔时带整页', /你在插件里的经历/.test(pm.plain) && /玩过 2 局/.test(pm.plain) && /聊了猫/.test(pm.plain) && !/前期多拿攻击牌/.test(pm.plain) && /前期多拿攻击牌/.test(pm.focus) || (console.log(pm.plain.slice(-600)), false));
       await sw.reload(); await sleep(1200);
-      await sw.evaluate(() => { [...document.querySelectorAll('nav button')].find(b => /角色与记忆/.test(b.textContent)).click(); }); await sleep(600);
+      await sw.evaluate(() => { [...document.querySelectorAll('nav button')].find(b => /角色与成长/.test(b.textContent)).click(); }); await sleep(600);
       await sw.evaluate(() => { const h = [...document.querySelectorAll('h2')].find(x => /插件记忆/.test(x.textContent)); h.scrollIntoView(); for (const d of h.nextElementSibling.querySelectorAll('details')) d.open = true; }); await sleep(300);
       await sw.screenshot({ path: path.join(OUT, 'settings-plugin-memory.png') });
-      check('「角色与记忆」里有插件记忆，能看到爬塔心得和直播日记', await sw.evaluate(() => { const h = [...document.querySelectorAll('h2')].find(x => /插件记忆/.test(x.textContent)); const t = h ? h.nextElementSibling.textContent : ''; return /爬塔/.test(t) && /前期多拿攻击牌/.test(t) && /聊了猫/.test(t); }));
+      check('「角色与成长」里有插件记忆，能看到爬塔心得和直播日记', await sw.evaluate(() => { const h = [...document.querySelectorAll('h2')].find(x => /插件记忆/.test(x.textContent)); const t = h ? h.nextElementSibling.textContent : ''; return /爬塔/.test(t) && /前期多拿攻击牌/.test(t) && /聊了猫/.test(t); }));
       await sw.evaluate(() => { [...document.querySelectorAll('nav button')].find(b => /模型/.test(b.textContent)).click(); }); await sleep(400);
       await P(id => window.pet.settings.removeProvider(id), pv.providers[0].id);
       await sw.reload(); await sw.waitForLoadState(); await sleep(600);
     }
-    // 她的图片：看所有表情、换图、恢复原图、加图、改状态用哪张（改动只进 learned，角色包不动）
+    // 表情与台词：看所有表情、换图、恢复原图、加图、改状态用哪张（改动只进 learned，角色包不动）
     if (sw) {
       await P(() => window.pet.openSettings('look')); await sleep(1200);
       const IMG = path.join(OUT, 'mine.png'); require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'fake-image.js'), '--prompt', 'mine', '--out', IMG]);
@@ -99,7 +102,7 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
       const SS = (fn, a) => sw.evaluate(fn, a);
       let g = await SS(() => window.pet.settings.get());
       const cards = await sw.locator('#lookGallery figure').count();
-      check('「她的图片」列出所有表情', g.moodGallery.length > 3 && cards === g.moodGallery.length && g.moodGallery.every(m => m.kind === 'pack'));
+      check('「表情与台词」列出所有表情', g.moodGallery.length > 3 && cards === g.moodGallery.length && g.moodGallery.every(m => m.kind === 'pack'));
       await sw.screenshot({ path: path.join(OUT, 'settings-look.png') });
       const idle = g.moodStates.idle;
       g = await SS(n => window.pet.settings.mood.replace(n), idle);
@@ -117,10 +120,10 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
       check('同名的不能再加', /已经有/.test(err));
       err = ''; try { await SS(n => window.pet.settings.mood.redraw(n), idle); } catch (e) { err = e.message; }
       check('没设绘图模型时重画会说清楚', /绘图模型/.test(err));
-      // 「自动生成」页里她画的表情也能重画、换图
+      // 她自己加的表情也能重画、换图（原来在「自动生成」页，现在和别的表情在一起）
       await P(() => window.pet.openSettings('gen')); await sleep(1200);
       const card = sw.locator('figure.shot[data-name="吃西瓜"]');
-      check('「她画的表情」里每张都有重画和换图', await card.locator('button.redraw').count() === 1 && await card.locator('button', { hasText: '换成我的图' }).count() === 1 && await card.locator('input').count() === 1);
+      check('后来加的表情也有重画和换图', await card.locator('button.redraw').count() === 1 && await card.locator('button', { hasText: '换成我的图' }).count() === 1 && await card.locator('input').count() === 1);
       await card.locator('button.redraw').click(); await sleep(800);
       check('没设绘图模型时点重画会说清楚', /绘图模型/.test(await sw.evaluate(() => document.body.innerText)));
       await sw.screenshot({ path: path.join(OUT, 'settings-gen.png') });
