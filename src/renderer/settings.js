@@ -311,7 +311,7 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
       const fmtT = t => t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '还没有';
       const k = n => n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'K' : String(n);
       // 重点记忆：只能加、能删，不能改（用户 2026-12-05）
-      const CORE_TIP = '最重要的事，每次聊天都会带上。只有你能加：在这里添加，或者聊天时明确让她记住。加了以后不能改，不对的删掉重新加。她审视日记时不会动这里，自己整理的事都写进模糊记忆。';
+      const CORE_TIP = '最重要的事，每次聊天都会带上。你可以在这里添加，或者聊天时让她记住；这里不能改，不对的删掉重新加。你写的她不会动；她审视日记时照旧会整理自己记的那些（新增、改写、降到模糊记忆），每次改动都记在下面的「重点记忆修改记录」里，可以撤销。';
       const coreList = h('div', { class: 'list' });
       for (const sec of SECS) {
         const items = M.core.filter(c => c.section === sec);
@@ -331,13 +331,15 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
       const pct = Math.min(100, Math.round(M.diaryTokens / cfg.reviewAt * 100));
       const revMsg = h('span', { class: 'help', style: 'margin:0', 'aria-live': 'polite' }, M.reviewing ? '正在审视…' : '');
       const diary = h('div', { class: 'item' },
-        h('div', { class: 'field' }, h('label', { class: 'k' }, '新日记', info('还没审视过的聊天原文。攒到阈值时她会自动"审视自身"：把值得留下的事写进模糊记忆，然后把日记移进归档。重点记忆她不会动。')),
+        h('div', { class: 'field' }, h('label', { class: 'k' }, '新日记', info('还没审视过的聊天原文。攒到阈值时她会自动"审视自身"：挑出重要的放进重点记忆，其余的压进模糊记忆，然后把日记移进归档。')),
           h('div', { class: 'controls' }, h('div', { class: 'meter', role: 'progressbar', 'aria-valuenow': pct, 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('span', { style: `width:${pct}%` })), h('span', { class: 'muted' }, `${k(M.diaryTokens)} / ${k(cfg.reviewAt)} token`))),   // ui-note: status
         h('div', { class: 'field' }, h('label', { class: 'k' }, '上次审视'), h('div', { class: 'controls' }, h('span', {}, fmtT(M.lastReview)),
-          btn('secondary', '现在审视', async e => { const b = e.currentTarget; b.disabled = true; revMsg.textContent = '正在审视，可能要一两分钟…'; const r = await S.memory.review(); revMsg.textContent = r.ok ? `审视完了：${r.brief.kept} 件事记进了模糊记忆，性格申请 ${r.brief.requests} 条` : '没审视成：' + r.text; b.disabled = false; D = await S.get(); }, 'sprout', { disabled: M.reviewing }), revMsg)),
+          btn('secondary', '现在审视', async e => { const b = e.currentTarget; b.disabled = true; revMsg.textContent = '正在审视，可能要一两分钟…'; const r = await S.memory.review(); revMsg.textContent = r.ok ? `审视完了：新增 ${r.brief.added}、修改 ${r.brief.updated}、删除 ${r.brief.removed}、降级 ${r.brief.demoted}，性格申请 ${r.brief.requests} 条` : '没审视成：' + r.text; b.disabled = false; D = await S.get(); }, 'sprout', { disabled: M.reviewing }), revMsg)),
         h('div', { class: 'field' }, h('label', { class: 'k' }, '审视阈值', info('日记攒到这么多 token 就自动审视一次。数字越大审视越少，但每次读得更多。用 Sonnet 级别的模型，100K 大约花 0.2 美元。聊天改这个要先确认。')),
           h('div', { class: 'controls' }, numK('memory.reviewAt', cfg.reviewAt, { min: 10, step: 10, 'aria-label': '审视阈值（K token）' }), h('span', { class: 'muted' }, 'K token'), check('memory.autoReview', cfg.autoReview, '自动审视'))),
-        h('div', { class: 'field' }, h('label', { class: 'k' }, '模糊记忆大小', info('每次审视时，把日记里值得留下的事压成大约这么长的一段。每次聊天都会带上，越大越费。')),
+        h('div', { class: 'field' }, h('label', { class: 'k' }, '重点记忆上限', info('重点记忆每次聊天都会发给模型，所以设了上限。快满时她会把不再重要的降级到模糊记忆。')),
+          h('div', { class: 'controls' }, numK('memory.coreCap', cfg.coreCap, { min: 2, step: 1, 'aria-label': '重点记忆上限（K token）' }), h('span', { class: 'muted' }, `K token，现在约 ${k(M.coreTokens)}`))),   // ui-note: status
+        h('div', { class: 'field' }, h('label', { class: 'k' }, '模糊记忆大小', info('每次审视时，把不太重要的内容压成大约这么长的一段。也会每次聊天都带上，越大越费。')),
           h('div', { class: 'controls' }, numK('memory.compressedSize', cfg.compressedSize, { min: 1, step: 1, 'aria-label': '模糊记忆大小（K token）' }), h('span', { class: 'muted' }, `K token，现在约 ${k(M.compressedTokens)}`))),   // ui-note: status
         h('div', { class: 'field' }, h('label', { class: 'k' }, '旧日记', info('审视过的日记会留在本机归档里，可以翻看和搜索，不会发给模型。填 0 表示永远保留。')),
           h('div', { class: 'controls' }, '自动删除', num('memory.archiveDays', cfg.archiveDays, { min: 0 }), h('span', { class: 'muted' }, '天以前的'), info('填 0 就一直留着，不删。'))));
@@ -377,9 +379,9 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
       return [h('h1', {}, '角色与成长'), h('p', { class: 'lead' }, (D.scope.isMain ? '' : `这是${D.scope.name}自己的记忆，和其他角色分开存放，所以就算用同一个角色包，她也是另一个人。`) + '换角色包、导出角色包，看看她记住的事，还有她性格上的变化。记忆的文件存在这台电脑上（开了「同步」的话也在你配对的电脑上）；聊天和整理记忆时，相关内容会发给你接的 AI 服务。导出角色包时默认不带记忆。'),
         h('div', { class: 'list' }, h('div', { class: 'item' }, field('角色包', [h('select', { 'aria-label': '角色包', onchange: e => set({ character: e.target.value }) }, D.characters.map(c => h('option', { value: c.id, selected: c.id === D.settings.character }, `${c.name}（${c.id}）`))),
           btn('secondary', '做新角色', () => window.pet.plugin.call('character-maker', 'open').catch(() => alert('「角色工坊」插件没有加载，去「插件」页看看是不是停用了')), 'spark'), btn('secondary', '导出角色包', openExport, 'export'), btn('quiet', '打开角色包文件夹', () => window.pet.openFolder('characters'), 'folder')], null, '角色包里有人设、初始性格、立绘、台词和记忆规则。「做新角色」打开角色工坊：给一段性格初稿或人物小志（或一张参考图），AI 问几个问题、写好人设和台词、画好表情，存成新的角色包。自己做的包放进角色包文件夹也会出现在列表里。导出时不含任何记忆。'))),
-        h('h2', {}, '重点记忆', info(CORE_TIP)), coreList, h('div', { class: 'help' }, `约 ${k(M.coreTokens)} token`),   // ui-note: status
+        h('h2', {}, '重点记忆', info(CORE_TIP)), coreList,
         h('h2', {}, '对话记录', info('最近的 40 条，每次聊天都会带上。删掉的句子她就不会再读到（日记里也一起删）。聊天窗里也能「撤回」最后一轮。')), recentBox,
-        h('h2', {}, '模糊记忆', info('她审视日记时自己整理出来的记忆，压成一段，每次聊天都会带上。下次审视时她会在这个基础上重写；你改过的内容她会接着用。')),
+        h('h2', {}, '模糊记忆', info('不太重要但可能用得上的事，压成一段，每次聊天都会带上。下次审视时她会在这个基础上重写；你改过的内容她会接着用。')),
         h('div', { class: 'list' }, h('div', { class: 'item' }, compBox, h('div', { class: 'help' }, `约 ${k(M.compressedTokens)} token，上限约 ${k(cfg.compressedSize)}`))),   // ui-note: status
         h('h2', {}, '插件记忆', info('她在插件里的经历：爬塔的心得和每局结果、直播日记、跑团的结局等，由各个插件整理好放在她自己的记忆里。聊天时每个插件只带一两句；你提到「爬塔」「直播」「跑团」这些词时，那个插件的整页都会带上。爬塔心得的原本在爬塔窗口里改。')), plugMem,
         h('h2', {}, '日记', info('所有聊过的原话：还没审视的在「新日记」里，审视过的在归档里。可以按日期看、搜索，每一句都能删。')), h('div', { class: 'list' }, diary, arc),
@@ -411,11 +413,11 @@ const connOpen = new Set();   // 「连接」页哪些连接展开着（id，或
         c.undone ? h('small', { class: 'muted' }, '已撤销') : btn('quiet', '撤销', async () => { D = await S.memory.undo(c.id); draw(); }, 'undo')))) : h('div', { class: 'empty' }, '还没有。'));
       const reviews = h('div', { class: 'list' }, G.reviews.length ? h('ul', { class: 'lines' }, G.reviews.map(b => h('li', {}, h('span', {},
         h('small', { class: 'muted' }, `${fmtT(b.t)}${b.manual ? ' · 手动' : ''}`), h('br'),
-        b.error ? `没完成：${b.error}` : b.kept != null ? `读了约 ${Math.round(b.diaryTokens / 1000)}K token 日记（${b.chunks} 段）；${b.kept} 件事记进了模糊记忆；性格申请 ${b.requests}；模糊记忆约 ${Math.round((b.compressedTokens || 0) / 1000)}K；本次大约发送 ${Math.round(b.approxTokens / 1000)}K token` : `读了约 ${Math.round(b.diaryTokens / 1000)}K token 日记（${b.chunks} 段）；重点记忆新增 ${b.added}、修改 ${b.updated}、删除 ${b.removed}、降级 ${b.demoted}，把握不够没改 ${b.skipped}；性格申请 ${b.requests}；模糊记忆约 ${Math.round((b.compressedTokens || 0) / 1000)}K；本次大约发送 ${Math.round(b.approxTokens / 1000)}K token`)))) : h('div', { class: 'empty' }, '还没有审视过。'));
+        b.error ? `没完成：${b.error}` : `读了约 ${Math.round(b.diaryTokens / 1000)}K token 日记（${b.chunks} 段）；重点记忆新增 ${b.added}、修改 ${b.updated}、删除 ${b.removed}、降级 ${b.demoted}，把握不够没改 ${b.skipped}；性格申请 ${b.requests}；模糊记忆约 ${Math.round((b.compressedTokens || 0) / 1000)}K；本次大约发送 ${Math.round(b.approxTokens / 1000)}K token`)))) : h('div', { class: 'empty' }, '还没有审视过。'));
       return [part('sec-growth', '成长', '她的人设不会变，性格会在相处中慢慢变化，但每一处变化都要你批准。'),
         h('h2', {}, `性格修改申请${pend.length ? `（${pend.length}）` : ''}`, info('她审视自身时，判断模型认为有 90% 以上把握是持久变化的，才会提出来。可以改一下措辞再批准。拒绝过的不会再提。')), reqs,
         h('h2', {}, '已经确认的性格变化', info('这些会叠加在初始性格后面。和人设冲突时以人设为准。')), patches,
-        G.changes.length ? [h('h2', {}, '重点记忆修改记录', info('聊天时你让她记下的，和以前她审视时自己改过的重点记忆，每条都能撤销。现在她审视时不再动重点记忆。')), changes] : null,
+        h('h2', {}, '重点记忆修改记录', info('她在审视时自己改的重点记忆，每条都能撤销。')), changes,
         h('h2', {}, '审视简报'), reviews];
     },
 

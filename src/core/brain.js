@@ -69,7 +69,7 @@ class Brain extends EventEmitter {
       `autoGen.lines = ${s.autoGen.lines}，autoGen.images = ${s.autoGen.images}，autoGen.imagesPerDay = ${s.autoGen.imagesPerDay}，autoGen.reviewImages = ${s.autoGen.reviewImages}`,
       `moderation.politics = ${s.moderation.politics}，moderation.r18 = ${s.moderation.r18}（台词审核）`,
       `proactive.enabled = ${s.proactive.enabled}，proactive.minMinutes = ${s.proactive.minMinutes}，proactive.maxMinutes = ${s.proactive.maxMinutes}`,
-      `memory.reviewAt = ${s.memory.reviewAt}（日记攒到多少 token 时审视自身，单位是 token，用户说 200K 就填 200000），memory.autoReview = ${s.memory.autoReview}，memory.archiveDays = ${s.memory.archiveDays}（自动删除多少天前的日记，0 不删）`,
+      `memory.reviewAt = ${s.memory.reviewAt}（日记攒到多少 token 时审视自身，单位是 token，用户说 200K 就填 200000），memory.autoReview = ${s.memory.autoReview}，memory.coreCap = ${s.memory.coreCap}（重点记忆上限 token），memory.archiveDays = ${s.memory.archiveDays}（自动删除多少天前的日记，0 不删）`,
       `可用的连接（adapter 填括号前的 id）：${list}`,
       '改模型时 value 写完整对象，比如 path "models.chat"，value "{\\"adapter\\":\\"连接id\\",\\"model\\":\\"模型名\\"}"。只能选上面列出的连接；用户想用还没添加的服务时，告诉用户去设置「模型」页的「连接」里添加。用户说"撤销"时 path 填 "undo"，value 填 "true"。',
     ].join('\n');
