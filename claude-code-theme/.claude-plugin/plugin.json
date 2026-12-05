@@ -1,0 +1,8 @@
+{
+  "name": "xiaoke-tavern-theme",
+  "version": "0.1.0",
+  "description": "小克和酒馆风的 Claude Code 主题：终端 /theme 配色 4 套，桌面 App 配色、酒馆背景动画、消息样式和音效",
+  "author": { "name": "影舞君" },
+  "license": "MIT",
+  "keywords": ["theme", "xiaoke", "tavern"]
+}
