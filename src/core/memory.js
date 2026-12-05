@@ -1,14 +1,14 @@
-// 记忆：只存在本机 <用户数据>/memory/<角色id>/。五层：人设/性格（角色包）→ 重点记忆 → 压缩记忆 → 日记 → 眼前的对话。
-//   state.json   重点记忆、压缩记忆、最近对话、性格补丁、修改记录、审视简报
+// 记忆：只存在本机 <用户数据>/memory/<角色id>/。五层：人设/性格（角色包）→ 重点记忆 → 模糊记忆 → 日记 → 对话记录。
+//   state.json   重点记忆、模糊记忆、最近对话、性格补丁、修改记录、审视简报
 //   diary/       还没审视过的聊天原文，按日期一天一个 .jsonl
 //   archive/     审视过的日记，按日期存放，不再发给模型
-//   plugins/     插件记忆：她在插件里的经历（爬塔心得和复盘、直播日记、跑团结局…），一个插件一个 <插件id>.json，设置「角色与记忆」里能看
+//   plugins/     插件记忆：她在插件里的经历（爬塔心得和复盘、直播日记、跑团结局…），一个插件一个 <插件id>.json，设置「角色与成长」里能看
 const fs = require('fs');
 const path = require('path');
 const safe = require('./safe');
 const { writeAtomic } = safe;
 
-const RECENT = 40;  // 眼前的对话：最近 40 条（20 轮）
+const RECENT = 40;  // 对话记录：最近 40 条（20 轮）
 const SECTIONS = ['关于你', '我们之间的事', '我自己的经历', '你交代的规则'];
 
 // 粗略估算 token：中日韩文字约 1.2 个/字，其他约 4 字符 1 个
@@ -55,7 +55,7 @@ class Memory {
     this.recount();
     return this;
   }
-  // 旧版只有 <角色id>.json：档案 → 重点记忆「关于你」，摘要 → 压缩记忆，聊天记录 → 日记
+  // 旧版只有 <角色id>.json：档案 → 重点记忆「关于你」，摘要 → 模糊记忆，聊天记录 → 日记
   migrateOld() {
     const old = path.join(this.root, this.charId + '.json');
     if (!fs.existsSync(old)) return;
@@ -70,14 +70,14 @@ class Memory {
   save() { writeAtomic(this.file, JSON.stringify(this.data, null, 2)); }
   recount() { this.diaryTokens = this.diaryDays().reduce((n, d) => n + this.readDiary(d).reduce((m, x) => m + est(x.content), 0), 0); }
 
-  // ---------- 眼前的对话 + 日记 ----------
+  // ---------- 对话记录 + 日记 ----------
   add(role, content) {
     const m = { role, content, t: Date.now() };
     this.data.recent.push(m); this.data.recent = this.data.recent.slice(-RECENT);
     this.appendDiary(m); this.diaryTokens += est(content);
     this.save();
   }
-  // 和别的桌宠聊的话：只进日记（审视时会读到），不进眼前的对话，免得和用户聊天时串台
+  // 和别的桌宠聊的话：只进日记（审视时会读到），不进对话记录，免得和用户聊天时串台
   addPeer({ partner, content, mine }) {
     const m = mine ? { role: 'assistant', to: partner, content, t: Date.now() } : { role: 'peer', name: partner, content, t: Date.now() };
     this.appendDiary(m); this.diaryTokens += est(content);
@@ -104,7 +104,7 @@ class Memory {
     if (j >= 0) { lines.splice(j, 1); writeAtomic(f, lines.map(x => JSON.stringify(x) + '\n').join('')); }
     this.recount();
   }
-  // 删掉一句话（记忆查看里点的删除）：眼前的对话、日记、归档里时间和内容都对得上的那一条
+  // 删掉一句话（记忆查看里点的删除）：对话记录、日记、归档里时间和内容都对得上的那一条
   removeEntry({ t, content } = {}) {
     if (!Number.isFinite(t) || typeof content !== 'string') return 0;
     let n = 0;
@@ -117,7 +117,7 @@ class Memory {
     if (n) { this.gen = (this.gen || 0) + 1; this.recount(); }
     return n;
   }
-  // 压缩记忆：用户手动改
+  // 模糊记忆：用户手动改
   setCompressed(text) { this.data.compressed = String(text || '').trim().slice(0, 200000); this.save(); }
   appendDiary(m) { fs.appendFileSync(path.join(this.diaryDir, dayOf(m.t) + '.jsonl'), JSON.stringify(m) + '\n'); }
   recent(n = RECENT) { return this.data.recent.slice(-n).map(({ role, content }) => ({ role, content })); }
@@ -280,7 +280,7 @@ class Memory {
   // ---------- 遗忘 ----------
   forgotten(id) { return !!id && (this.data.forgotten || []).includes(id); }
   // 忘掉：ids 是要删的重点记忆，keywords 是能在原文里找到这件事的词。
-  // 除了重点记忆、眼前的对话、日记和归档，还要清掉留着原文的副本：修改记录（不然点「撤销」就回来了）、
+  // 除了重点记忆、对话记录、日记和归档，还要清掉留着原文的副本：修改记录（不然点「撤销」就回来了）、
   // 性格变化申请、审视简报里的报错原文。返回各处删了多少，方便告诉用户
   forget(ids = [], keywords = []) {
     this.gen = (this.gen || 0) + 1;
@@ -321,8 +321,8 @@ class Memory {
     this.save(); this.recount();
     return out;
   }
-  // 清空：重点记忆、压缩记忆、眼前的对话、日记、归档、修改记录、审视简报都删。性格变化（申请和已批准的）留着，
-  // 要去掉性格变化在「成长」页点「恢复初始性格」
+  // 清空：重点记忆、模糊记忆、对话记录、日记、归档、修改记录、审视简报都删。性格变化（申请和已批准的）留着，
+  // 要去掉性格变化在「角色与成长」页的「成长」里点「恢复初始性格」
   clear() {
     const patches = Array.isArray(this.data && this.data.patches) ? this.data.patches : [];
     fs.rmSync(this.dir, { recursive: true, force: true });

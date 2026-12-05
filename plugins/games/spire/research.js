@@ -36,7 +36,7 @@ module.exports = function makeResearch({ models, cfg, saveCfg, getNotes, saveNot
     return PM.pickConn(models() ? models().searchConnections() : [], cfg().search, auto);
   };
   const conn = () => pick().conn;
-  const NO_CONN = '没有能联网搜索的连接：在设置的「连接」里添加一个 Claude Code（或 Gemini API / Claude API）';
+  const NO_CONN = '没有能联网搜索的连接：在设置「模型」页的「连接」里添加一个 Claude Code（或 Gemini API / Claude API）';
   const GONE = '「找思路」选的那个连接已经不在了：到爬塔的设置里重新选一个';
 
   // auto：她自己想查的 / 输了之后自动查的；manual：用户点的

@@ -44,7 +44,7 @@ module.exports = {
 
   async chat({ system, messages, schema, images, maxTokens, model, effort, options: o, onUsage, webSearch, onSources }) {
     const key = getEnv(o.apiKeyEnv, o.keyScope);
-    if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
+    if (!key) throw new Error(`还没有 key：在设置「模型」页的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     const sys = schema ? `${system}\n\n只输出一个 JSON 对象，符合这个 JSON Schema，不要任何其他文字：\n${JSON.stringify(schema)}` : system;
     if (images && images.length) { messages = [...messages]; const i = messages.map(m => m.role).lastIndexOf('user'); if (i >= 0) messages[i] = { role: 'user', content: [...images.map(x => ({ type: 'image', source: { type: 'base64', media_type: x.mime, data: x.data } })), { type: 'text', text: messages[i].content }] }; }
     model = model || this.models[0];

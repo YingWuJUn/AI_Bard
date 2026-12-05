@@ -1,4 +1,4 @@
-// 新手向导：数据放哪 → 选角色 → 接 AI（先自动找本机已有的） → 试聊一句。随时可以「先不设了」，以后从设置 →「连接」重新打开。
+// 新手向导：数据放哪 → 选角色 → 接 AI（先自动找本机已有的） → 试聊一句。随时可以「先不设了」，以后从设置 →「模型」里的「连接」重新打开。
 (async () => {
   const W = window.pet.welcome, S = window.pet.settings;
   const $ = id => document.getElementById(id);
@@ -13,7 +13,7 @@
   const charName = () => (st.characters.find(c => c.id === st.current) || st.characters[0] || {}).name || '她';
   const LEADS = [
     () => '先定一下她的数据放在哪：聊天记录、记忆、设置、角色包和程序缓存都在这一个文件夹里，会慢慢变大。C 盘紧张的话可以放到别的盘。以后在设置里也能改。',
-    () => '先选一个角色。以后在设置 →「角色与记忆」里随时能换；想要自己的角色，接好 AI 后在那里点「做新角色」。',
+    () => '先选一个角色。以后在设置 →「角色与成长」里随时能换；想要自己的角色，接好 AI 后在那里点「做新角色」。',
     () => `${charName()}要接上一个 AI 才能聊天。我先看看你电脑上已经有什么，点一下就能用；这一步不花钱。`,
     () => `跟${charName()}打个招呼试试。这一句会调用你刚接的 AI。`,
   ];
@@ -87,7 +87,7 @@
     if (step < 3) { step++; draw(); } else W.done();
   };
   $('back').onclick = () => { step = Math.max(0, step - 1); draw(); };
-  $('skip').onclick = () => { if (step === 3 || confirm('先不设了？以后在设置 →「连接」里能重新打开这个向导。')) W.done(); };
+  $('skip').onclick = () => { if (step === 3 || confirm('先不设了？以后在设置 →「模型」的「连接」里能重新打开这个向导。')) W.done(); };
   // 去设置里手动加完连接再回来：刷新一下
   window.addEventListener('focus', async () => { if (step !== 2) return; st = await W.state(); draw(); });
   draw();

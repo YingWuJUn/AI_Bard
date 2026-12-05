@@ -116,7 +116,7 @@ class Plugins {
   async review(id, models, { strong = false } = {}) {
     const p = this.loaded.find(x => x.id === id);
     if (!p || p.builtin) throw new Error('只有外部插件需要审查');
-    if (!models.isSet('chat')) throw new Error('要先接一个语言模型才能审查插件（设置 →「连接」和「模型」）');
+    if (!models.isSet('chat')) throw new Error('要先接一个语言模型才能审查插件（设置 →「模型」）');
     const manifest = JSON.parse(fs.readFileSync(path.join(p.dir, 'plugin.json'), 'utf8').replace(/^﻿/, ''));
     const report = await review.review({ dir: p.dir, manifest, models, strong });
     const all = this.reviews(); all[id] = { ...(all[id] || {}), report }; this.saveReviews(all);

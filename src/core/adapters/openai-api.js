@@ -42,7 +42,7 @@ function make({ id, name, description, setup, preset, fixed }) {
 
     async chat({ system, messages, schema, images, model, effort, options, onUsage }) {
       const o = resolve(options), key = getEnv(o.apiKeyEnv, o.keyScope);
-      if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv || '（变量名没填）'}`);
+      if (!key) throw new Error(`还没有 key：在设置「模型」页的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv || '（变量名没填）'}`);
       if (!o.baseUrl) throw new Error('接口地址没填');
       const body = { model: model || (o.models || [])[0], messages: [{ role: 'system', content: system }, ...messages] };
       if (!body.model) throw new Error('模型名没填');
@@ -58,7 +58,7 @@ function make({ id, name, description, setup, preset, fixed }) {
 
     async generateImage({ prompt, refImages = [], outPath, model, options }) {
       const o = resolve(options), key = getEnv(o.apiKeyEnv, o.keyScope);
-      if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
+      if (!key) throw new Error(`还没有 key：在设置「模型」页的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
       // 「模型」页给绘图模型选的模型优先；以前存的是聊天模型名（比如 gpt-6.1-sol）时不算，用连接里的「画图模型」
       const im = model && /image|dall-e/i.test(model) ? model : o.imageModel;
       if (!im) throw new Error('这个连接没有填画图模型');

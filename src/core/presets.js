@@ -49,7 +49,7 @@ function plan(providers, key) {
   const jev = providers.find(p => (p.kinds || []).includes('judge') && p.available !== false);
   if (jev) out.judge = { adapter: jev.id, model: (jev.models || [])[0] || '' };
   else { const c = pick(llm, pr.judge); if (c) out.judge = { adapter: c.p.id, model: c.model }; }
-  // 绘图不分档次：还没选的话选一个能画的（画不画、画几张由「自动生成」页决定）
+  // 绘图不分档次：还没选的话选一个能画的（画不画、画几张由「表情与台词」页的自动生成开关决定）
   const img = candidates(providers, 'image').sort((a, b) => a.avail - b.avail || a.cost - b.cost)[0];
   if (img) out.image = { adapter: img.p.id, model: (img.p.imageModels || [])[0] || img.model };
   return out;

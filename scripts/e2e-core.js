@@ -69,7 +69,7 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
       const m = (await P(() => window.pet.settings.get())).settings.models;
       check('套用「均衡」', m.chat.model === 'claude-opus-5-5' && m.idle.model === 'claude-haiku-5-5' && m.judge.model === 'claude-haiku-5-5' || (console.log(m), false));
       // 导出前先问用不用主力模型复核（判断模型不是语言模型时）；取消就不导出
-      await sw.evaluate(() => { [...document.querySelectorAll('nav button')].find(b => /角色与记忆/.test(b.textContent)).click(); }); await sleep(600);
+      await sw.evaluate(() => { [...document.querySelectorAll('nav button')].find(b => /角色与成长/.test(b.textContent)).click(); }); await sleep(600);
       await sw.evaluate(() => { [...document.querySelectorAll('button')].find(b => /导出角色包/.test(b.textContent)).click(); }); await sleep(500);
       await sw.screenshot({ path: path.join(OUT, 'settings-ask-strong.png') });
       const ask = await sw.evaluate(() => { const d = document.querySelector('dialog[open]'); return d ? d.textContent : ''; });
@@ -86,15 +86,15 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
       });
       check('聊天时带上插件记忆的摘要，提到爬塔时带整页', /你在插件里的经历/.test(pm.plain) && /玩过 2 局/.test(pm.plain) && /聊了猫/.test(pm.plain) && !/前期多拿攻击牌/.test(pm.plain) && /前期多拿攻击牌/.test(pm.focus) || (console.log(pm.plain.slice(-600)), false));
       await sw.reload(); await sleep(1200);
-      await sw.evaluate(() => { [...document.querySelectorAll('nav button')].find(b => /角色与记忆/.test(b.textContent)).click(); }); await sleep(600);
+      await sw.evaluate(() => { [...document.querySelectorAll('nav button')].find(b => /角色与成长/.test(b.textContent)).click(); }); await sleep(600);
       await sw.evaluate(() => { const h = [...document.querySelectorAll('h2')].find(x => /插件记忆/.test(x.textContent)); h.scrollIntoView(); for (const d of h.nextElementSibling.querySelectorAll('details')) d.open = true; }); await sleep(300);
       await sw.screenshot({ path: path.join(OUT, 'settings-plugin-memory.png') });
-      check('「角色与记忆」里有插件记忆，能看到爬塔心得和直播日记', await sw.evaluate(() => { const h = [...document.querySelectorAll('h2')].find(x => /插件记忆/.test(x.textContent)); const t = h ? h.nextElementSibling.textContent : ''; return /爬塔/.test(t) && /前期多拿攻击牌/.test(t) && /聊了猫/.test(t); }));
+      check('「角色与成长」里有插件记忆，能看到爬塔心得和直播日记', await sw.evaluate(() => { const h = [...document.querySelectorAll('h2')].find(x => /插件记忆/.test(x.textContent)); const t = h ? h.nextElementSibling.textContent : ''; return /爬塔/.test(t) && /前期多拿攻击牌/.test(t) && /聊了猫/.test(t); }));
       await sw.evaluate(() => { [...document.querySelectorAll('nav button')].find(b => /模型/.test(b.textContent)).click(); }); await sleep(400);
       await P(id => window.pet.settings.removeProvider(id), pv.providers[0].id);
       await sw.reload(); await sw.waitForLoadState(); await sleep(600);
     }
-    // 她的图片：看所有表情、换图、恢复原图、加图、改状态用哪张（改动只进 learned，角色包不动）
+    // 表情与台词：看所有表情、换图、恢复原图、加图、改状态用哪张（改动只进 learned，角色包不动）
     if (sw) {
       await P(() => window.pet.openSettings('look')); await sleep(1200);
       const IMG = path.join(OUT, 'mine.png'); require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'fake-image.js'), '--prompt', 'mine', '--out', IMG]);
@@ -102,7 +102,7 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
       const SS = (fn, a) => sw.evaluate(fn, a);
       let g = await SS(() => window.pet.settings.get());
       const cards = await sw.locator('#lookGallery figure').count();
-      check('「她的图片」列出所有表情', g.moodGallery.length > 3 && cards === g.moodGallery.length && g.moodGallery.every(m => m.kind === 'pack'));
+      check('「表情与台词」列出所有表情', g.moodGallery.length > 3 && cards === g.moodGallery.length && g.moodGallery.every(m => m.kind === 'pack'));
       await sw.screenshot({ path: path.join(OUT, 'settings-look.png') });
       const idle = g.moodStates.idle;
       g = await SS(n => window.pet.settings.mood.replace(n), idle);
@@ -120,10 +120,10 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
       check('同名的不能再加', /已经有/.test(err));
       err = ''; try { await SS(n => window.pet.settings.mood.redraw(n), idle); } catch (e) { err = e.message; }
       check('没设绘图模型时重画会说清楚', /绘图模型/.test(err));
-      // 「自动生成」页里她画的表情也能重画、换图
+      // 她自己加的表情也能重画、换图（原来在「自动生成」页，现在和别的表情在一起）
       await P(() => window.pet.openSettings('gen')); await sleep(1200);
       const card = sw.locator('figure.shot[data-name="吃西瓜"]');
-      check('「她画的表情」里每张都有重画和换图', await card.locator('button.redraw').count() === 1 && await card.locator('button', { hasText: '换成我的图' }).count() === 1 && await card.locator('input').count() === 1);
+      check('后来加的表情也有重画和换图', await card.locator('button.redraw').count() === 1 && await card.locator('button', { hasText: '换成我的图' }).count() === 1 && await card.locator('input').count() === 1);
       await card.locator('button.redraw').click(); await sleep(800);
       check('没设绘图模型时点重画会说清楚', /绘图模型/.test(await sw.evaluate(() => document.body.innerText)));
       await sw.screenshot({ path: path.join(OUT, 'settings-gen.png') });

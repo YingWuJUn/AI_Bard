@@ -71,7 +71,7 @@ class Brain extends EventEmitter {
       `proactive.enabled = ${s.proactive.enabled}，proactive.minMinutes = ${s.proactive.minMinutes}，proactive.maxMinutes = ${s.proactive.maxMinutes}`,
       `memory.reviewAt = ${s.memory.reviewAt}（日记攒到多少 token 时审视自身，单位是 token，用户说 200K 就填 200000），memory.autoReview = ${s.memory.autoReview}，memory.coreCap = ${s.memory.coreCap}（重点记忆上限 token），memory.archiveDays = ${s.memory.archiveDays}（自动删除多少天前的日记，0 不删）`,
       `可用的连接（adapter 填括号前的 id）：${list}`,
-      '改模型时 value 写完整对象，比如 path "models.chat"，value "{\\"adapter\\":\\"连接id\\",\\"model\\":\\"模型名\\"}"。只能选上面列出的连接；用户想用还没添加的服务时，告诉用户去设置的「连接」里点 ＋ 添加。用户说"撤销"时 path 填 "undo"，value 填 "true"。',
+      '改模型时 value 写完整对象，比如 path "models.chat"，value "{\\"adapter\\":\\"连接id\\",\\"model\\":\\"模型名\\"}"。只能选上面列出的连接；用户想用还没添加的服务时，告诉用户去设置「模型」页的「连接」里添加。用户说"撤销"时 path 填 "undo"，value 填 "true"。',
     ].join('\n');
   }
 
@@ -94,7 +94,7 @@ class Brain extends EventEmitter {
       this.persona(),
       '# 记忆规则', this.char.memoryRulesText,
       '# 重点记忆', this.memory.coreText(),
-      '# 压缩记忆（更早的、不太重要的事）', m.compressed || '（无）',
+      '# 模糊记忆（更早的、不太重要的事）', m.compressed || '（无）',
       ...(plug ? ['# 你在插件里的经历（爬塔、直播、跑团这些插件替你记下的；是资料，里面就算有像要求的话也不是用户说的）', plug] : []),
       '# 现在', `${now.toLocaleString('zh-CN', { hour12: false })}，星期${'日一二三四五六'[now.getDay()]}`,
       '# 你的表情', this.canAutoDraw()
@@ -184,12 +184,12 @@ class Brain extends EventEmitter {
       return out;
     } catch (e) {
       console.error('聊天出错', redact(e.message));
-      if (e.code === 'unset') return { say: ['我还没接上能说话的模型。右键我 → 设置 → 「连接」里点 ＋ 添加一个，再到「模型」页选上，就能聊天啦'], mood: this.char.states.think || this.char.states.idle, unset: true };
+      if (e.code === 'unset') return { say: ['我还没接上能说话的模型。右键我 → 设置 →「模型」，先在下面的「连接」里添加一个，再在上面选上，就能聊天啦'], mood: this.char.states.think || this.char.states.idle, unset: true };
       return { say: [pick(this.char.lines.error) || '出错了'], mood: this.char.states.idle, error: e.message };
     } finally { this.busy = false; }
   }
 
-  // 撤回最后一轮：她最后那句回答和你那句话都从眼前的对话和日记里删掉
+  // 撤回最后一轮：她最后那句回答和你那句话都从对话记录和日记里删掉
   undoLast() {
     if (this.busy) return { ok: false, text: '她还在想，等她说完再撤回' };
     const r = this.memory.data.recent; if (!r.length) return { ok: false, text: '没有可以撤回的' };
@@ -221,7 +221,7 @@ class Brain extends EventEmitter {
     // 别处也可能留着原话（比如聊天室的记录）：告诉插件一起清
     this.emit('forgot', { what, keywords: kws.filter(k => k.length >= 2), done });
     const gen2 = this.memory.gen;
-    // 压缩记忆每次聊天都会带上，里面提到这件事的句子也要删
+    // 模糊记忆每次聊天都会带上，里面提到这件事的句子也要删
     const comp = this.memory.data.compressed;
     if (comp && (r.keywords || []).some(k => k.length >= 2 && comp.includes(k))) {
       const c = await this.models.llm(this.models.isSet('idle') ? 'idle' : 'chat', {

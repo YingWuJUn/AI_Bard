@@ -103,13 +103,13 @@ function mergeLines(localTxt, remoteTxt, baseSet) {
   return merged.length ? merged.join('\n') + '\n' : '';
 }
 
-// 记忆的 state.json（重点记忆、压缩记忆……）两台电脑都改了：以后改的那份为准，另一份里「上次同步以后」新加或改过的
+// 记忆的 state.json（重点记忆、模糊记忆……）两台电脑都改了：以后改的那份为准，另一份里「上次同步以后」新加或改过的
 // 重点记忆补进来（按条目 id），这样两边各记的事都不丢；上次同步以前就有、现在新的那份里没了的，是被删掉的，不补回来。
 // 让她忘掉的（forgotten 里的 id）不补。解析不了返回 null（交给「谁后改听谁的」）
 const isMemState = p => /^memory\/(.+\/)?state\.json$/.test(p);
-// 合并记忆时，旧的一边的压缩记忆会不会被新的一边盖掉
+// 合并记忆时，旧的一边的模糊记忆会不会被新的一边盖掉
 function memLoses(newerTxt, olderTxt) {
-  // 眼前的对话不用管：每句话也写进了日记（.jsonl 按行合并，不会丢）；压缩记忆只在这里有
+  // 对话记录不用管：每句话也写进了日记（.jsonl 按行合并，不会丢）；模糊记忆只在这里有
   try { const a = JSON.parse(newerTxt), b = JSON.parse(olderTxt); return !!b.compressed && JSON.stringify(a.compressed ?? null) !== JSON.stringify(b.compressed ?? null); } catch { return false; }
 }
 function mergeMemState(newerTxt, olderTxt, since) {
@@ -746,7 +746,7 @@ class Sync extends EventEmitter {
         else {
           // since 往前放 10 分钟：两台电脑的时钟可能差一点，刚加的记忆别因为时间戳略早被漏掉（多算进来的只会是两边都有的，按 id 去重）
           const rNewer = remote[p].m > local[p].m, m = mergeMemState(rNewer ? rt : lt, rNewer ? lt : rt, Math.max(0, (Number(peer.lastSync) || 0) - 600e3));
-          // 核心记忆合在一起了，但压缩记忆还是新的一边说了算：旧的一边不一样就另存一份，免得悄悄没了
+          // 核心记忆合在一起了，但模糊记忆还是新的一边说了算：旧的一边不一样就另存一份，免得悄悄没了
           if (m && memLoses(rNewer ? rt : lt, rNewer ? lt : rt)) this.keepConflict(p, Buffer.from(rNewer ? lt : rt), rNewer ? this.cfg.name || '这台电脑' : peer.name || '另一台电脑');
           if (!m) { this.keepConflict(p, Buffer.from(rNewer ? lt : rt), rNewer ? this.cfg.name || '这台电脑' : peer.name || '另一台电脑'); merged = Buffer.from(rNewer ? rt : lt); }
           else merged = Buffer.from(m.text);

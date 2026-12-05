@@ -209,7 +209,7 @@ module.exports = function makeGame(api) {
   });
 
   const history = () => { try { return JSON.parse(fs.readFileSync(histFile, 'utf8')); } catch { return []; } };
-  // 插件记忆：心得、最近几局、复盘也写进她自己的记忆（设置「角色与记忆」→「插件记忆」能看，聊天时她读得到）。
+  // 插件记忆：心得、最近几局、复盘也写进她自己的记忆（设置「角色与成长」→「插件记忆」能看，聊天时她读得到）。
   // 心得的原本还是 notes.json（大家共用、跟着同步），这里是给她看的一份
   function remember(p = pet(), recap = '') {
     if (!p || !api.memory) return;

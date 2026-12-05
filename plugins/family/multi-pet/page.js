@@ -19,7 +19,7 @@ window.registerSettingsPage('multi-pet:pets', async ({ h, btn, field, info, call
     h('input', { value: p.name, 'aria-label': '名字', style: 'width:140px', onchange: async e => { if (e.target.value.trim()) await call('rename', { id: p.id, name: e.target.value.trim() }); redraw(); } }),
     packSel(p.character, async e => { await call('setCharacter', { id: p.id, character: e.target.value }); redraw(); }, `${p.name}的角色包`),
     btn('secondary', '模型和记忆…', () => call('openSettings', { id: p.id }), 'gear', { 'data-tip': '打开她自己的设置：单独选模型、看她的记忆和成长' }),
-    btn('quiet', '她的图片', () => call('openSettings', { id: p.id, page: 'look' }), 'brush', { 'data-tip': '看她所有的表情，换图、重画、改每个状态用哪张' }),
+    btn('quiet', '表情与台词', () => call('openSettings', { id: p.id, page: 'look' }), 'brush', { 'data-tip': '看她所有的表情，换图、重画、改每个状态用哪张' }),
     btn('quiet danger', '', () => askRemove(p), 'trash', { 'aria-label': `删除${p.name}`, 'data-tip': '删除这个角色' }))));
 
   const name = h('input', { placeholder: '给她起个名字', 'aria-label': '新角色的名字', style: 'width:140px' });
@@ -37,7 +37,7 @@ window.registerSettingsPage('multi-pet:pets', async ({ h, btn, field, info, call
     const go = async mode => { dlg.close(); try { const r = await call('packs.import', { token: p.token, mode }); msg.textContent = `导入好了：「${r.name}」（${r.id}）。在上面添加角色时就能选她。`; } catch (e) { msg.textContent = '没导入成：' + errText(e); } redraw(); };
     dlg.append(h('h2', { style: 'margin-top:0' }, `导入「${p.name}」？`, info('角色包里只有文字和图片，不会运行任何程序。\n别人做的角色包，授权以包里的 LICENSE.md 为准。')),
       h('p', { class: 'help' }, [`${p.id}${p.version ? ' · ' + p.version : ''}${p.author ? ' · 作者 ' + p.author : ''} · ${p.licenseName}`, h('br'), `${p.files} 个文件${p.skipped ? `，另有 ${p.skipped} 个角色包用不到的文件会跳过` : ''}。`]),
-      p.conflict ? h('p', { class: 'help', style: 'color:var(--warn)' }, p.conflict.builtin ? `已经有一个同名的内置角色包「${p.conflict.name}」，会另存一份（换个文件夹名），不影响内置的。` : `已经有同名的角色包「${p.conflict.name}」。替换的话，旧的文件会被删掉（她的图片里改过的不受影响）。`) : null,
+      p.conflict ? h('p', { class: 'help', style: 'color:var(--warn)' }, p.conflict.builtin ? `已经有一个同名的内置角色包「${p.conflict.name}」，会另存一份（换个文件夹名），不影响内置的。` : `已经有同名的角色包「${p.conflict.name}」。替换的话，旧的文件会被删掉（「表情与台词」里改过的图不受影响）。`) : null,
       h('div', { class: 'controls', style: 'margin-top:14px;justify-content:flex-end' }, btn('secondary', '取消', () => dlg.close()),
         p.conflict && !p.conflict.builtin ? btn('secondary', '另存一份', () => go('new')) : null,
         btn('primary', p.conflict && !p.conflict.builtin ? '替换旧的' : '导入', () => go(p.conflict && !p.conflict.builtin ? 'replace' : 'new'), 'plus')));

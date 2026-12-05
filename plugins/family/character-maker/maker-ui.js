@@ -225,7 +225,7 @@
   function saved(D) {
     const s = D.saved || {};
     return [h('section', { class: 'card' }, h('h2', { id: 'savedTitle' }, `「${D.text.name}」做好了`),
-      h('p', { style: 'margin:0' }, `已经存成角色包「${s.id}」。想用她：右键桌宠 → 设置 →「角色与记忆」里换角色包；或者在「AI大家族」里新建一个桌宠，角色包选她。`),
+      h('p', { style: 'margin:0' }, `已经存成角色包「${s.id}」。想用她：右键桌宠 → 设置 →「角色与成长」里换角色包；或者在「AI大家族」里新建一个桌宠，角色包选她。`),
       h('div', { class: 'muted' }, `协议：${(S.license.options.find(o => o.id === S.license.chosen) || {}).label || ''}（写在角色包的 LICENSE.md 里）`),   // ui-note: status
       s.missing && s.missing.length ? h('div', { class: 'muted' }, `这几张没画，没放进角色包：${s.missing.join('、')}。用到的地方先用主图代替。`) : null,   // ui-note: warn
       h('div', { class: 'row' }, btn('secondary', '打开角色包文件夹', () => call('openSaved')), S.workshop ? btn('secondary', '投稿到工坊', () => call('submit'), { id: 'submit' }) : null,

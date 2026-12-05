@@ -48,7 +48,7 @@ module.exports = {
   webSearch: true,
 
   async chat({ system, messages, schema, images, model, effort, options: o, onUsage, webSearch, onSources }) {
-    const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
+    const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`还没有 key：在设置「模型」页的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     const body = {
       systemInstruction: { parts: [{ text: system }] },
       contents: (messages.length ? messages : [{ role: 'user', content: '（开始）' }]).map(m => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.content }] })),
@@ -68,7 +68,7 @@ module.exports = {
   },
 
   async generateImage({ prompt, refImages = [], outPath, model, options: o }) {
-    const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`还没有 key：在设置的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
+    const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) throw new Error(`还没有 key：在设置「模型」页的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     const parts = [...refImages.map(r => ({ inlineData: { mimeType: 'image/png', data: fs.readFileSync(r).toString('base64') } })), { text: prompt }];
     // 2026-11-25：gemini-3.1-flash-image-preview / gemini-3-pro-image-preview 已停用，以前存的名字换成正式版
     const im = String((model && /image/i.test(model) ? model : o.imageModel) || 'gemini-3.1-flash-image').replace(/^(gemini-3(?:\.1)?-(?:flash|pro)-image)-preview$/, '$1');

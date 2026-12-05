@@ -366,7 +366,7 @@ module.exports = function activate(api) {
     writeAtomic(path.join(dir, `${stamp}${cfg.source === 'rehearsal' ? '-彩排' : ''}.json`), JSON.stringify({ source: cfg.source, startedAt, endedAt: Date.now(), stats: director.view().stats, transcript: tr, danmaku: director.inbox.filter(x => x.t >= startedAt) }, null, 2));
     if (cfg.source === 'rehearsal' || tr.filter(x => x.mine).length < 3) return;
     const p = pet(); if (!p) return;
-    // 插件记忆：每场一行（多久、多少弹幕），日记写好了再记一条（设置「角色与记忆」→「插件记忆」能看，聊天时她读得到）
+    // 插件记忆：每场一行（多久、多少弹幕），日记写好了再记一条（设置「角色与成长」→「插件记忆」能看，聊天时她读得到）
     const st = director.view().stats || {}, mins = Math.max(1, Math.round((Date.now() - startedAt) / 60000));
     const mem = (section, text) => { try { if (api.memory) api.memory.log(p, section, text, { max: 30 }); } catch (e) { api.log('插件记忆没写上', e.message); } };
     try { if (api.memory) api.memory.note(p, { keywords: ['直播', '开播', '下播', '弹幕', '观众'] }); } catch {}
@@ -453,7 +453,7 @@ module.exports = function activate(api) {
     try { const r = await s.start(); await s.stop(); return { ok: true, text: `连上了${r.anchor && r.anchor.name ? `：直播间是「${r.anchor.name}」的` : ''}` }; }
     catch (e) { try { await s.stop(); } catch {} return { ok: false, text: e.message }; }
   });
-  // 开放平台的 access key：和「连接」页填的 key 一样，用系统加密存在本机（不同步、不导出），只进不出
+  // 开放平台的 access key：和「模型」页的连接里填的 key 一样，用系统加密存在本机（不同步、不导出），只进不出
   api.handle('setKey', ({ which, value } = {}) => {
     const name = which === 'secret' ? cfg.bili.secretEnv : cfg.bili.keyEnv;
     const keys = require('../../src/app/ctx').keys;

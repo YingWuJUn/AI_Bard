@@ -1,4 +1,4 @@
-// 端到端测试（0.1.6）：拖文件给她看、撤回和重新生成、记忆里删一句和改压缩记忆、免打扰（藏起来、不自言自语）、
+// 端到端测试（0.1.6）：拖文件给她看、撤回和重新生成、记忆里删一句和改模糊记忆、免打扰（藏起来、不自言自语）、
 // 快速提问框、设置里填 key、朗读插件、全局快捷键。用假模型（scripts/fake-llm.js）。
 // npm i --no-save playwright-core && node scripts/e2e-features.js [输出文件夹]
 const { _electron: electron } = require('playwright-core');
@@ -43,17 +43,17 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/config.json', JSON.stringify({ t
     check('重新生成：她换一句，记录条数不变', h.history.length === n0 && h.history.at(-1).role === 'assistant' && h.history.at(-2).content === '第二句话' && (r.say || []).length > 0);
     r = await P(() => window.pet.chat.undo());
     h = await P(() => window.pet.chat.history());
-    check('撤回：最后一轮从眼前的对话里删掉', r.ok && h.history.length === n0 - 2 && !h.history.some(m => m.content === '第二句话'));
+    check('撤回：最后一轮从对话记录里删掉', r.ok && h.history.length === n0 - 2 && !h.history.some(m => m.content === '第二句话'));
     const diaryHas = txt => fs.readdirSync(path.join(DATA, 'memory', 'xiaoke', 'diary')).some(f => fs.readFileSync(path.join(DATA, 'memory', 'xiaoke', 'diary', f), 'utf8').includes(txt));
     check('撤回：日记里也删掉了', !diaryHas('第二句话'));
 
-    // ---- 记忆查看：删一句、改压缩记忆 ----
+    // ---- 记忆查看：删一句、改模糊记忆 ----
     let s = await P(() => window.pet.settings.get());
     const target = s.memoryInfo.recent.find(m => m.content === '帮我看看这个\n（发来了：notes.md）');
     s = await P(m => window.pet.settings.memory.removeEntry(m.t, m.content), target);
-    check('记忆里删一句：眼前的对话和日记都删', !s.memoryInfo.recent.some(m => m.t === target.t) && !diaryHas('帮我看看这个'));
+    check('记忆里删一句：对话记录和日记都删', !s.memoryInfo.recent.some(m => m.t === target.t) && !diaryHas('帮我看看这个'));
     s = await P(() => window.pet.settings.memory.setCompressed('她知道你喜欢橘子'));
-    check('手动改压缩记忆', s.memoryInfo.compressed === '她知道你喜欢橘子');
+    check('手动改模糊记忆', s.memoryInfo.compressed === '她知道你喜欢橘子');
     const days = await P(() => window.pet.settings.memory.archive());
     check('按日期看包括还没审视的日记', Array.isArray(days) && days.length >= 1);
 
@@ -116,8 +116,21 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/config.json', JSON.stringify({ t
       await go('桌面');
       check('桌面页有免打扰和快捷键（收起的细节展开后）', await sw.evaluate(() => (document.querySelectorAll('details').forEach(d => { d.open = true; }), true) && /全屏的时候自动免打扰/.test(document.body.innerText) && /快速提问/.test(document.body.innerText)));
       await sw.screenshot({ path: OUT + '/settings-desk.png', fullPage: true });
-      await go('角色与记忆');
-      check('记忆页有眼前的对话和可以改的压缩记忆', await sw.evaluate(() => /眼前的对话/.test(document.body.innerText) && !!document.querySelector('textarea[aria-label="压缩记忆"]')));
+      // 页面合并（用户 2026-12-05）：连接并进模型，她的图片并进表情与台词，成长并进角色与成长
+      check('左边只剩合并后的几页', await sw.evaluate(() => { const t = [...document.querySelectorAll('nav button')].map(b => b.textContent.trim()); return ['模型', '表情与台词', '角色与成长', '桌面', '插件'].every((x, i) => t[i] === x) && !t.some(x => ['连接', '她的图片', '成长', '自动生成', '角色与记忆'].includes(x)); }));
+      await go('角色与成长');
+      check('记忆页有对话记录和可以改的模糊记忆', await sw.evaluate(() => /对话记录/.test(document.body.innerText) && !/眼前的对话|压缩记忆/.test(document.body.innerText) && !!document.querySelector('textarea[aria-label="模糊记忆"]')));
+      await sw.fill('input[aria-label="新记忆"]', '喜欢喝乌龙茶'); await sw.evaluate(() => document.querySelector('input[aria-label="新记忆"]').parentElement.querySelector('button').click()); await sleep(900);
+      check('重点记忆只能加和删，没有修改按钮', await sw.evaluate(() => { const li = [...document.querySelectorAll('ul.lines li')].find(x => /乌龙茶/.test(x.textContent)); return !!li && !!li.querySelector('button[aria-label="删除"]') && !li.querySelector('button[aria-label="修改"]') && !document.querySelector('input[aria-label="修改记忆"]') && typeof window.pet.settings.memory.edit === 'undefined'; }));
+      check('「成长」在同一页下面', await sw.evaluate(() => { const g = document.querySelector('#sec-growth'), all = [...document.querySelectorAll('h1, h2')].map(x => x.firstChild.textContent); return !!g && g.firstChild.textContent === '成长' && all.indexOf('成长') > all.indexOf('日记') && all.some(x => /性格修改申请/.test(x)) && all.includes('审视简报'); }));
+      await sw.evaluate(() => window.pet.openSettings('growth')); await sleep(1200);
+      check('旧的「成长」入口打开这一页并滚到那一段', await sw.evaluate(() => { const g = document.querySelector('#sec-growth'), m = document.querySelector('main'); return !!g && ((document.querySelector('h1') || {}).firstChild || {}).textContent === '角色与成长' && m.scrollTop > 200 && g.getBoundingClientRect().top >= m.getBoundingClientRect().top - 2 && g.getBoundingClientRect().bottom <= m.getBoundingClientRect().bottom; }));
+      await go('模型');
+      check('「连接」在「模型」页下面', await sw.evaluate(() => { const c = document.querySelector('#sec-conn'); return !!c && c.firstChild.textContent === '连接' && [...document.querySelectorAll('button')].some(b => /添加连接/.test(b.textContent)) && document.querySelector('main').scrollTop < 5; }));
+      await go('表情与台词');
+      check('表情、台词和自动生成的开关在一页', await sw.evaluate(() => { const all = [...document.querySelectorAll('h1, h2')].map(x => x.firstChild.textContent); return all[0] === '表情与台词' && ['自动生成', '表情', '加一张', '什么时候用哪张', '她攒的台词'].every(x => all.includes(x)) && document.querySelectorAll('#lookGallery figure').length > 3 && /表情对不上时自己画新差分/.test(document.body.innerText); }));
+      await sw.screenshot({ path: OUT + '/settings-looks.png', fullPage: true });
+      await go('角色与成长');
       await sw.screenshot({ path: OUT + '/settings-memory.png', fullPage: true });
       // 朗读、语音助手、Echo 合成了一个「语音」插件：左边只有一项，页面顶上三个标签
       await go('语音');

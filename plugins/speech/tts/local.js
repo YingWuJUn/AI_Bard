@@ -1,30 +1,43 @@
-// 朗读的「本机模型（直接调用）」：自己起一个常驻的 CosyVoice 进程（sidecar/cosyvoice_server.py），
+// 朗读的「本机模型（直接调用）」：自己起一个常驻的语音模型进程（sidecar/tts_server.py），
 // 模型只加载一次，之后每句话只花合成本身的时间。不用开 VoiceStudio 这类桌面程序。
-// 朗读插件和主播插件共用这一个进程（同一套 Python / CosyVoice / 模型时）。
+// 哪种模型看 KINDS（CosyVoice、IndexTTS2、VoxCPM），别的模型可以用「自己的脚本」接进来（脚本说同一套 JSON 行协议）。
+// 朗读插件和主播插件共用这一个进程（同一种模型、同一套 Python / 文件夹时）。
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { StringDecoder } = require('string_decoder');
 const proc = require('../../../src/core/proc');
 
-const SCRIPT = process.env.XIAOKE_TTS_SIDECAR || proc.unpacked(path.join(__dirname, 'sidecar', 'cosyvoice_server.py'));   // 测试时换成假的
+const SCRIPT = process.env.XIAOKE_TTS_SIDECAR || proc.unpacked(path.join(__dirname, 'sidecar', 'tts_server.py'));   // 测试时换成假的
 const LOAD_MS = Number(process.env.XIAOKE_TTS_LOAD_MS) || 5 * 60000, SPEAK_MS = 120000;
 const MAX_LINE = 8 * 1024 * 1024, MAX_PCM = 48 * 1024 * 1024;   // 一行协议消息、一句话的声音最多这么大（超了就是进程在乱写）
 const isWin = process.platform === 'win32';
 const exists = p => { try { return !!p && fs.existsSync(p); } catch { return false; } };
 
-// 用哪个 Python、哪个模型：没填就按 CosyVoice 文件夹里常见的位置找
+// 能直接调用的模型。folder：它的源码文件夹叫什么、里面要有哪个子文件夹才算对（没有 marker 的是 pip 装的，文件夹只用来找 .venv）
+const KINDS = {
+  cosyvoice: { name: 'CosyVoice', folder: 'CosyVoice 文件夹', marker: 'cosyvoice', needRepo: true },
+  indextts: { name: 'IndexTTS2', folder: 'IndexTTS 文件夹', marker: 'indextts', needRepo: true },
+  voxcpm: { name: 'VoxCPM', folder: '装 VoxCPM 的文件夹', marker: '', needRepo: false },
+  custom: { name: '自己的脚本', folder: '模型文件夹', marker: '', needRepo: false, script: true },
+};
+const kindOf = c => (KINDS[c && c.kind] ? c.kind : 'cosyvoice');
+
+// 用哪个 Python、哪个模型：没填就按文件夹里常见的位置找
 function paths(c = {}) {
-  const repo = String(c.repo || '').trim();
+  const kind = kindOf(c), repo = String(c.repo || '').trim();
   const venv = repo ? ['.venv', 'venv'].map(d => path.join(repo, d, isWin ? 'Scripts\\python.exe' : 'bin/python')).find(exists) : '';
-  return { repo, python: String(c.python || '').trim() || venv || (isWin ? 'python' : 'python3'), model: String(c.model || '').trim() };
+  return { kind, repo, python: String(c.python || '').trim() || venv || (isWin ? 'python' : 'python3'), model: String(c.model || '').trim(), script: KINDS[kind].script ? String(c.script || '').trim() : '' };
 }
 function problems(c = {}) {
-  const p = paths(c), out = [];
-  if (!p.repo) out.push('还没填 CosyVoice 文件夹');
-  else if (!exists(path.join(p.repo, 'cosyvoice'))) out.push('这个文件夹不是 CosyVoice（里面要有 cosyvoice 文件夹）：' + p.repo);
+  const p = paths(c), K = KINDS[p.kind], out = [];
+  if (K.script) { if (!p.script) out.push('还没填脚本'); else if (!exists(p.script)) out.push('找不到脚本：' + p.script); }
+  if (!p.repo) { if (K.needRepo) out.push(`还没填 ${K.folder}`); }
+  else if (!exists(p.repo)) out.push('找不到这个文件夹：' + p.repo);
+  else if (K.marker && !exists(path.join(p.repo, K.marker))) out.push(`这个文件夹不是 ${K.name}（里面要有 ${K.marker} 文件夹）：` + p.repo);
   if (c.python && !exists(p.python)) out.push('找不到 Python：' + p.python);
-  if (p.model && !exists(p.model)) out.push('找不到模型文件夹：' + p.model);
+  // 模型：文件夹要在；VoxCPM 还可以填 Hugging Face 上的名字（openbmb/VoxCPM2 这种），自己的脚本随便它怎么用
+  if (p.model && !exists(p.model) && !K.script && !(p.kind === 'voxcpm' && /^[\w.-]+\/[\w.-]+$/.test(p.model))) out.push('找不到模型文件夹：' + p.model);
   return out;
 }
 
@@ -64,13 +77,18 @@ function onEvent(ev, me) {
 }
 
 // 起进程（已经在跑、配置没变就什么都不做）。warm：模型加载完先试合成一句，把第一次的慢放在没人等的时候
+// 一个进程对应一组「哪种模型、哪个脚本、哪个 Python、哪个文件夹、哪个模型」；设置改了其中一样，就不是同一个了
+const keyOf = p => JSON.stringify([p.kind, p.script, p.python, p.repo, p.model]);
+const fits = c => !child || key === keyOf(paths(c));
 function start(c = {}, warm = null) {
-  const p = paths(c), k = JSON.stringify([p.python, p.repo, p.model]);
+  const p = paths(c), k = keyOf(p);
   if (child && key === k) return;
   if (child) stop();
   const bad = problems(c);
   if (bad.length) { lastError = bad.join('；'); changed(); throw new Error(lastError); }
-  const args = [SCRIPT, '--repo', p.repo];
+  // 自己的脚本：照样收到 --repo / --model（填了的话）和预热参数，用不用随它
+  const args = p.script ? [p.script] : [SCRIPT, '--kind', p.kind];
+  if (p.repo) args.push('--repo', p.repo);
   if (p.model) args.push('--model', p.model);
   if (warm && warm.ref_audio) args.push('--warm', '你好呀。', '--warm-ref', warm.ref_audio);
   key = k; ready = false; info = null; lastError = ''; errTail = '';
@@ -142,4 +160,4 @@ async function synth(c, text, voice = {}) {
 const status = () => ({ running: !!child, ready, info, lastError, loading: !!child && !ready });
 const onChange = f => { listeners.add(f); return () => listeners.delete(f); };
 
-module.exports = { synth, start, stop, status, paths, problems, onChange, wav };
+module.exports = { synth, start, stop, status, paths, problems, fits, onChange, wav, KINDS, kindOf };

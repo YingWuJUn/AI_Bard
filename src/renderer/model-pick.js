@@ -105,8 +105,8 @@
 
   // 模型名在界面上怎么写（用户 2026-12-04：不要带横杠的代号，写成「Opus 5.5」这样）。只改显示，存的、发给模型的还是原来的名字。
   //   claude-opus-5-5 → Opus 5.5，claude-3-5-sonnet-20241022 → Sonnet 3.5 (20241022)，gpt-6.2-sol → GPT-6.2 Sol，
-  //   gemini-4-carbon → Gemini 4 Carbon，deepseek-v4.1-flash → DeepSeek V4.1 Flash；认不出的原样返回
-  const VENDOR = /^(anthropic|openai|google|deepseek)[/.]/i;
+  //   gemini-4-carbon → Gemini 4 Carbon，deepseek-v4.1-flash → DeepSeek V4.1 Flash，jev-1.14 → Jev 1.14；认不出的原样返回
+  const VENDOR = /^(anthropic|openai|google|deepseek|typesafe)[/.]/i;
   const words = s => String(s || '').split('-').filter(Boolean).map(w => (/^(tts|api|hd|xl)$/i.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1))).join(' ');
   function modelName(id) {
     const raw = String(id == null ? '' : id);
@@ -120,6 +120,7 @@
     if ((r = /^gpt-(\d+(?:\.\d+)?)(?:-(.+))?$/i.exec(m))) return `GPT-${r[1]}${rest(r[2])}${tail}`;
     if ((r = /^gemini-(\d+(?:\.\d+)?)(?:-(.+))?$/i.exec(m))) return `Gemini ${r[1]}${rest(r[2])}${tail}`;
     if ((r = /^deepseek-(.+)$/i.exec(m))) return `DeepSeek${rest(r[1].replace(/^v(?=\d)/i, 'V'))}${tail}`;
+    if ((r = /^jev(?:-(.+))?$/i.exec(m))) return `Jev${rest(r[1])}${tail}`;
     return raw;
   }
   // 这个连接里的模型怎么写：连接自己给了名字的（Claude Code 的 opus / sonnet 这类别名 → Opus 5.5）用它的

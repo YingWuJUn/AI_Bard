@@ -111,6 +111,29 @@ check('空的不出句子', eq(sentences(''), []) && eq(sentences('  \n '), []))
   delete process.env.FAKE_TTS_FLOOD; delete process.env.FAKE_TTS_HANG;
   handlers.setConfig({ engine: 'local' }); await sleep(400);
 
+  // ---------- 不只 CosyVoice：换一种本机模型 ----------
+  {
+    const idx = path.join(data, 'index-tts'); fs.mkdirSync(path.join(idx, 'indextts'), { recursive: true });
+    check('每种模型各查各的文件夹', Local.problems({ kind: 'indextts' }).join().includes('还没填 IndexTTS 文件夹') && Local.problems({ kind: 'indextts', repo }).join().includes('不是 IndexTTS') && !Local.problems({ kind: 'indextts', repo: idx }).length
+      && !Local.problems({ kind: 'voxcpm' }).length && !Local.problems({ kind: 'voxcpm', model: 'openbmb/VoxCPM2' }).length && Local.problems({ kind: 'voxcpm', model: path.join(data, 'nope') }).join().includes('找不到模型文件夹')
+      && Local.problems({ kind: 'custom' }).join().includes('还没填脚本') && Local.kindOf({ kind: 'whatever' }) === 'cosyvoice');
+    check('设置页拿得到有哪几种', eq(handlers.state().local.kinds.map(k => k.id), ['cosyvoice', 'indextts', 'voxcpm', 'custom']));
+    let c = handlers.setConfig({ local: { kind: 'indextts' } }); await sleep(150);
+    check('换一种模型：文件夹换成那一种的（没填过是空的），原来那种的记着，音色不动', c.local.kind === 'indextts' && c.local.repo === '' && c.local.python === '' && c.local.saved.cosyvoice.repo === repo && c.local.ref_audio === ref, c.local);
+    check('新的那种还没填好：原来的进程先停掉', !Local.status().running, Local.status());
+    c = handlers.setConfig({ local: { repo: idx, python: process.execPath } }); await sleep(400);
+    check('进程带着 --kind indextts 和它的文件夹', Local.status().ready && seen().argv[seen().argv.indexOf('--kind') + 1] === 'indextts' && seen().argv.includes(idx), seen().argv);
+    c = handlers.setConfig({ local: { kind: 'cosyvoice' } }); await sleep(400);
+    check('换回来：原来填的文件夹还在', c.local.kind === 'cosyvoice' && c.local.repo === repo && c.local.saved.indextts.repo === idx && Local.status().ready && seen().argv[seen().argv.indexOf('--kind') + 1] === 'cosyvoice', seen().argv);
+    c = handlers.setConfig({ local: { kind: 'nope', saved: { cosyvoice: { repo: 'x' } } } });
+    check('不认识的种类不收，记着的那份也不让外面改', c.local.kind === 'cosyvoice' && c.local.saved.indextts.repo === idx && (c.local.saved.cosyvoice || {}).repo !== 'x', c.local);
+    // 自己的脚本：直接跑那个脚本（不带 --kind），说的是同一套协议
+    c = handlers.setConfig({ local: { kind: 'custom', script: path.join(__dirname, 'fake-tts-sidecar.js'), python: process.execPath } }); await sleep(400);
+    check('自己的脚本：直接跑它，不带 --kind', Local.status().ready && !seen().argv.includes('--kind'), seen().argv);
+    check('自己的脚本读得出来', (await Local.synth(c.local, '用自己的脚本读。').then(r => r.mime, e => e.message)) === 'audio/wav');
+    handlers.setConfig({ local: { kind: 'cosyvoice' } }); await sleep(300);
+  }
+
   // 换成别的方式：模型进程停掉
   handlers.setConfig({ engine: 'system' }); await sleep(100);
   check('换成系统语音后模型进程停了', !Local.status().running);

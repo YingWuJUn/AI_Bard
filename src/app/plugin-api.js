@@ -121,7 +121,7 @@ const petsApi = {
       packs.remove(packDirs().userDir, id); ctx.refreshAllSettings(); return true;
     },
     openFolder: id => { const x = packs.list(packDirs()).find(p => p.id === id); if (x) shell.openPath(x.dir); return !!x; },
-    // 一个包的全部内容（立绘含「她的图片」里换过的），给角色工坊拿来改成新角色包
+    // 一个包的全部内容（立绘含「表情与台词」里换过的），给角色工坊拿来改成新角色包
     read: id => {
       const { builtinDir, userDir } = packDirs(), c = new Characters(builtinDir, userDir, path.join(ctx.UD(), 'learned'));
       const cur = c.load(id); if (cur.id !== id && path.basename(cur.dir) !== id) throw new Error('没有这个角色包');
@@ -244,7 +244,7 @@ function makePluginApi(p, mgr) {
     },
     dataDir: path.join(ctx.UD(), 'plugin-data', p.id),
     // 插件记忆：把她在这个插件里的经历（心得、复盘、日记、结局）写进她自己的记忆文件夹 memory/…/plugins/<插件id>.json。
-    //   设置「角色与记忆」→「插件记忆」里能看能删；聊天时每次带上 brief（没写就带第一栏最新一条），用户提到 title 或 keywords 时整页带上。
+    //   设置「角色与成长」→「插件记忆」里能看能删；聊天时每次带上 brief（没写就带第一栏最新一条），用户提到 title 或 keywords 时整页带上。
     //   pet：桌宠 id 或 api.pets 给的句柄。note(pet, { brief, keywords, sections: [{ title, items }] }) 按栏目替换；
     //   log(pet, 栏目, 一句话, { max }) 往这一栏最前面加一条；read(pet) 读回来。找不到这个桌宠返回 null
     memory: (() => {
@@ -301,6 +301,7 @@ function makePluginApi(p, mgr) {
     prices: {
       list: () => prices().list(settings.get('prices') || {}),
       norm: m => prices().norm(m),
+      vendorOf: m => prices().vendorOf(m),
       set: (model, price) => { const P = prices(), m = P.norm(model); if (!m) return false; const cur = { ...(settings.get('prices') || {}) }; if (price == null) delete cur[m]; else if (P.valid(price)) cur[m] = price; else return false; settings.apply({ prices: cur }); return true; },
     },
     // 汇率（美元 → 人民币 / 欧元 / 日元），每天取一次：format(美元, 'CNY') → "¥1.23"

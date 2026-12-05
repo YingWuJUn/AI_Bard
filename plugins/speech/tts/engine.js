@@ -4,8 +4,8 @@
 //   http    自己的语音服务（比如本机的 GPT-SoVITS），地址模板里 {text} 换成要读的话
 //   voicestudio  本机的 VoiceStudio（默认 http://127.0.0.1:3900/generate），用参考音克隆音色：
 //           cfg.voicestudio = { url, ref_audio(本机文件), instruct, seed, engine, effect_preset, language }
-//   local   本机模型（直接调用）：自己起一个常驻的 CosyVoice 进程（local.js），不用开 VoiceStudio：
-//           cfg.local = { repo(CosyVoice 文件夹), python, model, dir(人设文件夹), ref_audio, ref_text, instruct, seed }
+//   local   本机模型（直接调用）：自己起一个常驻的语音模型进程（local.js），不用开 VoiceStudio：
+//           cfg.local = { kind(哪种模型), repo(它的文件夹), python, model, script, dir(人设文件夹), ref_audio, ref_text, instruct, seed }
 const fs = require('fs');
 const path = require('path');
 const { getEnv } = require('../../../src/core/env');
@@ -26,7 +26,7 @@ async function fetchAudio(cfg, text) {
   if (cfg.engine === 'local') return require('./local').synth(cfg.local || {}, text, localVoice(cfg));
   if (cfg.engine === 'openai') {
     const o = cfg.openai, key = getEnv(o.keyEnv);
-    if (!key) throw new Error(`没找到 ${o.keyEnv}：到「连接」页填 key，或者设环境变量`);
+    if (!key) throw new Error(`没找到 ${o.keyEnv}：到「模型」页的连接里填 key，或者设环境变量`);
     const base = String(o.base || DEFAULTS.openai.base).replace(/\/+$/, '');
     // key 会放在请求头里发出去：不是本机的地址必须用 https，免得 key 在网上明文传
     if (!/^https:\/\//i.test(base) && !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/i.test(base)) throw new Error('接口地址要用 https://（本机的服务可以用 http://127.0.0.1）');

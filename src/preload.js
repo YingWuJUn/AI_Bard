@@ -44,7 +44,7 @@ else contextBridge.exposeInMainWorld('pet', {
     testProvider: id => inv('providers:test', id), setKey: (name, value) => inv('keys:set', { name, value }), removeKey: name => inv('keys:remove', name),
     clearMemory: () => inv('memory:clear'), togglePlugin: (id, enabled, confirmHigh) => inv('plugin:toggle', { id, enabled, confirmHigh }), reviewPlugin: (id, strong) => inv('plugin:review', { id, strong }),
     memory: {
-      add: (section, text) => inv('memory:core-add', { section, text }), edit: (id, text, section) => inv('memory:core-edit', { id, text, section }),
+      add: (section, text) => inv('memory:core-add', { section, text }),
       remove: id => inv('memory:core-remove', id), undo: id => inv('memory:undo', id), review: () => inv('memory:review'),
       archive: (day, q) => inv('memory:archive', { day, q }), removeEntry: (t, content) => inv('memory:entry-remove', { t, content }), setCompressed: text => inv('memory:compressed-set', text),
       removePlugin: id => inv('memory:plugin-remove', id), removePluginItem: (id, section, text) => inv('memory:plugin-item-remove', { id, section, text }),

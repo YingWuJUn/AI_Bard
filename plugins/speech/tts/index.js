@@ -1,9 +1,9 @@
 // 朗读插件：把她说的话读出来。
 //   system  系统自带的语音（Windows 的「讲述人」语音、Mac 的「朗读」语音），在一个看不见的窗口里用浏览器的 speechSynthesis 读。免费、不联网
-//   openai  OpenAI 的语音接口（/audio/speech），key 和连接一样：填变量名，key 可以在「连接」页填或放环境变量
+//   openai  OpenAI 的语音接口（/audio/speech），key 和连接一样：填变量名，key 可以在「模型」页的连接里填或放环境变量
 //   http    自己的语音服务（比如本机的 GPT-SoVITS）：填一个地址模板，{text} 换成要读的话，返回音频
 //   voicestudio  本机的 VoiceStudio 桌面程序（要开着）
-//   local   本机模型（直接调用）：自己起一个常驻的 CosyVoice 进程，不用开别的程序（local.js）
+//   local   本机模型（直接调用）：自己起一个常驻的语音模型进程（CosyVoice、IndexTTS2、VoxCPM，或者自己的脚本），不用开别的程序（local.js）
 // 免打扰时不读。只读她自己说的话（聊天回答；也可以选连自言自语、闲聊一起读），程序的提示不读。
 const fs = require('fs');
 const path = require('path');
@@ -20,8 +20,9 @@ const DEFAULTS = {
   openai: { base: 'https://api.openai.com/v1', keyEnv: 'OPENAI_API_KEY', model: 'gpt-4o-mini-tts', voice: 'alloy' },
   http: { url: 'http://127.0.0.1:9880/?text={text}&text_language=zh' },
   voicestudio: { url: 'http://127.0.0.1:3900', dir: '', ref_audio: '', instruct: '', seed: '' },
-  // 本机模型：repo = CosyVoice 文件夹；python / model 不填就用文件夹里的；dir = 人设文件夹（音色用它的），下面几项自己填了的优先
-  local: { repo: '', python: '', model: '', dir: '', ref_audio: '', ref_text: '', instruct: '', seed: '', preload: true, idleMinutes: 0 },
+  // 本机模型：kind = 哪种模型（local.js 的 KINDS）；repo = 它的文件夹；python / model 不填就用文件夹里的；script = 自己的脚本（kind 是 custom 时）；
+  // saved = 别的几种模型上次填的 repo / python / model / script（换回去时不用重填）；dir = 人设文件夹（音色用它的），下面几项自己填了的优先
+  local: { kind: 'cosyvoice', repo: '', python: '', model: '', script: '', saved: {}, dir: '', ref_audio: '', ref_text: '', instruct: '', seed: '', preload: true, idleMinutes: 0 },
   queue: 1,                  // 正在读的那句之外，最多还排几句（新的来了挤掉最旧的）
   waitGen: true,             // 这句的声音还没生成好、或者还有排着的，她先不想后面的话（用户 2026-12-04）
   output: '',                // 从哪个声音设备放（设备名）；空 = 系统默认。系统自带的语音不受这个管
@@ -113,17 +114,29 @@ module.exports = function activate(api) {
 
   // 设置页
   api.addSettingsPage({ id: 'main', title: '朗读', icon: 'speaker', script: 'page.js' });
-  api.handle('state', () => { if (!voices.length) ensurePlayer(); if (player && player.isOpen) player.send('outputs', null); return { cfg, voices, outputs, lastError, pets: api.pets.list().map(p => ({ id: p.id, name: p.name })), local: { ...Local.status(), paths: Local.paths(cfg.local), problems: cfg.engine === 'local' ? Local.problems(cfg.local) : [] } }; });
+  api.handle('state', () => { if (!voices.length) ensurePlayer(); if (player && player.isOpen) player.send('outputs', null); return { cfg, voices, outputs, lastError, pets: api.pets.list().map(p => ({ id: p.id, name: p.name })), local: { ...Local.status(), paths: Local.paths(cfg.local), problems: cfg.engine === 'local' ? Local.problems(cfg.local) : [], kinds: Object.entries(Local.KINDS).map(([id, k]) => ({ id, name: k.name, folder: k.folder, needRepo: k.needRepo, script: !!k.script })) } }; });
   api.handle('setConfig', patch => {
-    for (const [k, v] of Object.entries(patch || {})) {
+    for (let [k, v] of Object.entries(patch || {})) {
       if (!(k in DEFAULTS)) continue;
+      if (k === 'local' && v) v = localPatch(v);
       if (k === 'openai' || k === 'http' || k === 'voices' || k === 'voicestudio' || k === 'local') cfg[k] = { ...cfg[k], ...(v || {}) };
       else cfg[k] = v;
     }
     save(); if (wake) wake(); syncHush();
-    if (cfg.engine !== 'local') Local.stop(); else if ('local' in (patch || {}) || 'engine' in (patch || {})) preload();
+    // 换了模型种类或文件夹：原来那个进程不再对得上，先停掉（它占着好几 GB 显存），新的填好了才起
+    if (cfg.engine !== 'local' || !Local.fits(cfg.local)) Local.stop();
+    if (cfg.engine === 'local' && ('local' in (patch || {}) || 'engine' in (patch || {}))) preload();
     return cfg;
   });
+  // 换一种本机模型：现在这种填的文件夹、Python、模型先记下来，换成那一种上次填的（没填过就是空的）
+  const PER_KIND = ['repo', 'python', 'model', 'script'];
+  function localPatch(v) {
+    v = { ...v }; delete v.saved;
+    if (!('kind' in v)) return v;
+    if (!Local.KINDS[v.kind] || v.kind === Local.kindOf(cfg.local)) { delete v.kind; return v; }
+    const saved = { ...(cfg.local.saved || {}), [Local.kindOf(cfg.local)]: Object.fromEntries(PER_KIND.map(k => [k, cfg.local[k] || ''])) };
+    return { ...Object.fromEntries(PER_KIND.map(k => [k, ''])), ...(saved[v.kind] || {}), ...v, saved };
+  }
   // 本机模型：打开桌宠就先把模型加载好（要二三十秒），第一句就不用等加载
   function preload() {
     if (cfg.engine !== 'local' || !cfg.local.preload || Local.problems(cfg.local).length) return;

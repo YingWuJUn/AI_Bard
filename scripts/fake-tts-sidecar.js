@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 假的语音模型进程（测试用），协议和 plugins/speech/tts/sidecar/cosyvoice_server.py 一样：
+// 假的语音模型进程（测试用），协议和 plugins/speech/tts/sidecar/tts_server.py 一样：
 // 每句回一段静音，长度按字数算；FAKE_TTS_DELAY 是每句「合成」花的毫秒数；收到的请求记进 FAKE_TTS_LOG。
 const fs = require('fs');
 const out = o => process.stdout.write(JSON.stringify(o) + '\n');

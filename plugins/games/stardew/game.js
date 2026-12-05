@@ -163,7 +163,7 @@ module.exports = function makeGame(api) {
     catch (e) { api.log('日记没写上', e.message); return false; }
   }
 
-  // ---- 记忆：心得、每天的概况和回信写进她自己的记忆（设置「角色与记忆」→「插件记忆」能看，聊天时她读得到）；日记不进 ----
+  // ---- 记忆：心得、每天的概况和回信写进她自己的记忆（设置「角色与成长」→「插件记忆」能看，聊天时她读得到）；日记不进 ----
   const days = () => readJson(daysFile, []).map(({ diary, journal, ...x }) => x);   // 旧版留下的日记字段一律不往外拿
   function remember(p = pet()) {
     if (!p || !api.memory) return;

@@ -98,7 +98,7 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ per
   await pet.evaluate(() => window.pet.openSettings('lifestyle:life')); await sleep(2500);
   const sw = app.windows().find(w => w.url().includes('settings.html'));
   await sw.setViewportSize({ width: 900, height: 760 }); await sw.screenshot({ path: OUT + '/life-mode.png' });
-  // AI大家族里的其他 AI 也有「她的图片」（决策 91）：从大家族页的按钮打开大肥鱼自己的设置
+  // AI大家族里的其他 AI 也有「表情与台词」（决策 91）：从大家族页的按钮打开大肥鱼自己的设置
   const opened = await pet.evaluate(() => window.pet.plugin.call('multi-pet', 'openSettings', { id: 'p1', page: 'look' }));
   // Windows 上新窗口出来得慢：最多等 15 秒，按标题认出大肥鱼的设置窗
   let fw = null;
@@ -109,8 +109,8 @@ fs.writeFileSync(DATA + '/plugin-data/multi-pet/room.json', JSON.stringify({ per
   if (!fw) console.log('openSettings 返回', opened, '窗口', JSON.stringify(await wins()), await Promise.all(app.windows().map(async w => w.url() + ' ' + (await w.title().catch(e => e.message)) + ' ' + (w === sw))));
   if (!fw) check('大肥鱼的设置窗打开了', false); else {
     await fw.waitForSelector('#lookGallery figure', { timeout: 8000 }).catch(() => {});
-    const info = await fw.evaluate(() => ({ nav: [...document.querySelectorAll('nav *, aside *')].some(e => e.textContent.trim() === '她的图片'), cards: document.querySelectorAll('#lookGallery figure').length, h1: ((document.querySelector('h1') || {}).firstChild || {}).textContent }));   // 标题后面跟着「!」说明图标，只比标题自己的字
-    check('大肥鱼的设置里有「她的图片」页，并直接打开', info.nav && info.h1 === '她的图片');
+    const info = await fw.evaluate(() => ({ nav: [...document.querySelectorAll('nav *, aside *')].some(e => e.textContent.trim() === '表情与台词'), cards: document.querySelectorAll('#lookGallery figure').length, h1: ((document.querySelector('h1') || {}).firstChild || {}).textContent }));   // 标题后面跟着「!」说明图标，只比标题自己的字
+    check('大肥鱼的设置里有「表情与台词」页，并直接打开到表情那一段', info.nav && info.h1 === '表情与台词');
     const g = await fw.evaluate(() => window.pet.settings.get());
     check('列出的是大肥鱼自己角色包的表情', info.cards > 0 && info.cards === g.moodGallery.length && g.scope.petId === 'p1');
     await fw.screenshot({ path: OUT + '/look-dafeiyu.png' });
