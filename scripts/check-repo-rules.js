@@ -2,6 +2,7 @@
 // node scripts/check-repo-rules.js [--list]
 //
 // 每条规则带着「为什么」，出错时一起打出来：理由只在真的碰到这条规则时才进上下文，平时不占地方。
+// 「原决策 #N」是原来 DECISIONS.md 的编号，完整原文：git show ce6490a:DECISIONS.md
 // 要改规则本身（比如用户改主意了），改这里，并在 DECISIONS.md 记一句。
 const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
@@ -24,7 +25,7 @@ const grep = (re, files) => { const hits = []; for (const f of files) { const s 
 const RULES = [
   {
     id: 'privacy',
-    why: '仓库要开源（DECISIONS #8）：不能有个人信息。作者本机的部署路径、账号、邮箱、key 放私有仓库 xiaoke-bard 或本机。',
+    why: '仓库要开源（原决策 #8）：不能有个人信息。作者本机的部署路径、账号、邮箱、key 放私有仓库 xiaoke-bard 或本机。',
     run(files) {
       const t = files.filter(f => TEXT.test(f) && f !== 'package-lock.json' && f !== 'scripts/check-repo-rules.js');
       const pats = [
@@ -40,7 +41,7 @@ const RULES = [
   },
   {
     id: 'no-third-party-binaries',
-    why: '模型权重、游戏数据、Live2D 模型和 Cubism Core、AGPL 项目的程序都不进仓库（DECISIONS #114 #115 #118 #128）：许可证不允许，或者体积太大。让用户自己下载，在 INTUITION.md 这类说明里写装法。音频也不进仓库：直播曲库是商用歌曲，音色参考音是私人的。',
+    why: '模型权重、游戏数据、Live2D 模型和 Cubism Core、AGPL 项目的程序都不进仓库（原决策 #114 #115 #118 #128）：许可证不允许，或者体积太大。让用户自己下载，在 INTUITION.md 这类说明里写装法。音频也不进仓库：直播曲库是商用歌曲，音色参考音是私人的。',
     run(files) {
       const bad = /\.(pt|pth|ckpt|safetensors|onnx|gguf|moc3|dll|exe|so|dylib|pck|wav|mp3|m4a|flac|ogg)$/i;
       return files.filter(f => bad.test(f) || /live2dcubismcore/i.test(f)).map(f => ({ file: f, line: 0, text: path.basename(f) }));
@@ -58,7 +59,7 @@ const RULES = [
   },
   {
     id: 'frozen-ids',
-    why: '插件 id、部件 id、数据文件夹名、右键菜单开关和设置页别名定了就不改（DECISIONS #53 #98 #121 #129 #132）：改了老用户的数据、设置和按钮就对不上。界面上的名字随便改；要新增就往 scripts/fixtures/frozen-ids.json 里加。',
+    why: '插件 id、部件 id、数据文件夹名、右键菜单开关和设置页别名定了就不改（原决策 #53 #98 #121 #129 #132）：改了老用户的数据、设置和按钮就对不上。界面上的名字随便改；要新增就往 scripts/fixtures/frozen-ids.json 里加。',
     run() {
       const hits = [], miss = (kind, id, where) => hits.push({ file: where, line: 0, text: `${kind}「${id}」不见了` });
       const plugins = new Set(), parts = new Set();

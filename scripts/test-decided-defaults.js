@@ -1,6 +1,7 @@
 // 用户拍板过的默认值和门槛。以前只写在 DECISIONS.md 里，AI「顺手调一下」也不会有人发现；现在改了这里就会红。
 // node scripts/test-decided-defaults.js
 //
+// 「#N」是原来 DECISIONS.md 的编号，完整原文：git show ce6490a:DECISIONS.md
 // 真要改（用户改主意了）：改代码、改这里的期望值，并在 DECISIONS.md 记一句是谁、哪天定的。
 const settings = require('../src/core/settings');
 const { DEFAULTS: LIVE } = require('../plugins/live/index');

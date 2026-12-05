@@ -84,7 +84,7 @@ for (const f of DOCS) {
   const have = new Set([...dec.matchAll(/#(\d+)\b/g)].map(m => m[1]));
   for (const f of tracked.filter(f => /^(src|plugins|scripts)\/.*\.(js|html|py)$/.test(f))) {
     const s = read(f);
-    for (const m of s.matchAll(/(?:DECISIONS|决策)\s*#(\d+)/g)) if (!have.has(m[1])) bad(`${f}:${s.slice(0, m.index).split('\n').length}`, `引用的决策 #${m[1]} 在 DECISIONS.md 里找不到`);
+    for (const m of s.matchAll(/(?<!原)(?:DECISIONS|决策)\s*#(\d+)/g)) if (!have.has(m[1])) bad(`${f}:${s.slice(0, m.index).split('\n').length}`, `引用的决策 #${m[1]} 在 DECISIONS.md 里找不到`);
   }
   const v = require('../package.json').version;
   if (!read('CHANGELOG.md').includes(v.replace(/-beta$/, ''))) bad('CHANGELOG.md', `package.json 的版本 ${v} 在 CHANGELOG 里没有`);
