@@ -13,7 +13,7 @@ const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const problems = [];
 const bad = (file, msg) => problems.push(`${file}  ${msg}`);
 
-const tracked = (() => { try { return execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(Boolean); } catch { return []; } })();
+const tracked = (() => { try { return execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(Boolean); } catch { return []; } })();
 // CHANGELOG 是历史记录，提到后来删掉的文件是正常的
 const DOCS = tracked.filter(f => /\.md$/i.test(f) && f !== 'CHANGELOG.md' && !f.startsWith('characters/'));
 

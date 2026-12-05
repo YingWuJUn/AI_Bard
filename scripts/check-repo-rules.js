@@ -9,7 +9,7 @@ const ROOT = path.join(__dirname, '..');
 const FROZEN = require('./fixtures/frozen-ids.json');
 
 function tracked() {
-  try { return execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean); }
+  try { return execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(f => f && fs.existsSync(path.join(ROOT, f))); }
   catch {   // 不是 git 仓库（比如解压的发布包）：自己走一遍
     const out = [];
     const walk = d => { for (const e of fs.readdirSync(path.join(ROOT, d), { withFileTypes: true })) { const p = d ? `${d}/${e.name}` : e.name; if (e.isDirectory()) { if (!/^(\.git|node_modules|dist|e2e-out)$/.test(e.name)) walk(p); } else out.push(p); } };
