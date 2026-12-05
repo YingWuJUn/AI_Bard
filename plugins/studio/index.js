@@ -1246,3 +1246,5 @@ module.exports = function activate(api) {
   api.on('ready', () => fx.refresh().then(push));
 };
 module.exports.firstJson = firstJson;   // 给测试用
+
+module.exports.DEFAULTS = DEFAULTS;   // 给测试用（scripts/test-decided-defaults.js）

@@ -147,3 +147,5 @@ module.exports = function activate(api) {
   api.handle('localRestart', () => { Local.stop(); try { Local.start(cfg.local, engine.localVoice(cfg)); return { ok: true }; } catch (e) { return { ok: false, text: e.message }; } });
   api.handle('test', async ({ text } = {}) => { lastError = ''; await speak(text || '你好，我是小克。这样读听得清楚吗？', 'main', { force: true }); return { ok: !lastError, text: lastError || '读完了' }; });
 };
+
+module.exports.DEFAULTS = DEFAULTS;   // 给测试用（scripts/test-decided-defaults.js）

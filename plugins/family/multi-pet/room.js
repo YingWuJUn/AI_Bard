@@ -469,3 +469,5 @@ module.exports = function makeRoom(api) {
     get active() { return !!(topic && !topic.ended); },
   };
 };
+
+module.exports.ROOM_DEFAULTS = ROOM_DEFAULTS;   // 给测试用（scripts/test-decided-defaults.js）

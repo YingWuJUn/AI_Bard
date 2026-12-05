@@ -1,0 +1,7 @@
+{
+  "plugins": ["family", "games", "lifestyle", "live", "speech", "studio", "usage-stats"],
+  "parts": ["multi-pet", "character-maker", "trpg", "spire", "stardew", "tts", "voice", "echo"],
+  "dataDir": "xiaoke-pet",
+  "menuToggles": ["menuRoom", "menuStudio", "menuTrpg", "menuSpire", "menuStardew", "menuLive"],
+  "settingsAliases": ["conn", "look", "growth"]
+}

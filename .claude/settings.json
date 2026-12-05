@@ -1,0 +1,7 @@
+{
+  "hooks": {
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-stop-hook.js\"", "timeout": 60 } ] }
+    ]
+  }
+}

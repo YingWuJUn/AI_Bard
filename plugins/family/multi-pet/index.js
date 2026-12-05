@@ -150,3 +150,5 @@ module.exports = function activate(api) {
   api.handle('packs.remove', ({ id } = {}) => api.pets.packs.remove(id));
   api.handle('packs.open', ({ id } = {}) => api.pets.packs.openFolder(id));
 };
+
+module.exports.DEFAULTS = DEFAULTS;   // 给测试用（scripts/test-decided-defaults.js）
