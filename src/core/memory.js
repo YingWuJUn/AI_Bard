@@ -169,21 +169,13 @@ class Memory {
     this.data.changes.unshift({ id: uid(), t: Date.now(), op, before: before ? { ...before } : null, after: after ? { ...after } : null, ...extra });
     this.data.changes = this.data.changes.slice(0, 500);
   }
+  // 重点记忆只能加和删，不能改（用户 2026-12-05）。by: 'user' 是用户在设置里加的；'her' 是聊天时用户让她记的（进修改记录，可以撤销）
   addCore(section, text, { by = 'her', reason = '', p } = {}) {
     const item = { id: uid(), section: SECTIONS.includes(section) ? section : '我们之间的事', text: String(text || '').trim(), by, t: Date.now() };
     if (!item.text) return null;
     this.data.core.push(item);
     if (by === 'her') this.log('add', null, item, { reason, p });
     this.save(); return item;
-  }
-  updateCore(id, text, { by = 'her', section, reason = '', p } = {}) {
-    const c = this.data.core.find(x => x.id === id); if (!c) return null;
-    if (by === 'her' && c.by === 'user') return null;  // 用户写的她不能改
-    const before = { ...c }; c.text = String(text || '').trim(); c.t = Date.now();
-    if (section && SECTIONS.includes(section)) c.section = section;
-    if (by === 'user') c.by = 'user';
-    if (by === 'her') this.log('update', before, c, { reason, p });
-    this.save(); return c;
   }
   removeCore(id, { by = 'her', op = 'remove', reason = '', p } = {}) {
     const i = this.data.core.findIndex(x => x.id === id); if (i < 0) return null;
