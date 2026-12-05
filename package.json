@@ -6,6 +6,9 @@
   "private": true,
   "scripts": {
     "start": "electron .",
+    "test": "node scripts/run-tests.js",
+    "check": "node scripts/run-tests.js --fast",
+    "release-check": "node scripts/check-models.js && node scripts/run-tests.js",
     "dist": "electron-builder --win portable",
     "dist:mac": "electron-builder --mac dmg"
   },
@@ -17,7 +20,12 @@
   "build": {
     "appId": "local.xiaoke.pet",
     "productName": "AI Bard：Fantastic Journey",
-    "asarUnpack": ["plugins/games/spire/intuition/**", "plugins/speech/voice/sidecar/**", "plugins/speech/echo/sidecar/**", "plugins/speech/tts/sidecar/**"],
+    "asarUnpack": [
+      "plugins/games/spire/intuition/**",
+      "plugins/speech/voice/sidecar/**",
+      "plugins/speech/echo/sidecar/**",
+      "plugins/speech/tts/sidecar/**"
+    ],
     "files": [
       "src/**/*",
       "assets/**/*",

@@ -72,7 +72,7 @@
 ### 4.4 联动爬塔、联动跑团（#44）
 
 - 爬塔发 `spire:state`（画面变了或每 15 秒）、`spire:say`（她说的话）、`spire:status`（状态灯、直觉前三）。直播这边：回弹幕时带上局面，她在游戏里说的话念给观众，出大事点评一句（进 Boss / 精英、打赢精英 / Boss、血量 ≤30%、换幕），两次点评至少隔 20 秒（`eventGap`）。
-- **爬塔不等她说完话**（作者 2026-11-27）：游戏照常出手，说话那边自己排。爬塔里原来的 `liveWait` 已经删掉，**不要加回来**。开播时的免打扰（`plugin:live`）不会让爬塔停。
+- **爬塔不等她说完话**（作者 2026-11-27）：游戏照常出手，说话那边自己排。爬塔里原来的 `liveWait` 已经删掉（`check-repo-rules.js` 守着）。开播时的免打扰（`plugin:live`）不会让爬塔停。
 - 跑团相反：会等她在直播里把游戏里的话说完再往下（`live:backlog` 事件 + `plugins/games/trpg/table.js` 的 `liveWait`，最多等 60 秒）。点评跑团开场、大成功、大失败、疯狂、重伤倒下、结局。
 - 开关：设置 `spire` / `trpg` 的 `{ on, say, react }`。
 
@@ -118,17 +118,14 @@
 
 - zz73t = zz73s + 乐器：参数 `ParamInstrument` 切换（0 垂手 / 1 鲁特琴 / 2 里拉琴 / 3 小提琴），`ParamStrum` 让拨弦的手臂转；动作组 `PlayLute` / `PlayLyre` / `PlayViolin`（12 秒循环，fade 0）。预览 `play-preview.mp4`。
 - 现在**没进直播间、直播插件里没有任何触发**，作者**还没挑用哪种乐器**（草图里推荐 A 鲁特琴 / C 里拉琴 / D 小提琴，长笛、陶笛会挡嘴）。
-- 详细交接在 `E:\AI\xiaoke\live2d\v7\PROGRESS.md`（项目文件也有一份 `xiaoke-live2d/handoff/PROGRESS.md`）。那之后 Gemini 可能改过文件，接手前先看一遍。
+- 详细交接在项目私有文件 `xiaoke-live2d/handoff/PROGRESS.md`。那之后 Gemini 可能改过文件，接手前先看一遍。
 
 ## 5. 已经定了、不用再问的
 
-- 开播、关播、第一次正式开播都要作者自己点 / 同意；插件不发弹幕、不发动态。
-- 先游戏、再弹幕、最后冷场；冷场 10 秒。
-- 语音：上一句说完再下一句、≤20 字、-3dB。
-- 爬塔直播时不等说话；跑团等。
-- 音乐只放本机曲库、不点歌；用现成的商用曲库，风险已知。
-- Live2D 动作要克制（少看左右、少歪头）。
-- 人设、音色只放私人仓库，不进这个仓库。
+能机器检查的都进了检查脚本，改了会报错并说明理由：开播关播和发帖永远是人自己做、爬塔不等她说完（`scripts/check-repo-rules.js`），冷场 10 秒、一句 20 字、-3dB、游戏先说（`scripts/test-decided-defaults.js`），人设和音色不进仓库（privacy 规则）。剩下两条只能靠人记：
+
+- 音乐只放本机曲库、不开放点歌；用的是现成的商用曲库，B 站版权风险作者知道（2026-11-27）。
+- Live2D 动作要克制：少看左右、少歪头。
 
 ## 6. 已知问题
 
@@ -139,17 +136,9 @@
 - 内存：11-26 彩排时 Windows 提交内存到上限（同时开着 ComfyUI、PSD2Live），桌宠崩、录像截断。直播前把这些关掉。
 - GitHub CI 的 Windows / Mac 任务在 main 上也是没跑起来就失败（没有 runner），不是代码问题。
 
-## 7. 作者 Windows 上的部署（写文档时查过）
+## 7. 作者本机的部署
 
-- 程序：`E:\AI\xiaoke\app`，分支 `xiaoke-local`（9102bdc），没切到 main。main 只多了 #42 的「爬塔心得每类最多 20 条」，切不切都行，没问过作者。
-- 直播设置：`%APPDATA%\xiaoke-pet\plugin-data\live\config.json`（有口令，别外传）。现在是 `source: forward`、`voice: pack`、`voiceDb: -3`、`quietPet: true`，联动爬塔 / 跑团全开。
-- Live2D：`live2d.model = E:\AI\xiaoke\live2d\v7\zz73r\anim\runtime\xiaoke-eyeunder.model3.json`（为了让页面重载换过文件名），Core `E:\AI\xiaoke\live2d\cubism-core\live2dcubismcore.min.js`。备份：`anim\textures_before_defringe_20261127`、`anim\motions_before_calm_20261127`、`anim\textures_before_eyefix_20261127`、`anim\moc_before_eyeunder_20261127`。
-- 乐器模型：`E:\AI\xiaoke\live2d\v7\zz73t\anim\runtime\`（`xiaoke-instruments.model3.json`）。
-- 背景：`E:\AI\xiaoke\obs\tavern-night-3840.png`、`tavern-day-3840.png`（放大脚本 `obs\upscale\up4k.py`，1920 原图在 `obs\bg\1920-orig`）。
-- 曲库：`E:\AI\xiaoke\obs\music`（36 首 m4a + 一个 txt）。
-- 人设：`E:\AI\xiaoke\persona`（私人仓库的本机克隆）。
-- 弹幕姬插件地址：`我的文档\弹幕姬\Plugins\XiaokeForward.txt`。
-- 彩排录像和复盘：`E:\AI\xiaoke\archive\live-spire-test-20261126\`。部署时别动 `archive\`。
+作者电脑上的路径、分支和备份位置不放在公开仓库里（`scripts/check-repo-rules.js` 的 privacy 规则会拦），在项目私有文件 `handoff/live-handoff.md` 第 7 节。
 
 ## 8. 接下来
 

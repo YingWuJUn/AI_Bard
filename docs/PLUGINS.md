@@ -42,7 +42,7 @@ plugins/
 | `notify` | `api.notify` |
 | `files` | `api.pickFile`、`api.openPath` |
 | `settings` | `api.prices.set` |
-| `network` / `commands` / `fs` | 联网 / 运行命令 / 读写插件文件夹和数据文件夹以外的文件。程序拦不住 Node 本身的这些能力，但 AI 审查会核对代码有没有偷偷用，用了没声明就判高风险 |
+| `network` / `commands` / `fs` | `api.lan`（联机）；联网 / 运行命令 / 读写插件文件夹和数据文件夹以外的文件。程序拦不住 Node 本身的这些能力，但 AI 审查会核对代码有没有偷偷用，用了没声明就判高风险 |
 
 其余接口（`say`、`addMenuItem`、`on`、`emit`、`settings.get`、`addSettingsPage`、`handle`、`dataDir`、`syncDir`、`fx`、`costOf`、`log` 等）不用声明。程序自带的插件也写了 `permissions` 作为示例，但不受限制。
 
@@ -77,6 +77,7 @@ module.exports = function activate(api) {
 | `api.charactersDir` | 用户自己的角色包文件夹，放进 `<id>/` 的角色包会出现在列表里（角色工坊就存在这里） |
 | `api.menuToggles()` | 右键菜单开关（生活方式页设的，比如 `{ room: false, studio: true }`）。`addMenuItem` 的菜单项写 `toggle: 'room'`，这个开关关着时就不在右键菜单里出现（完整菜单里一直有）。插件一般不用管 |
 | `api.quiet()` | 现在是不是免打扰（用户按了老板键，或者正在全屏）。免打扰时插件别主动调用模型、别走动、别出声 |
+| `api.setHush(on)` / `api.hushed()` | 「先别想下一句」：朗读还在生成、番茄钟专注时由那个插件 `setHush(true)`；会主动说话的插件说之前看一眼 `hushed()` |
 | `api.emit(event, data)` | 发事件给所有插件（插件之间打招呼） |
 | `api.desktop` | 读桌面（目前只有 Windows），见下面 |
 | `api.log(...)` | 打日志 |
@@ -140,7 +141,7 @@ api.openWindow({ id: 'player', page: 'player.html', show: false })  // 看不见
 - `api.notify({ title, body, onClick })`：弹一条系统通知（Windows 右下角 / Mac 通知中心），系统不支持时返回 false。
 - `api.prices.list()` / `api.prices.set(模型, [输入, 输出] | null)`：单价表（美元 / 百万 token，带来源），`set` 改价或恢复默认。
 - `api.fx.format(美元, 'CNY')`、`api.fx.rates()`、`api.fx.CURRENCIES`：程序共用的汇率，每天取一次。
-- `actAs({ task, content, schema, useChat, sayKeys, label })`：让她带着自己的人设和重点记忆做一件事，按 `schema` 回 JSON（跑团插件用它让角色当 KP、当调查员、车卡）。`sayKeys` 列出的字段会过审核，被拦下返回 `null`；模型不按 JSON 回时把那句话放进 `sayKeys[0]`。`mood` 会换成她有的表情。
+- 桌宠句柄的 `actAs({ task, content, schema, useChat, sayKeys, label })`：让她带着自己的人设和重点记忆做一件事，按 `schema` 回 JSON（跑团插件用它让角色当 KP、当调查员、车卡）。`sayKeys` 列出的字段会过审核，被拦下返回 `null`；模型不按 JSON 回时把那句话放进 `sayKeys[0]`。`mood` 会换成她有的表情。
 - 桌宠句柄新增：`roomTalk({ topic, participants, transcript, moderator, phase, useChat, canPass, revive })`（`canPass` 为 true 时可以不说话，返回 `{ pass: true }`）、`hide()` / `show()`、`noteRoom({ topic, name, content, mine, summary })`、`avatar()`。
 
 ## 设置页

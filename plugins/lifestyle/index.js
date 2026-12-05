@@ -404,3 +404,5 @@ module.exports = function activate(api) {
     return look(f, pet, { force: true });
   });
 };
+
+module.exports.DEFAULTS = DEFAULTS;   // 给测试用（scripts/test-decided-defaults.js）

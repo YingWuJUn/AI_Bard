@@ -157,4 +157,4 @@ class Reflector extends EventEmitter {
     return { ops: ops.map((_, i) => Number(out[`o${i}`]) || 0), pers: pers.map((_, i) => Number(out[`p${i}`]) || 0) };
   }
 }
-module.exports = { Reflector };
+module.exports = { Reflector, CORE_P, PERSONA_P };
