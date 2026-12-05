@@ -49,8 +49,8 @@ const RULES = [
   },
   {
     id: 'spire-does-not-wait-for-live',
-    why: '爬塔不等她把话说完（作者 2026-11-27）：游戏照常出手，直播那边自己排队。爬塔里原来的 liveWait 删掉了，不要加回来。跑团相反，会等（plugins/games/trpg/table.js 的 liveWait）。',
-    run: files => grep(/\bliveWait\b/g, files.filter(f => f.startsWith('plugins/games/spire/') && /\.js$/.test(f))),
+    why: '爬塔不等她把话说完（作者 2026-11-27）：游戏照常出手，直播那边自己排队。爬塔里原来的 liveWait 删掉了，也不要再听 live:backlog 去等。跑团相反，会等（plugins/games/trpg/table.js 的 liveWait）。',
+    run: files => grep(/\bliveWait\b|live:backlog/g, files.filter(f => f.startsWith('plugins/games/spire/') && /\.js$/.test(f))),
   },
   {
     id: 'live-never-posts',
