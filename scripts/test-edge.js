@@ -3,6 +3,7 @@
 // 日记里有坏行时归档少挪、忘掉时关键词不是数组、数据文件夹搬家失败留下半份。
 // node scripts/test-edge.js
 const fs = require('fs'), path = require('path'), os = require('os');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 let failed = 0; const check = (name, ok, extra) => { console.log((ok ? '通过 ' : '失败 ') + name + (ok || extra === undefined ? '' : `：${JSON.stringify(extra)}`)); if (!ok) failed++; };
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'xk-edge-'));
 // Brain 会引用 Electron 的图片处理，这里用不到，换成空的
@@ -108,6 +109,55 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: J
     check('搬家失败：用户选的文件夹本来就有，留着，里面原有的东西也不动', fs.existsSync(path.join(empty, '.keep')) && fs.readdirSync(empty).length === 1, fs.readdirSync(empty));
     D.move(from, path.join(ROOT, 'data-ok'));
     check('搬家成功照旧', D.isData(path.join(ROOT, 'data-ok')) && fs.readFileSync(path.join(ROOT, 'data-ok', 'sub', 'b.txt'), 'utf8') === 'bbbb');
+  }
+
+  { // 省额度：系统提示里不放每次都变的时间（不然提示缓存一次也命中不了），时间写在最后一条消息末尾
+    const { Brain } = require('../src/core/brain'), { Characters } = require('../src/core/character'), { Settings } = require('../src/core/settings'), { Memory } = require('../src/core/memory');
+    const UD = path.join(ROOT, 'cache'); fs.mkdirSync(UD, { recursive: true });
+    const st = new Settings(UD).load(); st.apply({ moderation: { politics: false, r18: false } }, { record: false });
+    const chars = new Characters(path.join(__dirname, '..', 'characters'), path.join(UD, 'characters'), path.join(UD, 'learned')); chars.load('xiaoke');
+    const mem = new Memory(path.join(UD, 'memory')).load('A');
+    const calls = []; let reply = {}, judgeWait = null;
+    const models = { isSet: () => true, canJudge: () => true,
+      async llm(role, o) { calls.push(o); return { say: ['嗯'], mood: '', new_mood_desc: '', settings: [], remember: [], forget: '', pass: false, end: false, summary: '', topic: '', next: '', ...reply }; },
+      async judge(state, q) { if (judgeWait) await judgeWait; return q.match ? { match: { [other()]: 0.9 } } : {}; } };
+    const other = () => chars.moodNames().find(n => n !== chars.current.states.talk);
+    const b = new Brain({ settings: st, models, characters: chars, memory: mem, dataDir: UD });
+    await b.chat('你好'); await sleep(1100); await b.chat('在吗');
+    const [c1, c2] = calls.slice(-2), last = c2.messages.at(-1).content;
+    check('聊天：隔了一秒，系统提示一字不差（能命中缓存）', c1.system === c2.system);
+    check('聊天：现在几点写在最后一条消息末尾，不记进对话记录', /系统附注：现在是 .*星期/.test(last) && last.startsWith('在吗') && !mem.recent().some(m => /系统附注/.test(m.content)));
+    calls.length = 0;
+    await b.roomTalk({ topic: '猫', participants: ['小克', '别人'], transcript: [{ name: '别人', text: '喵' }] }); await sleep(1100);
+    await b.roomTalk({ topic: '猫', participants: ['小克', '别人'], transcript: [{ name: '别人', text: '喵' }, { name: '小克', text: '嗯', me: true }] });
+    check('聊天室：系统提示不变，缓存只留 5 分钟（一分钟一句）', calls[0].system === calls[1].system && calls.every(c => c.cache === '5m') && /系统附注/.test(calls[1].messages.at(-1).content));
+    calls.length = 0;
+    await b.actAs({ task: '走一步', content: '局面', schema: { type: 'object', required: [] }, lite: true, cache: '5m' });
+    await b.actAs({ task: '当 KP', content: '剧情', schema: { type: 'object', required: [] } });
+    check('actAs：lite 不加时间（系统提示和消息都不变）、cache 传到模型；不是 lite 的时间在消息里', calls[0].cache === '5m' && calls[0].messages.at(-1).content === '局面' && /系统附注/.test(calls[1].messages.at(-1).content) && !/\d{4}\/\d{1,2}\/\d{1,2} \d/.test(calls[1].system) && !calls[1].cache);
+
+    // 起了个新表情名：先回话，挑好表情再换（以前回话要等判断模型）
+    let release; judgeWait = new Promise(r => { release = r; }); reply = { mood: '超级无敌开心' };
+    const moods = []; b.on('mood', m => moods.push(m));
+    const t0 = Date.now(), out = await b.chat('讲个笑话');
+    check('新表情名：不等判断模型就回话，先用说话的表情', out.mood === chars.current.states.talk && Date.now() - t0 < 500 && !moods.length, out.mood);
+    release(); await sleep(50);
+    check('新表情名：挑好之后发 mood 事件换上', moods.length === 1 && moods[0] === other(), moods);
+    judgeWait = null; reply = {};
+  }
+
+  { // Claude Code 的缓存时长：cache '5m' / 'off' 换成它认的环境变量；写缓存分开记 1 小时和 5 分钟的
+    const fake = path.join(ROOT, 'fake-cc-env.js');
+    fs.writeFileSync(fake, `process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: JSON.stringify({ m5: process.env.FORCE_PROMPT_CACHING_5M || '', off: process.env.DISABLE_PROMPT_CACHING || '' }), usage: { input_tokens: 2, cache_creation_input_tokens: 700, cache_read_input_tokens: 5000, output_tokens: 9, cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 700 } } }));`);
+    const cc = require('../src/core/adapters').get('cli-claude');
+    const opt = { command: process.execPath, args: `"${fake}" -p {prompt} --model {model}` };
+    const used = [];
+    const go = cache => cc.chat({ system: 's', messages: [{ role: 'user', content: 'x' }], model: 'opus', options: opt, onUsage: u => used.push(u), ...(cache ? { cache } : {}) }).then(JSON.parse);
+    const [d, m5, off] = [await go(), await go('5m'), await go('off')];
+    check('缓存时长：默认不加，5m 加 FORCE_PROMPT_CACHING_5M，off 加 DISABLE_PROMPT_CACHING', !d.m5 && !d.off && m5.m5 === '1' && !m5.off && off.off === '1', { d, m5, off });
+    check('写缓存：记下其中 1 小时的有多少', used[0].cacheWrite === 700 && used[0].cacheWrite1h === 0, used[0]);
+    const P = require('../src/core/prices');
+    check('算钱：读 1/10，写 5 分钟 1.25 倍、1 小时 2 倍，旧记录全按 1 小时', P.cachedInput(10000, { read: 5000, write: 1000, write1h: 0 }) === 4000 + 500 + 1250 && P.cachedInput(10000, { read: 5000, write: 1000 }) === 4000 + 500 + 2000 && P.cachedInput(10000) === 10000);
   }
 
   try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch {}

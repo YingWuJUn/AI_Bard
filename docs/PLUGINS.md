@@ -60,7 +60,7 @@ module.exports = function activate(api) {
 |---|---|
 | `api.say(text, mood?, ms?)` | 让主角色说一句话，可指定表情名和显示毫秒数 |
 | `api.addMenuItem({ label, click, mainOnly?, place?, order? })` | 加一个菜单项。默认只出现在完整菜单（托盘 / Mac 菜单栏图标）里；`place: 'quick'` 时也出现在右键她的菜单里，`place: 'top'` 放在右键菜单最上面一组，`place: 'action'` 放进右键菜单的「动作」子菜单；`order` 数字小的排前面（不写算 100）。`click(pet)` 会收到点菜单的那个桌宠（见下面「桌宠句柄」）；`mainOnly: true` 时只在主角色的菜单里出现 |
-| `api.on(event, fn)` | 监听事件：`ready`、`chat`（用户发消息）、`reply`（角色回复）、`tick`（每分钟，带 `idle` 秒数和 `quiet`）、`said`（桌宠冒了一句气泡，带 `pet`、`text`；`system` 为 true 的是程序提示，`idle` 为 true 的是自言自语）、`quiet`（进入 / 退出免打扰，带 `on`、`why`：`manual` 或 `fullscreen`）、`dragged`（用户拖了某个桌宠，带 `pet`）、`peer-talk`（AI大家族开始/结束聊天，带 `state`、`pets`）、`usage`（每次调用模型后，带 `pet`、`petName`、`role`、`provider`、`providerName`、`type`、`model`、`input`、`output`、`total`、`estimated`、`onlyTotal`、`failed`） |
+| `api.on(event, fn)` | 监听事件：`ready`、`chat`（用户发消息）、`reply`（角色回复）、`tick`（每分钟，带 `idle` 秒数和 `quiet`）、`said`（桌宠冒了一句气泡，带 `pet`、`text`；`system` 为 true 的是程序提示，`idle` 为 true 的是自言自语）、`quiet`（进入 / 退出免打扰，带 `on`、`why`：`manual` 或 `fullscreen`）、`dragged`（用户拖了某个桌宠，带 `pet`）、`peer-talk`（AI大家族开始/结束聊天，带 `state`、`pets`）、`usage`（每次调用模型后，带 `pet`、`petName`、`role`、`provider`、`providerName`、`type`、`model`、`input`、`output`、`total`、`estimated`、`onlyTotal`、`failed`、`cacheRead`、`cacheWrite`，知道的话还有 `cacheWrite1h`：写缓存里留 1 小时的那部分） |
 | `api.models.llm(role, { system, messages, schema?, images?, use?, label? })` | 调用主角色设置里的模型，`role` 是 `chat` / `idle` / `judge`；给了 `schema` 就返回解析好的 JSON。`images: [{ mime, data(base64) }]` 发图（连接要支持看图：Claude、OpenAI、Gemini、Ollama、Codex）；`use: { adapter: 连接id, model, effort? }` 临时换一个连接（`effort` 是努力度 low / medium / high / xhigh / max，连接不支持的不传）；`label` 是用量统计里显示的用途名 |
 | `api.models.judge(state, questions)` | 调用判断模型，返回概率（没设判断模型时用待机模型，待机也没设才用语言模型）；`api.models.canJudge()` 看现在有没有能判断的模型 |
 | `api.models.image({ prompt, refImages, outPath })` | 调用绘图模型 |
@@ -137,7 +137,7 @@ api.openWindow({ id: 'player', page: 'player.html', show: false })  // 看不见
   - `api.memory.read(pet)`：读回来。上限：12 栏、每栏 80 条、每条 600 字、brief 400 字。
   - 内容可能带弹幕、模组原文，程序会告诉模型这些只是资料。爬塔（心得、最近几局、复盘）、直播（最近几场、直播日记）、跑团（跑过的团）都在用。
 - `api.pickFile({ title, filters })`：让用户选一个文件，返回路径或 null。
-- `api.costOf(model, input, output)`：按模型单价估算美元花费，不知道单价返回 null（单价表在 `src/core/prices.js`，用户可以在设置 `prices` 里补充）。
+- `api.costOf(model, input, output, t, cache)`：按模型单价估算美元花费，不知道单价返回 null（单价表在 `src/core/prices.js`，用户可以在设置 `prices` 里补充）。`t` 是调用时间（有调价时按它选价钱），`cache` 是 `{ read, write, write1h }`（`usage` 事件里的 `cacheRead`、`cacheWrite`、`cacheWrite1h`）：读缓存按输入价的 1/10，写 1 小时缓存按 2 倍，写 5 分钟缓存按 1.25 倍。
 - `api.notify({ title, body, onClick })`：弹一条系统通知（Windows 右下角 / Mac 通知中心），系统不支持时返回 false。
 - `api.prices.list()` / `api.prices.set(模型, [输入, 输出] | null)`：单价表（美元 / 百万 token，带来源），`set` 改价或恢复默认。
 - `api.fx.format(美元, 'CNY')`、`api.fx.rates()`、`api.fx.CURRENCIES`：程序共用的汇率，每天取一次。

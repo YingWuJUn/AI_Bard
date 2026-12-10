@@ -65,7 +65,7 @@ const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // acpCmd：这个工具有常驻的 ACP 服务（反重力的 agy acp）。参数没改过时，进程一直开着、每次新开一段对话问，省掉每次启动的几秒；
 //   ACP 出错就退回每次启动一遍命令行，5 分钟后再试 ACP
 // effortInName：努力度写在模型名里（反重力的 gemini-4-carbon-high）。界面上拆成「模型」和「努力度」两个框，存的还是完整的模型名（src/renderer/model-pick.js）
-function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', stdinPrompt, models = [], env, imageModels, generateImage, efforts = [], effortArgs, webSearchArgs, lean, acpCmd, effortInName = false, listArgs }) {
+function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', stdinPrompt, cacheEnv, models = [], env, imageModels, generateImage, efforts = [], effortArgs, webSearchArgs, lean, acpCmd, effortInName = false, listArgs }) {
   let acpOffUntil = 0;
   return {
     id, name, description, setup, group: '命令行工具（用账号登录）', kinds: generateImage ? ['llm', 'image'] : ['llm'], models,
@@ -82,7 +82,7 @@ function makeCli({ id, name, description, setup, command, args, promptVia = 'arg
     effortsFor: o => (efforts.length ? efforts : String(o.args || args || '').includes('{effort}') ? ALL_EFFORTS : []),
     // session（只有精简模式的 Claude Code）：{ id, onId }。有 id 就接着那段对话（--resume），只发最后一句，前面的都在它的缓存里；
     //   没 id 就开新对话，回来后用 onId 告诉调用方新对话的 id（爬塔每层一段对话，用户 2026-11-14）
-    async chat({ system, messages, schema, model, effort, options: o, webSearch, onSources, onUsage, session }) {
+    async chat({ system, messages, schema, model, effort, options: o, webSearch, onSources, onUsage, session, cache }) {
       const web = !!(webSearch && webSearchArgs);
       const tpl0 = o.args || args, slim = !!lean && !/--system-prompt|--tools\b/.test(tpl0);
       const resume = slim && !web && session && session.id ? String(session.id) : '';
@@ -121,7 +121,7 @@ function makeCli({ id, name, description, setup, command, args, promptVia = 'arg
         if (slim && sys && !fits(cmd, [...argv, ...extraLen])) { sysFile = tempSystemFile(sys); argv = build(via, sysFile); }
       }
       const go = async extra => {
-        const { out } = await run(cmd, [...argv, ...extra], { input: via === 'stdin' ? prompt : null, timeout: web ? 360000 : 180000, env, cwd: jail() });
+        const { out } = await run(cmd, [...argv, ...extra], { input: via === 'stdin' ? prompt : null, timeout: web ? 360000 : 180000, env: cacheEnv && cacheEnv[cache] ? { ...env, ...cacheEnv[cache] } : env, cwd: jail() });
         if (!slim) return { text: out };
         let d = null; try { d = JSON.parse(String(out).trim().split('\n').filter(Boolean).pop()); } catch {}
         if (!d || typeof d !== 'object' || !('result' in d || 'usage' in d)) return { text: out };
@@ -132,11 +132,13 @@ function makeCli({ id, name, description, setup, command, args, promptVia = 'arg
       catch (e) { if (!resume) throw e; r = null; }
       finally { if (sysFile) try { fs.rmSync(sysFile, { force: true }); } catch {} }
       // 接不上那段对话（被清掉了之类）：开新的，把前面的话都带上
-      if (resume && (!r || (r.d && r.d.is_error))) { session.id = ''; return this.chat({ system, messages, schema, model, effort, options: o, webSearch, onSources, onUsage, session }); }
+      if (resume && (!r || (r.d && r.d.is_error))) { session.id = ''; return this.chat({ system, messages, schema, model, effort, options: o, webSearch, onSources, onUsage, session, cache }); }
       if (r.d && r.d.is_error) throw new Error(`Claude Code 出错了：${String(r.d.result || r.d.subtype || '').slice(0, 200)}`);
       if (r.d) {
         const u = r.d.usage || {}, cr = u.cache_read_input_tokens || 0, cw = u.cache_creation_input_tokens || 0;
-        if (onUsage) onUsage({ input: (u.input_tokens || 0) + cr + cw, output: u.output_tokens || 0, cacheRead: cr, cacheWrite: cw });
+        // 写缓存分 1 小时的（2 倍价，Claude Code 默认）和 5 分钟的（1.25 倍）：分开记，算钱才准
+        const c1h = u.cache_creation && typeof u.cache_creation.ephemeral_1h_input_tokens === 'number' ? u.cache_creation.ephemeral_1h_input_tokens : cw;
+        if (onUsage) onUsage({ input: (u.input_tokens || 0) + cr + cw, output: u.output_tokens || 0, cacheRead: cr, cacheWrite: cw, cacheWrite1h: c1h });
         if (session && !web && r.d.session_id) { session.id = String(r.d.session_id); if (session.onId) session.onId(session.id); }
       }
       const out = r.text;
@@ -156,6 +158,8 @@ const presets = [
     command: 'claude', args: '-p {prompt} --model {model}',
     // -p（--print）后面不跟提示词时，它从标准输入读
     stdinPrompt: tpl => splitArgs(tpl).some(a => a === '-p' || a === '--print'),
+    // 提示缓存默认留 1 小时（写入按 2 倍价）。cache '5m'：只留 5 分钟（1.25 倍），几秒、一分钟一步的游戏和聊天室用；'off'：不写缓存
+    cacheEnv: { '5m': { FORCE_PROMPT_CACHING_5M: '1' }, off: { DISABLE_PROMPT_CACHING: '1' } },
     // 联网：只放行 Claude Code 自带的 WebSearch 和 WebFetch（不放行读写文件、运行命令），用的是 Claude 订阅的额度
     webSearchArgs: ['--allowedTools', 'WebSearch,WebFetch'], models: ['sonnet', 'haiku', 'opus'],
     efforts: ALL_EFFORTS, effortArgs: e => ['--effort', e],

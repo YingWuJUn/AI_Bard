@@ -68,6 +68,8 @@
     }, ms || Math.min(12000, 2500 + text.length * 200));
   }
   window.pet.on('pet:show', d => say(d.text, d));
+  // 回话之后才挑好的表情（她起了个新表情名，判断模型挑了个凑合的）：还在说这句就换上，后面排着的几句也用它
+  window.pet.on('pet:mood', m => { if (state !== 'talk' || !C.moods[m] || bubble.classList.contains('hidden')) return; moodOverride = m; queue.forEach(q => { q.opts.mood = m; }); render(); });
   // 插件挂的状态牌（爬塔：思考中 / 出手中 / 等画面 / 查攻略 / 复盘）：挂在脚边，不挡点击
   const act = $('activity');
   window.pet.on('pet:activity', a => {

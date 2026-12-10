@@ -73,6 +73,12 @@ function costOf(model, input = 0, output = 0, extra, t) {
   const p = priceOf(model, extra, t); if (!p) return null;
   return (input * p[0] + output * p[1]) / 1e6;
 }
+// 带缓存的输入折算成「按原价算的输入」：读缓存按 1/10；写 1 小时缓存按 2 倍，写 5 分钟缓存按 1.25 倍（各家官方价格页）。
+// cache：{ read, write, write1h }。没有 write1h 的旧记录全按 1 小时算（以前只有 Claude Code 记了写缓存，它默认写 1 小时的）
+function cachedInput(input, c) {
+  const r = (c && c.read) || 0, w = (c && c.write) || 0, w1 = c && typeof c.write1h === 'number' ? Math.min(w, Math.max(0, c.write1h)) : w;
+  return Math.max(0, (input || 0) - r - w) + r * 0.1 + (w - w1) * 1.25 + w1 * 2;
+}
 // 给设置页看：每个模型现在的价格、来源、计划中的调价；用户改过的标出来
 function list(extra = {}, t = Date.now()) {
   const out = Object.keys(BUILTIN).map(k => { const s = SOURCES[sourceOf(k)], v = BUILTIN[k]; return { model: k, price: at(v, t), vendor: s ? s.vendor : '', checked: s ? s.checked : '', source: s ? s.name : '', next: Array.isArray(v[0]) ? v.find(x => new Date(x[0]).getTime() > t) || null : null }; });
@@ -85,4 +91,4 @@ function list(extra = {}, t = Date.now()) {
 }
 // 哪一家的模型（界面上按厂商分组用）；认不出的返回 ''
 const vendorOf = model => { const s = SOURCES[sourceOf(norm(model))]; return s ? s.vendor : ''; };
-module.exports = { priceOf, costOf, list, norm, valid, vendorOf, BUILTIN, SOURCES };
+module.exports = { priceOf, costOf, cachedInput, list, norm, valid, vendorOf, BUILTIN, SOURCES };

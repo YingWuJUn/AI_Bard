@@ -21,10 +21,10 @@ module.exports = function activate(api) {
   const cfgFile = path.join(api.dataDir, 'config.json');
   let cfg = { currency: 'CNY' }; try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')) }; } catch {}
   // 一条记录按公开 API 价值多少美元；不知道单价返回 null。只有总数的（Codex 命令行）全按输入价算
-  const usdOf = r => r.failed ? 0 : r.onlyTotal ? api.costOf(r.model, r.total || 0, 0, r.t) : api.costOf(r.model, r.input || 0, r.output || 0, r.t, { read: r.cacheRead, write: r.cacheWrite });
+  const usdOf = r => r.failed ? 0 : r.onlyTotal ? api.costOf(r.model, r.total || 0, 0, r.t) : api.costOf(r.model, r.input || 0, r.output || 0, r.t, { read: r.cacheRead, write: r.cacheWrite, write1h: r.cacheWrite1h });
 
   api.on('usage', u => {
-    const row = { t: u.t, pet: u.pet, petName: u.petName, role: u.role, provider: u.provider, providerName: u.providerName, type: u.type, model: u.model, input: u.input, output: u.output, total: u.total, estimated: u.estimated, onlyTotal: u.onlyTotal, failed: u.failed, ...(u.cacheRead || u.cacheWrite ? { cacheRead: u.cacheRead || 0, cacheWrite: u.cacheWrite || 0 } : {}) };
+    const row = { t: u.t, pet: u.pet, petName: u.petName, role: u.role, provider: u.provider, providerName: u.providerName, type: u.type, model: u.model, input: u.input, output: u.output, total: u.total, estimated: u.estimated, onlyTotal: u.onlyTotal, failed: u.failed, ...(u.cacheRead || u.cacheWrite ? { cacheRead: u.cacheRead || 0, cacheWrite: u.cacheWrite || 0 } : {}), ...(u.cacheWrite && typeof u.cacheWrite1h === 'number' ? { cacheWrite1h: u.cacheWrite1h } : {}) };
     try { const m = month(u.t); fs.appendFileSync(fileOf(m), JSON.stringify(row) + '\n'); const c = cache.get(`usage-${m}.jsonl`); if (c) c.push(row); } catch (e) { api.log('写入失败', e.message); }
   });
 
