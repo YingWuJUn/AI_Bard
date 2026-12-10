@@ -302,7 +302,8 @@ function makePluginApi(p, mgr) {
       list: () => prices().list(settings.get('prices') || {}),
       norm: m => prices().norm(m),
       vendorOf: m => prices().vendorOf(m),
-      set: (model, price) => { const P = prices(), m = P.norm(model); if (!m) return false; const cur = { ...(settings.get('prices') || {}) }; if (price == null) delete cur[m]; else if (P.valid(price)) cur[m] = price; else return false; settings.apply({ prices: cur }); return true; },
+      set: (model, price) => { const P = prices(), m = P.norm(model); if (!m || m === '__proto__') return false;   // 叫 __proto__ 的存不进设置（赋值会变成改原型）：直接说不行，不假装存上了
+        const cur = { ...(settings.get('prices') || {}) }; if (price == null) delete cur[m]; else if (P.valid(price)) cur[m] = price; else return false; settings.apply({ prices: cur }); return true; },
     },
     // 汇率（美元 → 人民币 / 欧元 / 日元），每天取一次：format(美元, 'CNY') → "¥1.23"
     get fx() { return fxShared(); },

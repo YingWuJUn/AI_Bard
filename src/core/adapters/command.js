@@ -3,7 +3,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { run, which, fits } = require('../proc');
+const proc = require('../proc');
+const { run, which, tooLong, viaBatch } = proc;
 const acp = require('../acp');
 
 const IMG_RE = /\.(png|jpe?g|webp)$/i;
@@ -30,13 +31,37 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const jail = () => { const d = path.join(os.tmpdir(), 'xiaoke-pet-cli'); try { fs.mkdirSync(d, { recursive: true }); } catch {} return d; };
 const jsonAsk = schema => `只输出一个符合这个 JSON Schema 的 JSON 对象，不要其他文字：${JSON.stringify(schema)}`;
 // 系统提示太长、放不进命令行时写进一个临时文件，用 --system-prompt-file 交给它，跑完就删。
-// 不放进上面那个空文件夹（命令行 AI 在那里跑，不该看到别的文件）
+// 不放进上面那个空文件夹（命令行 AI 在那里跑，不该看到别的文件）。里面是人设和记忆，所以：
+// 每次调用自己建一个只有本人能进的文件夹（mkdtemp，名字随机、已经有就失败），别的账号没法先占好位置等着换文件；
+// 文件夹名里带进程号，程序被强行结束时留下的，下次启动扫掉（sweepSystemTemp）
+const SYS_TMP = 'xiaoke-pet-sys-';
 function tempSystemFile(text) {
-  const d = path.join(os.tmpdir(), 'xiaoke-pet-sys'); fs.mkdirSync(d, { recursive: true });
-  const f = path.join(d, `${process.pid}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.txt`);
-  fs.writeFileSync(f, text, { mode: 0o600 });
-  return f;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `${SYS_TMP}${process.pid}-`));
+  const file = path.join(dir, 'system.txt');
+  // 写到一半出错（盘满了）也不留半份：连文件夹一起删
+  try { fs.writeFileSync(file, text, { mode: 0o600, flag: 'wx' }); } catch (e) { dropSystemTemp(dir); throw e; }
+  return { dir, file };
 }
+const dropSystemTemp = dir => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} };
+// 扫掉以前留下的：那个进程已经不在了，或者放了一小时以上（一次调用最长 6 分钟；进程号可能被别的程序重新用上）
+function sweepSystemTemp(root = os.tmpdir(), now = Date.now()) {
+  let n = 0, names = [];
+  try { names = fs.readdirSync(root); } catch { return 0; }
+  for (const name of names) {
+    const m = name.startsWith(SYS_TMP) && /^(\d+)-/.exec(name.slice(SYS_TMP.length));
+    if (!m || Number(m[1]) === process.pid) continue;
+    const dir = path.join(root, name);
+    try {
+      const st = fs.lstatSync(dir);
+      if (!st.isDirectory()) continue;
+      let alive = true; try { process.kill(Number(m[1]), 0); } catch (e) { alive = e.code === 'EPERM'; }
+      if (alive && now - st.mtimeMs < 3600e3) continue;
+      fs.rmSync(dir, { recursive: true, force: true }); n++;
+    } catch {}
+  }
+  return n;
+}
+const sweepSoon = setTimeout(() => { try { sweepSystemTemp(); } catch {} }, 5000); if (sweepSoon.unref) sweepSoon.unref();
 
 function splitArgs(s) { return (s || '').match(/"[^"]*"|\S+/g)?.map(a => a.replace(/^"|"$/g, '')) || []; }
 
@@ -113,32 +138,48 @@ function makeCli({ id, name, description, setup, command, args, promptVia = 'arg
         if (slim) a.push(...lean({ system: sys, web, file }), '--output-format', 'json');
         return a;
       };
-      let via = promptVia, sysFile = '', argv = build(via, '');
-      // 放不进命令行（拖了长文件进来聊天）：提示词改从标准输入传；系统提示还是太长就写进临时文件
+      // 放不进命令行（拖了长文件进来聊天）：提示词改从标准输入传（第 1 档）；系统提示还是太长就写进临时文件（第 2 档）
       // stdinPrompt(参数模板)：这个工具在这种参数下，没给提示词时会去读标准输入
-      const extraLen = resume ? ['--resume', resume] : [];
-      if (via === 'arg' && stdinPrompt && stdinPrompt(tpl) && !fits(cmd, [...argv, ...extraLen])) {
-        via = 'stdin'; argv = build(via, '');
-        if (slim && sys && !fits(cmd, [...argv, ...extraLen])) { sysFile = tempSystemFile(sys); argv = build(via, sysFile); }
-      }
-      const go = async extra => {
-        const { out } = await run(cmd, [...argv, ...extra], { input: via === 'stdin' ? prompt : null, timeout: web ? 360000 : 180000, env: cacheEnv && cacheEnv[cache] ? { ...env, ...cacheEnv[cache] } : env, cwd: jail() });
-        if (!slim) return { text: out };
-        let d = null; try { d = JSON.parse(String(out).trim().split('\n').filter(Boolean).pop()); } catch {}
-        if (!d || typeof d !== 'object' || !('result' in d || 'usage' in d)) return { text: out };
-        return { text: String(d.result == null ? '' : d.result), d };
+      const extra = resume ? ['--resume', resume] : [];
+      // 场景给的缓存时长只在用户自己没设这个环境变量时才用
+      const hint = (cacheEnv && cacheEnv[cache]) || null, hintOn = !!hint && Object.keys(hint).every(k => process.env[k] === undefined && !(env && k in env));
+      const runEnv = hintOn ? { ...env, ...hint } : env;
+      const top = promptVia === 'arg' && stdinPrompt && stdinPrompt(tpl) ? (slim && sys ? 2 : 1) : 0;
+      let level = 0, tmp = null, argv = [];
+      const setLevel = n => { level = n; if (n >= 2 && !tmp) tmp = tempSystemFile(sys); argv = build(n >= 1 ? 'stdin' : promptVia, n >= 2 ? tmp.file : ''); };
+      const go = async () => {
+        for (;;) {
+          try {
+            const { out } = await run(cmd, [...argv, ...extra], { input: level >= 1 || promptVia === 'stdin' ? prompt : null, timeout: web ? 360000 : 180000, env: runEnv, cwd: jail() });
+            if (!slim) return { text: out };
+            let d = null; try { d = JSON.parse(String(out).trim().split('\n').filter(Boolean).pop()); } catch {}
+            if (!d || typeof d !== 'object' || !('result' in d || 'usage' in d)) return { text: out };
+            return { text: String(d.result == null ? '' : d.result), d };
+          } catch (e) {
+            // 估计放得下、真启动时还是太长（估计只是估计）：往上升一档再来
+            if (!tooLong(e) || level >= top) throw e;
+            setLevel(level + 1);
+          }
+        }
       };
       let r;
-      try { r = await go(resume ? ['--resume', resume] : []); }
+      try {
+        setLevel(0);
+        // 经 cmd.exe 启动的批处理会把参数里的换行变成空格（代码、列表就乱了）：多行的提示词能走标准输入就走
+        if (top >= 1 && /[\r\n]/.test(prompt) && viaBatch(cmd)) setLevel(1);
+        while (level < top && !proc.fits(cmd, [...argv, ...extra], runEnv)) setLevel(level + 1);
+        r = await go();
+      }
       catch (e) { if (!resume) throw e; r = null; }
-      finally { if (sysFile) try { fs.rmSync(sysFile, { force: true }); } catch {} }
+      finally { if (tmp) dropSystemTemp(tmp.dir); }
       // 接不上那段对话（被清掉了之类）：开新的，把前面的话都带上
       if (resume && (!r || (r.d && r.d.is_error))) { session.id = ''; return this.chat({ system, messages, schema, model, effort, options: o, webSearch, onSources, onUsage, session, cache }); }
       if (r.d && r.d.is_error) throw new Error(`Claude Code 出错了：${String(r.d.result || r.d.subtype || '').slice(0, 200)}`);
       if (r.d) {
         const u = r.d.usage || {}, cr = u.cache_read_input_tokens || 0, cw = u.cache_creation_input_tokens || 0;
         // 写缓存分 1 小时的（2 倍价，Claude Code 默认）和 5 分钟的（1.25 倍）：分开记，算钱才准
-        const c1h = u.cache_creation && typeof u.cache_creation.ephemeral_1h_input_tokens === 'number' ? u.cache_creation.ephemeral_1h_input_tokens : cw;
+        // 它没给分项时：这次是我们让它只留 5 分钟的，就按 5 分钟记；别的情况按它的默认（1 小时）
+        const c1h = u.cache_creation && typeof u.cache_creation.ephemeral_1h_input_tokens === 'number' ? u.cache_creation.ephemeral_1h_input_tokens : hintOn && cache === '5m' ? 0 : cw;
         if (onUsage) onUsage({ input: (u.input_tokens || 0) + cr + cw, output: u.output_tokens || 0, cacheRead: cr, cacheWrite: cw, cacheWrite1h: c1h });
         if (session && !web && r.d.session_id) { session.id = String(r.d.session_id); if (session.onId) session.onId(session.id); }
       }
@@ -173,7 +214,7 @@ const presets = [
     // 画图靠官方的 nanobanana 扩展（gemini extensions install https://github.com/gemini-cli-extensions/nanobanana），要 NANOBANANA_API_KEY 或 GEMINI_API_KEY。
     // 模型通过 NANOBANANA_MODEL 传。还没在真机上试过。
     imageModels: ['gemini-3.1-flash-image', 'gemini-3-pro-image'],
-    /** @param {import('../types').ImageOptions} opts */
+    /** @param {import('../types').CliImageOptions} opts */
     async generateImage({ prompt, refImages = [], outPath, model, options: o = {}, workDir }) {
       fs.mkdirSync(workDir, { recursive: true });
       const since = Date.now() - 1000;
@@ -194,7 +235,7 @@ const presets = [
     // 从 stream-json 里拿对话 id 去那里取。--mode auto --sandbox：不用确认、终端受限；提示词里让它别跑命令。2026-11-09 在 Windows 上试画成功。
     // 「模型」选的是调度画图的模型（画图本身由反重力决定用哪个），用便宜快的就行。
     imageModels: ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium'],
-    /** @param {import('../types').ImageOptions} opts */
+    /** @param {import('../types').CliImageOptions} opts */
     async generateImage({ prompt, refImages = [], outPath, model, options: o = {}, workDir }) {
       fs.mkdirSync(workDir, { recursive: true });
       const since = Date.now() - 1000;
@@ -250,3 +291,5 @@ custom.group = '其他';
 custom.available = o => !!(o.command && which(o.command));
 
 module.exports = [...presets, custom];
+// 测试要用：挂在数组上的两个名字（不可枚举，遍历连接类型时碰不到）
+Object.defineProperties(module.exports, { sweepSystemTemp: { value: sweepSystemTemp }, tempSystemFile: { value: tempSystemFile } });

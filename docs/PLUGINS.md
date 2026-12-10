@@ -137,7 +137,7 @@ api.openWindow({ id: 'player', page: 'player.html', show: false })  // 看不见
   - `api.memory.read(pet)`：读回来。上限：12 栏、每栏 80 条、每条 600 字、brief 400 字。
   - 内容可能带弹幕、模组原文，程序会告诉模型这些只是资料。爬塔（心得、最近几局、复盘）、直播（最近几场、直播日记）、跑团（跑过的团）都在用。
 - `api.pickFile({ title, filters })`：让用户选一个文件，返回路径或 null。
-- `api.costOf(model, input, output, t, cache)`：按模型单价估算美元花费，不知道单价返回 null（单价表在 `src/core/prices.js`，用户可以在设置 `prices` 里补充）。`t` 是调用时间（有调价时按它选价钱），`cache` 是 `{ read, write, write1h }`（`usage` 事件里的 `cacheRead`、`cacheWrite`、`cacheWrite1h`）：读缓存按输入价的 1/10，写 1 小时缓存按 2 倍，写 5 分钟缓存按 1.25 倍。
+- `api.costOf(model, input, output, t, cache)`：按模型单价估算美元花费，不知道单价返回 null（单价表在 `src/core/prices.js`，用户可以在设置 `prices` 里补充）。`input` 要包含缓存读写的那部分（`usage` 事件里的 `input` 就是这个口径）；只传服务商给的「普通输入」会少算。后两个参数可以不传：`t` 是调用时间（有调价时按它选价钱，不传按现在）；`cache` 是 `{ read, write, write1h }`（`usage` 事件里的 `cacheRead`、`cacheWrite`、`cacheWrite1h`），读缓存按输入价的 1/10，写 1 小时缓存按 2 倍，写 5 分钟缓存按 1.25 倍。`write1h` 不传（或不是数字）时，写缓存全按 1 小时算（以前的口径）。
 - `api.notify({ title, body, onClick })`：弹一条系统通知（Windows 右下角 / Mac 通知中心），系统不支持时返回 false。
 - `api.prices.list()` / `api.prices.set(模型, [输入, 输出] | null)`：单价表（美元 / 百万 token，带来源），`set` 改价或恢复默认。
 - `api.fx.format(美元, 'CNY')`、`api.fx.rates()`、`api.fx.CURRENCIES`：程序共用的汇率，每天取一次。

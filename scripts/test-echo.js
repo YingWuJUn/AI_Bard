@@ -109,6 +109,18 @@ check('提示词列出例程、把用户的话当资料', /「おやすみ」/.t
   r = await t2.logout();
   check('退出登录：删掉登录数据', r.ok && !fs.existsSync(path.join(data, 'login.bin')) && !t2.loggedIn);
   t2.stop(); await sleep(1600);
+
+  // 审查·进程起来了但迟迟不说准备好：到点关掉，再连一次起的是新进程（以前要重启程序才好）
+  const slow = path.join(data, 'slow'); process.env.FAKE_ECHO_SLOW = slow; fs.writeFileSync(slow, '');
+  process.env.XIAOKE_ECHO_READY_MS = '700';
+  ck = await handlers.check();
+  check('审查·太久没准备好：说清楚并关掉', !ck.ok && /还没准备好/.test(ck.text), ck);
+  await sleep(1200);
+  check('审查·没准备好的进程不留着', !t2.child);
+  fs.unlinkSync(slow); delete process.env.XIAOKE_ECHO_READY_MS;
+  ck = await handlers.check();
+  check('审查·再连一次起的是新进程', ck.ok && !!t2.child, ck);
+  t2.stop(); await sleep(1800);
   console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
   process.exit(failed ? 1 : 0);
 })();

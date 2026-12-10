@@ -14,20 +14,24 @@ const proc = require('./proc');
  * @returns {{ child: import('child_process').ChildProcessWithoutNullStreams, send: (m: any) => boolean, errTail: () => string }}
  */
 function startLineProcess(file, args, { env, maxLine = 8 * 1024 * 1024, onMessage, onOverflow } = {}) {
-  const child = proc.track(spawn(file, args, { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1', ...env } }));
-  let buf = '', err = '';
+  // Mac / Linux 上自己一个进程组：结束时（proc.killTree、退出程序时的 killAll）连它启动的进程一起结束，不留孤儿
+  const child = proc.track(spawn(file, args, { windowsHide: true, detached: process.platform !== 'win32', env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1', ...env } }));
+  let buf = '', err = '', skip = false;
   child.stdin.on('error', () => {});
   child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
   child.stdout.on('data', d => {
+    // 超长的那一行还没完：一直丢到它换行为止，后半截不能当成新的一行来解析
+    if (skip) { const i = d.indexOf('\n'); if (i < 0) return; d = d.slice(i + 1); skip = false; }
     buf += d;
     let i;
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
       if (!line) continue;
+      if (line.length > maxLine) { if (onOverflow) onOverflow(); continue; }
       let m = null; try { m = JSON.parse(line); } catch {}
       if (m && typeof m === 'object' && onMessage) { try { onMessage(m); } catch (e) { console.error('处理子进程消息出错', e); } }
     }
-    if (buf.length > maxLine) { buf = ''; if (onOverflow) onOverflow(); }
+    if (buf.length > maxLine) { buf = ''; skip = true; if (onOverflow) onOverflow(); }
   });
   child.stderr.on('data', d => { err = (err + d).slice(-2000); });
   return {

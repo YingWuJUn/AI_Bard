@@ -111,8 +111,8 @@ function run(cmd, args, { input, cwd, timeout = 180000, env, signal, maxOut = MA
     const spec = launchSpec(which(cmd) || cmd, args);
     const opts = { cwd, env: { ...process.env, ...env, ...(spec.env || {}) }, windowsHide: true, detached: process.platform !== 'win32', ...spec.options };
     // 命令行太长起不来时，原始报错（spawn E2BIG / ENAMETOOLONG）看不懂：换成人话
-    const tooLong = e => (/^(E2BIG|ENAMETOOLONG)$/.test(e && e.code) ? Object.assign(new Error(`${cmd} 起不来：要传的内容太长，命令行放不下。少带一点文件，或者换成 API 连接`), { code: e.code }) : e);
-    let child; try { child = track(spawn(spec.file, spec.args, opts)); } catch (e) { return reject(tooLong(e)); }
+    const plain = e => (/^(E2BIG|ENAMETOOLONG)$/.test(e && e.code) ? Object.assign(new Error(`${cmd} 起不来：要传的内容太长，命令行放不下。少带一点文件，或者换成 API 连接`), { code: e.code }) : e);
+    let child; try { child = track(spawn(spec.file, spec.args, opts)); } catch (e) { return reject(plain(e)); }
     let out = '', err = '', done = false, stall = null;
     const finish = (fn, v) => { if (done) return; done = true; clearTimeout(timer); clearTimeout(stall); if (signal) signal.removeEventListener('abort', onAbort); fn(v); };
     const stop = why => { killTree(child); finish(reject, new Error(why)); };
@@ -126,26 +126,53 @@ function run(cmd, args, { input, cwd, timeout = 180000, env, signal, maxOut = MA
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
     child.stdout.on('data', d => grow('out', d));
     child.stderr.on('data', d => grow('err', d));
-    child.on('error', e => finish(reject, tooLong(e)));
-    child.on('close', code => (code === 0 ? finish(resolve, { out, err }) : finish(reject, new Error(`${cmd} 退出码 ${code}: ${(err || out).slice(-400)}`))));
-    child.stdin.on('error', () => {});
+    child.on('error', e => finish(reject, plain(e)));
+    // 发给它的内容没写完它就退了（管道断了）：就算退出码是 0 也不算成功，不然它只看到半截提示词，这边还当它答完了
+    let inErr = null;
+    child.on('close', code => {
+      if (code === 0 && inErr && input != null) return finish(reject, new Error(`${cmd} 没读完发给它的内容就退出了（${inErr.code || inErr.message}）`));
+      if (code === 0) finish(resolve, { out, err }); else finish(reject, new Error(`${cmd} 退出码 ${code}: ${(err || out).slice(-400)}`));
+    });
+    child.stdin.on('error', e => { inErr = e; });   // 不接的话会变成主进程的未捕获异常
     if (input != null) child.stdin.end(input, 'utf8'); else child.stdin.end();
   });
 }
 
+// Windows 上 Node（libuv）把一个参数拼进命令行后占多少个字：没有空格、引号的原样放；有的加一对引号，
+// 引号前面加反斜杠，紧挨在引号前面和末尾的反斜杠翻倍，别处的反斜杠不动
+function winArgLen(a) {
+  a = String(a);
+  if (!a.length) return 2;
+  if (!/[ \t"]/.test(a)) return a.length;
+  if (!/["\\]/.test(a)) return a.length + 2;
+  let n = 2, bs = 0;
+  for (let i = 0; i < a.length; i++) {
+    const c = a.charCodeAt(i);
+    if (c === 92) { bs++; n++; } else if (c === 34) { n += bs + 2; bs = 0; } else { bs = 0; n++; }
+  }
+  return n + bs;
+}
+// 这条命令是不是要经 cmd.exe 启动（Windows 上不是 npm 外壳的 .cmd / .bat）：这样启动时参数里的换行会变成空格
+const viaBatch = cmd => process.platform === 'win32' && !!launchSpec(which(cmd) || cmd, []).options.windowsVerbatimArguments;
+
 // 这条命令能不能起来：命令行有长度上限，超了程序根本起不来（ENAMETOOLONG / E2BIG），拖一个长文件进来聊天就会这样。
-// Windows 整条命令行最多 32767 个字，经 cmd.exe 启动的批处理只有 8191；Linux 单个参数最多 128 KB，Mac 全部参数加环境变量约 1 MB
-function fits(cmd, args) {
+// Windows 整条命令行最多 32767 个字，经 cmd.exe 启动的批处理只有 8191；Linux 单个参数最多 128 KB；
+// 参数加环境变量的总量 Mac 上是 1 MB（10.15 以前只有 256 KB），Linux 一般 2 MB：统一按 240 KB 算，留足余量。
+// env：这次另加的环境变量（和 run 的 env 一样）。这里只是估计，调用方还要处理真的起不来的情况
+function fits(cmd, args, env) {
   if (process.platform === 'win32') {
     const s = launchSpec(which(cmd) || cmd, args);
     if (s.options.windowsVerbatimArguments) return `"${s.file}" ${s.args.join(' ')}`.length < 8000;
-    // Node 给每个参数加引号，引号和反斜杠可能要转义：按最坏的情况算
-    return [s.file, ...s.args].reduce((n, a) => n + String(a).length + (String(a).match(/["\\]/g) || []).length + 3, 0) < 32000;
+    return [s.file, ...s.args].reduce((n, a) => n + winArgLen(a) + 1, 0) < 32000;
   }
   const sizes = args.map(a => Buffer.byteLength(String(a)) + 1);
-  return sizes.every(n => n < 128 * 1024) && sizes.reduce((a, b) => a + b, 0) < 512 * 1024;
+  const all = { ...process.env, ...env };
+  const envSize = Object.keys(all).reduce((n, k) => n + Buffer.byteLength(`${k}=${all[k]}`) + 9, 0);   // 每一项另有一个指针
+  return sizes.every(n => n < 128 * 1024) && sizes.reduce((a, b) => a + b + 8, 0) + envSize < 240 * 1024;
 }
+// 是不是「命令行太长起不来」的错（run 报出来的错带着原来的错误码）
+const tooLong = e => !!e && /^(E2BIG|ENAMETOOLONG)$/.test(e.code);
 
 // 打包后的程序在 app.asar 里，外面的程序（Python 等）读不到里面的文件：要交给外部程序的脚本在 package.json 的 asarUnpack 里解包，路径换到 app.asar.unpacked
 const unpacked = p => String(p).replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
-module.exports = { which, run, fits, launchSpec, killTree, escapeCmdArg, track, killAll, running, unpacked };
+module.exports = { which, run, fits, tooLong, viaBatch, winArgLen, launchSpec, killTree, escapeCmdArg, track, killAll, running, unpacked };

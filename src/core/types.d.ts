@@ -27,7 +27,8 @@ export interface ChatOptions {
   webSearch?: { maxUses?: number } | false;
   onSources?: (sources: Array<{ title?: string; url: string }>, searches?: number) => void;
   onUsage?: (u: Usage) => void;
-  session?: { id: string };
+  /** Claude Code 接着同一段对话：id 为空就开新的，回来后把新对话的 id 写回 id、再告诉 onId */
+  session?: { id: string; onId?: (id: string) => void };
   cache?: CacheHint;
   workDir?: string;
 }
@@ -49,6 +50,9 @@ export interface ImageOptions {
   onUsage?: (u: Usage) => void;
 }
 
+/** 命令行工具画图（Gemini CLI、反重力）：要在 workDir 里跑、把图存到 outPath，这两个路径必须给 */
+export interface CliImageOptions extends ImageOptions { outPath: string; workDir: string }
+
 export interface JudgeOptions {
   state: string;
   questions: Record<string, any>;
@@ -65,7 +69,7 @@ export interface CliSpec {
   stdinPrompt?: (argsTemplate: string) => boolean;
   cacheEnv?: Partial<Record<CacheHint, Record<string, string>>>;
   models?: string[]; env?: Record<string, string>;
-  imageModels?: string[]; generateImage?: (o: ImageOptions) => Promise<any>;
+  imageModels?: string[]; generateImage?: (o: CliImageOptions) => Promise<any>;
   efforts?: string[]; effortArgs?: (effort: string) => string[];
   webSearchArgs?: string[];
   lean?: (o: { system: string; web: boolean; file: string }) => string[];

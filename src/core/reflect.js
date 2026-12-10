@@ -15,6 +15,14 @@ function retryWait(reviews) {
   for (const r of reviews || []) { if (!r || !r.error) break; n++; }
   return n ? Math.min(RETRY_MAX, RETRY_MS * 2 ** (n - 1)) : 0;
 }
+// 上一次失败是什么时候：从失败那一刻算（审视可能跑了一个多小时才失败，从开始算的话第一档早就过了）。
+// 时间不像样的（不是数字、比现在还晚：改过系统时间、同步来的坏记录）当作没有，不让它把自动审视一直挡住
+function lastFailAt(reviews, now = Date.now()) {
+  const r = (reviews || [])[0];
+  if (!r || !r.error) return 0;
+  const t = typeof r.failedAt === 'number' ? r.failedAt : r.t;
+  return typeof t === 'number' && Number.isFinite(t) && t <= now + 60e3 ? t : 0;
+}
 
 const EXTRACT_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['important', 'minor', 'traits'],
@@ -46,8 +54,8 @@ class Reflector extends EventEmitter {
     const s = this.settings.get('memory'), m = this.memory;
     if (this.running || !s.autoReview || !this.models.isSet('chat')) return false;
     const due = m.diaryTokens >= s.reviewAt || (m.diaryTokens > 20000 && Date.now() - (m.data.lastReview || 0) > 30 * 86400e3);
-    const last = (m.data.reviews || [])[0], wait = retryWait(m.data.reviews);
-    if (due && wait && Date.now() - ((last && last.t) || 0) < wait) return false;
+    const wait = retryWait(m.data.reviews);
+    if (due && wait && Date.now() - lastFailAt(m.data.reviews) < wait) return false;
     if (due) this.run().catch(e => console.error('审视失败', e.message));
     return due;
   }
@@ -147,9 +155,12 @@ class Reflector extends EventEmitter {
       return brief;
     } catch (e) {
       brief.error = redact(e.message, 200);   // 简报会存进记忆文件（还可能同步到别的电脑）：盖掉像密钥的东西，截短
+      brief.failedAt = Date.now();
       // 记忆已经换了（模型成功或出错都一样）：不往现在这份记忆里写任何东西
       if (e.cancelled || m.gen !== gen) { e.cancelled = true; this.emit('failed', brief); throw e; }
-      m.data.reviews.unshift(brief); m.data.reviews = m.data.reviews.slice(0, 100); m.save();
+      // 最后存盘那一步才出错的话，这份简报上面已经放进去过了：不放第二份（不然一次失败会被数成两次）
+      if (m.data.reviews[0] !== brief) m.data.reviews.unshift(brief);
+      m.data.reviews = m.data.reviews.slice(0, 100); m.save();
       this.emit('failed', brief); throw e;
     } finally { this.running = false; }
   }
@@ -167,4 +178,4 @@ class Reflector extends EventEmitter {
     return { ops: ops.map((_, i) => Number(out[`o${i}`]) || 0), pers: pers.map((_, i) => Number(out[`p${i}`]) || 0) };
   }
 }
-module.exports = { Reflector, CORE_P, PERSONA_P, retryWait };
+module.exports = { Reflector, CORE_P, PERSONA_P, retryWait, lastFailAt };

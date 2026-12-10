@@ -23,6 +23,7 @@ const DEFAULTS = {
 const SCRIPT = process.env.XIAOKE_ECHO_SIDECAR || proc.unpacked(path.join(__dirname, 'sidecar', 'echo_sidecar.py'));   // 测试时换成假的
 // -I 会忽略 PYTHONIOENCODING，所以用 -X utf8 让 Windows 上的管道也走 UTF-8
 const LOG_SECTION = '最近让 Echo 办的事';
+const readyMs = () => Number(process.env.XIAOKE_ECHO_READY_MS) || 20000;   // 测试时调短
 
 module.exports = function activate(api) {
   fs.mkdirSync(api.dataDir, { recursive: true });
@@ -69,16 +70,18 @@ module.exports = function activate(api) {
     sc = mine; child = mine.child;
     const me = child;
     ready = new Promise(resolve => {
-      onReady = resolve;
-      me.on('error', e => { lastError = /ENOENT/.test(e.message) ? `找不到 Python：${python()}` : 'Echo 进程起不来：' + e.message; resolve(false); });
+      // 20 秒还没准备好：关掉它。留着的话「重新连接」拿到的还是这次的「没起来」，要重启程序才好
+      const timer = setTimeout(() => { lastError = 'Echo 进程 20 秒还没准备好，已经关掉。再连一次试试'; resolve(false); proc.killTree(me); }, readyMs());
+      const done = v => { clearTimeout(timer); resolve(v); };
+      onReady = done;
+      me.on('error', e => { lastError = /ENOENT/.test(e.message) ? `找不到 Python：${python()}` : 'Echo 进程起不来：' + e.message; done(false); });
       me.on('close', code => {
         if (child === me) { child = null; sc = null; ready = null; loggedIn = false; }
         for (const [, w] of waits) w({ ok: false, code: 'gone', error: 'Echo 进程退出了' });
         waits.clear();
         if (!stopping && code) { lastError = lastError || `Echo 进程意外退出（${code}）：` + mine.errTail().replace(/\s+/g, ' ').slice(-300); }
-        resolve(false); api.refreshSettings();
+        done(false); api.refreshSettings();
       });
-      setTimeout(() => resolve(false), 20000);
     });
     return ready;
   }

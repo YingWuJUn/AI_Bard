@@ -195,7 +195,8 @@ class Brain extends EventEmitter {
       // 起了个新表情名：先用「说话」的表情回话，判断模型挑好凑合的表情（或者去画一张）再换上。以前要等这一步才回话
       const known = !r.mood || this.characters.moodNames().includes(r.mood), seq = ++this.replySeq;
       const out = { say, mood: known ? (r.mood || this.char.states.talk) : this.char.states.talk, ...extra };
-      if (!known) this.resolveMood(r.mood, r.new_mood_desc, say.join(' '), { draw: !untrusted }).then(m => { if (m && m !== out.mood && seq === this.replySeq && same()) this.emit('mood', m); }).catch(() => {});
+      // text：这个表情是给哪一段话挑的。气泡可能已经换成别的话了（聊天室、点了她一下），窗口那边对得上才换
+      if (!known) this.resolveMood(r.mood, r.new_mood_desc, say.join(' '), { draw: !untrusted }).then(m => { if (m && m !== out.mood && seq === this.replySeq && same()) this.emit('mood', { mood: m, text: say.join('\n') }); }).catch(() => {});
       this.emit('reply', { text, ...out });
       return out;
     } catch (e) {
@@ -283,6 +284,8 @@ class Brain extends EventEmitter {
     if (!mood) return this.char.states.talk;
     const NONE = '都不合适';
     if (!this.models.canJudge()) return this.char.states.talk;
+    // 等判断模型的时候可能换了角色：现有表情是原来那个角色的，新表情也是替她起的，换了就什么都不做（更不能替新角色花钱画图）
+    const char = this.char, sameChar = () => this.char === char || this.char.id === char.id;
     let best = this.char.states.talk;
     try {
       const r = await this.models.judge(`小克想做出的表情："${mood}"。她说的话："${context}"`, {
@@ -290,6 +293,7 @@ class Brain extends EventEmitter {
       });
       [best] = bestChoice(r.match);
     } catch (e) { console.error('判断失败', e.message); best = NONE; }
+    if (!sameChar()) return this.char.states.talk;
     if (best === NONE || !best) { if (draw) this.generateMood(mood, desc || mood); return this.char.states.talk; }
     return best;
   }

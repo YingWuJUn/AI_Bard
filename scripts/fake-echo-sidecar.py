@@ -5,6 +5,7 @@ Every command is appended to $FAKE_ECHO_LOG as one JSON line.
 import json
 import os
 import sys
+import time
 
 LOG = os.environ.get("FAKE_ECHO_LOG", "")
 DEVICES = [{"serial": "G1", "name": "Echo Dot", "family": "ECHO", "model": "", "online": True}]
@@ -29,6 +30,8 @@ if os.path.exists(os.environ.get("FAKE_ECHO_NOLIB", "-")):
         if json.loads(line).get("cmd") == "quit":
             break
     sys.exit(0)
+if os.path.exists(os.environ.get("FAKE_ECHO_SLOW", "-")):  # 起得慢：测「太久没准备好就关掉」
+    time.sleep(8)
 out({"ev": "ready", "ok": True, "version": "fake"})
 logged = False
 for line in sys.stdin:
