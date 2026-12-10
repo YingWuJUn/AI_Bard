@@ -94,8 +94,9 @@ module.exports = function activate(api) {
     const me = child;
     me.stdin.on('error', () => {});   // 进程退了还在写（EPIPE）不当成主进程的未捕获异常
     let buf = '';
-    me.stdout.on('data', d => { buf += d.toString('utf8'); let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line) { try { onEvent(JSON.parse(line)); } catch {} } } });
-    me.stderr.on('data', d => { errTail = (errTail + d.toString('utf8')).slice(-2000); });
+    me.stdout.setEncoding('utf8'); me.stderr.setEncoding('utf8');   // 按流解码：汉字被切在两块里也不会乱码
+    me.stdout.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line) { try { onEvent(JSON.parse(line)); } catch {} } } });
+    me.stderr.on('data', d => { errTail = (errTail + d).slice(-2000); });
     me.on('error', e => { lastError = '语音进程起不来：' + e.message; });
     me.on('close', code => {
       if (child !== me) return;

@@ -45,13 +45,29 @@ const norm = model => String(model || '').trim().toLowerCase().replace(/^.*\//, 
 const at = (v, t) => { if (!Array.isArray(v[0])) return v; let p = v[0]; for (const x of v) if (new Date(x[0]).getTime() <= t) p = x; return [p[1], p[2]]; };
 const valid = v => Array.isArray(v) && v.length === 2 && v.every(x => typeof x === 'number' && x >= 0);
 
+// 合并好的单价表。用量统计一次要查几万条，每次都合并、排序太慢（5 万条要两秒多，卡住主进程）：
+// 用户填的单价没变就接着用，每个模型名查到哪个键也记下来
+let memo = { sig: null };
+function tableOf(extra) {
+  const sig = JSON.stringify(extra || {});
+  if (memo.sig !== sig) {
+    const user = {}; for (const [k, v] of Object.entries(extra || {})) if (valid(v)) user[norm(k)] = v;
+    const table = Object.assign(Object.create(null), BUILTIN, user);
+    memo = { sig, table, keys: Object.keys(table).sort((a, b) => b.length - a.length), hit: new Map() };
+  }
+  return memo;
+}
 // 找单价：先完全一样的，再找最长的前缀（gemini-4-argon-high → gemini-4-argon）。返回 [输入, 输出] 或 null
 function priceOf(model, extra = {}, t = Date.now()) {
   const m = norm(model); if (!m) return null;
-  const user = {}; for (const [k, v] of Object.entries(extra || {})) if (valid(v)) user[norm(k)] = v;
-  const table = { ...BUILTIN, ...user };
-  const k = table[m] ? m : Object.keys(table).sort((a, b) => b.length - a.length).find(k => m.startsWith(k));
-  return k ? at(table[k], t) : null;
+  const c = tableOf(extra);
+  let k = c.hit.get(m);
+  if (k === undefined) {
+    k = c.table[m] ? m : c.keys.find(x => m.startsWith(x)) || null;
+    if (c.hit.size >= 5000) c.hit.clear();   // 模型名是有限的，这只是防万一
+    c.hit.set(m, k);
+  }
+  return k ? at(c.table[k], t) : null;
 }
 function costOf(model, input = 0, output = 0, extra, t) {
   const p = priceOf(model, extra, t); if (!p) return null;

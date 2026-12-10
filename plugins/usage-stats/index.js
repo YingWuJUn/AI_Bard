@@ -35,20 +35,21 @@ module.exports = function activate(api) {
     const startMonth = start ? month(start) : '0000-00';
     const rows = files().filter(f => f.slice(6, 13) >= startMonth).flatMap(read).filter(r => r.t >= start);
     const groups = { provider: {}, model: {}, role: {}, pet: {}, day: {} };
-    const add = (g, key, label, r) => {
+    const add = (g, key, label, r, c) => {
       const x = g[key] = g[key] || { key, label, calls: 0, failed: 0, input: 0, output: 0, total: 0, estimated: 0, onlyTotal: 0, usd: 0, unpriced: 0 };
-      const c = usdOf(r); if (c == null) x.unpriced++; else x.usd += c;
+      if (c == null) x.unpriced++; else x.usd += c;
       x.calls++; if (r.failed) x.failed++; x.cacheRead = (x.cacheRead || 0) + (r.cacheRead || 0); x.input += r.input || 0; x.output += r.output || 0; x.total += r.total || 0;
       if (r.estimated && !r.failed) x.estimated++; if (r.onlyTotal) x.onlyTotal++;
     };
     const all = { calls: 0, failed: 0, input: 0, output: 0, total: 0, estimated: 0, onlyTotal: 0, usd: 0, unpriced: 0 };
     for (const r of rows) {
-      add(groups.provider, r.provider, r.providerName || r.provider, r);
-      add(groups.model, `${r.provider}|${r.model}`, `${r.model || '默认模型'}（${r.providerName || r.provider}）`, r); Object.assign(groups.model[`${r.provider}|${r.model}`], { model: r.model || '', providerName: r.providerName || r.provider });
-      add(groups.role, r.role, ROLE[r.role] || r.role, r);
-      add(groups.pet, r.pet, r.petName || r.pet, r);
-      const d = new Date(r.t), day = `${d.getMonth() + 1}/${d.getDate()}`; add(groups.day, new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), day, r);
-      { const c = usdOf(r); if (c == null) all.unpriced++; else all.usd += c; }
+      const c = usdOf(r);   // 每条只算一次价钱，五个分组共用
+      add(groups.provider, r.provider, r.providerName || r.provider, r, c);
+      add(groups.model, `${r.provider}|${r.model}`, `${r.model || '默认模型'}（${r.providerName || r.provider}）`, r, c); Object.assign(groups.model[`${r.provider}|${r.model}`], { model: r.model || '', providerName: r.providerName || r.provider });
+      add(groups.role, r.role, ROLE[r.role] || r.role, r, c);
+      add(groups.pet, r.pet, r.petName || r.pet, r, c);
+      const d = new Date(r.t), day = `${d.getMonth() + 1}/${d.getDate()}`; add(groups.day, new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), day, r, c);
+      if (c == null) all.unpriced++; else all.usd += c;
       all.calls++; if (r.failed) all.failed++; all.cacheRead = (all.cacheRead || 0) + (r.cacheRead || 0); all.input += r.input || 0; all.output += r.output || 0; all.total += r.total || 0; if (r.estimated && !r.failed) all.estimated++; if (r.onlyTotal) all.onlyTotal++;
     }
     const sorted = g => Object.values(g).sort((a, b) => b.total - a.total);

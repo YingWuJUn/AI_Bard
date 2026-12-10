@@ -9,7 +9,8 @@ const { SECTIONS } = require('./memory');
 const { validate } = require('./settings');
 const { redact } = require('./safe');
 
-const today = () => new Date().toISOString().slice(0, 10);
+// 本地日期。toISOString 是 UTC 日期：在东京要到早上 9 点才算新的一天，每天的画图次数也要到那时才清零
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 // ---- 别人写的内容（拖进来的文件、图片里的字、文件名）----
 // 这些内容会进到提示词里，写的人可能故意让模型「改设置」「记住某句话」「清空记忆」。两道防线：
 //   1. 提示词里说清楚它们只是资料（UNTRUSTED_RULE）。模型可能还是被带着走，所以不能只靠这条；
@@ -223,7 +224,7 @@ class Brain extends EventEmitter {
     const gen2 = this.memory.gen;
     // 模糊记忆每次聊天都会带上，里面提到这件事的句子也要删
     const comp = this.memory.data.compressed;
-    if (comp && (r.keywords || []).some(k => k.length >= 2 && comp.includes(k))) {
+    if (comp && kws.some(k => k.length >= 2 && comp.includes(k))) {
       const c = await this.models.llm(this.models.isSet('idle') ? 'idle' : 'chat', {
         system: '下面是一段记忆摘要。删掉和"要忘掉的事"有关的句子，其余原样保留，不要改写、不要补充。',
         messages: [{ role: 'user', content: `要忘掉的事：${what}\n\n记忆摘要：\n${comp}` }],

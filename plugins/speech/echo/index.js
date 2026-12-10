@@ -70,11 +70,12 @@ module.exports = function activate(api) {
     me.stdin.on('error', () => {});   // 进程已经退了还往管道里写（EPIPE）：不能让它变成主进程的未捕获异常
     ready = new Promise(resolve => {
       let buf = '';
+      me.stdout.setEncoding('utf8'); me.stderr.setEncoding('utf8');   // 按流解码：汉字被切在两块里也不会乱码
       me.stdout.on('data', d => {
-        buf += d.toString('utf8'); let i;
+        buf += d; let i;
         while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!line) continue; let m; try { m = JSON.parse(line); } catch { continue; } onMessage(m, resolve); }
       });
-      me.stderr.on('data', d => { errTail = (errTail + d.toString('utf8')).slice(-2000); });
+      me.stderr.on('data', d => { errTail = (errTail + d).slice(-2000); });
       me.on('error', e => { lastError = /ENOENT/.test(e.message) ? `找不到 Python：${python()}` : 'Echo 进程起不来：' + e.message; resolve(false); });
       me.on('close', code => {
         if (child === me) { child = null; ready = null; loggedIn = false; }

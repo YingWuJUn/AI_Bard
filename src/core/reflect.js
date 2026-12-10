@@ -7,6 +7,14 @@ const { redact } = require('./safe');
 const CHUNK = 60000;          // 每段最多读多少 token 的日记
 const CORE_P = 0.8;           // 改重点记忆需要的把握
 const PERSONA_P = 0.9;        // 提性格修改申请需要的把握
+const RETRY_MS = 3600e3, RETRY_MAX = 24 * 3600e3;
+// 自动审视失败后多久再自动试：连着失败 n 次就等 2^(n-1) 小时，最多一天。
+// 不等的话，模型一出错（没额度、断网），之后每聊一句都会把整套审视重跑一遍。手动点「审视」不受影响
+function retryWait(reviews) {
+  let n = 0;
+  for (const r of reviews || []) { if (!r || !r.error) break; n++; }
+  return n ? Math.min(RETRY_MAX, RETRY_MS * 2 ** (n - 1)) : 0;
+}
 
 const EXTRACT_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['important', 'minor', 'traits'],
@@ -38,6 +46,8 @@ class Reflector extends EventEmitter {
     const s = this.settings.get('memory'), m = this.memory;
     if (this.running || !s.autoReview || !this.models.isSet('chat')) return false;
     const due = m.diaryTokens >= s.reviewAt || (m.diaryTokens > 20000 && Date.now() - (m.data.lastReview || 0) > 30 * 86400e3);
+    const last = (m.data.reviews || [])[0], wait = retryWait(m.data.reviews);
+    if (due && wait && Date.now() - ((last && last.t) || 0) < wait) return false;
     if (due) this.run().catch(e => console.error('审视失败', e.message));
     return due;
   }
@@ -157,4 +167,4 @@ class Reflector extends EventEmitter {
     return { ops: ops.map((_, i) => Number(out[`o${i}`]) || 0), pers: pers.map((_, i) => Number(out[`p${i}`]) || 0) };
   }
 }
-module.exports = { Reflector, CORE_P, PERSONA_P };
+module.exports = { Reflector, CORE_P, PERSONA_P, retryWait };

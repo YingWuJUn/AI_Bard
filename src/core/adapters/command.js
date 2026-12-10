@@ -3,7 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { run, which } = require('../proc');
+const { run, which, fits } = require('../proc');
 const acp = require('../acp');
 
 const IMG_RE = /\.(png|jpe?g|webp)$/i;
@@ -29,6 +29,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // （文件、网页、弹幕），不能让它们在程序文件夹或用户的项目里跑
 const jail = () => { const d = path.join(os.tmpdir(), 'xiaoke-pet-cli'); try { fs.mkdirSync(d, { recursive: true }); } catch {} return d; };
 const jsonAsk = schema => `只输出一个符合这个 JSON Schema 的 JSON 对象，不要其他文字：${JSON.stringify(schema)}`;
+// 系统提示太长、放不进命令行时写进一个临时文件，用 --system-prompt-file 交给它，跑完就删。
+// 不放进上面那个空文件夹（命令行 AI 在那里跑，不该看到别的文件）
+function tempSystemFile(text) {
+  const d = path.join(os.tmpdir(), 'xiaoke-pet-sys'); fs.mkdirSync(d, { recursive: true });
+  const f = path.join(d, `${process.pid}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.txt`);
+  fs.writeFileSync(f, text, { mode: 0o600 });
+  return f;
+}
 
 function splitArgs(s) { return (s || '').match(/"[^"]*"|\S+/g)?.map(a => a.replace(/^"|"$/g, '')) || []; }
 
@@ -57,7 +65,7 @@ const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // acpCmd：这个工具有常驻的 ACP 服务（反重力的 agy acp）。参数没改过时，进程一直开着、每次新开一段对话问，省掉每次启动的几秒；
 //   ACP 出错就退回每次启动一遍命令行，5 分钟后再试 ACP
 // effortInName：努力度写在模型名里（反重力的 gemini-4-carbon-high）。界面上拆成「模型」和「努力度」两个框，存的还是完整的模型名（src/renderer/model-pick.js）
-function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', models = [], env, imageModels, generateImage, efforts = [], effortArgs, webSearchArgs, lean, acpCmd, effortInName = false, listArgs }) {
+function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', stdinPrompt, models = [], env, imageModels, generateImage, efforts = [], effortArgs, webSearchArgs, lean, acpCmd, effortInName = false, listArgs }) {
   let acpOffUntil = 0;
   return {
     id, name, description, setup, group: '命令行工具（用账号登录）', kinds: generateImage ? ['llm', 'image'] : ['llm'], models,
@@ -94,13 +102,26 @@ function makeCli({ id, name, description, setup, command, args, promptVia = 'arg
           console.warn(`[${name}] 常驻模式出错，先改回每次启动命令行：${e.message}`);
         }
       }
-      const tpl = o.args || args, argv = buildArgs(tpl, prompt, model, promptVia, effort);
-      if (effort && !tpl.includes('{effort}') && effortArgs) argv.push(...effortArgs(effort));
-      if (web) argv.push(...webSearchArgs);
-      // 精简模式要 JSON 格式的结果：里面有真实的用量（含缓存读写）和对话 id
-      if (slim) argv.push(...lean({ system: [system, schema ? jsonAsk(schema) + '\n直接输出 JSON，前后不要写分析、思路或任何别的字。' : ''].filter(Boolean).join('\n\n'), web }), '--output-format', 'json');
+      const tpl = o.args || args, cmd = o.command || command;
+      const sys = slim ? [system, schema ? jsonAsk(schema) + '\n直接输出 JSON，前后不要写分析、思路或任何别的字。' : ''].filter(Boolean).join('\n\n') : '';
+      const build = (pv, file) => {
+        const a = buildArgs(tpl, prompt, model, pv, effort);
+        if (effort && !tpl.includes('{effort}') && effortArgs) a.push(...effortArgs(effort));
+        if (web) a.push(...webSearchArgs);
+        // 精简模式要 JSON 格式的结果：里面有真实的用量（含缓存读写）和对话 id
+        if (slim) a.push(...lean({ system: sys, web, file }), '--output-format', 'json');
+        return a;
+      };
+      let via = promptVia, sysFile = '', argv = build(via, '');
+      // 放不进命令行（拖了长文件进来聊天）：提示词改从标准输入传；系统提示还是太长就写进临时文件
+      // stdinPrompt(参数模板)：这个工具在这种参数下，没给提示词时会去读标准输入
+      const extraLen = resume ? ['--resume', resume] : [];
+      if (via === 'arg' && stdinPrompt && stdinPrompt(tpl) && !fits(cmd, [...argv, ...extraLen])) {
+        via = 'stdin'; argv = build(via, '');
+        if (slim && sys && !fits(cmd, [...argv, ...extraLen])) { sysFile = tempSystemFile(sys); argv = build(via, sysFile); }
+      }
       const go = async extra => {
-        const { out } = await run(o.command || command, [...argv, ...extra], { input: promptVia === 'stdin' ? prompt : null, timeout: web ? 360000 : 180000, env, cwd: jail() });
+        const { out } = await run(cmd, [...argv, ...extra], { input: via === 'stdin' ? prompt : null, timeout: web ? 360000 : 180000, env, cwd: jail() });
         if (!slim) return { text: out };
         let d = null; try { d = JSON.parse(String(out).trim().split('\n').filter(Boolean).pop()); } catch {}
         if (!d || typeof d !== 'object' || !('result' in d || 'usage' in d)) return { text: out };
@@ -109,6 +130,7 @@ function makeCli({ id, name, description, setup, command, args, promptVia = 'arg
       let r;
       try { r = await go(resume ? ['--resume', resume] : []); }
       catch (e) { if (!resume) throw e; r = null; }
+      finally { if (sysFile) try { fs.rmSync(sysFile, { force: true }); } catch {} }
       // 接不上那段对话（被清掉了之类）：开新的，把前面的话都带上
       if (resume && (!r || (r.d && r.d.is_error))) { session.id = ''; return this.chat({ system, messages, schema, model, effort, options: o, webSearch, onSources, onUsage, session }); }
       if (r.d && r.d.is_error) throw new Error(`Claude Code 出错了：${String(r.d.result || r.d.subtype || '').slice(0, 200)}`);
@@ -132,10 +154,12 @@ const presets = [
   makeCli({ id: 'cli-claude', name: 'Claude Code', description: 'Anthropic 的 claude 命令行，用 Claude 订阅（Pro/Max）登录，不需要 API key。',
     setup: ['安装：终端运行 npm install -g @anthropic-ai/claude-code', '登录：终端运行 claude，按提示用 Claude 账号登录，然后输入 /exit 退出', '回到这里点"测试连接"'],
     command: 'claude', args: '-p {prompt} --model {model}',
+    // -p（--print）后面不跟提示词时，它从标准输入读
+    stdinPrompt: tpl => splitArgs(tpl).some(a => a === '-p' || a === '--print'),
     // 联网：只放行 Claude Code 自带的 WebSearch 和 WebFetch（不放行读写文件、运行命令），用的是 Claude 订阅的额度
     webSearchArgs: ['--allowedTools', 'WebSearch,WebFetch'], models: ['sonnet', 'haiku', 'opus'],
     efforts: ALL_EFFORTS, effortArgs: e => ['--effort', e],
-    lean: ({ system, web }) => [...(system ? ['--system-prompt', system] : []), '--tools', web ? 'WebSearch,WebFetch' : '', '--strict-mcp-config'] }),
+    lean: ({ system, web, file }) => [...(file ? ['--system-prompt-file', file] : system ? ['--system-prompt', system] : []), '--tools', web ? 'WebSearch,WebFetch' : '', '--strict-mcp-config'] }),
   makeCli({ id: 'cli-gemini', name: 'Gemini CLI', description: 'Google 的 gemini 命令行。免费个人账号已经不能用（要 Gemini API key 或付费账号）；想用 Google 账号登录、不填 key，请添加「Antigravity」连接。',
     setup: ['安装：终端运行 npm install -g @google/gemini-cli', '免费的个人 Google 账号登录已经停用（会报 IneligibleTierError / free-tier）。去 aistudio.google.com 创建 API key，存成环境变量 GEMINI_API_KEY，它会自动使用', '其实有了 key，直接添加"Gemini API"连接更简单，效果一样；想用 Google 账号登录、不填 key，请改用「Antigravity」连接', '回到这里点"测试连接"'],
     // 2026-11-09 按 gemini-cli 仓库 packages/core/src/config/models.ts 核对；auto / pro / flash / flash-lite 是它自己的别名

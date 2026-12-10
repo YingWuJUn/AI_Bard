@@ -56,19 +56,37 @@ function listFiles(root) {
 }
 const pause = ms => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch {} };
 
+// 只删空文件夹（从里往外），有东西的留着
+function prune(d) {
+  try {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) prune(path.join(d, e.name));
+    if (!fs.readdirSync(d).length) fs.rmdirSync(d);
+  } catch {}
+}
+
 // 搬家：复制 → 核对 → 删旧的（缓存不搬，直接删）。复制或核对不对就抛错，旧的原样留着
 function move(from, to) {
-  const files = listFiles(from);
-  fs.mkdirSync(to, { recursive: true });
-  for (const f of files) {
-    const src = path.join(from, f.rel), dst = path.join(to, f.rel);
-    fs.mkdirSync(path.dirname(dst), { recursive: true });
-    // 上一个进程刚退出，Windows 上文件可能还被占着一会儿：重试几次
-    for (let i = 0; ; i++) { try { fs.copyFileSync(src, dst); break; } catch (e) { if (i >= 10) throw e; pause(500); } }
-  }
-  for (const f of files) {
-    let st; try { st = fs.statSync(path.join(to, f.rel)); } catch { throw new Error(`复制后找不到 ${f.rel}`); }
-    if (st.size !== f.size) throw new Error(`复制后 ${f.rel} 大小不对`);
+  const files = listFiles(from), made = [], dirs = [];
+  const mkdir = d => { const first = fs.mkdirSync(d, { recursive: true }); if (first) dirs.push(first); };
+  try {
+    mkdir(to);
+    for (const f of files) {
+      const src = path.join(from, f.rel), dst = path.join(to, f.rel);
+      mkdir(path.dirname(dst));
+      if (!fs.existsSync(dst)) made.push(dst);
+      // 上一个进程刚退出，Windows 上文件可能还被占着一会儿：重试几次
+      for (let i = 0; ; i++) { try { fs.copyFileSync(src, dst); break; } catch (e) { if (i >= 10) throw e; pause(500); } }
+    }
+    for (const f of files) {
+      let st; try { st = fs.statSync(path.join(to, f.rel)); } catch { throw new Error(`复制后找不到 ${f.rel}`); }
+      if (st.size !== f.size) throw new Error(`复制后 ${f.rel} 大小不对`);
+    }
+  } catch (e) {
+    // 没搬成：把这次复制过去的半份删掉（只删这次新建的文件和文件夹）。
+    // 不删的话那边已经有 settings.json，以后再选这个文件夹会被当成「已经有一份数据」直接改用，丢掉没复制完的部分
+    for (const f of made.reverse()) try { fs.rmSync(f, { force: true }); } catch {}
+    for (const d of dirs.reverse()) prune(d);
+    throw e;
   }
   // 都对了：删旧的（默认位置里的 location.json 要留着）
   for (const n of fs.readdirSync(from)) if (n !== POINTER) try { fs.rmSync(path.join(from, n), { recursive: true, force: true }); } catch {}

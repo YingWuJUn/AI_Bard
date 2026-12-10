@@ -20,7 +20,9 @@ function est(text) {
 const dayOf = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const readJSON = (p, d) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return d; } };
-const readLines = f => { try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } };
+const parse = l => { try { return JSON.parse(l); } catch { return null; } };
+const parses = l => !!parse(l);
+const readLines = f => { try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(parse).filter(Boolean); } catch { return []; } };
 const jsonlIn = dir => { try { return fs.readdirSync(dir).filter(f => f.endsWith('.jsonl')).sort(); } catch { return []; } };
 // 插件记忆的上限：一页最多几栏、一栏几条、一条多长
 const MAX_SECTIONS = 12, MAX_ITEMS = 80, MAX_ITEM = 600, MAX_BRIEF = 400;
@@ -132,7 +134,9 @@ class Memory {
       const src = path.join(this.diaryDir, d + '.jsonl'), dst = path.join(this.archiveDir, d + '.jsonl');
       try {
         const lines = fs.readFileSync(src, 'utf8').split('\n').filter(Boolean);
-        const n = typeof x === 'string' ? lines.length : Math.min(x.count, lines.length);
+        // count 是审视读到的条数（readDiary 跳过了坏行）：按好行数，夹在中间的坏行一起挪走，不然会少挪、下次重复审视
+        let n = lines.length;
+        if (typeof x !== 'string') { let ok = 0; n = 0; while (n < lines.length && ok < x.count) { if (parses(lines[n])) ok++; n++; } }
         if (n) fs.appendFileSync(dst, lines.slice(0, n).join('\n') + '\n');
         if (n < lines.length) writeAtomic(src, lines.slice(n).join('\n') + '\n'); else fs.rmSync(src, { force: true });
       } catch {}
