@@ -615,7 +615,7 @@ class Sync extends EventEmitter {
       if (!h) { try { h = sha(fs.readFileSync(abs)); } catch { continue; } this.hashCache.set(abs, { m: st.mtimeMs, size: st.size, h }); }
       files[rel] = { h, m: Math.round(st.mtimeMs), s: st.size };
     }
-    for (const [name, v] of Object.entries(this.virtual)) {
+    for (const name of Object.keys(this.virtual)) {
       const h = sha(this.readItem(name)), vt = this.cfg.vt[name];
       if (!vt || vt.h !== h) { this.cfg.vt[name] = { h, m: vt ? now() : 0 }; this.save(); }  // 第一次见到时记成 0，让对方已有的设置优先
       files[name] = { h, m: this.cfg.vt[name].m };

@@ -4,9 +4,8 @@
 // 朗读插件和主播插件共用这一个进程（同一种模型、同一套 Python / 文件夹时）。
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
-const { StringDecoder } = require('string_decoder');
 const proc = require('../../../src/core/proc');
+const { startLineProcess } = require('../../../src/core/sidecar');
 
 const SCRIPT = process.env.XIAOKE_TTS_SIDECAR || proc.unpacked(path.join(__dirname, 'sidecar', 'tts_server.py'));   // 测试时换成假的
 const LOAD_MS = Number(process.env.XIAOKE_TTS_LOAD_MS) || 5 * 60000, SPEAK_MS = 120000;
@@ -41,7 +40,7 @@ function problems(c = {}) {
   return out;
 }
 
-let child = null, key = '', ready = false, info = null, lastError = '', errTail = '', seq = 0, waitReady = [], idleTimer = null, loadTimer = null, active = 0;
+let child = null, sc = null, key = '', ready = false, info = null, lastError = '', seq = 0, waitReady = [], idleTimer = null, loadTimer = null, active = 0;
 const jobs = new Map();   // id → { chunks, bytes, rate, resolve, reject, timer }
 const listeners = new Set();   // 状态变了叫一声（设置页刷新用）
 const changed = () => { for (const f of listeners) try { f(); } catch {} };
@@ -56,7 +55,7 @@ function fail(msg) {
 function drop(c, msg, grace = 0) {
   if (child !== c) return;
   clearTimeout(idleTimer); idleTimer = null; clearTimeout(loadTimer); loadTimer = null;
-  child = null; ready = false; key = '';
+  child = null; sc = null; ready = false; key = '';
   if (grace) { try { c.stdin.write(JSON.stringify({ cmd: 'quit' }) + '\n'); } catch {} setTimeout(() => proc.killTree(c), grace); } else proc.killTree(c);
   fail(msg); changed();
 }
@@ -91,29 +90,19 @@ function start(c = {}, warm = null) {
   if (p.repo) args.push('--repo', p.repo);
   if (p.model) args.push('--model', p.model);
   if (warm && warm.ref_audio) args.push('--warm', '你好呀。', '--warm-ref', warm.ref_audio);
-  key = k; ready = false; info = null; lastError = ''; errTail = '';
-  const me = child = proc.track(spawn(p.python, args, { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' } }));
-  me.stdin.on('error', () => {});
+  key = k; ready = false; info = null; lastError = '';
+  // 已经换了进程：旧进程迟到的消息不算。一直不换行（进程在乱写）就停掉
+  const mine = startLineProcess(p.python, args, { maxLine: MAX_LINE,
+    onMessage: ev => { if (child === me) onEvent(ev, me); },
+    onOverflow: () => { if (child === me) { lastError = '语音模型的进程输出不对（一直不换行），已经停掉'; drop(me, lastError); } } });
+  const me = child = mine.child; sc = mine;
   // 加载卡住（进程还活着但一直不说准备好了）：到点就停掉它，下次朗读重新起一个，不让每一句都白等
   clearTimeout(loadTimer);
   loadTimer = setTimeout(() => { if (child === me && !ready) { lastError = '语音模型加载太久了，已经停掉；下次朗读会重新加载'; drop(me, lastError); } }, LOAD_MS);
-  const dec = new StringDecoder('utf8'); let buf = '';
-  me.stdout.on('data', d => {
-    if (child !== me) return;   // 已经换了进程：旧进程迟到的消息不算
-    buf += dec.write(d);
-    let i;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-      if (line) { let ev = null; try { ev = JSON.parse(line); } catch {} if (ev && typeof ev === 'object') onEvent(ev, me); }
-      if (child !== me) return;
-    }
-    if (buf.length > MAX_LINE) { buf = ''; lastError = '语音模型的进程输出不对（一直不换行），已经停掉'; drop(me, lastError); }
-  });
-  me.stderr.on('data', d => { errTail = (errTail + d.toString('utf8')).slice(-2000); });
   me.on('error', e => { if (child === me) { lastError = '语音模型的进程起不来：' + e.message; drop(me, lastError); } });
   me.on('close', code => {
     if (child !== me) return;
-    if (code && !lastError) lastError = `语音模型的进程退出了（${code}）：` + oneLine(errTail).slice(-300);
+    if (code && !lastError) lastError = `语音模型的进程退出了（${code}）：` + oneLine(mine.errTail()).slice(-300);
     drop(me, lastError || '语音模型的进程退出了');
   });
   changed();
@@ -137,7 +126,7 @@ async function synth(c, text, voice = {}) {
   active++;
   try {
     await whenReady();
-    const me = child; if (!me) throw new Error(lastError || '语音模型没在跑');
+    const me = child, s = sc; if (!me || !s) throw new Error(lastError || '语音模型没在跑');
     const id = ++seq;
     const req = { cmd: 'speak', id, text: String(text) };
     for (const k of ['ref_audio', 'ref_text', 'instruct']) if (voice[k]) req[k] = String(voice[k]);
@@ -146,7 +135,7 @@ async function synth(c, text, voice = {}) {
     const out = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => { jobs.delete(id); reject(new Error('这句合成太久了')); }, SPEAK_MS);
       jobs.set(id, { chunks: [], bytes: 0, rate: (info && info.rate) || 24000, resolve, reject, timer });
-      try { me.stdin.write(JSON.stringify(req) + '\n'); } catch (e) { clearTimeout(timer); jobs.delete(id); reject(new Error('语音模型的进程不在了：' + e.message)); }
+      if (!s.send(req)) { clearTimeout(timer); jobs.delete(id); reject(new Error('语音模型的进程不在了')); }
     });
     return { mime: 'audio/wav', data: wav(out.pcm, out.rate).toString('base64'), seconds: out.seconds, took: out.took };
   } finally {

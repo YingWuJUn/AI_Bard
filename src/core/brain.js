@@ -282,12 +282,12 @@ class Brain extends EventEmitter {
     if (!mood) return this.char.states.talk;
     const NONE = '都不合适';
     if (!this.models.canJudge()) return this.char.states.talk;
-    let best = this.char.states.talk, p = 0;
+    let best = this.char.states.talk;
     try {
       const r = await this.models.judge(`小克想做出的表情："${mood}"。她说的话："${context}"`, {
         match: { type: 'choice', instructions: '现有表情里哪个最能表达这个情绪？如果差得很远选"都不合适"。', options: [...names, NONE] },
       });
-      [best, p] = bestChoice(r.match);
+      [best] = bestChoice(r.match);
     } catch (e) { console.error('判断失败', e.message); best = NONE; }
     if (best === NONE || !best) { if (draw) this.generateMood(mood, desc || mood); return this.char.states.talk; }
     return best;

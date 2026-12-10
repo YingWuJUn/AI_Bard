@@ -9,9 +9,9 @@ const fs = require('fs');
 let electron = null; try { electron = require('electron'); if (!electron || !electron.app) electron = null; } catch {}   // 测试时不在 Electron 里
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
 const { writeAtomic } = require('../../../src/core/safe');
 const proc = require('../../../src/core/proc');
+const { startLineProcess } = require('../../../src/core/sidecar');
 const { parseIntent, route, Store, localDay, hm, oneLine } = require('./notes');
 
 const DEFAULTS = {
@@ -68,12 +68,12 @@ module.exports = function activate(api) {
   }
 
   // ---------- Python 进程 ----------
-  let child = null, ready = false, mic = '', lastError = '', errTail = '', retries = 0, restartTimer = null;
+  let child = null, sc = null, ready = false, mic = '', lastError = '', retries = 0, restartTimer = null;
   let oneShot = false;     // 两个开关都关着时按了快捷键：临时开一下，说完就关
   let speech = false, phase = 'idle';   // phase：idle / listen（等她说完指令）/ work（在办）
   let probeWait = null;
   const wanted = () => !cfg.muted && (cfg.wake || cfg.record);
-  const send = m => { if (child && child.stdin.writable) child.stdin.write(JSON.stringify(m) + '\n'); };
+  const send = m => { if (child && sc) sc.send(m); };
   const pushSettings = () => send({ cmd: 'set', wake: !!cfg.wake, record: !!cfg.record, muted: !!cfg.muted, sensitivity: Number(cfg.sensitivity) || 0.5 });
 
   function start({ listen = false } = {}) {
@@ -87,23 +87,19 @@ module.exports = function activate(api) {
     if (cfg.mic) args.push('--mic', String(cfg.mic));
     if (cfg.wake && !cfg.muted) args.push('--wake');
     if (cfg.record && !cfg.muted) args.push('--record');
-    lastError = ''; errTail = ''; ready = false;
-    try {
-      child = proc.track(spawn(p.python, args, { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' } }));
-    } catch (e) { child = null; lastError = '语音进程起不来：' + e.message; badge(); return; }
+    lastError = ''; ready = false;
+    let mine;
+    try { mine = startLineProcess(p.python, args, { onMessage: e => { if (child === me) onEvent(e); } }); }
+    catch (e) { child = null; sc = null; lastError = '语音进程起不来：' + e.message; badge(); return; }
+    sc = mine; child = mine.child;
     const me = child;
-    me.stdin.on('error', () => {});   // 进程退了还在写（EPIPE）不当成主进程的未捕获异常
-    let buf = '';
-    me.stdout.setEncoding('utf8'); me.stderr.setEncoding('utf8');   // 按流解码：汉字被切在两块里也不会乱码
-    me.stdout.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line) { try { onEvent(JSON.parse(line)); } catch {} } } });
-    me.stderr.on('data', d => { errTail = (errTail + d).slice(-2000); });
     me.on('error', e => { lastError = '语音进程起不来：' + e.message; });
     me.on('close', code => {
       if (child !== me) return;
-      child = null; ready = false; speech = false; if (phase === 'listen') phase = 'idle';
+      child = null; sc = null; ready = false; speech = false; if (phase === 'listen') phase = 'idle';
       if (probeWait) { probeWait({ ok: false, text: '语音进程退出了' }); probeWait = null; }
       if (wanted() && code !== 0 && !stopping) {
-        if (!lastError) lastError = `语音进程意外退出（${code}）：` + oneLine(errTail).slice(-300);
+        if (!lastError) lastError = `语音进程意外退出（${code}）：` + oneLine(mine.errTail()).slice(-300);
         if (++retries <= 3) restartTimer = setTimeout(() => { restartTimer = null; if (wanted()) start(); }, 5000 * retries);
       }
       stopping = false; oneShot = false; badge(); api.refreshSettings();

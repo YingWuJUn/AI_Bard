@@ -13,7 +13,7 @@
 
 const MAX_ANNOUNCE = 512;          // 广播包最多多少字节（正常的不到 150）
 const SKEW = 120e3;                // 两台电脑允许差多少毫秒
-const MAX_ID = 64, MAX_NAME = 80, MAX_PATH = 512, MAX_HOST = 64;
+const MAX_ID = 64, MAX_PATH = 512, MAX_HOST = 64;
 const MAX_PATHS = 200;             // /get 一次最多要几个文件
 const MAX_FILES = 400;             // /put 一次最多几个文件
 const MAX_MEMBERS = 64;            // 交主机时最多带几台电脑

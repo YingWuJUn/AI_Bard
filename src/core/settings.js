@@ -1,5 +1,4 @@
 // 设置：存在用户数据目录 settings.json，不进仓库。
-const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
 

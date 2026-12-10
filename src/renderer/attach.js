@@ -4,7 +4,6 @@
 (() => {
   const TEXT_EXT = /\.(txt|md|markdown|json|jsonl|js|mjs|cjs|ts|tsx|jsx|py|rb|go|rs|java|kt|c|cc|cpp|h|hpp|cs|php|sh|bat|cmd|ps1|lua|sql|csv|tsv|log|html?|css|scss|xml|ya?ml|toml|ini|cfg|conf|srt|ass|vtt|tex|rst)$/i;
   const MAX_TEXT = 200 * 1024, MAX_IMG = 30 * 1024 * 1024, MAX_SIDE = 1600, MAX_FILES = 6;
-  const b64 = buf => { let s = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
   async function image(file) {
     if (file.size > MAX_IMG) throw new Error(`「${file.name}」太大了`);
     const url = URL.createObjectURL(file);

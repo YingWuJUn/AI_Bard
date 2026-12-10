@@ -160,6 +160,22 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: J
     check('算钱：读 1/10，写 5 分钟 1.25 倍、1 小时 2 倍，旧记录全按 1 小时', P.cachedInput(10000, { read: 5000, write: 1000, write1h: 0 }) === 4000 + 500 + 1250 && P.cachedInput(10000, { read: 5000, write: 1000 }) === 4000 + 500 + 2000 && P.cachedInput(10000) === 10000);
   }
 
+  { // 常驻小进程（语音助手、Echo、本机朗读共用）：一行一条 JSON
+    const { startLineProcess } = require('../src/core/sidecar');
+    const js = `const b = Buffer.from(JSON.stringify({ ev: 'say', text: '小克说话' }) + '\\n', 'utf8');
+process.stdout.write(b.subarray(0, 20)); setTimeout(() => { process.stdout.write(b.subarray(20)); process.stdout.write('不是 JSON\\n42\\n{"ev":"boom"}\\n'); process.stderr.write('出错了'); }, 60);
+process.stdin.on('data', d => { process.stdout.write(JSON.stringify({ ev: 'echo', got: JSON.parse(d) }) + '\\n' + 'x'.repeat(5000)); setTimeout(() => process.exit(3), 50); });`;
+    const got = [], over = [];
+    const sc = startLineProcess(process.execPath, ['-e', js], { maxLine: 1000, onMessage: m => { got.push(m); if (m.ev === 'boom') throw new Error('处理时出错'); }, onOverflow: () => over.push(1) });
+    await sleep(300);
+    check('子进程：切在汉字中间的一行照样解析，不是 JSON 的行和数字跳过', got.length === 2 && got[0].text === '小克说话' && got[1].ev === 'boom', got);
+    check('子进程：处理消息时抛的错不会弄崩主进程', true);
+    check('子进程：写进去一条，收到回话', sc.send({ hi: '你好' }) === true);
+    const code = await new Promise(r => sc.child.on('close', r));
+    check('子进程：回话收到了，一直不换行的输出触发 onOverflow，错误输出留着', got.some(m => m.ev === 'echo' && m.got.hi === '你好') && over.length === 1 && sc.errTail() === '出错了' && code === 3, { got, over, err: sc.errTail() });
+    check('子进程：退了以后再写，返回 false、不抛错', sc.send({ x: 1 }) === false);
+  }
+
   try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch {}
   console.log(failed ? `\n${failed} 个失败` : '\n全部通过');
   process.exit(failed ? 1 : 0);

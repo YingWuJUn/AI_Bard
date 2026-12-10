@@ -4,9 +4,9 @@
   b.innerHTML = ICON('send'); $('gear').innerHTML = ICON('gear'); $('gear').onclick = () => window.pet.openSettings();
   const add = (cls, text) => { const d = document.createElement('div'); d.className = 'msg ' + cls; d.textContent = text; log.appendChild(d); log.scrollTop = log.scrollHeight; return d; };
   const note = text => { const d = document.createElement('div'); d.className = 'note'; d.textContent = text; log.appendChild(d); log.scrollTop = log.scrollHeight; return d; };
-  let name = '她', busy = false;
+  let busy = false;
   async function load() {
-    const r = await window.pet.chat.history(); name = r.name;
+    const r = await window.pet.chat.history();
     document.title = `和${r.name}聊天`; $('name').firstChild.textContent = r.name;
     if (r.avatar) $('avatar').style.backgroundImage = `url("${r.avatar}")`;
     log.replaceChildren();
