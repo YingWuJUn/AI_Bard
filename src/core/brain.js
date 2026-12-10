@@ -1,3 +1,4 @@
+// @ts-nocheck 类型检查还没理顺这个文件（见 tsconfig.json），理顺了去掉这一行
 // 小克的"脑子"：聊天、主动搭话、选表情、自动生成新差分和新台词、聊天里改设置。
 const fs = require('fs');
 const path = require('path');

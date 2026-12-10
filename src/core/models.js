@@ -80,6 +80,7 @@ class ModelHub extends EventEmitter {
   // images: [{ mime, data(base64) }] 附在最后一条用户消息上（看图）；use: { adapter, model } 临时换成指定的连接和模型；label：用量统计里记成什么用途
   // allowDisk：看图时允许连接把图片临时存成文件（Codex 命令行只能这样看图）；默认不允许
   // webSearch: { maxUses }：让模型先联网搜（只有支持的连接：Claude Code、Gemini API、Claude API）；onSources(list, searches) 拿到搜到的网页
+  /** @param {string} role @param {import('./types').LlmOptions} opts */
   async llm(role, { system, messages = [], schema, images, use, label, allowDisk = false, maxTokens, webSearch, onSources, session, cache }) {
     let a, c, options, provider;
     if (use && use.adapter) { ({ a, options, provider } = this.resolve(use.adapter)); c = { adapter: use.adapter, model: use.model || '', effort: use.effort || '' }; }

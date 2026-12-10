@@ -7,6 +7,12 @@ const proc = require('./proc');
 // file、args：要跑的程序和参数。env：另加的环境变量（Python 的 UTF-8 输出、不缓冲已经加上了）。
 // onMessage(对象)：每一行解析出来的 JSON 对象（解析不了的行、不是对象的跳过）。onOverflow()：一行超过 maxLine 字还没换行。
 // 返回 { child, send(对象) → 写进去了没有, errTail() → 最近的错误输出 }。spawn 当场失败会抛错（比如参数不对），找不到程序是 child 的 'error' 事件
+/**
+ * @param {string} file
+ * @param {string[]} args
+ * @param {{ env?: Record<string, string>, maxLine?: number, onMessage?: (m: any) => void, onOverflow?: () => void }} [opts]
+ * @returns {{ child: import('child_process').ChildProcessWithoutNullStreams, send: (m: any) => boolean, errTail: () => string }}
+ */
 function startLineProcess(file, args, { env, maxLine = 8 * 1024 * 1024, onMessage, onOverflow } = {}) {
   const child = proc.track(spawn(file, args, { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1', ...env } }));
   let buf = '', err = '';

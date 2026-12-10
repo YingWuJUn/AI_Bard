@@ -81,6 +81,7 @@ function cachedInput(input, c) {
 }
 // 给设置页看：每个模型现在的价格、来源、计划中的调价；用户改过的标出来
 function list(extra = {}, t = Date.now()) {
+  /** @type {Array<{ model: string, price: number[], vendor: string, checked?: string, source: string, next?: any, user?: boolean, builtin?: number[] }>} */
   const out = Object.keys(BUILTIN).map(k => { const s = SOURCES[sourceOf(k)], v = BUILTIN[k]; return { model: k, price: at(v, t), vendor: s ? s.vendor : '', checked: s ? s.checked : '', source: s ? s.name : '', next: Array.isArray(v[0]) ? v.find(x => new Date(x[0]).getTime() > t) || null : null }; });
   for (const [k, v] of Object.entries(extra || {})) {
     if (!valid(v)) continue;

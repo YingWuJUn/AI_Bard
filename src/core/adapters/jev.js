@@ -16,7 +16,7 @@ function fromAnswers(answers) {
 }
 async function post(url, key, body, onUsage) {
   const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(60000) });
-  const data = await res.json().catch(() => ({}));
+  const data = /** @type {any} */ (await res.json().catch(() => ({})));
   if (res.status === 401) throw new Error('JEV 拒绝了这个 key（401），检查 key 填得对不对');
   if (!res.ok) throw new Error(`JEV ${res.status}: ${typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail || data.error || '')}`);
   reportUsage(data.usage, onUsage);
@@ -44,13 +44,15 @@ const official = {
   models: ['jev-latest', 'jev-preview'],
   fields: keyFields('TYPESAFE_API_KEY'),
   available: o => !!getEnv(o.apiKeyEnv, o.keyScope),
+  /** @param {Record<string, any>} o */
   async listModels(o) {
     const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) return [];
     const res = await fetch('https://api.typesafe.ai/v1/models', { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10000) });
     if (!res.ok) return [];
-    const data = await res.json();
+    const data = /** @type {any} */ (await res.json());
     return (data.data || data.models || data).map?.(m => m.id || m.name || m).filter(x => typeof x === 'string') || [];
   },
+  /** @param {import('../types').JudgeOptions} opts */
   async judge({ state, questions, model, options: o = {}, onUsage }) {
     const key = getEnv(o.apiKeyEnv, o.keyScope);
     if (!key) throw new Error(`还没有 key：在设置「模型」页的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
@@ -76,6 +78,7 @@ const viaCommandCode = {
     ...keyFields('COMMAND_CODE_API_KEY').map(f => ({ ...f, showIf: { mode: 'api' } })),
   ],
   available: o => o.mode === 'cli' ? !!which('commandcode') : !!getEnv(o.apiKeyEnv, o.keyScope),
+  /** @param {import('../types').JudgeOptions} opts */
   async judge({ state, questions, model, options: o = {}, onUsage }) {
     const body = { state, questions: toQuestions(questions) };
     if (o.mode === 'cli') {

@@ -13,9 +13,11 @@
     "dist:mac": "electron-builder --mac dmg"
   },
   "devDependencies": {
+    "@types/node": "^22.20.8",
     "electron": "^45.2.3",
     "electron-builder": "^25.1.8",
-    "playwright-core": "^1.65.0"
+    "playwright-core": "^1.65.0",
+    "typescript": "^7.0.2"
   },
   "build": {
     "appId": "local.xiaoke.pet",

@@ -65,6 +65,7 @@ const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // acpCmd：这个工具有常驻的 ACP 服务（反重力的 agy acp）。参数没改过时，进程一直开着、每次新开一段对话问，省掉每次启动的几秒；
 //   ACP 出错就退回每次启动一遍命令行，5 分钟后再试 ACP
 // effortInName：努力度写在模型名里（反重力的 gemini-4-carbon-high）。界面上拆成「模型」和「努力度」两个框，存的还是完整的模型名（src/renderer/model-pick.js）
+/** @param {import('../types').CliSpec} spec */
 function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', stdinPrompt, cacheEnv, models = [], env, imageModels, generateImage, efforts = [], effortArgs, webSearchArgs, lean, acpCmd, effortInName = false, listArgs }) {
   let acpOffUntil = 0;
   return {
@@ -172,6 +173,7 @@ const presets = [
     // 画图靠官方的 nanobanana 扩展（gemini extensions install https://github.com/gemini-cli-extensions/nanobanana），要 NANOBANANA_API_KEY 或 GEMINI_API_KEY。
     // 模型通过 NANOBANANA_MODEL 传。还没在真机上试过。
     imageModels: ['gemini-3.1-flash-image', 'gemini-3-pro-image'],
+    /** @param {import('../types').ImageOptions} opts */
     async generateImage({ prompt, refImages = [], outPath, model, options: o = {}, workDir }) {
       fs.mkdirSync(workDir, { recursive: true });
       const since = Date.now() - 1000;
@@ -192,6 +194,7 @@ const presets = [
     // 从 stream-json 里拿对话 id 去那里取。--mode auto --sandbox：不用确认、终端受限；提示词里让它别跑命令。2026-11-09 在 Windows 上试画成功。
     // 「模型」选的是调度画图的模型（画图本身由反重力决定用哪个），用便宜快的就行。
     imageModels: ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium'],
+    /** @param {import('../types').ImageOptions} opts */
     async generateImage({ prompt, refImages = [], outPath, model, options: o = {}, workDir }) {
       fs.mkdirSync(workDir, { recursive: true });
       const since = Date.now() - 1000;

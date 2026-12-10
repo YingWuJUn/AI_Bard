@@ -99,6 +99,12 @@ const MAX_OUT = 32 * 1024 * 1024;   // 输出最多留这么多，再多说明�
 
 // 跑一个命令，等它结束。timeout：最长跑多久；signal：中途喊停；maxOut：输出上限
 // stallMs：这么久一点输出都没有就当它卡住了（比如在等登录确认、更新提示），停掉。0 = 不查
+/**
+ * @param {string} cmd
+ * @param {string[]} args
+ * @param {{ input?: string | null, cwd?: string, timeout?: number, env?: Record<string, string>, signal?: AbortSignal, maxOut?: number, stallMs?: number }} [opts]
+ * @returns {Promise<{ out: string, err: string }>}
+ */
 function run(cmd, args, { input, cwd, timeout = 180000, env, signal, maxOut = MAX_OUT, stallMs = 0 } = {}) {
   return new Promise((resolve, reject) => {
     if (signal && signal.aborted) return reject(new Error('已停止'));

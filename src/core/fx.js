@@ -17,7 +17,7 @@ module.exports = function makeFx(dir) {
     fetching = (async () => {
       try {
         const r = await fetch('https://api.frankfurter.app/latest?from=USD&to=CNY,EUR,JPY', { signal: AbortSignal.timeout(8000) });
-        const j = await r.json();
+        const j = /** @type {any} */ (await r.json());
         if (j && j.rates && j.rates.CNY) { data = { day: today(), date: j.date, rates: { USD: 1, ...j.rates } }; fs.writeFileSync(file, JSON.stringify(data)); }
       } catch {}
       fetching = null; return data;
