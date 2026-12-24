@@ -17,7 +17,7 @@ Module._load = function (r, ...a) { if (/imagetools$/.test(r) || r === 'electron
     const js = 'const b = Buffer.from("小克说话", "utf8"); process.stdout.write(b.subarray(0, 4)); setTimeout(() => process.stdout.write(b.subarray(4)), 80);';
     const { out } = await run(process.execPath, ['-e', js]);
     check('命令行输出：切在汉字中间也不乱码', out === '小克说话', out);
-    let err = ''; try { await run(process.execPath, ['-e', '1', 'x'.repeat(300000)]); } catch (e) { err = e.message; }
+    let err = ''; try { await run(process.execPath, ['-e', '1', 'x'.repeat(1200000)]); } catch (e) { err = e.message; }
     check('命令行太长起不来：报错说人话', /太长/.test(err), err);
     // 审查：发给它的内容它没读完就退了，退出码是 0 也不算成功（以前当它答完了）
     err = ''; try { await run(process.execPath, ['-e', 'process.exit(0)'], { input: '很长的提示词。'.repeat(500000) }); } catch (e) { err = e.message; }
@@ -70,7 +70,7 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: J
     const ask = (system, content) => cc.chat({ system, messages: [{ role: 'user', content }], model: 'opus', options: opt }).then(JSON.parse);
     const short = await ask('短的系统提示', '你好');
     check('短提示词：照旧放在参数里', short.stdin === 0 && short.argv.some(x => x.includes('你好')) && short.sysInArgs && !short.file, short);
-    const big = '很长的文件内容。'.repeat(30000);   // 约 72 万字节，超过 Linux 单个参数 128 KB 的上限
+    const big = '很长的文件内容。'.repeat(50000);   // 约 120 万字节：超过 Linux 单个参数的 128 KB，也超过 Mac 整条命令行的 1 MB
     const r1 = await ask('短的系统提示', big);
     check('长提示词：改从标准输入传，参数里没有它', r1.stdin > big.length && !r1.argv.some(x => x.startsWith('LONG:')) && r1.argv[0] === '-p' && r1.sysInArgs, r1);
     const r2 = await ask(big, '你好');
