@@ -9,7 +9,7 @@
     return el;
   };
   const info = text => h('span', { class: 'i', tabindex: '0', role: 'note', 'data-tip': text, 'aria-label': '说明：' + text }, '!');
-  let step = 0, st = await W.state(), found = null, detecting = false, chatted = false, loc = await window.pet.dataDir.state(), plan = null, locErr = '';
+  let step = 0, st = await W.state(), found = null, detecting = false, loc = await window.pet.dataDir.state(), plan = null, locErr = '';
   const charName = () => (st.characters.find(c => c.id === st.current) || st.characters[0] || {}).name || '她';
   const LEADS = [
     () => '先定一下她的数据放在哪：聊天记录、记忆、设置、角色包和程序缓存都在这一个文件夹里，会慢慢变大。C 盘紧张的话可以放到别的盘。以后在设置里也能改。',
@@ -73,7 +73,7 @@
       try {
         const r = await window.pet.chat.send(text);
         log.append(h('div', { class: 'msg them' }, (r.say || []).join('\n') || '……'));
-        msg.textContent = r.error ? r.error : '能聊了。以后双击桌面上的她就能打开聊天窗。'; if (r.error) msg.className = 'help err'; else chatted = true;
+        msg.textContent = r.error ? r.error : '能聊了。以后双击桌面上的她就能打开聊天窗。'; if (r.error) msg.className = 'help err';
       } catch (e) { msg.textContent = '没回上来：' + e.message; msg.className = 'help err'; }
       btn.disabled = false;
     };

@@ -60,7 +60,7 @@
   }
   // 她没在说话时，底部那条写她在干嘛
   function renderIdle() {
-    const ind = status && status.ind, g = game && game.game;
+    const ind = status && status.ind;
     $('idleLight').replaceWith(Object.assign(light(ind ? ind.state : 'idle', ind ? ind.text : '在酒馆里'), { id: 'idleLight' }));
     // 右边是她说的话；还没开口时放一句提示（她一说话 page.js 会把它换掉）
     if (!$('text').textContent && !$('name').textContent) $('text').textContent = '弹幕可以和她聊天哦';

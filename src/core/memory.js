@@ -20,7 +20,9 @@ function est(text) {
 const dayOf = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const readJSON = (p, d) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return d; } };
-const readLines = f => { try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } };
+const parse = l => { try { return JSON.parse(l); } catch { return null; } };
+const parses = l => !!parse(l);
+const readLines = f => { try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(parse).filter(Boolean); } catch { return []; } };
 const jsonlIn = dir => { try { return fs.readdirSync(dir).filter(f => f.endsWith('.jsonl')).sort(); } catch { return []; } };
 // 插件记忆的上限：一页最多几栏、一栏几条、一条多长
 const MAX_SECTIONS = 12, MAX_ITEMS = 80, MAX_ITEM = 600, MAX_BRIEF = 400;
@@ -105,6 +107,7 @@ class Memory {
     this.recount();
   }
   // 删掉一句话（记忆查看里点的删除）：对话记录、日记、归档里时间和内容都对得上的那一条
+  /** @param {{ t?: number, content?: string }} [entry] */
   removeEntry({ t, content } = {}) {
     if (!Number.isFinite(t) || typeof content !== 'string') return 0;
     let n = 0;
@@ -132,7 +135,9 @@ class Memory {
       const src = path.join(this.diaryDir, d + '.jsonl'), dst = path.join(this.archiveDir, d + '.jsonl');
       try {
         const lines = fs.readFileSync(src, 'utf8').split('\n').filter(Boolean);
-        const n = typeof x === 'string' ? lines.length : Math.min(x.count, lines.length);
+        // count 是审视读到的条数（readDiary 跳过了坏行）：按好行数，夹在中间的坏行一起挪走，不然会少挪、下次重复审视
+        let n = lines.length;
+        if (typeof x !== 'string') { let ok = 0; n = 0; while (n < lines.length && ok < x.count) { if (parses(lines[n])) ok++; n++; } }
         if (n) fs.appendFileSync(dst, lines.slice(0, n).join('\n') + '\n');
         if (n < lines.length) writeAtomic(src, lines.slice(n).join('\n') + '\n'); else fs.rmSync(src, { force: true });
       } catch {}
@@ -169,6 +174,7 @@ class Memory {
     this.data.changes.unshift({ id: uid(), t: Date.now(), op, before: before ? { ...before } : null, after: after ? { ...after } : null, ...extra });
     this.data.changes = this.data.changes.slice(0, 500);
   }
+  /** @param {string} section @param {string} text @param {{ by?: string, reason?: string, p?: number }} [o] */
   addCore(section, text, { by = 'her', reason = '', p } = {}) {
     const item = { id: uid(), section: SECTIONS.includes(section) ? section : '我们之间的事', text: String(text || '').trim(), by, t: Date.now() };
     if (!item.text) return null;
@@ -176,6 +182,7 @@ class Memory {
     if (by === 'her') this.log('add', null, item, { reason, p });
     this.save(); return item;
   }
+  /** @param {string} id @param {string} text @param {{ by?: string, section?: string, reason?: string, p?: number }} [o] */
   updateCore(id, text, { by = 'her', section, reason = '', p } = {}) {
     const c = this.data.core.find(x => x.id === id); if (!c) return null;
     if (by === 'her' && c.by === 'user') return null;  // 用户写的她不能改
@@ -185,6 +192,7 @@ class Memory {
     if (by === 'her') this.log('update', before, c, { reason, p });
     this.save(); return c;
   }
+  /** @param {string} id @param {{ by?: string, op?: string, reason?: string, p?: number }} [o] */
   removeCore(id, { by = 'her', op = 'remove', reason = '', p } = {}) {
     const i = this.data.core.findIndex(x => x.id === id); if (i < 0) return null;
     const c = this.data.core[i];
@@ -228,9 +236,10 @@ class Memory {
     return files.map(f => this.pluginNote(f.slice(0, -5))).filter(Boolean).sort((a, b) => (b.t || 0) - (a.t || 0));
   }
   // patch：给了的字段才换；sections 按标题换（给空 items 的那一栏删掉）
+  /** @param {string} id @param {Record<string, any>} [patch] */
   setPluginNote(id, patch = {}) {
     if (!/^[\w-]{1,64}$/.test(String(id || '')) || !patch || typeof patch !== 'object') return null;
-    const old = this.pluginNote(id) || { id, sections: [] }, next = { ...old };
+    const old = this.pluginNote(id) || { id, sections: [] }, next = /** @type {Record<string, any>} */ ({ ...old });
     for (const k of ['title', 'brief']) if (typeof patch[k] === 'string') next[k] = patch[k];
     if (Array.isArray(patch.keywords)) next.keywords = patch.keywords;
     if (Array.isArray(patch.sections)) {
@@ -249,6 +258,7 @@ class Memory {
     return n;
   }
   // 往某一栏最前面加一条（直播日记、一局的结果），只留最近 max 条
+  /** @param {string} id @param {string} section @param {string} text @param {{ max?: number, title?: string }} [o] */
   logPluginNote(id, section, text, { max = 20, title } = {}) {
     const t = String(text || '').trim(); if (!t || typeof section !== 'string' || !section) return null;
     const old = this.pluginNote(id), sec = old && old.sections.find(s => s.title === section);

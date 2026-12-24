@@ -42,7 +42,7 @@ module.exports = {
   // 联网搜索（Anthropic 的 web_search 服务端工具）：每搜一次另收费（约 1 美分），搜到的网页按普通输入 token 计
   webSearch: true,
 
-  async chat({ system, messages, schema, images, maxTokens, model, effort, options: o, onUsage, webSearch, onSources }) {
+  async chat({ system, messages, schema, images, maxTokens, model, effort, options: o, onUsage, webSearch, onSources, cache }) {
     const key = getEnv(o.apiKeyEnv, o.keyScope);
     if (!key) throw new Error(`还没有 key：在设置「模型」页的「连接」里粘贴，或者设环境变量 ${o.apiKeyEnv}`);
     const sys = schema ? `${system}\n\n只输出一个 JSON 对象，符合这个 JSON Schema，不要任何其他文字：\n${JSON.stringify(schema)}` : system;
@@ -50,8 +50,8 @@ module.exports = {
     model = model || this.models[0];
     const tools = webSearch ? [{ type: searchType(model), name: 'web_search', max_uses: Math.max(1, Math.min(10, Number(webSearch.maxUses) || 5)) }] : null;
     let msgs = messages.length ? messages : [{ role: 'user', content: '（开始）' }];
-    const used = { input: 0, output: 0, searches: 0, cacheRead: 0, cacheWrite: 0 };
-    let data, blocks = [], noCache = o.promptCache === false;
+    const used = { input: 0, output: 0, searches: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 };
+    let data, blocks = [], noCache = o.promptCache === false || cache === 'off';
     // 联网搜索时服务端可能中途停下（pause_turn），把它已经说的原样带回去让它接着做，最多接 4 次
     for (let round = 0; round < 5; round++) {
       const res = await fetchT(`${o.baseUrl.replace(/\/$/, '')}/v1/messages`, {
@@ -70,13 +70,13 @@ module.exports = {
       if (!res.ok) throw new Error(res.status === 401 ? `Claude API 拒绝了这个 key（401）：${o.apiKeyEnv} 的 key 不对或已经作废，去 Console 的 API keys 页面看看它是不是过期、停用或被删除了` : `Claude API ${res.status}: ${data.error?.message || ''}`);
       const u = data.usage || {};
       used.input += (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0); used.output += u.output_tokens || 0;
-      used.cacheRead += u.cache_read_input_tokens || 0; used.cacheWrite += u.cache_creation_input_tokens || 0;
+      used.cacheRead += u.cache_read_input_tokens || 0; used.cacheWrite += u.cache_creation_input_tokens || 0; used.cacheWrite1h += (u.cache_creation && u.cache_creation.ephemeral_1h_input_tokens) || 0;
       used.searches += (u.server_tool_use && u.server_tool_use.web_search_requests) || 0;
       blocks = blocks.concat(data.content || []);
       if (data.stop_reason !== 'pause_turn') break;
       msgs = [...msgs.filter((m, i) => !(i === msgs.length - 1 && m.role === 'assistant')), { role: 'assistant', content: blocks }];
     }
-    if (onUsage) onUsage({ input: used.input, output: used.output, searches: used.searches, cacheRead: used.cacheRead, cacheWrite: used.cacheWrite });
+    if (onUsage) onUsage({ input: used.input, output: used.output, searches: used.searches, cacheRead: used.cacheRead, cacheWrite: used.cacheWrite, cacheWrite1h: used.cacheWrite1h });
     if (onSources && tools) onSources(sourcesOf(blocks), used.searches);
     // 搜索前后它可能各说几句：只要最后一次搜索结果之后的文字（JSON 在那里）
     const last = blocks.map(b => b.type).lastIndexOf('web_search_tool_result');

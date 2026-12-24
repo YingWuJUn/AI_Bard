@@ -41,7 +41,7 @@ module.exports = {
   async listModels(o) {
     const key = getEnv(o.apiKeyEnv, o.keyScope); if (!key) return [];
     const res = await fetch(`${BASE}/models?pageSize=200`, { headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(10000) });
-    return res.ok ? ((await res.json()).models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, '')) : [];
+    return res.ok ? ((/** @type {any} */ (await res.json())).models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, '')) : [];
   },
 
   // 联网搜索：Google 搜索接地（google_search 工具）。搜索可能另收费，AI Studio 有免费额度

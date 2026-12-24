@@ -1,7 +1,7 @@
+// @ts-nocheck 类型检查还没理顺这个文件（见 tsconfig.json），理顺了去掉这一行
 // AI大家族：除了主角色以外的每个桌宠是一份"档案"（profile），存在 <用户数据>/profiles.json。
 // 档案自己管：用哪个角色包、各个模型（不填就跟随主角色）、大小、位置。其余设置（连接、桌面习惯等）和主角色共用。
 // 记忆按档案分开：<用户数据>/memory/profiles/<档案id>/<角色id>/，所以同一个角色包也会是不同的"她"。
-const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
 

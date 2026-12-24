@@ -150,7 +150,7 @@ module.exports = function makeGame(api) {
     if (isConsult) { consultUsage.input += u.input || 0; consultUsage.output += u.output || 0; consultUsage.calls++; if (u.estimated) consultUsage.estimated = true; }
     if (!(isConsult || (calling && u.pet === calling))) return;
     usage.input += u.input || 0; usage.output += u.output || 0; usage.cacheRead += u.cacheRead || 0; usage.cacheWrite += u.cacheWrite || 0; usage.calls++;
-    const c = api.costOf(u.model, u.input || 0, u.output || 0, undefined, { read: u.cacheRead, write: u.cacheWrite });
+    const c = api.costOf(u.model, u.input || 0, u.output || 0, undefined, { read: u.cacheRead, write: u.cacheWrite, write1h: u.cacheWrite1h });
     if (c == null) usage.unknown = true; else usage.cost += c;
   });
 
@@ -408,7 +408,9 @@ module.exports = function makeGame(api) {
       (said ? `\n\n你刚说过（say 别重复这些说法）：\n${said}` : '') +
       '\n\n轮到你了。';
     status = '在想'; lastAskT = Date.now();
-    const r = await ask(p, { task: TASK, content, schema: DECIDE_SCHEMA, lite: true });
+    // 提示缓存只留 5 分钟：每步的局面都不一样，写进缓存下一步也读不到（用户电脑上实测每步写 7 千、读的只有前面固定的 5.8 千），
+    // 5 分钟的写入价是 1.25 倍，1 小时的是 2 倍；几秒一步，前面固定的那段 5 分钟内照样读得到
+    const r = await ask(p, { task: TASK, content, schema: DECIDE_SCHEMA, lite: true, cache: '5m' });
     if (!running) return;
     if (!r) { failStreak++; retryAt = Date.now() + Math.min(30000, 3000 * failStreak); status = '刚才没想出来，等一下再问'; if (failStreak >= 5) { stopRun('连着 5 次没想出来，先停下了（看看模型设置）'); } return; }
     userNote = ''; pendingEvents = [];

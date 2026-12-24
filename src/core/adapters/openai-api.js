@@ -14,6 +14,7 @@ const PRESETS = {
   custom:     { label: '其他（自己填地址）', baseUrl: '', apiKeyEnv: '', models: [] },
 };
 
+/** @param {import('../types').OpenAiSpec} spec */
 function make({ id, name, description, setup, preset, fixed }) {
   const resolve = o => { const p = fixed || PRESETS[o.preset || preset || 'custom'] || PRESETS.custom; return { ...p, ...Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v != null)) }; };
   const fields = fixed
@@ -36,7 +37,7 @@ function make({ id, name, description, setup, preset, fixed }) {
       if (!key || !o.baseUrl) return [];
       const res = await fetch(`${o.baseUrl.replace(/\/$/, '')}/models`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10000) });
       if (!res.ok) return [];
-      const data = await res.json();
+      const data = /** @type {any} */ (await res.json());
       return (data.data || data.models || []).map(m => m.id || m.name).filter(Boolean);
     },
 

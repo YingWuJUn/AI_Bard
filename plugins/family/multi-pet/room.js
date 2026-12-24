@@ -316,7 +316,7 @@ module.exports = function makeRoom(api) {
   let gNoted = { id: null, i: -1, summary: false };
   const mineIn = () => (guesting() ? lan.pets.map(p => p.id) : []);
   function guestView() {
-    const live = pets(), myId = lan.me.id, t = R && R.topic, names = new Map(((R && R.cast) || []).map(c => [c.id, c.name]));
+    const live = pets(), t = R && R.topic, names = new Map(((R && R.cast) || []).map(c => [c.id, c.name]));
     const all = [];
     for (const m of lan.members()) for (const p of m.pets) all.push({ id: m.host ? p.id : RID(m.id, p.id), name: names.get(m.host ? p.id : RID(m.id, p.id)) || p.name, avatar: p.avatar, isMain: false, remote: !m.me, owner: m.name, side: m.me ? 'right' : 'left' });
     const avatarOf = who => (all.find(x => x.id === who) || {}).avatar || null;

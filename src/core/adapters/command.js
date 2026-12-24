@@ -3,7 +3,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { run, which } = require('../proc');
+const proc = require('../proc');
+const { run, which, tooLong, viaBatch } = proc;
 const acp = require('../acp');
 
 const IMG_RE = /\.(png|jpe?g|webp)$/i;
@@ -29,6 +30,38 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // （文件、网页、弹幕），不能让它们在程序文件夹或用户的项目里跑
 const jail = () => { const d = path.join(os.tmpdir(), 'xiaoke-pet-cli'); try { fs.mkdirSync(d, { recursive: true }); } catch {} return d; };
 const jsonAsk = schema => `只输出一个符合这个 JSON Schema 的 JSON 对象，不要其他文字：${JSON.stringify(schema)}`;
+// 系统提示太长、放不进命令行时写进一个临时文件，用 --system-prompt-file 交给它，跑完就删。
+// 不放进上面那个空文件夹（命令行 AI 在那里跑，不该看到别的文件）。里面是人设和记忆，所以：
+// 每次调用自己建一个只有本人能进的文件夹（mkdtemp，名字随机、已经有就失败），别的账号没法先占好位置等着换文件；
+// 文件夹名里带进程号，程序被强行结束时留下的，下次启动扫掉（sweepSystemTemp）
+const SYS_TMP = 'xiaoke-pet-sys-';
+function tempSystemFile(text) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `${SYS_TMP}${process.pid}-`));
+  const file = path.join(dir, 'system.txt');
+  // 写到一半出错（盘满了）也不留半份：连文件夹一起删
+  try { fs.writeFileSync(file, text, { mode: 0o600, flag: 'wx' }); } catch (e) { dropSystemTemp(dir); throw e; }
+  return { dir, file };
+}
+const dropSystemTemp = dir => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} };
+// 扫掉以前留下的：那个进程已经不在了，或者放了一小时以上（一次调用最长 6 分钟；进程号可能被别的程序重新用上）
+function sweepSystemTemp(root = os.tmpdir(), now = Date.now()) {
+  let n = 0, names = [];
+  try { names = fs.readdirSync(root); } catch { return 0; }
+  for (const name of names) {
+    const m = name.startsWith(SYS_TMP) && /^(\d+)-/.exec(name.slice(SYS_TMP.length));
+    if (!m || Number(m[1]) === process.pid) continue;
+    const dir = path.join(root, name);
+    try {
+      const st = fs.lstatSync(dir);
+      if (!st.isDirectory()) continue;
+      let alive = true; try { process.kill(Number(m[1]), 0); } catch (e) { alive = e.code === 'EPERM'; }
+      if (alive && now - st.mtimeMs < 3600e3) continue;
+      fs.rmSync(dir, { recursive: true, force: true }); n++;
+    } catch {}
+  }
+  return n;
+}
+const sweepSoon = setTimeout(() => { try { sweepSystemTemp(); } catch {} }, 5000); if (sweepSoon.unref) sweepSoon.unref();
 
 function splitArgs(s) { return (s || '').match(/"[^"]*"|\S+/g)?.map(a => a.replace(/^"|"$/g, '')) || []; }
 
@@ -57,7 +90,8 @@ const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // acpCmd：这个工具有常驻的 ACP 服务（反重力的 agy acp）。参数没改过时，进程一直开着、每次新开一段对话问，省掉每次启动的几秒；
 //   ACP 出错就退回每次启动一遍命令行，5 分钟后再试 ACP
 // effortInName：努力度写在模型名里（反重力的 gemini-4-carbon-high）。界面上拆成「模型」和「努力度」两个框，存的还是完整的模型名（src/renderer/model-pick.js）
-function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', models = [], env, imageModels, generateImage, efforts = [], effortArgs, webSearchArgs, lean, acpCmd, effortInName = false, listArgs }) {
+/** @param {import('../types').CliSpec} spec */
+function makeCli({ id, name, description, setup, command, args, promptVia = 'arg', stdinPrompt, cacheEnv, models = [], env, imageModels, generateImage, efforts = [], effortArgs, webSearchArgs, lean, acpCmd, effortInName = false, listArgs }) {
   let acpOffUntil = 0;
   return {
     id, name, description, setup, group: '命令行工具（用账号登录）', kinds: generateImage ? ['llm', 'image'] : ['llm'], models,
@@ -74,7 +108,7 @@ function makeCli({ id, name, description, setup, command, args, promptVia = 'arg
     effortsFor: o => (efforts.length ? efforts : String(o.args || args || '').includes('{effort}') ? ALL_EFFORTS : []),
     // session（只有精简模式的 Claude Code）：{ id, onId }。有 id 就接着那段对话（--resume），只发最后一句，前面的都在它的缓存里；
     //   没 id 就开新对话，回来后用 onId 告诉调用方新对话的 id（爬塔每层一段对话，用户 2026-11-14）
-    async chat({ system, messages, schema, model, effort, options: o, webSearch, onSources, onUsage, session }) {
+    async chat({ system, messages, schema, model, effort, options: o, webSearch, onSources, onUsage, session, cache }) {
       const web = !!(webSearch && webSearchArgs);
       const tpl0 = o.args || args, slim = !!lean && !/--system-prompt|--tools\b/.test(tpl0);
       const resume = slim && !web && session && session.id ? String(session.id) : '';
@@ -94,27 +128,59 @@ function makeCli({ id, name, description, setup, command, args, promptVia = 'arg
           console.warn(`[${name}] 常驻模式出错，先改回每次启动命令行：${e.message}`);
         }
       }
-      const tpl = o.args || args, argv = buildArgs(tpl, prompt, model, promptVia, effort);
-      if (effort && !tpl.includes('{effort}') && effortArgs) argv.push(...effortArgs(effort));
-      if (web) argv.push(...webSearchArgs);
-      // 精简模式要 JSON 格式的结果：里面有真实的用量（含缓存读写）和对话 id
-      if (slim) argv.push(...lean({ system: [system, schema ? jsonAsk(schema) + '\n直接输出 JSON，前后不要写分析、思路或任何别的字。' : ''].filter(Boolean).join('\n\n'), web }), '--output-format', 'json');
-      const go = async extra => {
-        const { out } = await run(o.command || command, [...argv, ...extra], { input: promptVia === 'stdin' ? prompt : null, timeout: web ? 360000 : 180000, env, cwd: jail() });
-        if (!slim) return { text: out };
-        let d = null; try { d = JSON.parse(String(out).trim().split('\n').filter(Boolean).pop()); } catch {}
-        if (!d || typeof d !== 'object' || !('result' in d || 'usage' in d)) return { text: out };
-        return { text: String(d.result == null ? '' : d.result), d };
+      const tpl = o.args || args, cmd = o.command || command;
+      const sys = slim ? [system, schema ? jsonAsk(schema) + '\n直接输出 JSON，前后不要写分析、思路或任何别的字。' : ''].filter(Boolean).join('\n\n') : '';
+      const build = (pv, file) => {
+        const a = buildArgs(tpl, prompt, model, pv, effort);
+        if (effort && !tpl.includes('{effort}') && effortArgs) a.push(...effortArgs(effort));
+        if (web) a.push(...webSearchArgs);
+        // 精简模式要 JSON 格式的结果：里面有真实的用量（含缓存读写）和对话 id
+        if (slim) a.push(...lean({ system: sys, web, file }), '--output-format', 'json');
+        return a;
+      };
+      // 放不进命令行（拖了长文件进来聊天）：提示词改从标准输入传（第 1 档）；系统提示还是太长就写进临时文件（第 2 档）
+      // stdinPrompt(参数模板)：这个工具在这种参数下，没给提示词时会去读标准输入
+      const extra = resume ? ['--resume', resume] : [];
+      // 场景给的缓存时长只在用户自己没设这个环境变量时才用
+      const hint = (cacheEnv && cacheEnv[cache]) || null, hintOn = !!hint && Object.keys(hint).every(k => process.env[k] === undefined && !(env && k in env));
+      const runEnv = hintOn ? { ...env, ...hint } : env;
+      const top = promptVia === 'arg' && stdinPrompt && stdinPrompt(tpl) ? (slim && sys ? 2 : 1) : 0;
+      let level = 0, tmp = null, argv = [];
+      const setLevel = n => { level = n; if (n >= 2 && !tmp) tmp = tempSystemFile(sys); argv = build(n >= 1 ? 'stdin' : promptVia, n >= 2 ? tmp.file : ''); };
+      const go = async () => {
+        for (;;) {
+          try {
+            const { out } = await run(cmd, [...argv, ...extra], { input: level >= 1 || promptVia === 'stdin' ? prompt : null, timeout: web ? 360000 : 180000, env: runEnv, cwd: jail() });
+            if (!slim) return { text: out };
+            let d = null; try { d = JSON.parse(String(out).trim().split('\n').filter(Boolean).pop()); } catch {}
+            if (!d || typeof d !== 'object' || !('result' in d || 'usage' in d)) return { text: out };
+            return { text: String(d.result == null ? '' : d.result), d };
+          } catch (e) {
+            // 估计放得下、真启动时还是太长（估计只是估计）：往上升一档再来
+            if (!tooLong(e) || level >= top) throw e;
+            setLevel(level + 1);
+          }
+        }
       };
       let r;
-      try { r = await go(resume ? ['--resume', resume] : []); }
+      try {
+        setLevel(0);
+        // 经 cmd.exe 启动的批处理会把参数里的换行变成空格（代码、列表就乱了）：多行的提示词能走标准输入就走
+        if (top >= 1 && /[\r\n]/.test(prompt) && viaBatch(cmd)) setLevel(1);
+        while (level < top && !proc.fits(cmd, [...argv, ...extra], runEnv)) setLevel(level + 1);
+        r = await go();
+      }
       catch (e) { if (!resume) throw e; r = null; }
+      finally { if (tmp) dropSystemTemp(tmp.dir); }
       // 接不上那段对话（被清掉了之类）：开新的，把前面的话都带上
-      if (resume && (!r || (r.d && r.d.is_error))) { session.id = ''; return this.chat({ system, messages, schema, model, effort, options: o, webSearch, onSources, onUsage, session }); }
+      if (resume && (!r || (r.d && r.d.is_error))) { session.id = ''; return this.chat({ system, messages, schema, model, effort, options: o, webSearch, onSources, onUsage, session, cache }); }
       if (r.d && r.d.is_error) throw new Error(`Claude Code 出错了：${String(r.d.result || r.d.subtype || '').slice(0, 200)}`);
       if (r.d) {
         const u = r.d.usage || {}, cr = u.cache_read_input_tokens || 0, cw = u.cache_creation_input_tokens || 0;
-        if (onUsage) onUsage({ input: (u.input_tokens || 0) + cr + cw, output: u.output_tokens || 0, cacheRead: cr, cacheWrite: cw });
+        // 写缓存分 1 小时的（2 倍价，Claude Code 默认）和 5 分钟的（1.25 倍）：分开记，算钱才准
+        // 它没给分项时：这次是我们让它只留 5 分钟的，就按 5 分钟记；别的情况按它的默认（1 小时）
+        const c1h = u.cache_creation && typeof u.cache_creation.ephemeral_1h_input_tokens === 'number' ? u.cache_creation.ephemeral_1h_input_tokens : hintOn && cache === '5m' ? 0 : cw;
+        if (onUsage) onUsage({ input: (u.input_tokens || 0) + cr + cw, output: u.output_tokens || 0, cacheRead: cr, cacheWrite: cw, cacheWrite1h: c1h });
         if (session && !web && r.d.session_id) { session.id = String(r.d.session_id); if (session.onId) session.onId(session.id); }
       }
       const out = r.text;
@@ -132,10 +198,14 @@ const presets = [
   makeCli({ id: 'cli-claude', name: 'Claude Code', description: 'Anthropic 的 claude 命令行，用 Claude 订阅（Pro/Max）登录，不需要 API key。',
     setup: ['安装：终端运行 npm install -g @anthropic-ai/claude-code', '登录：终端运行 claude，按提示用 Claude 账号登录，然后输入 /exit 退出', '回到这里点"测试连接"'],
     command: 'claude', args: '-p {prompt} --model {model}',
+    // -p（--print）后面不跟提示词时，它从标准输入读
+    stdinPrompt: tpl => splitArgs(tpl).some(a => a === '-p' || a === '--print'),
+    // 提示缓存默认留 1 小时（写入按 2 倍价）。cache '5m'：只留 5 分钟（1.25 倍），几秒、一分钟一步的游戏和聊天室用；'off'：不写缓存
+    cacheEnv: { '5m': { FORCE_PROMPT_CACHING_5M: '1' }, off: { DISABLE_PROMPT_CACHING: '1' } },
     // 联网：只放行 Claude Code 自带的 WebSearch 和 WebFetch（不放行读写文件、运行命令），用的是 Claude 订阅的额度
     webSearchArgs: ['--allowedTools', 'WebSearch,WebFetch'], models: ['sonnet', 'haiku', 'opus'],
     efforts: ALL_EFFORTS, effortArgs: e => ['--effort', e],
-    lean: ({ system, web }) => [...(system ? ['--system-prompt', system] : []), '--tools', web ? 'WebSearch,WebFetch' : '', '--strict-mcp-config'] }),
+    lean: ({ system, web, file }) => [...(file ? ['--system-prompt-file', file] : system ? ['--system-prompt', system] : []), '--tools', web ? 'WebSearch,WebFetch' : '', '--strict-mcp-config'] }),
   makeCli({ id: 'cli-gemini', name: 'Gemini CLI', description: 'Google 的 gemini 命令行。免费个人账号已经不能用（要 Gemini API key 或付费账号）；想用 Google 账号登录、不填 key，请添加「Antigravity」连接。',
     setup: ['安装：终端运行 npm install -g @google/gemini-cli', '免费的个人 Google 账号登录已经停用（会报 IneligibleTierError / free-tier）。去 aistudio.google.com 创建 API key，存成环境变量 GEMINI_API_KEY，它会自动使用', '其实有了 key，直接添加"Gemini API"连接更简单，效果一样；想用 Google 账号登录、不填 key，请改用「Antigravity」连接', '回到这里点"测试连接"'],
     // 2026-11-09 按 gemini-cli 仓库 packages/core/src/config/models.ts 核对；auto / pro / flash / flash-lite 是它自己的别名
@@ -144,6 +214,7 @@ const presets = [
     // 画图靠官方的 nanobanana 扩展（gemini extensions install https://github.com/gemini-cli-extensions/nanobanana），要 NANOBANANA_API_KEY 或 GEMINI_API_KEY。
     // 模型通过 NANOBANANA_MODEL 传。还没在真机上试过。
     imageModels: ['gemini-3.1-flash-image', 'gemini-3-pro-image'],
+    /** @param {import('../types').CliImageOptions} opts */
     async generateImage({ prompt, refImages = [], outPath, model, options: o = {}, workDir }) {
       fs.mkdirSync(workDir, { recursive: true });
       const since = Date.now() - 1000;
@@ -164,6 +235,7 @@ const presets = [
     // 从 stream-json 里拿对话 id 去那里取。--mode auto --sandbox：不用确认、终端受限；提示词里让它别跑命令。2026-11-09 在 Windows 上试画成功。
     // 「模型」选的是调度画图的模型（画图本身由反重力决定用哪个），用便宜快的就行。
     imageModels: ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium'],
+    /** @param {import('../types').CliImageOptions} opts */
     async generateImage({ prompt, refImages = [], outPath, model, options: o = {}, workDir }) {
       fs.mkdirSync(workDir, { recursive: true });
       const since = Date.now() - 1000;
@@ -219,3 +291,5 @@ custom.group = '其他';
 custom.available = o => !!(o.command && which(o.command));
 
 module.exports = [...presets, custom];
+// 测试要用：挂在数组上的两个名字（不可枚举，遍历连接类型时碰不到）
+Object.defineProperties(module.exports, { sweepSystemTemp: { value: sweepSystemTemp }, tempSystemFile: { value: tempSystemFile } });

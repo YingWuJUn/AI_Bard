@@ -1,3 +1,4 @@
+// @ts-nocheck 类型检查还没理顺这个文件（见 tsconfig.json），理顺了去掉这一行
 // 局域网同步：同一个网络里的两台（或几台）电脑互相同步她的记忆、角色包、学会的表情、AI大家族档案和设置。
 // 不经过任何服务器。第一次用 6 位配对码配对，之后所有通信都用配对时生成的密钥加密（AES-256-GCM）。
 //
@@ -615,7 +616,7 @@ class Sync extends EventEmitter {
       if (!h) { try { h = sha(fs.readFileSync(abs)); } catch { continue; } this.hashCache.set(abs, { m: st.mtimeMs, size: st.size, h }); }
       files[rel] = { h, m: Math.round(st.mtimeMs), s: st.size };
     }
-    for (const [name, v] of Object.entries(this.virtual)) {
+    for (const name of Object.keys(this.virtual)) {
       const h = sha(this.readItem(name)), vt = this.cfg.vt[name];
       if (!vt || vt.h !== h) { this.cfg.vt[name] = { h, m: vt ? now() : 0 }; this.save(); }  // 第一次见到时记成 0，让对方已有的设置优先
       files[name] = { h, m: this.cfg.vt[name].m };

@@ -1,0 +1,18 @@
+{
+  // 类型检查（npm test 里的 scripts/test-types.js 跑 tsc -p tsconfig.json）：只检查不编译，程序还是直接跑这些 .js。
+  // 先查 src/core 里的模块；模块之间约定好的参数形状写在 src/core/types.d.ts，函数上用 JSDoc 标。
+  // 还没理顺的几个文件开头写着 // @ts-nocheck，理顺一个去掉一个。
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "target": "es2023",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "lib": ["es2023", "dom"],
+    "types": ["node"],
+    "skipLibCheck": true
+  },
+  "include": ["src/core/**/*.js", "src/core/**/*.d.ts"]
+}

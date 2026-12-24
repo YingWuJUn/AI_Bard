@@ -45,20 +45,47 @@ const norm = model => String(model || '').trim().toLowerCase().replace(/^.*\//, 
 const at = (v, t) => { if (!Array.isArray(v[0])) return v; let p = v[0]; for (const x of v) if (new Date(x[0]).getTime() <= t) p = x; return [p[1], p[2]]; };
 const valid = v => Array.isArray(v) && v.length === 2 && v.every(x => typeof x === 'number' && x >= 0);
 
+// 合并好的单价表。用量统计一次要查几万条，每次都合并、排序太慢（5 万条要两秒多，卡住主进程）：
+// 用户填的单价没变就接着用，每个模型名查到哪个键也记下来
+let memo = { sig: null };
+function tableOf(extra) {
+  const sig = JSON.stringify(extra || {});
+  if (memo.sig !== sig) {
+    const user = Object.create(null); for (const [k, v] of Object.entries(extra || {})) if (valid(v)) user[norm(k)] = v;   // 没有原型：名字叫 __proto__ 的也只是普通的一项
+    const table = Object.assign(Object.create(null), BUILTIN, user);
+    memo = { sig, table, keys: Object.keys(table).sort((a, b) => b.length - a.length), hit: new Map() };
+  }
+  return memo;
+}
 // 找单价：先完全一样的，再找最长的前缀（gemini-4-argon-high → gemini-4-argon）。返回 [输入, 输出] 或 null
 function priceOf(model, extra = {}, t = Date.now()) {
   const m = norm(model); if (!m) return null;
-  const user = {}; for (const [k, v] of Object.entries(extra || {})) if (valid(v)) user[norm(k)] = v;
-  const table = { ...BUILTIN, ...user };
-  const k = table[m] ? m : Object.keys(table).sort((a, b) => b.length - a.length).find(k => m.startsWith(k));
-  return k ? at(table[k], t) : null;
+  const c = tableOf(extra);
+  let k = c.hit.get(m);
+  if (k === undefined) {
+    k = c.table[m] ? m : c.keys.find(x => m.startsWith(x)) || null;
+    if (m.length > 200) return k ? at(c.table[k], t) : null;   // 长得离谱的名字照样查价，但不记（几条就能占掉几十 MB）
+    if (c.hit.size >= 5000) c.hit.clear();   // 模型名是有限的，这只是防万一
+    c.hit.set(m, k);
+  }
+  return k ? at(c.table[k], t) : null;
 }
 function costOf(model, input = 0, output = 0, extra, t) {
   const p = priceOf(model, extra, t); if (!p) return null;
   return (input * p[0] + output * p[1]) / 1e6;
 }
+// 带缓存的输入折算成「按原价算的输入」：读缓存按 1/10；写 1 小时缓存按 2 倍，写 5 分钟缓存按 1.25 倍（各家官方价格页）。
+// cache：{ read, write, write1h }。没有 write1h 的旧记录全按 1 小时算（以前只有 Claude Code 记了写缓存，它默认写 1 小时的）
+function cachedInput(input, c) {
+  const num = v => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+  const r = num(c && c.read), w = num(c && c.write);
+  // write1h 不是像样的数字（NaN、无穷大、不是数字）就当没给，按旧口径全算 1 小时；给了就夹在 0 和写入总量之间
+  const w1 = c && typeof c.write1h === 'number' && Number.isFinite(c.write1h) ? Math.min(w, Math.max(0, c.write1h)) : w;
+  return Math.max(0, num(input) - r - w) + r * 0.1 + (w - w1) * 1.25 + w1 * 2;
+}
 // 给设置页看：每个模型现在的价格、来源、计划中的调价；用户改过的标出来
 function list(extra = {}, t = Date.now()) {
+  /** @type {Array<{ model: string, price: number[], vendor: string, checked?: string, source: string, next?: any, user?: boolean, builtin?: number[] }>} */
   const out = Object.keys(BUILTIN).map(k => { const s = SOURCES[sourceOf(k)], v = BUILTIN[k]; return { model: k, price: at(v, t), vendor: s ? s.vendor : '', checked: s ? s.checked : '', source: s ? s.name : '', next: Array.isArray(v[0]) ? v.find(x => new Date(x[0]).getTime() > t) || null : null }; });
   for (const [k, v] of Object.entries(extra || {})) {
     if (!valid(v)) continue;
@@ -69,4 +96,6 @@ function list(extra = {}, t = Date.now()) {
 }
 // 哪一家的模型（界面上按厂商分组用）；认不出的返回 ''
 const vendorOf = model => { const s = SOURCES[sourceOf(norm(model))]; return s ? s.vendor : ''; };
-module.exports = { priceOf, costOf, list, norm, valid, vendorOf, BUILTIN, SOURCES };
+// 记了多少个模型名的查找结果（测试用）
+const cached = () => (memo.hit ? memo.hit.size : 0);
+module.exports = { priceOf, costOf, cachedInput, cached, list, norm, valid, vendorOf, BUILTIN, SOURCES };

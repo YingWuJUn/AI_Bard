@@ -1,5 +1,4 @@
 // 设置：存在用户数据目录 settings.json，不进仓库。
-const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
 
@@ -145,7 +144,7 @@ function validate(patch, providers = []) {
     const ks = p.split('.'), def = getPath(DEFAULTS, p);
     let v = raw, ok = false;
     if (!CHAT_ALLOWED.includes(ks[0]) || CHAT_FORBIDDEN.includes(ks[0]) || ks.some(badKey) || def === undefined) ok = false;
-    else if (ks[0] === 'models' && ks.length === 2) ok = v && typeof v === 'object' && typeof v.adapter === 'string' && typeof (v.model ?? '') === 'string' && isConn(v.adapter) && (v = { adapter: v.adapter, model: v.model || '' });
+    else if (ks[0] === 'models' && ks.length === 2) ok = !!(v && typeof v === 'object' && typeof v.adapter === 'string' && typeof (v.model ?? '') === 'string' && isConn(v.adapter) && (v = { adapter: v.adapter, model: v.model || '' }));
     else if (ks[0] === 'models' && ks[2] === 'adapter') ok = typeof v === 'string' && isConn(v);
     else if (typeof def === 'boolean') { if (v === 'true' || v === 'false') v = v === 'true'; ok = typeof v === 'boolean'; }
     else if (typeof def === 'number') { v = Number(v); ok = Number.isFinite(v) && v >= 0; if (ok && p === 'scale') v = Math.min(2, Math.max(0.5, v)); }

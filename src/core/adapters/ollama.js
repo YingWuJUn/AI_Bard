@@ -17,8 +17,9 @@ module.exports = {
   available: () => true,
   async listModels(o) {
     const res = await fetch(`${o.host}/api/tags`, { signal: AbortSignal.timeout(5000) });
-    return res.ok ? ((await res.json()).models || []).map(m => m.name) : [];
+    return res.ok ? ((/** @type {any} */ (await res.json())).models || []).map(m => m.name) : [];
   },
+  /** @param {import('../types').ChatOptions} opts */
   async chat({ system, messages, schema, images, model, options = {}, onUsage }) {
     if (images && images.length) { messages = [...messages]; const i = messages.map(m => m.role).lastIndexOf('user'); if (i >= 0) messages[i] = { ...messages[i], images: images.map(x => x.data) }; }
     const res = await fetchT(`${options.host}/api/chat`, {

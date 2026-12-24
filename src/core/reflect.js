@@ -7,6 +7,22 @@ const { redact } = require('./safe');
 const CHUNK = 60000;          // 每段最多读多少 token 的日记
 const CORE_P = 0.8;           // 改重点记忆需要的把握
 const PERSONA_P = 0.9;        // 提性格修改申请需要的把握
+const RETRY_MS = 3600e3, RETRY_MAX = 24 * 3600e3;
+// 自动审视失败后多久再自动试：连着失败 n 次就等 2^(n-1) 小时，最多一天。
+// 不等的话，模型一出错（没额度、断网），之后每聊一句都会把整套审视重跑一遍。手动点「审视」不受影响
+function retryWait(reviews) {
+  let n = 0;
+  for (const r of reviews || []) { if (!r || !r.error) break; n++; }
+  return n ? Math.min(RETRY_MAX, RETRY_MS * 2 ** (n - 1)) : 0;
+}
+// 上一次失败是什么时候：从失败那一刻算（审视可能跑了一个多小时才失败，从开始算的话第一档早就过了）。
+// 时间不像样的（不是数字、比现在还晚：改过系统时间、同步来的坏记录）当作没有，不让它把自动审视一直挡住
+function lastFailAt(reviews, now = Date.now()) {
+  const r = (reviews || [])[0];
+  if (!r || !r.error) return 0;
+  const t = typeof r.failedAt === 'number' ? r.failedAt : r.t;
+  return typeof t === 'number' && Number.isFinite(t) && t <= now + 60e3 ? t : 0;
+}
 
 const EXTRACT_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['important', 'minor', 'traits'],
@@ -31,13 +47,15 @@ const CONSOLIDATE_SCHEMA = {
 const fmt = msgs => msgs.map(m => `[${new Date(m.t).toLocaleString('zh-CN', { hour12: false })}] ${m.room ? `（聊天室·${m.room}）` : ''}${m.role === 'user' ? '用户' : m.role === 'observe' ? `（我瞄了一眼用户在用的 ${m.app}）` : m.role === 'room' ? '这个话题的总结' : m.role === 'peer' ? `${m.name}（另一个桌宠）` : m.to ? `我（对${m.to}说）` : '我'}：${m.content}`).join('\n');
 
 class Reflector extends EventEmitter {
-  constructor({ settings, models, memory, brain }) { super(); Object.assign(this, { settings, models, memory, brain }); this.running = false; }
+  constructor({ settings, models, memory, brain }) { super(); this.settings = settings; this.models = models; this.memory = memory; this.brain = brain; this.running = false; }
 
   // 聊天后检查：日记够多就自动审视；满 30 天并且日记 > 20K 也审视
   maybeRun() {
     const s = this.settings.get('memory'), m = this.memory;
     if (this.running || !s.autoReview || !this.models.isSet('chat')) return false;
     const due = m.diaryTokens >= s.reviewAt || (m.diaryTokens > 20000 && Date.now() - (m.data.lastReview || 0) > 30 * 86400e3);
+    const wait = retryWait(m.data.reviews);
+    if (due && wait && Date.now() - lastFailAt(m.data.reviews) < wait) return false;
     if (due) this.run().catch(e => console.error('审视失败', e.message));
     return due;
   }
@@ -137,9 +155,12 @@ class Reflector extends EventEmitter {
       return brief;
     } catch (e) {
       brief.error = redact(e.message, 200);   // 简报会存进记忆文件（还可能同步到别的电脑）：盖掉像密钥的东西，截短
+      brief.failedAt = Date.now();
       // 记忆已经换了（模型成功或出错都一样）：不往现在这份记忆里写任何东西
       if (e.cancelled || m.gen !== gen) { e.cancelled = true; this.emit('failed', brief); throw e; }
-      m.data.reviews.unshift(brief); m.data.reviews = m.data.reviews.slice(0, 100); m.save();
+      // 最后存盘那一步才出错的话，这份简报上面已经放进去过了：不放第二份（不然一次失败会被数成两次）
+      if (m.data.reviews[0] !== brief) m.data.reviews.unshift(brief);
+      m.data.reviews = m.data.reviews.slice(0, 100); m.save();
       this.emit('failed', brief); throw e;
     } finally { this.running = false; }
   }
@@ -157,4 +178,4 @@ class Reflector extends EventEmitter {
     return { ops: ops.map((_, i) => Number(out[`o${i}`]) || 0), pers: pers.map((_, i) => Number(out[`p${i}`]) || 0) };
   }
 }
-module.exports = { Reflector, CORE_P, PERSONA_P };
+module.exports = { Reflector, CORE_P, PERSONA_P, retryWait, lastFailAt };

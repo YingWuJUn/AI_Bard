@@ -204,7 +204,7 @@ module.exports = function makeGame(api) {
   api.on('usage', u => {
     if (!(u.role === 'spire-search' || (calling && u.pet === calling))) return;
     usage.input += u.input || 0; usage.output += u.output || 0; usage.cacheRead += u.cacheRead || 0; usage.cacheWrite += u.cacheWrite || 0; usage.calls++;
-    const c = api.costOf(u.model, u.input || 0, u.output || 0, undefined, { read: u.cacheRead, write: u.cacheWrite });
+    const c = api.costOf(u.model, u.input || 0, u.output || 0, undefined, { read: u.cacheRead, write: u.cacheWrite, write1h: u.cacheWrite1h });
     if (c == null) usage.unknown = true; else usage.cost += c;
   });
 

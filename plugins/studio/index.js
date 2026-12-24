@@ -609,7 +609,7 @@ module.exports = function activate(api) {
   async function runAll() {
     if (R.collab === 'swarm') return runSwarm();
     if (R.collab === 'team') return runTeam();
-    const p = project(), me = R;
+    const me = R;
     while (true) {
       for (const t of R.tasks) {
         if (t.status === 'done' || t.status === 'skipped' || t.status === 'failed') continue;

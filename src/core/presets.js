@@ -3,6 +3,7 @@
 // providers：设置页用的连接列表（type、kinds、models、imageModels、available）。
 
 // 档次：3 好 / 2 中 / 1 便宜。按模型名匹配，先匹配到的算
+/** @type {Array<[RegExp, number]>} */
 const TIERS = [
   [/fable|mythos/i, -1],   // 最强也最贵，不自动选
   [/opus/i, 3], [/sonnet/i, 2], [/haiku/i, 1],

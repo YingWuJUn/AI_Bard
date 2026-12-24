@@ -7,10 +7,10 @@
 // 账号：密码只在登录那一次交给 Python 进程，不存盘；登录后拿到的令牌用系统加密（Windows DPAPI / Mac 钥匙串）存在插件数据文件夹，不同步。
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
 let electron = null; try { electron = require('electron'); if (!electron || !electron.app) electron = null; } catch {}   // 测试时不在 Electron 里
 const { writeAtomic } = require('../../../src/core/safe');
 const proc = require('../../../src/core/proc');
+const { startLineProcess } = require('../../../src/core/sidecar');
 const intent = require('./intent');
 
 const DEFAULTS = {
@@ -23,6 +23,7 @@ const DEFAULTS = {
 const SCRIPT = process.env.XIAOKE_ECHO_SIDECAR || proc.unpacked(path.join(__dirname, 'sidecar', 'echo_sidecar.py'));   // 测试时换成假的
 // -I 会忽略 PYTHONIOENCODING，所以用 -X utf8 让 Windows 上的管道也走 UTF-8
 const LOG_SECTION = '最近让 Echo 办的事';
+const readyMs = () => Number(process.env.XIAOKE_ECHO_READY_MS) || 20000;   // 测试时调短
 
 module.exports = function activate(api) {
   fs.mkdirSync(api.dataDir, { recursive: true });
@@ -54,7 +55,7 @@ module.exports = function activate(api) {
   const storedLogin = () => memLogin || readLogin();
 
   // ---------- Python 进程 ----------
-  let child = null, ready = null, libVersion = '', lastError = '', errTail = '', seq = 0, stopping = false;
+  let child = null, sc = null, ready = null, libVersion = '', lastError = '', seq = 0, stopping = false;
   const waits = new Map();
   let loggedIn = false, devices = [], routines = [], domain = '';
   const python = () => cfg.python || (process.platform === 'win32' ? 'python' : 'python3');
@@ -62,28 +63,25 @@ module.exports = function activate(api) {
   function start() {
     if (child && stopping) { const c = child; return new Promise(r => c.once('close', r)).then(() => start()); }   // 旧进程还在退出：等它退完再起新的
     if (child) return ready;
-    errTail = ''; stopping = false;
-    let me;
-    try { me = proc.track(spawn(python(), ['-I', '-X', 'utf8', SCRIPT, '--data-dir', libDir], { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' } })); }
+    stopping = false;
+    let mine, onReady = () => {};
+    try { mine = startLineProcess(python(), ['-I', '-X', 'utf8', SCRIPT, '--data-dir', libDir], { onMessage: m => onMessage(m, onReady) }); }
     catch (e) { lastError = '语音进程起不来：' + e.message; return Promise.resolve(false); }
-    child = me;
-    me.stdin.on('error', () => {});   // 进程已经退了还往管道里写（EPIPE）：不能让它变成主进程的未捕获异常
+    sc = mine; child = mine.child;
+    const me = child;
     ready = new Promise(resolve => {
-      let buf = '';
-      me.stdout.on('data', d => {
-        buf += d.toString('utf8'); let i;
-        while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!line) continue; let m; try { m = JSON.parse(line); } catch { continue; } onMessage(m, resolve); }
-      });
-      me.stderr.on('data', d => { errTail = (errTail + d.toString('utf8')).slice(-2000); });
-      me.on('error', e => { lastError = /ENOENT/.test(e.message) ? `找不到 Python：${python()}` : 'Echo 进程起不来：' + e.message; resolve(false); });
+      // 20 秒还没准备好：关掉它。留着的话「重新连接」拿到的还是这次的「没起来」，要重启程序才好
+      const timer = setTimeout(() => { lastError = 'Echo 进程 20 秒还没准备好，已经关掉。再连一次试试'; resolve(false); proc.killTree(me); }, readyMs());
+      const done = v => { clearTimeout(timer); resolve(v); };
+      onReady = done;
+      me.on('error', e => { lastError = /ENOENT/.test(e.message) ? `找不到 Python：${python()}` : 'Echo 进程起不来：' + e.message; done(false); });
       me.on('close', code => {
-        if (child === me) { child = null; ready = null; loggedIn = false; }
+        if (child === me) { child = null; sc = null; ready = null; loggedIn = false; }
         for (const [, w] of waits) w({ ok: false, code: 'gone', error: 'Echo 进程退出了' });
         waits.clear();
-        if (!stopping && code) { lastError = lastError || `Echo 进程意外退出（${code}）：` + errTail.replace(/\s+/g, ' ').slice(-300); }
-        resolve(false); api.refreshSettings();
+        if (!stopping && code) { lastError = lastError || `Echo 进程意外退出（${code}）：` + mine.errTail().replace(/\s+/g, ' ').slice(-300); }
+        done(false); api.refreshSettings();
       });
-      setTimeout(() => resolve(false), 20000);
     });
     return ready;
   }
@@ -99,14 +97,13 @@ module.exports = function activate(api) {
     return new Promise(resolve => {
       const t = setTimeout(() => { if (waits.delete(id)) resolve({ ok: false, code: 'timeout', error: '亚马逊太久没回应' }); }, timeout);
       waits.set(id, m => { clearTimeout(t); resolve(m); });
-      if (child.stdin.writable) child.stdin.write(JSON.stringify({ id, cmd, ...args }) + '\n');
-      else { waits.delete(id); clearTimeout(t); resolve({ ok: false, code: 'gone', error: 'Echo 进程退出了' }); }
+      if (!sc.send({ id, cmd, ...args })) { waits.delete(id); clearTimeout(t); resolve({ ok: false, code: 'gone', error: 'Echo 进程退出了' }); }
     });
   }
   function stop() {
     if (!child) return;
     stopping = true; const c = child;
-    try { if (c.stdin.writable) c.stdin.write(JSON.stringify({ cmd: 'quit' }) + '\n'); } catch {}
+    sc.send({ cmd: 'quit' });
     setTimeout(() => { if (child === c) proc.killTree(c); }, 1500);
   }
   const failText = r => r.code === 'start' ? (lastError || 'Echo 进程没起来') : intent.explain(r.code, r.error);

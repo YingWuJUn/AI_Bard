@@ -43,9 +43,10 @@
   bubble.addEventListener('mousedown', e => { if (bubbleAction) e.stopPropagation(); });
   bubble.addEventListener('click', e => { if (!bubbleAction) return; e.stopPropagation(); window.pet.bubbleAction(bubbleAction); bubbleAction = null; bubble.classList.remove('action'); bubble.classList.add('hidden'); });
   // 多句话或太长时一句一句轮流说，免得气泡装不下被截掉
-  let queue = [];
+  let queue = [], saying = '';   // saying：气泡里现在这段话的全文（连同后面排着的几句）
   function say(text, opts = {}) {
     if (!text) return;
+    saying = String(text);
     const parts = String(text).split('\n').map(s => s.trim()).filter(Boolean);
     if (parts.length > 1 && String(text).length > 28) {
       queue = parts.slice(1).map(t => ({ text: t, opts: { mood: opts.mood, action: opts.action } }));
@@ -68,6 +69,9 @@
     }, ms || Math.min(12000, 2500 + text.length * 200));
   }
   window.pet.on('pet:show', d => say(d.text, d));
+  // 回话之后才挑好的表情（她起了个新表情名，判断模型挑了个凑合的）：还在说那段话就换上，后面排着的几句也用它。
+  // 气泡已经换成别的话（聊天室里的发言、点她一下的反应）就不换：那是别的话的表情
+  window.pet.on('pet:mood', d => { const m = d && d.mood; if (!m || d.text !== saying || state !== 'talk' || !C.moods[m] || bubble.classList.contains('hidden')) return; moodOverride = m; queue.forEach(q => { q.opts.mood = m; }); render(); });
   // 插件挂的状态牌（爬塔：思考中 / 出手中 / 等画面 / 查攻略 / 复盘）：挂在脚边，不挡点击
   const act = $('activity');
   window.pet.on('pet:activity', a => {

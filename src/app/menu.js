@@ -115,7 +115,7 @@ function buildFullMenu(pet) {
 }
 
 function setupTray() {
-  const m = ctx.main(), trayIcon = nativeImage.createFromPath(ctx.icon());
+  const trayIcon = nativeImage.createFromPath(ctx.icon());
   const tray = ctx.tray = new Tray(process.platform === 'darwin' ? trayIcon.resize({ height: 18 }) : trayIcon.resize({ width: 16, height: 16 }));
   ctx.trayTip = () => { const c = ctx.main().characters.current; return `${APP_NAME_ZH} · ${c.fullName || c.name}` + (ctx.isQuiet && ctx.isQuiet() ? '（免打扰中，点图标回来）' : ''); };
   tray.setToolTip(ctx.trayTip());

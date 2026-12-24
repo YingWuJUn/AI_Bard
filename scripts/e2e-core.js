@@ -17,6 +17,19 @@ let failed = 0; const check = (name, ok) => { console.log((ok ? '通过 ' : '失
     const P = (fn, arg) => win.evaluate(fn, arg);
     const init = await P(() => window.pet.init());
     check('桌宠窗口拿到角色和设置', init && init.character && init.settings && init.isMain);
+    // 回话之后才挑好的表情带着那段话的全文：气泡里已经换成别的话就不换（PR #65 审查）
+    {
+      const pw = app.windows().find(w => /index\.html/.test(w.url()));   // 第一个窗口不一定是桌宠（第一次打开时是欢迎页）
+      const C = (await pw.evaluate(() => window.pet.init())).character, talk = C.states.talk, other = Object.keys(C.moods).find(k => C.moods[k] !== C.moods[talk]);
+      const toPet = (ch, d) => app.evaluate(({ BrowserWindow }, a) => { for (const w of BrowserWindow.getAllWindows()) if (/index\.html/.test(w.webContents.getURL())) w.webContents.send(a.ch, a.d); }, { ch, d });
+      const sprite = () => pw.evaluate(() => document.getElementById('sprite').getAttribute('src'));
+      await toPet('pet:show', { text: '第一段话', mood: talk, ms: 8000 }); await sleep(300);
+      const before = await sprite();
+      await toPet('pet:mood', { mood: other, text: '别的话' }); await sleep(300);
+      check('晚到的表情：气泡里不是那段话就不换', await sprite() === before && before === C.moods[talk]);
+      await toPet('pet:mood', { mood: other, text: '第一段话' }); await sleep(300);
+      check('晚到的表情：还是那段话就换上', await sprite() === C.moods[other]);
+    }
     let s = await P(() => window.pet.settings.get());
     check('设置页数据：连接类型、角色包、插件都有', s.types.length > 5 && s.characters.length >= 1 && s.plugins.length >= 4);
     check('同步页已注册', s.pluginPages.some(p => p.plugin === 'core-sync'));

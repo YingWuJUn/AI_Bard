@@ -309,6 +309,7 @@
   }
 
   // 只要一个努力度下拉框的地方（比如爬塔「小怪战」单独的努力度）：efforts 这个连接能选的几档，first 第一项的文字
+  /** @param {{ efforts?: string[], value?: string, first?: string, label?: string, onChange?: (v: string) => void, document?: Document }} [o] */
   function effortSelect({ efforts = EFFORTS.slice(0, 5), value = '', first = '默认努力度', label = '努力度', onChange, document: d } = {}) {
     const doc = d || root.document, sel = doc.createElement('select');
     sel.className = 'mp-effort'; sel.setAttribute('aria-label', label);
@@ -323,5 +324,5 @@
 
   const api = { EFFORTS, EFFORT_NAMES, EFFORT_TIP, CUSTOM, effortLabel, modelName, nameIn, splitEffort, joinEffort, basesOf, effortsFor, listed, toView, toValue, applyEffort, effortsOfValue, firstModel, describe, create, effortSelect };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  if (root) root.ModelPick = api;
+  if (root) /** @type {any} */ (root).ModelPick = api;
 })(typeof window !== 'undefined' ? window : null);

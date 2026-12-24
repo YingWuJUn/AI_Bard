@@ -43,6 +43,7 @@ function createPetInstance(id) {
   });
   brain.on('generate-failed', ({ name }) => pet.say(`「${name}」没画成，下次再试`, undefined, 4000));
   brain.on('reply', d => ctx.plugins.emit('reply', { ...d, pet: id }));
+  brain.on('mood', d => send(pet.win, 'pet:mood', d));   // 回话之后才挑好的表情 { mood, text }：气泡里还是那段话就换上
   brain.on('forgot', d => ctx.plugins.emit('forget', { ...d, pet: id }));
   st.on('change', (s, changes) => {
     const paths = changes.map(c => c.path);

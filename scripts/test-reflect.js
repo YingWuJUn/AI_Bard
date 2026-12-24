@@ -105,6 +105,24 @@ function fakeModels(hooks = {}) {
     check('#14 新加的条目超上限：进了压缩输入、记成降级', A.data.compressed.includes('长长长') && brief.demoted === 1 && brief.added === 0);
     CAP = 3000;
   }
+  // 审查（PR #65）：失败的简报记下失败的时刻（退避从失败算起，不从开始算起）；最后存盘才出错时只留一份简报
+  {
+    const m = new Memory(path.join(ROOT, 'rv1')).load('A'); m.add('user', '说了一件事');
+    const r = new Reflector({ settings, brain, memory: m, models: fakeModels({ compress: async () => { await sleep(40); throw new Error('压缩模型挂了'); } }) });
+    let err = null; try { await r.run(); } catch (e) { err = e; }
+    const b = m.data.reviews[0];
+    check('审查·失败的简报带失败时刻，比开始晚', !!err && m.data.reviews.length === 1 && typeof b.failedAt === 'number' && b.failedAt - b.t >= 30);
+  }
+  {
+    const m = new Memory(path.join(ROOT, 'rv2')).load('A'); m.add('user', '说了一件事');
+    const save0 = m.save.bind(m), archive0 = m.archiveDiary.bind(m);
+    let armed = false;
+    m.archiveDiary = (...a) => { const v = archive0(...a); armed = true; return v; };
+    m.save = (...a) => { if (armed) { armed = false; throw new Error('磁盘满了'); } return save0(...a); };
+    const r = new Reflector({ settings, brain, memory: m, models: fakeModels() });
+    let err = null; try { await r.run(); } catch (e) { err = e; }
+    check('审查·最后存盘出错：简报只有一份', !!err && m.data.reviews.length === 1 && /磁盘满了/.test(m.data.reviews[0].error || ''));
+  }
   // #11：A 说「忘掉所有记忆」，等回复时切到 B，模型回 forget:'ALL' → B 的数据一点不动
   for (const kind of ['plain', 'remember', 'forgetAll']) {
     const root = path.join(ROOT, 'i11-' + kind), UD = path.join(root, 'ud'); fs.mkdirSync(UD, { recursive: true });
