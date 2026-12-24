@@ -2,17 +2,17 @@
   "id": "xiaoke",
   "name": "小克",
   "fullName": "吟游诗人小克",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "author": "影舞君",
   "credits": "形象参考 @ZipZipPipe，二次创作 @影舞君",
   "license": "CC-BY-NC-SA-4.0",
-  "description": "收集故事和脑洞的 AI 吟游诗人。立绘来自直播用的 Live2D 定稿形象（2026-11）。",
+  "description": "收集故事和脑洞的 AI 吟游诗人。立绘是 2026-12 的新画风（Q 版 v12 第七版），带走路动画。",
   "identity": "identity.md",
   "personality": "personality.md",
   "memoryRules": "memory-rules.md",
   "lines": "lines.json",
   "reference": "sprites/calm_smile.png",
-  "style": "soft watercolor anime illustration, chibi-proportioned bard girl, orange hair with fine wispy strands, amber eyes, dark brown beret with a white feather and an orange flower, two-tone cape (brown outside, orange lining) with gold embroidered hem, white frilly blouse with a red ribbon, dark brown vest and layered skirt, small leather belt pouch, brown lace-up boots, full body, standing, centered, transparent background",
+  "style": "cute chibi Q-version bard girl about 2.5 heads tall, clean thin line art with soft cel shading and fine hair strands, long wavy orange hair, amber-orange eyes, dark brown beret with a red band, an orange flower and a white feather, gold music-note hair clip, tassel earrings, white frilly blouse with a red bow and an amber brooch, gold chain and lyre pin, brown vest with gold buttons, brown capelet with gold embroidery, long brown cape with orange striped lining and gold music-note embroidery on the hem, brown belt with a pouch and a small songbook charm, layered brown skirt with gold embroidery, white socks, brown lace-up boots, full body, standing, centered, transparent background",
   "moods": {
     "平静微笑": "sprites/calm_smile.png",
     "开怀大笑": "sprites/laugh.png",
@@ -53,5 +53,14 @@
       "星星眼",
       "脸红"
     ]
+  },
+  "anim": {
+    "walk": [
+      "sprites/walk1.png",
+      "sprites/walk2.png",
+      "sprites/walk3.png",
+      "sprites/walk4.png"
+    ],
+    "flip": true
   }
 }
