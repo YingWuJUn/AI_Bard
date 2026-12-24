@@ -42,9 +42,15 @@ check('灵感本', fs.readFileSync(path.join(dir, '灵感本.md'), 'utf8').inclu
   process.env.XIAOKE_VOICE_SIDECAR = path.join(__dirname, 'fake-voice-sidecar.js');
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-data-')), log = path.join(data, 'claude.json');
   process.env.FAKE_CLAUDE_LOG = log;
+  // Windows 不能直接运行 .js：照 npm 装的 CLI 那样包一层 .cmd（proc.js 会找到里面的 JS 入口）
+  let fakeClaude = path.join(__dirname, 'fake-claude-voice.js');
+  if (process.platform === 'win32') {
+    fs.copyFileSync(fakeClaude, path.join(data, 'fake-claude-voice.js'));
+    fakeClaude = path.join(data, 'claude.cmd'); fs.writeFileSync(fakeClaude, '@echo off\r\nset dp0=%~dp0\r\nnode "%dp0%\\fake-claude-voice.js" %*\r\n');
+  }
   // 让 problems() 通过：假的模型文件
   const stt = path.join(data, 'stt'); fs.mkdirSync(path.join(stt, 'models', 'faster-whisper-x'), { recursive: true }); fs.mkdirSync(path.join(stt, 'kws', 'sherpa-onnx-kws-x'), { recursive: true }); fs.writeFileSync(path.join(stt, 'kws', 'silero_vad.onnx'), '');
-  fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ python: process.execPath, sttDir: stt, claude: { command: path.join(__dirname, 'fake-claude-voice.js') } }));
+  fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ python: process.execPath, sttDir: stt, claude: { command: fakeClaude } }));
   const said = [], spoken = [], handlers = {}, ev = {}, llmCalls = [];
   const api = {
     dataDir: data, log: () => {}, say: (t) => said.push(t), emit: (e, d) => { if (e === 'tts:speak') spoken.push(d.text); (ev[e] || []).forEach(f => f(d)); },

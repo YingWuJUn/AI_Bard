@@ -12,6 +12,8 @@ const LOAD_MS = Number(process.env.XIAOKE_TTS_LOAD_MS) || 5 * 60000, SPEAK_MS = 
 const MAX_LINE = 8 * 1024 * 1024, MAX_PCM = 48 * 1024 * 1024;   // 一行协议消息、一句话的声音最多这么大（超了就是进程在乱写）
 const isWin = process.platform === 'win32';
 const exists = p => { try { return !!p && fs.existsSync(p); } catch { return false; } };
+// 文件夹里有没有正好叫这个名字的（大小写也一样）。Windows / Mac 不分大小写：装着 CosyVoice 的上一级文件夹，用 exists 查 cosyvoice 也会说有
+const hasExact = (dir, name) => { try { return fs.readdirSync(dir).includes(name); } catch { return false; } };
 
 // 能直接调用的模型。folder：它的源码文件夹叫什么、里面要有哪个子文件夹才算对（没有 marker 的是 pip 装的，文件夹只用来找 .venv）
 const KINDS = {
@@ -33,7 +35,7 @@ function problems(c = {}) {
   if (K.script) { if (!p.script) out.push('还没填脚本'); else if (!exists(p.script)) out.push('找不到脚本：' + p.script); }
   if (!p.repo) { if (K.needRepo) out.push(`还没填 ${K.folder}`); }
   else if (!exists(p.repo)) out.push('找不到这个文件夹：' + p.repo);
-  else if (K.marker && !exists(path.join(p.repo, K.marker))) out.push(`这个文件夹不是 ${K.name}（里面要有 ${K.marker} 文件夹）：` + p.repo);
+  else if (K.marker && !hasExact(p.repo, K.marker)) out.push(`这个文件夹不是 ${K.name}（里面要有 ${K.marker} 文件夹）：` + p.repo);
   if (c.python && !exists(p.python)) out.push('找不到 Python：' + p.python);
   // 模型：文件夹要在；VoxCPM 还可以填 Hugging Face 上的名字（openbmb/VoxCPM2 这种），自己的脚本随便它怎么用
   if (p.model && !exists(p.model) && !K.script && !(p.kind === 'voxcpm' && /^[\w.-]+\/[\w.-]+$/.test(p.model))) out.push('找不到模型文件夹：' + p.model);

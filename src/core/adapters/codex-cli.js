@@ -21,7 +21,7 @@ module.exports = {
   kinds: ['llm', 'image'], vision: true,
   visionViaFile: true,   // codex 只能用 -i 文件看图：截图要先存成临时文件，看完马上删
   fields: [],
-  models: ['gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol'],   // 2026-11-25 按 OpenAI 模型页核对：6.2 Sol / 6.2 Astra 是新一代
+  models: ['gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-6.1-sol'],   // 2026-12-24 按 OpenAI 模型页和用户电脑上 codex 0.180 的模型列表核对
   available: () => !!which('codex'),
   efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],   // 努力度：codex 的 model_reasoning_effort（max、ultra 只有 gpt-6.1-sol、gpt-6.2-sol 这类新模型有，2026-11 的 codex 0.163 列表）
 

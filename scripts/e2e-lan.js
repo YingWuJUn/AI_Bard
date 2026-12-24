@@ -28,7 +28,7 @@ async function launch(name, who, profiles) {
   if (profiles) fs.writeFileSync(dir + '/profiles.json', JSON.stringify(profiles));
   fs.writeFileSync(dir + '/lan.json', JSON.stringify({ id: name + '0001', name: who }));
   fs.mkdirSync(dir + '/plugin-data/lifestyle', { recursive: true }); fs.writeFileSync(dir + '/plugin-data/lifestyle/config.json', JSON.stringify({ nightQuiet: false, awaySeconds: 99999 }));
-  fs.mkdirSync(dir + '/plugin-data/multi-pet', { recursive: true }); fs.writeFileSync(dir + '/plugin-data/multi-pet/room.json', JSON.stringify({ perMinute: 60, maxTurns: 40, minTurns: 30, scanMin: 1, scanMax: 2 }));
+  fs.mkdirSync(dir + '/plugin-data/multi-pet', { recursive: true }); fs.writeFileSync(dir + '/plugin-data/multi-pet/room.json', JSON.stringify({ perMinute: 60, maxTurns: 500, minTurns: 400, scanMin: 1, scanMax: 2 }));   // 句数给足：话题要一直开到「请出去」那一步，中途自己收尾了就没有「离开了」可记
   // 工作室：调度者用假的 harness，项目只出方案（不动文件）
   const hargs = m => `"${FAKE_H}" ${m} {prompt}`;
   fs.mkdirSync(PROJ, { recursive: true }); fs.mkdirSync(dir + '/plugin-data/studio', { recursive: true });
