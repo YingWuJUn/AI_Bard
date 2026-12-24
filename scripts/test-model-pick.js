@@ -39,10 +39,21 @@ check('连接不在了：只留连接 id', eq(MP.toValue(null, 'gone', 'x', 'hig
 // ---------- 一句话说明 ----------
 check('说明：连接 / 模型 · 努力度', MP.describe([claude, agy], { adapter: 'agy', model: 'gemini-4-carbon-high' }) === '反重力 / Gemini 4 Carbon · 高' && MP.describe([claude], { adapter: 'cc', model: '', effort: '' }) === 'Claude Code');
 // ---------- 模型名的写法（用户 2026-12-04：不显示带横杠的代号） ----------
-const names = { 'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-fable-5-2': 'Fable 5.2', 'claude-opus-5[1m]': 'Opus 5 [1m]', 'gpt-6.2-sol': 'GPT-6.2 Sol', 'gemini-4-carbon': 'Gemini 4 Carbon', 'deepseek-v4.1-flash': 'DeepSeek V4.1 Flash', 'jev-1.14': 'Jev 1.14', 'typesafe/jev': 'Jev', 'my-own-model': 'my-own-model', auto: 'auto', '': '' };
+const names = { 'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-fable-5-2': 'Fable 5.2', 'claude-opus-5[1m]': 'Opus 5 [1m]', 'gpt-6.2-sol': 'GPT-6.2 Sol', 'gemini-4-carbon': 'Gemini 4 Carbon', 'gemini-helium': 'Gemini Helium', 'gemini-nano-banana-3': 'Gemini Nano Banana 3', 'deepseek-v4.1-flash': 'DeepSeek V4.1 Flash', 'jev-1.14': 'Jev 1.14', 'typesafe/jev': 'Jev', 'my-own-model': 'my-own-model', auto: 'auto', '': '' };
 const wrong = Object.entries(names).filter(([id, n]) => MP.modelName(id) !== n).map(([id]) => `${id} → ${MP.modelName(id)}`);
 check('模型名：家族 + 版本号', !wrong.length, wrong);
 check('模型名：连接自己给的别名优先', MP.nameIn({ modelNames: { opus: 'Opus 5.5' } }, 'opus') === 'Opus 5.5' && MP.nameIn({ modelNames: {} }, 'opus') === 'opus' && MP.nameIn(null, 'claude-haiku-5-5') === 'Haiku 5.5');
+// ---------- 新旧和单价（2026-12-24：Opus 5.6 被前缀匹配错按 Opus 5 的 5/25 算；nano-banana 被当成旧的聊天模型藏起来） ----------
+{
+  const C = require('../src/core/model-catalog'), P = require('../src/core/prices');
+  const T = Date.parse('2026-12-24'), T27 = Date.parse('2027-01-02');
+  check('新模型的单价', eq(['claude-opus-5-6', 'claude-sonnet-5-6[1m]', 'gpt-6.3-astra', 'gemini-helium', 'jev-latest', 'jev-1.16'].map(m => P.priceOf(m, {}, T)), [[4, 20], [2, 10], [8, 40], [1.5, 7.5], [0.042, 0], [0.021, 0]]));
+  check('Jev 1.16 的半价到 2026 年底', eq(P.priceOf('jev-1.16.0', {}, T27), [0.042, 0]));
+  check('新旧：没有版本号的 Helium 算最新，上一代算旧的', eq(['gemini-helium', 'gemini-helium-high', 'claude-opus-5-6', 'claude-opus-5', 'gpt-6.2-astra', 'gpt-6.2-sol'].map(C.classify), ['latest', 'latest', 'latest', 'old', 'old', 'latest']));
+  check('Antigravity 的 Claude 只到 5.5：不当旧模型藏起来', eq(['claude-opus-5-5-high', 'claude-sonnet-5-5-low'].map(C.classify), ['latest', 'latest']));
+  check('别名 opus / sonnet 显示成最新一代', eq(C.aliasNames(['opus', 'sonnet', 'haiku']), { opus: 'Opus 5.6', sonnet: 'Sonnet 5.6', haiku: 'Haiku 5.5' }));
+  check('画图模型不分新旧，不会被藏起来', ['gemini-nano-banana-3', 'gemini-3.1-flash-image', 'gpt-image-2'].every(m => C.classify(m) === 'other'));
+}
 check('说明：连接不在了用调用方给的话', MP.describe([claude], { adapter: 'gone' }, '跟她的语言模型') === '跟她的语言模型');
 
 // ---------- 自己填的、列表里没有的模型（审查 #1） ----------

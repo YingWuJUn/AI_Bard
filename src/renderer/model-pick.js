@@ -119,6 +119,7 @@
     if ((r = /^claude-(\d+)(?:[-.](\d)(?!\d))?-([a-z]+)(?:-(\d{8}|\d{4}-\d{2}-\d{2}))?(?:-(.+))?$/i.exec(m))) return `${words(r[3])} ${r[1]}${r[2] ? '.' + r[2] : ''}${rest(r[5])}${date(r[4])}${tail}`;
     if ((r = /^gpt-(\d+(?:\.\d+)?)(?:-(.+))?$/i.exec(m))) return `GPT-${r[1]}${rest(r[2])}${tail}`;
     if ((r = /^gemini-(\d+(?:\.\d+)?)(?:-(.+))?$/i.exec(m))) return `Gemini ${r[1]}${rest(r[2])}${tail}`;
+    if ((r = /^gemini-([a-z].*)$/i.exec(m))) return `Gemini ${words(r[1])}${tail}`;   // 没有版本号的：gemini-helium、gemini-nano-banana-3
     if ((r = /^deepseek-(.+)$/i.exec(m))) return `DeepSeek${rest(r[1].replace(/^v(?=\d)/i, 'V'))}${tail}`;
     if ((r = /^jev(?:-(.+))?$/i.exec(m))) return `Jev${rest(r[1])}${tail}`;
     return raw;

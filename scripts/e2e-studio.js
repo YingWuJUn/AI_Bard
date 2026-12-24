@@ -53,10 +53,10 @@ fs.writeFileSync(path.join(DATA, 'plugin-data', 'lifestyle', 'config.json'), JSO
   await openSet('team');
   check('项目设置 → 团队分工', await w.isVisible('#team') && await w.isVisible('#dPick') && /测试项目/.test(await w.textContent('#sheetTitle')));
   // 调度者的模型和努力度：下拉选
-  await w.selectOption('#dPick .mp-model', 'claude-sonnet-5-5'); await sleep(300);
+  await w.selectOption('#dPick .mp-model', 'claude-sonnet-5-6'); await sleep(300);
   await w.selectOption('#dPick .mp-effort', 'high'); await sleep(300);
   let st0 = await state();
-  check('调度者可以选模型和努力度，存在这个项目里', st0.dispatcher.model === 'claude-sonnet-5-5' && st0.dispatcher.effort === 'high' && st0.cfg.projects[0].dispatcher.model === 'claude-sonnet-5-5');
+  check('调度者可以选模型和努力度，存在这个项目里', st0.dispatcher.model === 'claude-sonnet-5-6' && st0.dispatcher.effort === 'high' && st0.cfg.projects[0].dispatcher.model === 'claude-sonnet-5-6');
   await w.selectOption('#dPick select.mp-model', { label: '自己填…' }); await w.fill('#dPick .mp-custom', 'claude-opus-4-8'); await w.locator('#dPick .mp-custom').blur(); await sleep(300);
   st0 = await state();
   check('也可以自己填模型名', st0.dispatcher.model === 'claude-opus-4-8' && await w.inputValue('#dPick select.mp-model') === 'claude-opus-4-8');

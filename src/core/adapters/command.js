@@ -226,11 +226,11 @@ const presets = [
       saveAsPng(img, outPath); try { fs.rmSync(img, { force: true }); } catch {}
       return outPath;
     } }),
-  makeCli({ id: 'cli-agy', name: 'Antigravity', description: 'Google 的 Antigravity 命令行 agy，用 Google 账号（含免费和 Google One）登录，不需要 API key。能用 Gemini 4 Carbon、Neon、Hydrogen，也能用 Claude Opus / Sonnet。',
+  makeCli({ id: 'cli-agy', name: 'Antigravity', description: 'Google 的 Antigravity 命令行 agy，用 Google 账号（含免费和 Google One）登录，不需要 API key。能用 Gemini 4 Carbon、Neon，Gemini Helium，也能用 Claude Opus / Sonnet。',
     setup: ['安装 Antigravity（antigravity.google），装好后命令行工具是 agy（Windows 在 %LOCALAPPDATA%\\agy\\bin，会自动找到）', '登录：终端运行 agy，按提示用 Google 账号登录', '终端运行 agy models 可以看你的账号能用哪些模型', '回到这里点"测试连接"'],
     // --mode plan 只回答、不改文件
     command: 'agy', args: '--mode plan --model {model} -p {prompt}', acpCmd: true, effortInName: true, listArgs: ['models'],
-    models: ['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low', 'gemini-4-neon-xhigh', 'gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-4-neon-low', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low', 'claude-opus-5-5-high', 'claude-opus-5-5-medium', 'claude-opus-5-5-low', 'claude-sonnet-5-5-high', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-low'],   // 2026-12-04 用户电脑上 agy 1.5.23 的 agy models 结果（另有三个不分努力度的 gemini-pro-orchestrator*，不常用，实时列表里能选到）
+    models: ['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low', 'gemini-4-neon-xhigh', 'gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-4-neon-low', 'gemini-helium-xhigh', 'gemini-helium-high', 'gemini-helium-medium', 'gemini-helium-low', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low', 'claude-opus-5-5-high', 'claude-opus-5-5-medium', 'claude-opus-5-5-low', 'claude-sonnet-5-5-high', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-low'],   // 2026-12-24 用户电脑上 agy models 的结果，Claude 还停在 5.5（另有两个不分努力度的 gemini-pro-orchestrator*，不常用，实时列表里能选到）
     // 画图：agy 自带 generate_image 工具（交给 image-generator 子代理）。图存在 ~/.gemini/antigravity-cli/brain/<对话 id>/ 里，
     // 从 stream-json 里拿对话 id 去那里取。--mode auto --sandbox：不用确认、终端受限；提示词里让它别跑命令。2026-11-09 在 Windows 上试画成功。
     // 「模型」选的是调度画图的模型（画图本身由反重力决定用哪个），用便宜快的就行。

@@ -13,19 +13,19 @@ const HARNESSES = {
   claude: {
     name: 'Claude Code', kind: 'cli', command: 'claude', site: 'docs.claude.com/claude-code',
     args: { plan: '-p {prompt} --output-format stream-json --verbose --permission-mode plan --model {model} --effort {effort}', edit: '-p {prompt} --output-format stream-json --verbose --permission-mode acceptEdits --model {model} --effort {effort}', auto: '-p {prompt} --output-format stream-json --verbose --permission-mode bypassPermissions --model {model} --effort {effort}' },
-    memory: 'CLAUDE.md', verified: true, priceModel: 'claude-opus-5-5',
-    models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    memory: 'CLAUDE.md', verified: true, priceModel: 'claude-opus-5-6',
+    models: ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-2'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   },
   codex: {
     name: 'Codex', kind: 'cli', command: 'codex', site: 'github.com/openai/codex',
     args: { plan: 'exec --json --skip-git-repo-check --sandbox read-only --model {model} -c model_reasoning_effort={effort} {prompt}', edit: 'exec --json --skip-git-repo-check --sandbox workspace-write --model {model} -c model_reasoning_effort={effort} {prompt}', auto: 'exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --model {model} -c model_reasoning_effort={effort} {prompt}' },
     memory: 'AGENTS.md', verified: true, priceModel: 'gpt-6.2-sol',
-    models: ['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-astra', 'gpt-6.1-sol'], efforts: ['low', 'medium', 'high', 'xhigh'],
+    models: ['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.3-astra', 'gpt-6.1-sol'], efforts: ['low', 'medium', 'high', 'xhigh'],
   },
   agy: {
     name: 'Antigravity', kind: 'agent', command: 'agy', site: 'antigravity.google',
     args: { plan: '--mode plan --model {model} -p {prompt}', edit: '--mode accept-edits --model {model} -p {prompt}', auto: '--mode auto --dangerously-skip-permissions --model {model} -p {prompt}' },   // agy --help 的 --mode 只有 accept-edits / auto / plan
-    models: ['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low', 'gemini-4-neon-xhigh', 'gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-4-neon-low', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low', 'claude-opus-5-5-high', 'claude-opus-5-5-medium', 'claude-opus-5-5-low', 'claude-sonnet-5-5-high', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-low'], efforts: [], effortInName: true,   // 努力度写在模型名里（-high / -medium / -low）；界面上拆成两个框（src/renderer/model-pick.js）
+    models: ['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low', 'gemini-4-neon-xhigh', 'gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-4-neon-low', 'gemini-helium-xhigh', 'gemini-helium-high', 'gemini-helium-medium', 'gemini-helium-low', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low', 'claude-opus-5-5-high', 'claude-opus-5-5-medium', 'claude-opus-5-5-low', 'claude-sonnet-5-5-high', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-low'], efforts: [], effortInName: true,   // 努力度写在模型名里（-high / -medium / -low）；界面上拆成两个框（src/renderer/model-pick.js）
     memory: 'GEMINI.md', verified: false, priceModel: 'gemini-4-carbon',   // 只确认过 --mode plan -p；改文件那一档的参数没在真机上试过
   },
   cmdcode: {

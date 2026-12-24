@@ -189,6 +189,14 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: J
     check('中转不认缓存参数：去掉重发一次', t === 'hi' && bodies.length === 2 && bodies[1].system === 's');
     global.fetch = realFetch;
   }
+  { // Gemini API 画图：选了 Nano Banana（名字里没有 image）也要真的用它；存着聊天模型名时才用连接里的画图模型
+    const G = require('../src/core/adapters/gemini-api'), urls = [], realFetch = global.fetch; process.env.TEST_GEMINI_KEY = 'k';
+    const out = path.join(os.tmpdir(), `gem-img-${process.pid}.png`), body = { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'aGk=' } }] } }] };
+    global.fetch = async u => { urls.push(String(u)); return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) }; };
+    try { for (const model of ['gemini-nano-banana-3', 'gemini-4-carbon']) await G.generateImage({ prompt: 'x', outPath: out, model, options: { apiKeyEnv: 'TEST_GEMINI_KEY', imageModel: 'gemini-3-pro-image' } }); }
+    finally { global.fetch = realFetch; fs.rmSync(out, { force: true }); }
+    check('Gemini 画图用选的模型', /\/gemini-nano-banana-3:/.test(urls[0]) && /\/gemini-3-pro-image:/.test(urls[1]), urls);
+  }
   { // 调度者的模型和努力度：空的连同前面的开关一起去掉
     const H = require('../plugins/studio/harness');
     const c = H.HARNESSES.claude.args.plan, x = H.HARNESSES.codex.args.plan;

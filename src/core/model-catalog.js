@@ -2,13 +2,15 @@
 // 主要是给 OpenCode Zen、OpenRouter 这类聚合中转站用：它们的 /models 一拉就是几十上百个，新旧混在一起。
 // 只管认得出是哪一家的模型（下面 FAMILIES 里的）；比列表里还新的版本也算最新；认不出的（Llama、Mistral、本机模型……）不算旧，照常列在「其他」里。
 // 每次发 beta 版都要核对这里（见 docs/RELEASE.md、scripts/check-models.js）。
-const CHECKED = '2026-12-04';
+const CHECKED = '2026-12-24';
 // 2026-12-04：gemini-4-argon 已弃用（12-15 起 AI Studio 里选不到，API 请求转给 gemini-4-carbon、按 Carbon 的价钱算），从最新一代里拿掉。
+// 2026-12-24：gemini-helium 接替 gemini-4-hydrogen，Hydrogen 没有停用日期，两个都列。
+// Claude 5.5 也先留着：Antigravity 里的 Claude 最新只到 5.5，算成旧的就会被藏起来。同一型号新的写前面（别名 opus / sonnet 取第一个）。
 // family：怎么认出是这一家；latest：现在的最新一代（写基础名，带 -high、-preview、日期之类后缀的也算）
 const FAMILIES = [
-  { id: 'anthropic', name: 'Claude', test: /^claude-/, latest: ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] },
-  { id: 'openai', name: 'OpenAI GPT', test: /^(gpt-|o\d)/, latest: ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-luna'] },
-  { id: 'google', name: 'Gemini', test: /^gemini-/, latest: ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-pro'] },
+  { id: 'anthropic', name: 'Claude', test: /^claude-/, latest: ['claude-fable-5-2', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5'] },
+  { id: 'openai', name: 'OpenAI GPT', test: /^(gpt-|o\d)/, latest: ['gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-6.1-terra', 'gpt-6-luna'] },
+  { id: 'google', name: 'Gemini', test: /^gemini-/, latest: ['gemini-4-carbon', 'gemini-4-neon', 'gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-pro'] },
   { id: 'deepseek', name: 'DeepSeek', test: /^deepseek/, latest: ['deepseek-v4-pro', 'deepseek-v4.1-flash', 'deepseek-flash'] },
 ];
 // 统一写法：去掉 "anthropic/"、"openai." 这样的前缀，"[1m]"、":free" 之类的后缀，末尾的日期（-20261001、-2026-10-01），大小写；
@@ -35,7 +37,7 @@ function parse(m) {
 // 画图模型不分新旧（各家画图模型的版本号和聊天模型不是一套），都算 other
 function classify(id) {
   const m = norm(id);
-  if (/image|imagen|dall-e/.test(m)) return 'other';
+  if (/image|imagen|dall-e|nano-banana/.test(m)) return 'other';
   const f = FAMILIES.find(x => x.test.test(m));
   if (!f) return 'other';
   if (f.latest.some(l => m === l || m.startsWith(l + '-'))) return 'latest';

@@ -4,7 +4,7 @@ const { getEnv, keyFields } = require('../env');
 const { fetchT, jsonT, IMAGE_MS } = require('../net');
 
 const PRESETS = {
-  openai:     { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY', models: ['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-astra'], imageModel: 'gpt-image-2', imageModels: ['gpt-image-2', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-1-mini'], site: 'platform.openai.com' },   // 画图模型 2026-11-09 按 OpenAI 文档核对（gpt-image-1 已于 10-23 下线）
+  openai:     { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY', models: ['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.3-astra'], imageModel: 'gpt-image-2', imageModels: ['gpt-image-2', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-1-mini'], site: 'platform.openai.com' },   // 画图模型 2026-11-09 按 OpenAI 文档核对（gpt-image-1 已于 10-23 下线）
   openrouter: { label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', apiKeyEnv: 'OPENROUTER_API_KEY', models: [], site: 'openrouter.ai' },
   siliconflow:{ label: '硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', apiKeyEnv: 'SILICONFLOW_API_KEY', models: ['deepseek-ai/DeepSeek-V3'], site: 'cloud.siliconflow.cn' },
   dashscope:  { label: '通义千问（百炼）', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiKeyEnv: 'DASHSCOPE_API_KEY', models: ['qwen-plus', 'qwen-turbo', 'qwen-max'], site: 'bailian.console.aliyun.com' },
