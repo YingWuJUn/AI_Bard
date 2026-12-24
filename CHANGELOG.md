@@ -7,6 +7,7 @@
 - **新模型**：Claude Opus 5.6、Sonnet 5.6，GPT-6.3 Astra，Gemini Helium，画图的 Nano Banana 3，Jev 1.16 的单价。已经选好的模型不会自动换，要在「模型」页自己选。
 - **Opus 5.6 的花费不再算高**：以前没有它的单价，被当成 Opus 5 按 $5/$25 算，现在按官方的 $4/$20。
 - **Gemini API 选 Nano Banana 画图真的会用它**：以前名字里没有「image」就被忽略，悄悄换回默认的画图模型；它还被当成旧模型藏了起来。
+- **本机朗读选错 CosyVoice 文件夹会提醒**（Windows / Mac）：选了装着 CosyVoice 的上一级文件夹，以前因为系统不分大小写被当成选对了，朗读时才出错。
 
 2026-12 代码审查（逐条写了能复现的测试，在 `scripts/test-edge.js`）：
 
